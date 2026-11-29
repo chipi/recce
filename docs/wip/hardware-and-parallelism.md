@@ -22,8 +22,8 @@ assume one NVIDIA box.
   faster than the CPU on the X3 or the M4 Pro ([RC-P1](https://github.com/chipi/recce/tree/main/prototypes/RC-P1-registration)).
 - **The GB10's schedule.** In gpu-mode `prod` the production LLMs leave about 15 GB of the 121 GB
   free. Recce GPU work runs in a `free` window (by day under the owner's standing go; the homelab
-  session switches back to `prod` and verifies). CUDA dense depth plus a gsplat run peaked at
-  50 GB used ([RC-P2](https://github.com/chipi/recce/tree/main/prototypes/RC-P2-gpu)).
+  session switches back to `prod` and verifies). CUDA dense depth needed 1.5 GB of GPU memory and a gsplat run 6.6 GB; the machine
+  peaked at 50 GB of memory in use, 37 GB of it before the runs ([RC-P2](https://github.com/chipi/recce/tree/main/prototypes/RC-P2-gpu)).
 - **Memory.** Registering a 38-image ETH3D scene peaks at 28 GB resident (M4 Pro).
 - **The X3's GPU.** No ROCm on the host. COLMAP main (HIP backend since 2026-10) built in a ROCm 7.2.4
   container runs dense depth on gfx1151 at about 2.7 times the GB10's time; one intermittent abort.

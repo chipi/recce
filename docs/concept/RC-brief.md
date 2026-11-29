@@ -237,8 +237,7 @@ interview. Agreed so far: splats are in the MVP, bounded.
 
 ## 4. Scope boundary
 
-A reconstruction tool: photographs, poses and lidar in, recorded or streamed live, models with
-provenance out.
+A reconstruction tool: photographs and poses in, models with provenance out.
 
 ### Non-goals for the concept phase
 
@@ -338,12 +337,17 @@ plain to anyone who knows the field:
 
 - **Both: Recce Studio on the desktop, and the web** *(owner, 2026-11-27)*. The Studio is the web application packaged with the local engine in Electron, for macOS and Windows (Linux too); it does all RAW processing locally and sends only what the model needs. Recorded in [RC-01](RC-01-vision.md).
 
-- **The scout sent ahead, and live streams** *(owner, 2026-11-29)*. The key use for autonomous
-  vehicles is a true recce ahead of people: a drone sent over the jungle, a small rover sent into
-  a tunnel, carrying a lidar and cameras. Their data streams in while they move, and Recce
-  renders the model on the laptop as it arrives instead of waiting for a download: the terrain,
-  the way through, what looks worth a closer look. The first experiment is a roof-mounted lidar
-  on the owner's car in the nearby streets, as the test rig. Recorded in [RC-01](RC-01-vision.md).
+- **The live lidar scout is a separate vision** *(owner, 2026-11-29)*. The key use the owner
+  sees for autonomous vehicles is a true recce ahead of people: a drone sent over the jungle, a
+  small rover sent into a tunnel, streaming lidar and frames, the model drawn on the laptop as
+  the data arrives; the first experiment is a roof-mounted lidar on the owner's car. A review of
+  RC-01 found this is a second engine (lidar odometry, live streams) beside the photogrammetry
+  one, with nothing measured, so RC-01 stays photogrammetry only and the scout starts its own
+  vision: [live scout vision, first draft](../wip/live-scout-vision-2026-11-29.md).
+
+- **The vision leads with the standard terms** *(owner, 2026-11-29)*. RC-01 uses capture,
+  capture run, quality report and gap list; the mission words stay beside them as this section's
+  terminology rule says.
 
 ### Open from the start
 

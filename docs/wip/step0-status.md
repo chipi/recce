@@ -47,7 +47,7 @@ a 0.6° result into 13°. Every score now counts only cameras that hold points.
 **GB10 GPU time.** The DGX serves production LLMs in gpu-mode `prod`, which leaves about 15 GB of
 memory. Recce GPU work runs in a `free` window: by day under the owner's standing go, switched by
 the Recce session as `markodragoljevic`, switched back to `prod` and verified by the homelab
-session. Dense depth and a splat together used up to 50 GB.
+session. Dense depth needed 1.5 GB of GPU memory and a splat 6.6 GB; the machine peaked at 50 GB in use, 37 GB of it before the runs.
 
 **Quality state.** Coverage per region is enough for an agent to find a removed region, when the
 removal is local: choosing the region whose removal touches the fewest neighbours matters, since a

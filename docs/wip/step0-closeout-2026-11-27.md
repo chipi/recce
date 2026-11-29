@@ -81,7 +81,9 @@ unevenly.
 beats the best single machine (RC-P7) is the reason the project exists, and Step 0 did not run
 it. What exists is the ground under it: the same registration on three machines and three
 architectures (RC-P1), dense depth on CUDA and HIP (RC-P2), and the measurement that dense depth
-and a splat together need up to 50 GB of GPU memory.
+and a splat need 1.5 GB and 6.6 GB of GPU memory on scenes of this size (RC-P2; the 47 to 50 GB
+in RC-P2's table is the machine's total memory in use, 37 GB of it before the runs; corrected
+2026-11-29).
 
 ## The seven complaints, first numbers
 
