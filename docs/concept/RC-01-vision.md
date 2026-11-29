@@ -1,10 +1,11 @@
 # RC-01 — Vision
 
-**Version:** 0.8 · Draft
-**Date:** 2026-11-27
+**Version:** 0.9 · Draft
+**Date:** 2026-11-29
 **Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../wip/step0-closeout-2026-11-27.md) ·
 [architecture sketch](RC-architecture-sketch.md) · [use cases](RC-use-cases.md) ·
-the owner's direction after Step 0 (2026-11-27)
+the owner's direction after Step 0 (2026-11-27) and on mapping vehicles and live streams
+(2026-11-29)
 
 ---
 
@@ -12,22 +13,23 @@ the owner's direction after Step 0 (2026-11-27)
 
 Someone, or something, goes into a place for a limited time and has to come back with a model
 that other people will act on. The limit differs: the air in a diver's tank, the twenty minutes
-in a drone's battery, the hour a robot can survive in a burned building, the afternoon a seller
-has the keys to a flat, the weekend a car is clean. What does not differ is the shape of the
-problem. The capture can only be judged after it is over, and by then the place is out of reach.
-The gap under the hull, the field the drone missed, the room the robot never entered, the
+in a drone's battery, the hour a robot can survive in a burned building, the early morning before
+the streets fill with traffic, the afternoon a seller has the keys to a flat, the weekend a car is
+clean. What does not differ is the shape of the problem. The capture can only be judged after it
+is over, and by then the place is out of reach. The gap under the hull, the field the drone
+missed, the room the robot never entered, the side street the car never turned into, the
 staircase nobody photographed: all of them show up when it is too late to go back.
 
 **Recce makes the capture answer back while the mission is still running.** After every leg of a
-mission (a dive, a battery, a pass through a building, a floor of a house) it shows, within the
-time before the next leg, what is already covered and what is missing, and where to go to close
-it. When the gaps are closed, it finishes the model with whatever power is within reach that
+mission (a dive, a battery, a pass through a building, a floor of a house), or continuously while
+a vehicle streams its data, it shows what is already covered and what is missing, and where to go
+to close it, while there is still time to go there. When the gaps are closed, it finishes the model with whatever power is within reach that
 night, and hands it over with a datasheet that says exactly how far it can be trusted. The point
 is not a model at the end. It is leaving the place knowing the model will hold.
 
-## Five missions
+## Six missions
 
-Recce is built for very different people doing the same thing.
+Recce is built for very different people, and machines, doing the same thing.
 
 **A diver documents a wreck for cultural heritage.** The site is protected, deep and visited
 rarely; archaeologists will measure from the model for years. The mission is two or three dives a
@@ -42,6 +44,13 @@ cannot be redone cheaply: the crew on site, the permit, the light.
 down, a robot or remote vehicle goes inside so that the people outside can see how it looks
 before anyone enters. The mission is one or a few passes on a weak radio link. What cannot be
 redone: the time, and possibly the robot.
+
+**A vehicle maps the streets.** A car with a lidar on its roof and cameras beside it drives a
+district, so that a city, a utility or a developer has the streets as they are now: façades,
+kerbs, poles, the road surface. Robots and drones carrying a lidar do the same off the road. The
+mission does not pause between legs; it is a drive of an hour or a night with data arriving the
+whole time. What cannot be redone cheaply: the empty early-morning streets, the driver's night,
+the street before the scaffolding goes up.
 
 **An enthusiast wants a model of what they love.** A car, a mountain bike, a camera, something
 built by hand. The mission is an afternoon with a phone or a camera. What cannot be redone: the
@@ -58,11 +67,11 @@ Underneath, every mission has the same five steps.
 1. **Plan.** What the model is for decides what it needs: an archaeologist needs scale and
    texture, a responder needs the layout and what was not seen, a buyer needs rooms that look
    right and measure right.
-2. **Capture, in legs.** Photographs, with whatever comes with them: the phone's position and
-   depth, the drone's GPS, the robot's own poses.
-3. **Preview, after every leg.** In the time before the next leg, Recce adds the new
-   photographs to the running model and shows a preview with its coverage: what is seen well,
-   seen weakly, not seen at all, and where to stand to fix it.
+2. **Capture, in legs or as a stream.** Photographs, with whatever comes with them: the phone's
+   position and depth, the drone's GPS, the robot's own poses, a lidar's points.
+3. **Preview, after every leg or as the stream arrives.** Recce adds the new data to the
+   running model and shows a preview with its coverage: what is seen well, seen weakly, not seen
+   at all, and where to stand or drive to fix it.
 4. **Full pass, when the gaps are closed.** The heavy reconstruction (dense geometry, the mesh, the
    texture, the gaussian splat) runs once, overnight or while the person does something else.
 5. **Hand-over.** The model goes to whoever acts on it, with its datasheet: its true size or
@@ -93,6 +102,18 @@ coverage fills in as it goes, and the gaps show up as the parts that stay dark. 
 live and interactive while it builds: the person turns the model, opens a photo, follows the
 threads to what it sees, and starts planning the next leg before the last photograph has landed.
 Watching a reconstruction happen is also how a person learns what makes one work.
+
+**Some missions never stop.** A car mapping a district, a drone with a live link, a robot inside a
+building: their data does not arrive as a card at the end of a leg but as a stream, lidar sweeps
+and frames every second, for as long as the mission lasts. For them the preview is not a step
+between legs; it is a live model that grows behind the vehicle as it moves. Each sweep lands in
+place as it arrives, the cameras colour it, the streets already covered turn solid on the map and
+the ones not yet driven stay empty. The gaps arrive while the vehicle can still act on them: the
+façade hidden behind a parked lorry, the side street skipped, the far side of a wide road where
+the points thinned out at speed. The vehicle keeps its whole recording on board; what crosses the
+link is what the live model needs, and the full pass runs later on the whole recording. To Recce a
+diver's card and a car's stream are the same thing at different speeds: data arriving, a model
+growing, gaps named while there is still time to close them.
 
 **The local client does the heavy lifting on the data.** Everything that touches the camera's
 originals happens on the laptop: reading the RAW files, developing them into one consistent set
@@ -186,7 +207,7 @@ The same product appears in a few places, built once.
 | **Recce Studio** (desktop, macOS and Windows, Linux too) | The person running the mission | Their laptop, in the field or at home | The interface, the local engine, the quick pass; the full pass when the laptop has the GPU for it; sends the rest out |
 | **Recce on the web** | The same person away from the laptop; anyone a model is shared with | A browser, reaching the person's own home machine, or a shared link | The same interface as the Studio; the viewer and the presentation for shared models |
 | **Capture app** (iPhone first) | The person capturing with a phone | On site | Photographs with position and depth; live coverage while shooting; sends to the Studio |
-| **Station** for robots and vehicles | A robot, a vehicle, its operator | Beside the operator, or on the vehicle | Receives capture sets, runs the quick pass, returns the brief for the next leg |
+| **Station** for robots and vehicles | A robot, a vehicle, its operator | Beside the operator, or on the vehicle | Receives capture sets or a live stream, runs the quick pass or the live model, returns the gaps and the brief for the next leg |
 | **Workers** | Nobody directly | Home machines, rented GPUs | The full pass |
 | **Agents** | A person's own agent | Anywhere | Everything above, through MCP |
 
@@ -221,19 +242,20 @@ robots, the shape proposed on both sides (2026-11-27, not yet decided by the ope
   interface.
 
 A vehicle with its own computer can carry the station on board and send only the coverage and
-the gaps.
+the gaps. A mapping car is the simplest case of all: a laptop in the passenger seat, or a GPU in
+the boot, is the station, and the driver or the person beside them reads the map as it fills.
 
 ## Each mission, specialised
 
-| | Heritage diver | Survey drone | Robot in a hazard | Enthusiast | Estate agent |
-|---|---|---|---|---|---|
-| **A leg** | A dive | A battery | A pass inside | A walk round the subject | A room, a façade |
-| **Time for the quick pass** | The surface interval | The battery swap | Live, while the robot moves | Before packing up | Before handing back the keys |
-| **How photos reach Recce** | Card to laptop on the boat | Card to laptop at the site | Selected frames over radio; the full set on return | Phone or card to laptop | Capture app, drone card |
-| **What gives the scale** | Targets on the site, a refractive camera model | GPS with RTK, control points | The robot's own poses and depth | The phone's position and depth, or a scale bar | The phone's position and depth |
-| **The hard part** | Refraction, colour lost in water | Height, distortion, large areas | A weak link, smoke, darkness | Shine, thin parts | Plain walls, many rooms |
-| **Delivered** | A measured, colour-corrected model with its datasheet, for the archive | Georeferenced terrain and buildings, checked against control points | The layout inside and what was not seen, within the hour | A model for Blender, a game engine or a shared link | A walk-through for buyers, rooms with measured sizes |
-| **Who acts on it** | Archaeologists, conservators | Planners, engineers | Responders, structural engineers | The owner, their friends | Buyers |
+| | Heritage diver | Survey drone | Robot in a hazard | Mapping vehicle | Enthusiast | Estate agent |
+|---|---|---|---|---|---|---|
+| **A leg** | A dive | A battery | A pass inside | A drive, a stretch of streets | A walk round the subject | A room, a façade |
+| **Time for the quick pass** | The surface interval | The battery swap | Live, while the robot moves | Live, while the car drives | Before packing up | Before handing back the keys |
+| **How data reaches Recce** | Card to laptop on the boat | Card to laptop at the site | Selected frames over radio; the full set on return | Streamed to a laptop or GPU in the car; the full recording on return | Phone or card to laptop | Capture app, drone card |
+| **What gives the scale** | Targets on the site, a refractive camera model | GPS with RTK, control points | The robot's own poses and depth | The lidar itself, with satellite positioning and the motion sensor | The phone's position and depth, or a scale bar | The phone's position and depth |
+| **The hard part** | Refraction, colour lost in water | Height, distortion, large areas | A weak link, smoke, darkness | Speed, traffic hiding the façades, faces and number plates | Shine, thin parts | Plain walls, many rooms |
+| **Delivered** | A measured, colour-corrected model with its datasheet, for the archive | Georeferenced terrain and buildings, checked against control points | The layout inside and what was not seen, within the hour | Streets and façades, coloured and georeferenced, with the streets not driven marked | A model for Blender, a game engine or a shared link | A walk-through for buyers, rooms with measured sizes |
+| **Who acts on it** | Archaeologists, conservators | Planners, engineers | Responders, structural engineers | City planners, utilities, developers | The owner, their friends | Buyers |
 
 ## What success looks like
 
@@ -255,6 +277,8 @@ the gaps.
   morning's terrain meets the control points.
 - **The responders** see the inside of the building within the hour, with the unseen parts marked
   as unseen, before anyone walks in.
+- **The mapping crew** watches the district fill in while they drive, turns back for the street
+  it missed, and goes home without needing a second night.
 - **The enthusiast** gets a model they are proud to show, from a phone and an evening of rented
   power, and reshoots less each time because Recce explained what went wrong.
 - **The agent** leaves the flat with every room covered and sends buyers a walk-through the same
@@ -263,7 +287,8 @@ the gaps.
 ## What makes Recce
 
 **Answers while the mission runs.** The preview grows live from the first photograph of every
-leg; no tool offers that today, the others answer after the mission is over.
+leg, or from the first lidar sweep of a drive; the established tools answer after the mission is
+over.
 
 **Power without owning it.** The heavy work goes where the hardware is, at home or rented for a
 night, decided and paid for by the person.
@@ -291,7 +316,8 @@ anything to.
 Global camera solving made registration three to four times faster, which is what makes a quick
 pass between legs thinkable. Gaussian splats made reconstructions something people want to look
 at. Phones record their own position and depth with every photograph, and robots and drones
-carry the same. A CUDA GPU rents for about a third of a dollar an hour. Agents can drive tools,
+carry the same. Lidar has moved from survey vans to phones, robots and roof racks, and open lidar
+odometry places each sweep as it arrives. A CUDA GPU rents for about a third of a dollar an hour. Agents can drive tools,
 and local models run beside them. The established tools were built for one large machine and a
 finished set of photographs; none of them is built for a mission that is still running.
 
@@ -310,6 +336,12 @@ The drone, the dive and the robot in a hazard follow on the same shape; Step 0 a
 what each of them needs (RTK and control points, the refractive camera model and colour in water,
 a robot's capture set and frame).
 
+**Then the stream, on the owner's own car.** A lidar on the roof and a laptop inside, driving the
+streets nearby: the first live mission, where the model has to keep up with the data instead of
+waiting for a leg to end. The phone's capture app streaming to the Studio is the same problem at
+walking speed, and comes first. Step 0 measured nothing with a lidar on a vehicle; this is new
+ground.
+
 ## The bets
 
 1. **The quick pass fits between legs.** Coverage and the next shots for a leg's photographs
@@ -319,12 +351,17 @@ a robot's capture set and frame).
    hour without costing the model its quality.
 4. **A night of borrowed power is enough,** at a price one person accepts.
 5. **The datasheet is honest** against references, on real missions.
+6. **The live model keeps up.** A vehicle's sweeps and frames are placed as fast as they arrive,
+   on a laptop or a GPU in the vehicle, and the gaps reach the driver while the street is still
+   behind them.
 
 ## What Recce refuses to be
 
 Not a cloud service: there is no Recce server to send photographs to. Not a survey instrument:
-models state their limits instead of claiming a grade. Not the controller of robots or drones:
-they capture with their own software, and Recce tells them what is missing. Not dependent on AI.
+models state their limits instead of claiming a grade. Not the controller of robots, drones or
+vehicles: they capture with their own software, and Recce tells them what is missing. Not a
+self-driving stack: the map of a street is for people to read and plan from, never for a car to
+drive by. Not dependent on AI.
 
 ## Open
 
@@ -340,3 +377,10 @@ they capture with their own software, and Recce tells them what is missing. Not 
 - **The project format.** What the project file holds, how an export carries the originals or
   only the working set, and how a project on two computers stays in step.
 - **A Mac running the full pass itself,** or always sending it out.
+- **Lidar and live streams.** Which lidars and recording formats first (a ROS 2 recording, a
+  sensor's own packets); lidar odometry fast enough for the live model, under a permissive licence
+  or run as an external process; timing between the lidar, the cameras and the positioning; how
+  the live model and the full pass share one recording; what a car's link carries.
+- **Streets have people in them.** Faces and number plates are blurred before anything leaves the
+  car, and what a street recording may be used for is the person's responsibility, stated where
+  they export it.

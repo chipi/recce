@@ -459,3 +459,9 @@ Recommendations for the prototypes to confirm, not locked decisions.
 17. The field split *(owner, 2026-11-27)*: which stages run on the laptop before anything is sent, what leaves it (RAW, developed images at a working resolution, features, a sparse model), and what a field uplink allows; 1,500 photos at 50 MB are 75 GB.
 18. The field client *(owner, 2026-11-27)*: a web application, a local client, or both; the laptop already runs the coordinator and a worker alone when offline (section 4), so the open part is how that is packaged and shown. Decided (owner, 2026-11-27): the Studio, the web application and the
     local engine packaged in Electron for macOS and Windows.
+19. Live streams and lidar *(owner, 2026-11-29)*: a mapping vehicle's lidar sweeps and frames
+    arrive as a stream, and the model is rendered as they arrive. Open: the ingest (a ROS 2
+    recording or topic, a sensor's own packets, the capture app streaming), lidar odometry for the
+    live model (permissive, or an external process under the licensing rules), timing between the
+    sensors, how the live model hands over to the full pass on the whole recording, and the
+    capture-set format's place for lidar.
