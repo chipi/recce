@@ -338,11 +338,12 @@ plain to anyone who knows the field:
 
 - **Both: Recce Studio on the desktop, and the web** *(owner, 2026-11-27)*. The Studio is the web application packaged with the local engine in Electron, for macOS and Windows (Linux too); it does all RAW processing locally and sends only what the model needs. Recorded in [RC-01](RC-01-vision.md).
 
-- **Mapping vehicles and live streams** *(owner, 2026-11-29)*. Autonomous and driven vehicles
-  are a mission of their own: a car with a lidar on its roof, and robots and drones carrying a
-  lidar. Their data streams in while they move, and Recce renders the model as it arrives
-  instead of waiting for a download. The first experiment is a roof-mounted lidar on the owner's
-  car in the nearby streets. Recorded in [RC-01](RC-01-vision.md).
+- **The scout sent ahead, and live streams** *(owner, 2026-11-29)*. The key use for autonomous
+  vehicles is a true recce ahead of people: a drone sent over the jungle, a small rover sent into
+  a tunnel, carrying a lidar and cameras. Their data streams in while they move, and Recce
+  renders the model on the laptop as it arrives instead of waiting for a download: the terrain,
+  the way through, what looks worth a closer look. The first experiment is a roof-mounted lidar
+  on the owner's car in the nearby streets, as the test rig. Recorded in [RC-01](RC-01-vision.md).
 
 ### Open from the start
 
