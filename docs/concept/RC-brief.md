@@ -345,6 +345,13 @@ plain to anyone who knows the field:
   one, with nothing measured, so RC-01 stays photogrammetry only and the scout starts its own
   vision: [live scout vision, first draft](../wip/live-scout-vision-2026-11-29.md).
 
+- **The preview is the core** *(owner, 2026-11-29)*. The standard is a handheld 3D scanner: the
+  model draws itself as the capture goes on and the gaps are visible at once. For photographs
+  the preview is a deliberate compromise, fast and right about the gaps rather than the best
+  quality, growing as soon as photographs are in, without hours of processing. Scale and
+  accuracy are worked out in the full pass with tools the person chooses (markers, adjustments,
+  other techniques), which Recce offers. Recorded in [RC-01](RC-01-vision.md).
+
 - **The vision leads with the standard terms** *(owner, 2026-11-29)*. RC-01 uses capture,
   capture run, quality report and gap list; the mission words stay beside them as this section's
   terminology rule says.

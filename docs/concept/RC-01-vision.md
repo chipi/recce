@@ -1,6 +1,6 @@
 # RC-01 — Vision
 
-**Version:** 0.11 · Draft
+**Version:** 0.12 · Draft
 **Date:** 2026-11-29
 **Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../wip/step0-closeout-2026-11-27.md) ·
 [architecture sketch](RC-architecture-sketch.md) · [use cases](RC-use-cases.md) ·
@@ -66,33 +66,49 @@ Underneath, every capture has the same five steps.
    look right and measure right.
 2. **Capture, in runs.** Photographs, with whatever comes with them: the position and depth a
    capture app records, the drone's GPS, the robot's own poses.
-3. **Quick pass, after every run.** In the time before the next run, Recce adds the new
-   photographs to the running reconstruction and shows a preview with its coverage: what is seen
-   well, seen weakly, not seen at all, and the gap list, with where to stand to fix each gap (the
-   *brief for the next sortie*).
+3. **Preview, as the photographs arrive.** Recce adds each photograph to the running
+   reconstruction as it lands and shows a preview with its coverage: what is seen well, seen
+   weakly, not seen at all, and the gap list, with where to stand to fix each gap (the *brief for
+   the next sortie*). By the end of a run, at the latest, the next run can be planned on it.
 4. **Full pass, when the gaps are closed.** The heavy reconstruction (dense geometry, the mesh,
    the texture, the gaussian splat) runs once, overnight or while the person does something else.
 5. **Hand-over.** The reconstruction goes to whoever acts on it, with its datasheet: its true
    size or "size unknown", its frame, where it is solid, inferred or unseen, and how it was made.
    The quality report (the *debrief*) is the datasheet's readable side.
 
-The quick pass is what turns a capture into a conversation. The full pass is what makes the
-result worth keeping. The datasheet is what makes it usable by someone who was not there. Step 0
+The preview is what turns a capture into a conversation, and it is the heart of the product. The
+full pass is what makes the result worth keeping. The datasheet is what makes it usable by someone who was not there. Step 0
 showed why the datasheet matters: on a scanned room, surfaces no frame saw were 52.4 mm off the
 laser reference, surfaces seen by thirty-two or more frames were 14.7 mm off (RC-M2). A model that
 hides that difference cannot be measured from, handed to a robot or used to send people into a
 building.
 
-## Two speeds
+## The preview first
 
-**The quick pass: plan the next run without waiting.** As soon as a run's photographs are on the
-laptop, Recce builds a preview from them: every camera in its place, the rough shape of the
-place, coverage laid over it, and the gaps with where to stand to close them. It works on reduced
-photographs, in minutes rather than hours, on the laptop in the field and offline, or on the
-operator's station outside the burned building. The person walks around it, sees what the first
-dive or the first battery missed, and plans the second run on it. Nobody waits for the full
-render to know what to do next. The preview does not need to be finished; it needs to be right
-about the gaps.
+**The standard is a handheld scanner.** Anyone who has used a handheld 3D scanner knows the
+feeling Recce is after: sweep it over an object and the model draws itself on the screen as you
+move, the holes stay visibly empty, and you know where to point next without thinking about it.
+A scanner can do that because it tracks itself frame to frame, in small steps many times a
+second. Photographs are harder: a few hundred frames, far apart, with no position attached.
+Recce's job is to bring that scanner feeling to photographs anyway, and everything else in the
+product comes after it.
+
+**The preview is a deliberate compromise.** The quick pass that builds it does not aim at the best
+reconstruction; it aims at the quickest one that is right about the gaps. Reduced photographs; each new photograph
+matched against its likely neighbours instead of every other one; added to the model that is
+already there instead of solved again from the start; a sparse shape, no dense geometry. Minutes
+for a run at most, seconds for a photograph where it can, on the laptop in the field and offline,
+or on the operator's station outside the burned building. Nobody waits for hours of processing to
+know what to do next. The preview does not need to be finished; it needs to be right about the
+gaps.
+
+**Photograph by photograph where they stream, run by run where they do not.** When photographs
+arrive one at a time (the phone's capture app, a robot sending its selected frames), the preview
+grows while the person is still shooting, and the capture app's own position for each photograph
+brings it closest to the scanner. When they arrive all at once (a DSLR's card, a GoPro, a drone's
+card after a battery), the preview grows as soon as the card is in, and is ready before the next
+dive or the next battery. Either way the person walks around it, sees what was missed, and plans
+the next run on it.
 
 **The preview builds in front of the person's eyes.** There is no progress bar followed by a
 finished model. As the photographs come in (copied off the card, sent from the phone, sent by
@@ -119,6 +135,13 @@ the person has it:
 Recce shows the time and the cost on each option before the person chooses. Nobody needs to own
 the big machine, and nobody who owns one is made to rent. Which machine decides where the work
 goes, the laptop or the home machine, is for the technical architecture (RC-04).
+
+**Scale and accuracy belong to the full pass, from a toolbox.** The preview does not wait for
+true size; a reconstruction can be shaped correctly before it is sized. Scale and accuracy come
+from tools the person chooses for the job: markers or a scale bar in the scene, control points
+measured on site, the positions a phone or a drone records, a known dimension typed in. Recce
+offers each of them, says which it used, and writes the result into the datasheet; with none of
+them, the datasheet says "size unknown".
 
 ## The Studio: a darkroom and a catalog for reconstruction
 
@@ -228,7 +251,8 @@ decided by the owner) is:
 **For every capture:**
 
 - No one goes back to a site because of a gap Recce could have shown before they left.
-- The quick pass after each run arrives before the next run starts.
+- The preview shows a run's gaps before the next run starts, and grows while the person shoots
+  wherever the photographs stream.
 - The full pass runs on power the person did not have to buy, at a cost they saw before they
   approved it.
 - Every reconstruction that leaves Recce carries its datasheet, and what the datasheet says holds
@@ -309,10 +333,14 @@ a robot's capture set and frame).
 
 ## The bets
 
-1. **The quick pass fits between runs.** Coverage and the next shots for a run's photographs
-   arrive within a surface interval or a battery swap, on a laptop. Step 0 timed sets of 14 to 38
-   photographs; a run of several hundred, added to what came before, is not measured.
-2. **The quick pass is right about the gaps.** What it calls covered is covered in the full pass.
+1. **The preview keeps up.** Measured two ways: how long after a photograph lands it appears in
+   the preview, and how long after the last photograph of a run the gaps are shown, on a laptop.
+   The targets come from the first prototype; the scanner sets the expectation, and a surface
+   interval or a battery swap is the outer limit. Step 0 timed whole sets of 14 to 38
+   photographs; photographs added one at a time, and runs of several hundred, are not measured.
+   The animation in RC-M1 of each photograph finding its place is replayed from a finished
+   reconstruction, not built live.
+2. **The preview is right about the gaps.** What it calls covered is covered in the full pass.
 3. **The work splits across machines.** Running the full pass on the person's other machines and
    on a rented GPU works from the field. RC-P7, never run, is the test; it is the project's
    central bet.
@@ -338,7 +366,7 @@ in Step 0 measured it. It starts in the
 
 ## Open
 
-- **The quick pass.** At which reduced resolution, how it adds a run without starting over, how
+- **The preview.** At which reduced resolution, how it adds a photograph or a run without starting over, how
   fast it runs on a laptop without a GPU, and how close it looks to the final model.
 - **The robot link.** The transport for selected photographs over a weak link and its
   back-pressure; the hazard rules for unseen against unsafe (with robotics-lab and the owner).
