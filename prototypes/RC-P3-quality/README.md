@@ -1,7 +1,7 @@
 # RC-P3 — Quality state an agent can read
 
 **Proves:** That the engine's quality state is enough for an agent to find a real weakness. See the
-[brief](../../docs/concept/RC-brief.md), RC-P3.
+[brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P3.
 
 **Proven when:** `quality.json` v0 (registration rate, connected components, per-image verdict and
 reason, reprojection mean and tail, coverage per region, scale state) is produced from RC-P1 and

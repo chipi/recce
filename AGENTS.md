@@ -4,13 +4,14 @@ Canonical, tool-agnostic instructions for any coding agent working in this repos
 
 ## What this project is
 
-An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes, gaussian splats) and reports what it knows and what it does not: scale, frame, coverage and uncertainty. Read [README.md](README.md) and [docs/concept/RC-brief.md](docs/concept/RC-brief.md) first. The project is Recce, in its concept phase: prototypes (the technology) and mock-ups (the product) run side by side. Domain terms come first; see "Terminology" in the brief.
+An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes, gaussian splats) and reports what it knows and what it does not: scale, frame, coverage and uncertainty. Read [README.md](README.md) and [docs/photogrammetry/concept/RC-brief.md](docs/photogrammetry/concept/RC-brief.md) first. The project is Recce, in its concept phase: prototypes (the technology) and mock-ups (the product) run side by side. Domain terms come first; see "Terminology" in the brief.
 
 ## Repository layout
 
 | Path | Holds |
 |---|---|
-| `docs/concept/` | Concept package RC-00..RC-05, narrative docs |
+| `docs/photogrammetry/concept/` | Recce's concept package RC-00..RC-05, narrative docs |
+| `docs/live-lidar/concept/` | Live lidar scouting, a sister product (LL-NN), separated on the owner's decision (2026-11-29) |
 | `docs/reference/` | Standing reference: primer, tools, datasets, product analysis |
 | `docs/wip/` | Dated research, reviews and drafts; may be superseded |
 | `docs/LICENSING.md` | The licensing boundary rules |
@@ -23,7 +24,7 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 
 ## Doc system
 
-- The concept package RC-00..RC-05 is narrative prose in `docs/concept/`.
+- The concept package RC-00..RC-05 is narrative prose in `docs/photogrammetry/concept/`.
 - Formal artifacts come later: `docs/prd`, `docs/rfc`, `docs/adr`, `docs/uxs`, with reference docs PA, IA and TA.
 - Each PRD has a "Why this is a PRD" sentence.
 - Each RFC has "Why this is an RFC", "Alternatives considered" and "Closing evidence".

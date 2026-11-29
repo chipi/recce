@@ -1,7 +1,7 @@
 # RC-P10 — A room from inside
 
 **Proves:** That an interior registers as one model, and what LiDAR and ARKit add. See the
-[brief](../../docs/concept/RC-brief.md), RC-P10.
+[brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P10.
 
 **Proven when:** With poses and depth, the room gives one metric model (TSDF mesh plus splat) whose
 wall lengths match the reference within 2% or 2 cm, whichever is larger; photos-only, the room

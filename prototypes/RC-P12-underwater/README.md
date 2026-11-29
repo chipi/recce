@@ -1,7 +1,7 @@
 # RC-P12 — Underwater
 
 **Proves:** That the pipeline holds up underwater, and what refraction modelling and range-based
-colour correction add. See the [brief](../../docs/concept/RC-brief.md), RC-P12.
+colour correction add. See the [brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P12.
 
 **Proven when:** On AquaMVS, distances between board corners are measured with the standard camera
 model and with a refractive model, and the error of each is recorded; on SQUID, range-based colour

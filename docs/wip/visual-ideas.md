@@ -1,7 +1,7 @@
 # Visual ideas and the mock-up plan
 
 The catalogue of concepts for the 3D scene, the explanations and the frame, and the mock-ups that
-work them out. The direction behind them is in the [brief](../concept/RC-brief.md) §2 ("Two
+work them out. The direction behind them is in the [brief](../photogrammetry/concept/RC-brief.md) §2 ("Two
 registers in one interface"); the mock-up track is in §5 ("Two tracks, one meeting point"). Every
 entry is a direction to mock, not a decision: a mock-up keeps, changes or drops it, with a reason.
 

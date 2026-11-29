@@ -1,6 +1,6 @@
 # UX inspiration research for the scene and the explanations
 
-Date: 2026-11-24. Method: web search and page fetches run on 2026-11-24, outside photogrammetry software on purpose, harvesting interaction concepts from current products and explanatory work. Every fetched page was summarised by a small model before it reached the author, so a [V] claim is accurate to that summary and not to the page's exact wording; a claim that needs exact wording needs a second read before it enters a UX spec. Frame and scene follow the "Two registers in one interface" paragraph of the [brief](../concept/RC-brief.md) §2 and the eight ideas in [visual ideas](visual-ideas.md).
+Date: 2026-11-24. Method: web search and page fetches run on 2026-11-24, outside photogrammetry software on purpose, harvesting interaction concepts from current products and explanatory work. Every fetched page was summarised by a small model before it reached the author, so a [V] claim is accurate to that summary and not to the page's exact wording; a claim that needs exact wording needs a second read before it enters a UX spec. Frame and scene follow the "Two registers in one interface" paragraph of the [brief](../photogrammetry/concept/RC-brief.md) §2 and the eight ideas in [visual ideas](visual-ideas.md).
 
 Legend:
 

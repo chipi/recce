@@ -6,9 +6,9 @@
 **Prefix:** RC
 **Name:** Recce (chosen 2026-11-24; formerly the working name "photogrammetry")
 **Date:** 2026-11-23
-**Inputs:** [landscape research](../wip/research-landscape-2026-11-23.md) ·
-[robotics-lab contract](../wip/robotics-lab-contract.md) ·
-[hardware and parallelism](../wip/hardware-and-parallelism.md)
+**Inputs:** [landscape research](../../wip/research-landscape-2026-11-23.md) ·
+[robotics-lab contract](../../wip/robotics-lab-contract.md) ·
+[hardware and parallelism](../../wip/hardware-and-parallelism.md)
 
 ---
 
@@ -228,11 +228,11 @@ subjects are the conditions the owner shoots in, not an edge case to ignore.
 $3,499 for the Professional edition with network processing. Its distribution splits work per
 task onto workers sharing one storage path; it documents CUDA and OpenCL but not Metal; and its
 2.3 release trains no gaussian splats and models no underwater refraction
-([research](../wip/research-metashape-underwater-2026-11-23.md)). Those four gaps are this
+([research](../../wip/research-metashape-underwater-2026-11-23.md)). Those four gaps are this
 project's openings.
 
 *Pending:* the minimal feature set — table stakes versus differentiators — is drafted in the
-[product feature analysis](../reference/product-feature-analysis.md) §6 and decided in the
+[product feature analysis](../../reference/product-feature-analysis.md) §6 and decided in the
 interview. Agreed so far: splats are in the MVP, bounded.
 
 ## 4. Scope boundary
@@ -290,7 +290,7 @@ plain to anyone who knows the field:
 - **Open source from the start, MIT** (decided 2026-11-24; first answer was "open source later").
   The default stack stays permissive (BSD, MIT, Apache). Copyleft tools run only as external
   processes, restricted weights are never shipped, and no dataset lives in the repository — the
-  rules are in [Licensing](../LICENSING.md).
+  rules are in [Licensing](../../LICENSING.md).
 - **Assets land in Unreal Engine, Unity, Godot and Blender.** All four are targets for the
   game-engine use case.
 - **First scans, easiest to hardest:** a matte household object (clean baseline), a Lego model
@@ -343,7 +343,7 @@ plain to anyone who knows the field:
   the data arrives; the first experiment is a roof-mounted lidar on the owner's car. A review of
   RC-01 found this is a second engine (lidar odometry, live streams) beside the photogrammetry
   one, with nothing measured, so RC-01 stays photogrammetry only and the scout starts its own
-  vision: [live scout vision, first draft](../wip/live-scout-vision-2026-11-29.md).
+  vision: [LL-01 live lidar vision](../../live-lidar/concept/LL-01-vision.md).
 
 - **The preview is the core** *(owner, 2026-11-29)*. The standard is a handheld 3D scanner: the
   model draws itself as the capture goes on and the gaps are visible at once. For photographs
@@ -367,14 +367,14 @@ The hard parts here are computational and distributed; the architecture cannot b
 until they are proven. A prototype counts as **proven** when it meets its stated criterion — not
 when it looks plausible. A failure with its evidence is also a result.
 
-*Restructured 2026-11-24* after the [advisor review](../wip/review-fable-2026-11-23.md): the
+*Restructured 2026-11-24* after the [advisor review](../../wip/review-fable-2026-11-23.md): the
 platform matrix merged into the baseline; the iMac Pro dropped from the prototypes; distribution
 moved onto a large set with dense depth as its unit of work; quality state moved early with a
 hold-out test; every criterion made measurable. Development runs on
-[public datasets](../reference/public-datasets.md) until the owner's own captures and the
+[public datasets](../../reference/public-datasets.md) until the owner's own captures and the
 friend's dive set arrive. Numeric tolerances were agreed with the owner on 2026-11-24.
 
-**Progress** is kept in [Step 0 status and findings](../wip/step0-status.md); each prototype's
+**Progress** is kept in [Step 0 status and findings](../../wip/step0-status.md); each prototype's
 README holds its numbers.
 
 **Old numbers → new:** P1 and P2 → P1 · new P2 · P6 → P3 · new P4 · P7b → P5 · P7 → P6 · P3 → P7 ·
@@ -383,7 +383,7 @@ P4 → P8 · P5 → P9 · P9 → P10 · P10 → P11 · P8 → P12.
 **Two tracks, one meeting point** *(owner, 2026-11-24)*. Step 0 runs two tracks side by side. Below,
 the **prototypes** (RC-P1..P13) prove how the technology works. Above, the **mock-ups** (RC-M<n>,
 in `mockups/`) work out how the product looks and behaves: every concept in the
-[visual ideas](../wip/visual-ideas.md) catalogue is mocked, looked at and critiqued before anything
+[visual ideas](../../wip/visual-ideas.md) catalogue is mocked, looked at and critiqued before anything
 is built. A mock-up is proven when the owner has judged it on screen and the concepts it carries
 are kept, changed or dropped with a reason. Mock-ups use real outputs from the prototypes wherever
 they exist (RC-P1's cameras and points first), so the picture shows real data, not invented data.

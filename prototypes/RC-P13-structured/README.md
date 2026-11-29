@@ -3,7 +3,7 @@
 **Proves:** That an agent can turn a reconstruction and a little context into a structured model
 (walls and rooms, passages, terrain and buildings) in which every element states whether it is
 measured, inferred or unknown, and how sure it is. See the
-[brief](../../docs/concept/RC-brief.md), RC-P13.
+[brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P13.
 
 **Proven when:** In each segment the agent builds the structured model through the tool-neutral
 description, every element carries a source and an uncertainty, nothing tagged measured lacks

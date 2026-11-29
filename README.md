@@ -20,9 +20,9 @@ prototypes are proven; see [Step 0 status and findings](docs/wip/step0-status.md
 
 | Document | What it holds |
 |---|---|
-| [Brief](docs/concept/RC-brief.md) | Where the project comes from, what it is, what is settled, the prototype plan |
-| [Architecture sketch](docs/concept/RC-architecture-sketch.md) | The logical architecture: faces, engine, workers, the reconstruction model, configurability, distribution |
-| [Use cases](docs/concept/RC-use-cases.md) | The first captures walked through the architecture as a thought experiment |
+| [Brief](docs/photogrammetry/concept/RC-brief.md) | Where the project comes from, what it is, what is settled, the prototype plan |
+| [Architecture sketch](docs/photogrammetry/concept/RC-architecture-sketch.md) | The logical architecture: faces, engine, workers, the reconstruction model, configurability, distribution |
+| [Use cases](docs/photogrammetry/concept/RC-use-cases.md) | The first captures walked through the architecture as a thought experiment |
 | [Photogrammetry primer](docs/reference/photogrammetry-primer.md) | The theory behind every stage |
 | [Tools overview](docs/reference/tools-overview.md) | Libraries, models, formats and products, with licences and platform support |
 | [Product feature analysis](docs/reference/product-feature-analysis.md) | What Metashape and others offer; MVP tiers |
@@ -34,7 +34,8 @@ Working notes and research live in [`docs/wip/`](docs/wip/).
 ## Layout
 
 ```text
-docs/concept/     concept package (RC-NN documents) and its working sketches
+docs/photogrammetry/concept/  Recce's concept package (RC-NN documents)
+docs/live-lidar/concept/      live lidar scouting, a sister product (LL-NN documents)
 docs/reference/   standing reference: theory, tools, products, datasets
 docs/wip/         research notes, reviews, working notes
 ```

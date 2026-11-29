@@ -1,7 +1,7 @@
 # RC-P8 — Learned and classical, compared
 
 **Proves:** Whether MapAnything's Apache checkpoint is a useful first pass (fast poses and metric
-scale) once bundle adjustment checks it. See the [brief](../../docs/concept/RC-brief.md), RC-P8.
+scale) once bundle adjustment checks it. See the [brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P8.
 
 **Proven when:** On ETH3D and on ARKitScenes, with and without pose priors, the learned-then-bundle-adjust
 route and the classical routes are compared on registration rate, pose error against the reference,

@@ -1,7 +1,7 @@
 # RC-P4 — Dense, mesh, texture and splat, measured
 
 **Proves:** That the products are measurably good, not just plausible. See the
-[brief](../../docs/concept/RC-brief.md) §5.
+[brief](../../docs/photogrammetry/concept/RC-brief.md) §5.
 
 **Proven when:** Dense cloud and mesh are scored against ETH3D's laser scans for accuracy,
 completeness and F-score at ETH3D's evaluation thresholds (1, 2, 5, 10, 20 and 50 cm, with the

@@ -1,7 +1,7 @@
 # RC-P6 — Mesh and splat in the browser
 
 **Proves:** That one three.js scene shows the mesh and the splat together, on the laptop and the
-iPhone. See the [brief](../../docs/concept/RC-brief.md) §5.
+iPhone. See the [brief](../../docs/photogrammetry/concept/RC-brief.md) §5.
 
 **Proven when:** A RC-P4 mesh and a splat of about one million gaussians load together in one
 three.js scene from the result's files, render at 60 fps or more on the M4 Pro and 30 fps or more on

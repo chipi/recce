@@ -1,6 +1,6 @@
 # GPU rental spec for RC-P7 (2026-11-24)
 
-Decision input for the owner. RC-P7 ([brief](../concept/RC-brief.md), "RC-P7 — Distribution on a large set") needs one rented GPU beside the GB10 and the X3. This note states what that machine must be, compares providers on prices read from their own pages today, recommends two options with a cost cap, and lists the launch and teardown steps. Nothing is rented and no account exists yet.
+Decision input for the owner. RC-P7 ([brief](../photogrammetry/concept/RC-brief.md), "RC-P7 — Distribution on a large set") needs one rented GPU beside the GB10 and the X3. This note states what that machine must be, compares providers on prices read from their own pages today, recommends two options with a cost cap, and lists the launch and teardown steps. Nothing is rented and no account exists yet.
 
 Tags: `[V]` the figure was read on the provider's own page or price API on 2026-11-24 (the URL is inline). `[unverified]` the figure comes from a search snippet, a third-party page, memory or an estimate, or the provider's page did not load. Estimates are marked as such.
 

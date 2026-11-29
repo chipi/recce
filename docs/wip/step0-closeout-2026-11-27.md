@@ -7,7 +7,7 @@ which hold the full results and their "Not covered" lists; this report adds no n
 
 ## What Step 0 set out to do
 
-Two tracks ran side by side ([brief](../concept/RC-brief.md) §5). The **prototypes** (RC-P1 to
+Two tracks ran side by side ([brief](../photogrammetry/concept/RC-brief.md) §5). The **prototypes** (RC-P1 to
 RC-P13) prove how the technology works; a prototype counts as proven when it meets its stated
 criterion, and a failure with its evidence is also a result. The **mock-ups** (RC-M1 to RC-M8)
 work out how the product looks and behaves; a mock-up is done when the owner has judged its
@@ -168,7 +168,7 @@ These are proposals for the owner, drawn from the evidence above:
   checked against the engine.
 - Distribution remains untested; where it sits in the build's order is open.
 
-Decided by the owner after this report (2026-11-27): the first case is the owner's home with the iPhone app, objects first and then a whole room, leading into the robot cases; learn mode is a feature inside the product. Both are recorded in the [brief](../concept/RC-brief.md) §4.
+Decided by the owner after this report (2026-11-27): the first case is the owner's home with the iPhone app, objects first and then a whole room, leading into the robot cases; learn mode is a feature inside the product. Both are recorded in the [brief](../photogrammetry/concept/RC-brief.md) §4.
 
 ## Not covered
 

@@ -1,7 +1,7 @@
 # RC-P2 — The expensive stages on the GPUs
 
 **Proves:** The two platform facts the hardware pillar rests on. See the
-[brief](../../docs/concept/RC-brief.md) §5.
+[brief](../../docs/photogrammetry/concept/RC-brief.md) §5.
 
 **Proven when:** COLMAP's dense depth runs on one ETH3D scene on the X3 through a HIP build
 (gfx1151) and on the GB10 through CUDA, and gsplat trains a splat on the GB10 — or each failure is

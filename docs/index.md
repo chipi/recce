@@ -6,7 +6,8 @@ The project is in Step 0: prototypes test the riskiest assumptions and mock-ups 
 
 | Section | What it holds |
 |---|---|
-| [Concept](concept/index.md) | The brief, the architecture sketch and the first use cases |
+| [Photogrammetry: Recce](photogrammetry/concept/index.md) | The vision, the brief, the architecture sketch and the first use cases |
+| [Live lidar scouting](live-lidar/concept/index.md) | A sister product: the vision draft for a vehicle that scouts ahead with a live lidar map |
 | [Reference](reference/index.md) | Theory, tools, product analysis and datasets |
 | [Licensing](LICENSING.md) | MIT, and the rules that keep it honest |
 | [Working notes](wip/index.md) | Research and reviews in progress |

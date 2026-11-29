@@ -1,7 +1,7 @@
 # RC-P1 — Registration on every machine
 
 **Proves:** The registration core end to end on real photos, which machine runs it, and where the
-time goes. See the [brief](../../docs/concept/RC-brief.md) §5.
+time goes. See the [brief](../../docs/photogrammetry/concept/RC-brief.md) §5.
 
 **Proven when:** GLOMAP and COLMAP each register at least two ETH3D scenes from the same verified
 matches on the M4 Pro, the X3 and the GB10; each machine × stage cell is pass, fail or CPU

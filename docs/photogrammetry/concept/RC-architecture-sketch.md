@@ -5,9 +5,9 @@ Architecture. Written before any prototype exists, so every component here is a 
 prototypes test, and every library choice is a candidate, not a decision.*
 
 **Version:** 0.1 · Draft · 2026-11-23
-**Inputs:** [brief](RC-brief.md) · [tools overview](../reference/tools-overview.md) ·
-[primer](../reference/photogrammetry-primer.md) · [hardware](../wip/hardware-and-parallelism.md) ·
-[robotics-lab contract](../wip/robotics-lab-contract.md)
+**Inputs:** [brief](RC-brief.md) · [tools overview](../../reference/tools-overview.md) ·
+[primer](../../reference/photogrammetry-primer.md) · [hardware](../../wip/hardware-and-parallelism.md) ·
+[robotics-lab contract](../../wip/robotics-lab-contract.md)
 
 ---
 
@@ -172,7 +172,7 @@ is also where distribution pays most. Its outputs are not only poses but a verdi
 (registered, rejected and why) and the shape of the view graph (connected components, weak
 links), which the quality module and capture advice read.
 
-Licences come from the [tools overview](../reference/tools-overview.md); anything still
+Licences come from the [tools overview](../../reference/tools-overview.md); anything still
 unverified there is confirmed before it becomes a default.
 
 **The packaging reality (tools overview, 2026-11-23).** The current pycolmap (4.2.1) ships wheels
@@ -318,7 +318,7 @@ duration, then go away. This shapes the design in six ways:
 offline; nothing in the design requires a second machine. What a pool of one can do is bounded by
 its hardware: on the M4 Pro today that is ingest, develop, registration and a Brush splat, but not
 COLMAP dense depth (CUDA or HIP only) or gsplat (CUDA) — see the
-[tools overview](../reference/tools-overview.md) platform matrix. A portable dense path is an
+[tools overview](../../reference/tools-overview.md) platform matrix. A portable dense path is an
 open question (§10).
 
 ## 5. The faces
@@ -460,5 +460,5 @@ Recommendations for the prototypes to confirm, not locked decisions.
 18. The field client *(owner, 2026-11-27)*: a web application, a local client, or both; the laptop already runs the coordinator and a worker alone when offline (section 4), so the open part is how that is packaged and shown. Decided (owner, 2026-11-27): the Studio, the web application and the
     local engine packaged in Electron for macOS and Windows.
 19. Live lidar streams *(owner, 2026-11-29)*: moved to a separate vision, the
-    [live scout](../wip/live-scout-vision-2026-11-29.md); not part of this architecture. Open
+    [live lidar vision](../../live-lidar/concept/LL-01-vision.md); not part of this architecture. Open
     here only: whether the two share the gap-list format, the station or the viewer.

@@ -5,7 +5,7 @@ page lists the gaps, each with the evidence that shows it, then the benchmark th
 Numbers come from [RC-P12](https://github.com/chipi/recce/tree/main/prototypes/RC-P12-underwater)
 and [public datasets](../reference/public-datasets.md), section "Underwater".
 
-Recce starts from one case (see the [brief](../concept/RC-brief.md), "Where this comes from"):
+Recce starts from one case (see the [brief](../photogrammetry/concept/RC-brief.md), "Where this comes from"):
 1,500 Nikon D850 photos of an underwater site that would not assemble on a laptop in a day. A
 benchmark that tests Recce underwater tests that case: a dive-scale set of high-resolution RAW
 photos from a camera in a housing, with ground truth for scale, shape and colour.

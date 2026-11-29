@@ -1,6 +1,6 @@
 # RC-P9 — A robot's capture set
 
-**Proves:** The file contract and metric placement. See the [brief](../../docs/concept/RC-brief.md) §5.
+**Proves:** The file contract and metric placement. See the [brief](../../docs/photogrammetry/concept/RC-brief.md) §5.
 
 **Proven when:** `recon` reads the set, writes a model and `provenance.json`, and with exact poses
 the model's scale error is under 0.5% and its placement error under 1% of the scene's extent in the

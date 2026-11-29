@@ -1,6 +1,6 @@
 # Step 0 status and findings
 
-Where the prototypes and mock-ups of [Step 0](../concept/RC-brief.md) stand, and what they found.
+Where the prototypes and mock-ups of [Step 0](../photogrammetry/concept/RC-brief.md) stand, and what they found.
 Each prototype's README in `prototypes/` holds its full numbers and its "Not covered" list; this
 page is the summary. Updated 2026-11-25; see "Resume here" for the handover.
 

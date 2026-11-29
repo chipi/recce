@@ -56,12 +56,15 @@ extra_javascript:
 
 nav:
   - Home: index.md
-  - Concept:
-      - concept/index.md
-      - RC-01 Vision: concept/RC-01-vision.md
-      - Brief: concept/RC-brief.md
-      - Architecture sketch: concept/RC-architecture-sketch.md
-      - Use cases: concept/RC-use-cases.md
+  - Photogrammetry (Recce):
+      - photogrammetry/concept/index.md
+      - RC-01 Vision: photogrammetry/concept/RC-01-vision.md
+      - Brief: photogrammetry/concept/RC-brief.md
+      - Architecture sketch: photogrammetry/concept/RC-architecture-sketch.md
+      - Use cases: photogrammetry/concept/RC-use-cases.md
+  - Live lidar scouting:
+      - live-lidar/concept/index.md
+      - LL-01 Vision: live-lidar/concept/LL-01-vision.md
   - Reference:
       - reference/index.md
       - Photogrammetry primer: reference/photogrammetry-primer.md
@@ -86,4 +89,3 @@ nav:
       - Research, UX inspiration: wip/research-ux-inspiration-2026-11-24.md
       - Research, drone and phone datasets: wip/research-drone-phone-datasets-2026-11-26.md
       - Gap list as an interface: wip/gap-list-interface.md
-      - Live scout vision, first draft: wip/live-scout-vision-2026-11-29.md

@@ -2,7 +2,7 @@
 
 **Version:** 0.12 · Draft
 **Date:** 2026-11-29
-**Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../wip/step0-closeout-2026-11-27.md) ·
+**Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../../wip/step0-closeout-2026-11-27.md) ·
 [architecture sketch](RC-architecture-sketch.md) · [use cases](RC-use-cases.md) ·
 the owner's direction after Step 0 (2026-11-27) · the review of v0.10 and the owner's decisions
 on it (2026-11-29): photogrammetry only, standard terms first
@@ -362,7 +362,7 @@ on AI.
 of people, the model drawn as the data arrives) has its own vision *(owner, 2026-11-29)*. It
 needs a different engine (lidar odometry, sensor timing, a stream that does not stop) and nothing
 in Step 0 measured it. It starts in the
-[live scout vision, first draft](../wip/live-scout-vision-2026-11-29.md).
+[LL-01 live lidar vision](../../live-lidar/concept/LL-01-vision.md).
 
 ## Open
 

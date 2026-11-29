@@ -3,7 +3,7 @@
 **Status:** proven on one scene (ETH3D `pipes`, 14 images). The `courtyard` scene is not run.
 
 **Proves:** That a develop stage replaces the Lightroom step without hurting reconstruction, and
-which develop route to use. See the [brief](../../docs/concept/RC-brief.md), RC-P5.
+which develop route to use. See the [brief](../../docs/photogrammetry/concept/RC-brief.md), RC-P5.
 
 **Proven when** *(copied from the brief)*: Three routes — the dataset's own JPEGs, a minimal own
 pipeline (rawpy, set-wide white balance and exposure), and Chemigram/darktable through its command
