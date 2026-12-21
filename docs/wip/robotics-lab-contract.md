@@ -66,9 +66,18 @@ not collision-safe). Privacy: home scans hold faces, screens and documents, so r
 
 - No real camera images exist yet. The Microduck is simulated (MuJoCo, 8×8 ToF depth, IMU,
   odometry; its "camera" is a stand-in recogniser). The NXT has no camera.
-- MVP 2 is a TurtleBot3 Burger on ROS 2 Jazzy, Gazebo first; the real robot's first upgrade is an
-  RGB camera plus a depth camera, model not chosen. The only measured stream is 640×480 at 30 Hz
-  in Gazebo.
+- MVP 2 is two LEGO robots with their own compute and sensors, on ROS 2 Jazzy (robotics-lab's
+  operator, 2026-12-21; it replaces the TurtleBot3 Burger, which is still wanted but is off MVP 2's
+  path): a Raspberry Pi 5 with an OAK-D Lite (stereo depth, inference on the camera) and an RPLIDAR
+  C1; a Jetson Orin Nano Super with an Intel RealSense D435f (colour plus aligned 16-bit depth) and
+  a second C1. SLAM Toolbox runs on the lidar on both; the Jetson also runs Isaac ROS cuVSLAM and
+  nvblox. Robotics-lab's note is `docs/wip/MVP2-TWO-LEGO-ROBOTS.md` in its repository.
+- The first robot capture sets will most likely come from the Jetson's D435f: colour, depth and the
+  camera pose cuVSLAM believes (`source: belief`), not from a Burger in Gazebo. The capture-set
+  format agreed on 2026-11-23 and `capture_view` as the trigger are unchanged.
+- Open there: whether either camera's colour is good enough for photogrammetry (the D435f's
+  strength is depth), the export from a run, and the round trip back as a place's stored map or a
+  simulated world. The earlier measured stream, 640×480 at 30 Hz, was in Gazebo.
 - Runs are MCAP (format 2); image streams live in companion `streams/<id>.mcap` files.
 - Viewers: Rerun 0.43.2, Lichtblick, three.js (STL meshes). Nothing there reads PLY, glTF or
   splats yet; Rerun has unused `Mesh3D` and `GaussianSplats3D` archetypes.
