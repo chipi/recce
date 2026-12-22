@@ -1,0 +1,142 @@
+"""The render agent: pull a leased task, fetch inputs by hash, run the stage, return outputs."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import platform
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import httpx
+
+from ..stages import STAGES
+
+log = logging.getLogger("recon.agent")
+API = "/server/v1"
+
+
+def default_cache_dir() -> Path:
+    data = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
+    return data / "agent"
+
+
+class Agent:
+    def __init__(
+        self,
+        client: httpx.Client,
+        cache_dir: Path | None = None,
+        name: str | None = None,
+        poll_s: float = 2.0,
+    ) -> None:
+        self.client = client
+        self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.name = name or platform.node() or "agent"
+        self.poll_s = poll_s
+        self.agent_id: str | None = None
+
+    def register(self) -> str:
+        r = self.client.post(
+            f"{API}/agents/register",
+            json={
+                "name": self.name,
+                "backends": ["cpu"],
+                "memory_gb": None,
+                "stages": sorted(STAGES),
+            },
+        )
+        r.raise_for_status()
+        self.agent_id = r.json()["agent_id"]
+        return self.agent_id
+
+    def fetch(self, sha256: str) -> Path:
+        path = self.cache / sha256
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
+            return path
+        r = self.client.get(f"{API}/blobs/{sha256}")
+        r.raise_for_status()
+        if hashlib.sha256(r.content).hexdigest() != sha256:
+            raise OSError(f"server sent bytes that do not hash to {sha256}")
+        tmp = path.with_suffix(f".part-{os.getpid()}-{threading.get_ident()}")
+        tmp.write_bytes(r.content)
+        os.replace(tmp, path)
+        return path
+
+    def upload(self, path: Path) -> str:
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        if self.client.head(f"{API}/blobs/{sha}").status_code != 200:
+            self.client.put(f"{API}/blobs/{sha}", content=data).raise_for_status()
+        return sha
+
+    def run_once(self) -> bool:
+        """Lease one task and run it. False when the server had nothing for this agent."""
+        if self.agent_id is None:
+            self.register()
+        r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id})
+        r.raise_for_status()
+        if r.status_code == 204:
+            return False
+        task = r.json()
+        stop = threading.Event()
+        beat = threading.Thread(
+            target=self._heartbeat, args=(task["task_id"], task["lease_s"], stop), daemon=True
+        )
+        beat.start()
+        try:
+            outputs = self._execute(task)
+            stop.set()
+            self.client.post(
+                f"{API}/tasks/{task['task_id']}/complete",
+                json={"agent_id": self.agent_id, "outputs": outputs},
+            ).raise_for_status()
+        except Exception as exc:
+            stop.set()
+            log.error("task %s failed: %s", task["task_id"], traceback.format_exc())
+            self.client.post(
+                f"{API}/tasks/{task['task_id']}/fail",
+                json={"agent_id": self.agent_id, "error": f"{type(exc).__name__}: {exc}"},
+            )
+        finally:
+            stop.set()
+            beat.join(timeout=5)
+        return True
+
+    def _execute(self, task: dict) -> dict[str, str]:
+        stage = STAGES.get(task["stage"])
+        if stage is None:
+            raise KeyError(f"agent has no stage {task['stage']!r}")
+        inputs = {name: self.fetch(sha) for name, sha in task["inputs"].items()}
+        with tempfile.TemporaryDirectory(prefix="recce-task-", dir=self.cache.parent) as tmp:
+            produced = stage.fn(inputs, task["params"], Path(tmp))
+            return {name: self.upload(path) for name, path in produced.items()}
+
+    def _heartbeat(self, task_id: str, lease_s: int, stop: threading.Event) -> None:
+        while not stop.wait(max(lease_s / 3, 0.05)):
+            try:
+                r = self.client.post(
+                    f"{API}/tasks/{task_id}/heartbeat", json={"agent_id": self.agent_id}
+                )
+                if r.status_code == 409:
+                    log.warning("lease on %s was lost", task_id)
+                    return
+            except httpx.HTTPError:
+                log.warning("heartbeat for %s failed; will retry", task_id)
+
+    def loop(self, max_idle_s: float | None = None) -> None:
+        idle_since = time.monotonic()
+        while True:
+            try:
+                if self.run_once():
+                    idle_since = time.monotonic()
+                    continue
+            except httpx.HTTPError as exc:
+                log.warning("server unreachable: %s", exc)
+            if max_idle_s is not None and time.monotonic() - idle_since > max_idle_s:
+                return
+            time.sleep(self.poll_s)

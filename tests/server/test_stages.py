@@ -1,0 +1,116 @@
+import json
+
+import numpy as np
+import pytest
+import scene
+import trimesh
+
+from recon.stages import STAGES, mesh_tsdf
+
+
+def _inputs(tmp_path, n=4, conf_value=2, with_images=False, cameras=True):
+    d = tmp_path / "in"
+    d.mkdir()
+    files = {}
+    snap = scene.snapshot(n)
+    if not cameras:
+        snap["cameras"] = []
+    (d / "preview").write_text(json.dumps(snap))
+    (d / "poses").write_text(
+        json.dumps({p: scene.pose(i) for i, p in enumerate(scene.photo_ids(n))})
+    )
+    (d / "intrinsics").write_text(json.dumps({p: scene.INTRINSICS for p in scene.photo_ids(n)}))
+    files["preview"], files["poses"] = d / "preview", d / "poses"
+    files["intrinsics"] = d / "intrinsics"
+    for pid in scene.photo_ids(n):
+        (d / f"d-{pid}").write_bytes(scene.depth_png())
+        (d / f"c-{pid}").write_bytes(scene.png(conf_value, np.uint8))
+        files[f"depth/{pid}"], files[f"confidence/{pid}"] = d / f"d-{pid}", d / f"c-{pid}"
+        if with_images:
+            from PIL import Image
+
+            Image.new("RGB", (scene.W, scene.H), (200, 30, 30)).save(d / f"i-{pid}.png")
+            files[f"image/{pid}"] = d / f"i-{pid}.png"
+    return files
+
+
+def _run(tmp_path, params=None, **kw):
+    inputs = _inputs(tmp_path, **kw)
+    out = tmp_path / "out"
+    out.mkdir()
+    return STAGES["mesh/tsdf"].fn(inputs, params or {}, out)
+
+
+def test_registry_carries_versions_and_backends():
+    for stage in STAGES.values():
+        assert stage.version and "cpu" in stage.backends and callable(stage.fn)
+
+
+def test_cache_key_changes_with_version_inputs_and_params():
+    s = STAGES["mesh/tsdf"]
+    base = s.cache_key({"a": "1" * 64}, {"voxel_length": 0.02})
+    assert base == s.cache_key({"a": "1" * 64}, {"voxel_length": 0.02})
+    assert base != s.cache_key({"a": "2" * 64}, {"voxel_length": 0.02})
+    assert base != s.cache_key({"a": "1" * 64}, {"voxel_length": 0.05})
+    bumped = type(s)(s.name, "2", s.backends, s.fn)
+    assert base != bumped.cache_key({"a": "1" * 64}, {"voxel_length": 0.02})
+
+
+def test_mesh_is_a_floor_in_z_up_world(tmp_path):
+    out = _run(tmp_path)
+    mesh = trimesh.load(out["mesh_ply"])
+    assert len(mesh.faces) > 100
+    lo, hi = mesh.bounds
+    assert hi[0] - lo[0] > 1.2 and abs(hi[2]) < 0.05 and abs(lo[2]) < 0.05
+    glb = trimesh.load(out["mesh_glb"], file_type="glb", force="mesh")
+    assert abs(glb.bounds[1][1]) < 0.05  # the browser copy is y-up: the floor is at y = 0
+
+
+def test_low_confidence_depth_is_dropped_by_default(tmp_path):
+    with pytest.raises(ValueError, match="nothing to fuse"):
+        _run(tmp_path, conf_value=1)
+
+
+def test_min_confidence_param_lets_it_through(tmp_path):
+    assert _run(tmp_path, {"min_confidence": 1}, conf_value=1)["mesh_ply"].exists()
+
+
+@pytest.mark.parametrize("mode", ["preview", "prior"])
+def test_prior_is_the_fallback_for_unregistered_photos(tmp_path, mode):
+    # An empty preview registers nothing, so both modes land on the prior.
+    assert _run(tmp_path, {"poses": mode}, cameras=False)["mesh_ply"].exists()
+
+
+def test_no_pose_anywhere_is_an_error(tmp_path):
+    inputs = _inputs(tmp_path)
+    del inputs["poses"]
+    (tmp_path / "out").mkdir()
+    snap = json.loads(inputs["preview"].read_text())
+    snap["cameras"] = []
+    inputs["preview"].write_text(json.dumps(snap))
+    with pytest.raises(ValueError, match="nothing to fuse"):
+        mesh_tsdf.run(inputs, {}, tmp_path / "out")
+
+
+def test_bad_poses_param(tmp_path):
+    with pytest.raises(ValueError, match=r"params\.poses"):
+        _run(tmp_path, {"poses": "magic"})
+
+
+def test_working_images_colour_the_mesh(tmp_path):
+    out = _run(tmp_path, with_images=True)
+    colours = np.asarray(trimesh.load(out["mesh_ply"]).visual.vertex_colors)[:, :3]
+    assert colours[:, 0].mean() > 150 > colours[:, 1].mean() + 100
+
+
+@pytest.mark.parametrize(("mode", "floor_z"), [("preview", 0.0), ("prior", 5.0)])
+def test_poses_param_chooses_which_pose_fuses(tmp_path, mode, floor_z):
+    inputs = _inputs(tmp_path)
+    prior = json.loads(inputs["poses"].read_text())
+    for p in prior.values():
+        p["position"]["z"] += 5.0  # the prior disagrees with the preview by 5 m
+    inputs["poses"].write_text(json.dumps(prior))
+    (tmp_path / "out").mkdir()
+    out = STAGES["mesh/tsdf"].fn(inputs, {"poses": mode}, tmp_path / "out")
+    mesh = trimesh.load(out["mesh_ply"])
+    assert abs(mesh.bounds[1][2] - floor_z) < 0.05
