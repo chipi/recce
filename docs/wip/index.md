@@ -14,3 +14,4 @@ Research, reviews and drafts that are not yet settled documents. Content here is
 - [Review of the concept-phase start](review-fable-2026-11-23.md)
 - [Capture-set amendments to propose to robotics-lab](capture-set-amendments.md)
 - [Verification of open facts (2026-11-24)](verification-2026-11-24.md)
+- [Build plan: the whole system end to end (2026-12-22)](build-plan-e2e-2026-12-22.md)
