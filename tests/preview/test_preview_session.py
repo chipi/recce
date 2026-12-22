@@ -503,6 +503,58 @@ def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path)
 
     q = session.quality()["registration"]
     assert q["components"] == 2
+    agreement = q["agreement_with_device"]
+    assert [a["agrees"] for a in agreement] == [True, True]
+    assert all(a["median_offset_m"] <= 0.10 for a in agreement)
     assert q["component_sizes"] == [3, 3]
     gap = next(g for g in session.gaps()["gaps"] if g["kind"] == "photo_not_joined")
     assert gap["severity"]["level"] == "minor"
+
+
+def test_a_component_that_disagrees_with_the_device_is_not_drawn():
+    """A component whose cameras sit far from their priors falls back to the priors."""
+    from recon.preview import session as s
+
+    class FakeImage:
+        def __init__(self, centre):
+            self._c = centre
+
+        def projection_center(self):
+            return self._c
+
+    class FakeRecon:
+        def __init__(self, centres):
+            self._c = centres
+
+        def exists_image(self, iid):
+            return iid in self._c
+
+        def image(self, iid):
+            img = FakeImage(self._c[iid])
+            img.has_pose = True
+            return img
+
+        def transform(self, sim):
+            pass
+
+    session = s.PreviewSession.__new__(s.PreviewSession)
+    truth = {i: np.array([float(i), 0.0, 0.0]) for i in range(4)}
+    squashed = {i: np.array([0.0, 0.0, 0.0]) for i in range(4)}
+    from types import SimpleNamespace as Ns
+
+    photos = [Ns(uid=f"r/{i}", prior_usable=True, pose=Ns(centre=truth[i])) for i in range(4)]
+    session._photos = photos
+    session._image_ids = {p.uid: i for i, p in enumerate(photos)}
+    session._names = {p.uid: f"{i:06d}.jpg" for i, p in enumerate(photos)}
+    session._comps = [FakeRecon(squashed)]
+    session._comp_aligned = [False]
+    session._comp_agreement = {}
+    orig = s.pycolmap.align_reconstruction_to_locations
+    s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
+    try:
+        assert session._align_component(0) is False
+    finally:
+        s.pycolmap.align_reconstruction_to_locations = orig
+    assert session._comp_aligned == [False]
+    assert session._comp_agreement[0]["agrees"] is False
+    assert session._comp_agreement[0]["max_offset_m"] == 3.0

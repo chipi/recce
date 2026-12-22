@@ -17,7 +17,8 @@
   let registered = $state(0);
   let pointCount = $state(0);
   let received = $state(0);
-  let held = $state<{ photo_id: string; reason: string }[]>([]);
+  let held = $state<{ photo_id: string; run_id?: string; reason: string }[]>([]);
+  const heldKey = (h: { photo_id: string; run_id?: string }) => `${h.run_id ?? ''}/${h.photo_id}`;
   let gaps = $state<Gap[]>([]);
   let selectedGap = $state<string | null>(null);
   let datasheet = $state<Record<string, unknown> | null>(null);
@@ -48,7 +49,7 @@
   }
 
   function addCam(cam: Camera, fresh: boolean) {
-    if (!scene || scene.hasCamera(cam.photo_id)) return false;
+    if (!scene || scene.hasCamera(cam)) return false;
     const i = runIndex(cam.run_id);
     scene.addCamera(cam, fresh, i);
     runs[i].registered += 1;
@@ -75,11 +76,12 @@
           pointCount = scene.pointCount;
           scene.fit();
         }
-        held = held.filter((h) => h.photo_id !== e.data.camera?.photo_id);
+        const cam = e.data.camera;
+        held = held.filter((h) => !cam || heldKey(h) !== heldKey(cam));
         break;
       }
       case 'photo_held':
-        if (!held.some((h) => h.photo_id === e.data.photo_id)) held = [...held, e.data];
+        if (!held.some((h) => heldKey(h) === heldKey(e.data))) held = [...held, e.data];
         break;
       case 'gaps_updated':
         gaps = e.data.gaps;
@@ -271,8 +273,8 @@
     <h3>Held photographs</h3>
     {#if held.length}
       <ul class="held">
-        {#each held as h (h.photo_id)}
-          <li><span class="mono">{h.photo_id}</span><span class="dim">{h.reason.replaceAll('_', ' ')}</span></li>
+        {#each held as h (heldKey(h))}
+          <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="dim">{h.reason.replaceAll('_', ' ')}</span></li>
         {/each}
       </ul>
     {:else}

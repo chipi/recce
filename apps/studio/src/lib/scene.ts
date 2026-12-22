@@ -18,6 +18,11 @@ interface Cam {
   mats: THREE.Material[];
 }
 
+/** A photo id repeats in every run (000001.png), so a camera is keyed by run and photo. */
+export function camKey(cam: { run_id: string; photo_id: string }) {
+  return `${cam.run_id}/${cam.photo_id}`;
+}
+
 export class StudioScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -144,15 +149,17 @@ export class StudioScene {
     return this.count;
   }
 
-  hasCamera(id: string) {
-    return this.cams.has(id);
+  hasCamera(cam: Camera) {
+    return this.cams.has(camKey(cam));
   }
 
   addCamera(cam: Camera, fresh: boolean, runIndex = 0) {
-    if (!cam.registered || this.cams.has(cam.photo_id)) return;
+    const placed = !cam.registered && cam.placed_by === 'prior';
+    if ((!cam.registered && !placed) || this.cams.has(camKey(cam))) return;
     const d = this.frustumDepth;
     const k = cam.intrinsics;
-    const colour = new THREE.Color(RUN_COLOURS[runIndex % RUN_COLOURS.length]);
+    // A photo placed only by the device's pose is drawn grey: the images did not confirm it.
+    const colour = new THREE.Color(placed ? '#6b7280' : RUN_COLOURS[runIndex % RUN_COLOURS.length]);
     // OpenCV camera axes: x right, y down, z forward.
     const corner = (u: number, v: number) =>
       new THREE.Vector3(((u - k.cx) / k.fx) * d, ((v - k.cy) / k.fy) * d, d);
@@ -182,7 +189,7 @@ export class StudioScene {
     group.position.set(cam.position.x, cam.position.y, cam.position.z);
     group.quaternion.set(cam.orientation.x, cam.orientation.y, cam.orientation.z, cam.orientation.w);
     this.frustaGroup.add(group);
-    this.cams.set(cam.photo_id, {
+    this.cams.set(camKey(cam), {
       group,
       born: fresh ? performance.now() : -SETTLE_MS,
       colour,

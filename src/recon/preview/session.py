@@ -34,6 +34,10 @@ MAX_FEATURES = 4000
 WORKER_THREADS = 1
 MIN_REGISTERED_FOR_ALIGNMENT = 3
 PRIOR_ALIGN_MAX_ERROR_M = 0.5
+# A component is drawn only if its cameras agree with the device's tracking: on 42444858 the
+# good components were 2-15 mm off (median), the squashed one 0.35 m (max 1.5 m).
+AGREE_MEDIAN_M = 0.10
+AGREE_MAX_M = 0.30
 # A preview seeds on a modest baseline: a hand-held walk gives small angles between neighbours.
 INIT_MIN_TRI_ANGLE_DEG = 8.0
 INIT_MIN_INLIERS = 40
@@ -98,6 +102,7 @@ class PreviewSession:
         self._conversions: list[dict] = []
         self._comps: list[pycolmap.Reconstruction] = []
         self._comp_aligned: list[bool] = []
+        self._comp_agreement: dict[int, dict] = {}
         self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
         self._emitted_points: set[tuple[int, int]] = set()
@@ -173,7 +178,16 @@ class PreviewSession:
         return gap_rules.build_gaps(self._inputs(), self._gap_tracker, self._rec_id, current)
 
     def quality(self) -> dict:
-        return quality_state.build_quality(self._inputs())
+        q = quality_state.build_quality(self._inputs())
+        q["registration"]["agreement_with_device"] = self._agreement()
+        return q
+
+    def _agreement(self) -> list[dict]:
+        """Each component checked against the device's tracking; a disagreeing one is not drawn."""
+        return [
+            {"component": ci, "cameras": self._comps[ci].num_reg_images(), **a}
+            for ci, a in sorted(self._comp_agreement.items())
+        ]
 
     def datasheet(self) -> dict:
         return quality_state.build_datasheet(self._inputs(), self._rec_id)
@@ -529,12 +543,13 @@ class PreviewSession:
 
     def _align_component(self, ci: int) -> bool:
         recon = self._comps[ci]
-        names, locations = [], []
+        names, locations, iids = [], [], []
         for p in self._photos:
             iid = self._image_ids[p.uid]
             if p.prior_usable and recon.exists_image(iid) and recon.image(iid).has_pose:
                 names.append(self._names[p.uid])
                 locations.append(p.pose.centre)
+                iids.append(iid)
         if len(names) < MIN_REGISTERED_FOR_ALIGNMENT:
             return False
         ransac = pycolmap.RANSACOptions()
@@ -549,8 +564,24 @@ class PreviewSession:
         if sim is None:
             return False
         recon.transform(sim)
-        self._comp_aligned[ci] = True
-        return True
+        # A component built mostly from rotation can align with a wrong shape: on ARKitScenes
+        # 42444858 one squashed 14 cameras from a 1.5 m walk into one spot (median 0.35 m off).
+        # One that disagrees with the device's own tracking is not drawn; its photos fall back
+        # to their priors.
+        offsets = [
+            float(np.linalg.norm(np.asarray(recon.image(i).projection_center()) - np.asarray(c)))
+            for i, c in zip(iids, locations, strict=True)
+        ]
+        median, worst = float(np.median(offsets)), float(max(offsets))
+        agrees = median <= AGREE_MEDIAN_M and worst <= AGREE_MAX_M
+        self._comp_agreement[ci] = {
+            "median_offset_m": median,
+            "max_offset_m": worst,
+            "agrees": agrees,
+        }
+        was = self._comp_aligned[ci]
+        self._comp_aligned[ci] = agrees
+        return agrees or was
 
     def _refine_globally(self) -> None:
         cache, mapper = self._mapper()

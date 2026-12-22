@@ -61,6 +61,9 @@ export interface Camera {
   photo_id: string;
   run_id: string;
   registered: boolean;
+  // "prior": not joined by the images; drawn at the device's own pose.
+  placed_by?: 'prior' | null;
+  component?: number | null;
   position: { x: number; y: number; z: number };
   orientation: { x: number; y: number; z: number; w: number };
   direction: 'camera_to_world';
@@ -121,7 +124,7 @@ export type StudioEvent =
       // reset: aligning to the priors moved the whole model; the scene reloads the snapshot.
       data: { camera?: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number; reset?: boolean };
     }
-  | { type: 'photo_held'; data: { photo_id: string; reason: string } }
+  | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string } }
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; photo_id?: string; latency_ms?: number } }
   | { type: 'run_ended'; data: Record<string, never> }
   | { type: 'job_status'; data: { job_id: string; state: Job['state']; progress: number } };
