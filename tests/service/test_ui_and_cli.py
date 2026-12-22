@@ -40,3 +40,26 @@ def test_cli_dispatches_each_process(process, capsys):
         main([process, "--help"])
     assert exc.value.code == 0
     assert "usage:" in capsys.readouterr().out
+
+
+def test_events_carry_latency_in_milliseconds():
+    from types import SimpleNamespace
+
+    from recon.service.runtime import ProjectRuntime
+
+    sent = []
+    bus = SimpleNamespace(publish=lambda pid, etype, data: sent.append((etype, data)))
+    rt = ProjectRuntime(SimpleNamespace(id="p"), lambda d: None, bus)
+    rt._emit([{"type": "photo_registered", "camera": {}, "latency_s": 0.4321}])
+    rt._emit(None)
+    assert sent == [("photo_registered", {"camera": {}, "latency_s": 0.4321, "latency_ms": 432.1})]
+
+
+def test_share_viewer_reads_the_studio_about_card():
+    from pathlib import Path
+
+    import recon.share
+
+    page = (Path(recon.share.__file__).parent / "viewer" / "index.html").read_text()
+    # The Studio's card has scale and limits, not lines; the page must build its lines from them.
+    assert "a.lines??[a.scale?.statement,...(a.limits??[])]" in page

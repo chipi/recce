@@ -49,7 +49,7 @@ def _datasheet_full(inputs: dict[str, Path], params: dict, workdir: Path) -> dic
 STAGES: dict[str, Stage] = {
     s.name: s
     for s in (
-        Stage("mesh/tsdf", "1", ("cpu", "cuda", "mps", "rocm"), _mesh_tsdf),
+        Stage("mesh/tsdf", "2", ("cpu", "cuda", "mps", "rocm"), _mesh_tsdf),
         Stage("datasheet/full", "1", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }

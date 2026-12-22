@@ -7,6 +7,11 @@ working image; the mesh is coloured only when some are given). Poses are objects
 The fusion uses Open3D's tensor VoxelBlockGrid, not the legacy ScalableTSDFVolume: in Open3D 0.20
 the legacy volume returned an empty mesh for every synthetic scene tried here, even one frame at
 the identity pose, as RC-P10 found; the cause was not diagnosed.
+
+The phone's own poses fuse by default (`poses: "prior"`). On ARKitScenes 42444858 (E2E-1,
+2026-12-22) the preview's aligned poses gave 2,273 pieces and a 4.55 m tall room; ARKit's gave one
+piece of 193,573 of 199,768 faces and 2.48 m. A preview component is fitted to the priors as a
+whole, so its local error is larger than the tracking's.
 """
 
 from __future__ import annotations
@@ -120,7 +125,7 @@ def _colour_image(pid: str, inputs: dict[str, Path], w: int, h: int) -> o3d.t.ge
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot = _load(inputs, "preview")
     poses, intrinsics = (_by_photo(_load(inputs, n)) for n in ("poses", "intrinsics"))
-    mode = params.get("poses", "preview")
+    mode = params.get("poses", "prior")
     if mode not in ("preview", "prior"):
         raise ValueError(f"params.poses must be 'preview' or 'prior', not {mode!r}")
     min_conf = int(params.get("min_confidence", DEFAULT_MIN_CONFIDENCE))

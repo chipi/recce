@@ -34,7 +34,8 @@ sz=b.getSize(new THREE.Vector3()).length()||1;
 o.target.copy(ctr);c.position.copy(ctr).add(new THREE.Vector3(sz,sz*0.8,sz));o.update();});
 fetch("about.json").then(x=>x.json()).then(a=>{
 const box=document.getElementById("a");box.textContent="";
-for(const l of a.lines){const p=document.createElement("p");p.textContent=l;box.appendChild(p);}});
+const lines=a.lines??[a.scale?.statement,...(a.limits??[])].filter(Boolean);
+for(const l of lines){const p=document.createElement("p");p.textContent=l;box.appendChild(p);}});
 addEventListener("resize",()=>{c.aspect=innerWidth/innerHeight;c.updateProjectionMatrix();
 r.setSize(innerWidth,innerHeight);});
 r.setAnimationLoop(()=>r.render(s,c));

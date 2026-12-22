@@ -52,7 +52,7 @@ def test_cache_key_changes_with_version_inputs_and_params():
     assert base == s.cache_key({"a": "1" * 64}, {"voxel_length": 0.02})
     assert base != s.cache_key({"a": "2" * 64}, {"voxel_length": 0.02})
     assert base != s.cache_key({"a": "1" * 64}, {"voxel_length": 0.05})
-    bumped = type(s)(s.name, "2", s.backends, s.fn)
+    bumped = type(s)(s.name, str(int(s.version) + 1), s.backends, s.fn)
     assert base != bumped.cache_key({"a": "1" * 64}, {"voxel_length": 0.02})
 
 

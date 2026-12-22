@@ -55,6 +55,9 @@ class ProjectRuntime:
         # start_run returns nothing: declaring a run changes no model.
         for event in events or []:
             event_type, data = split_event(event)
+            if "latency_s" in data and "latency_ms" not in data:
+                # The preview measures seconds; the UI and the build plan speak milliseconds.
+                data["latency_ms"] = round(data["latency_s"] * 1000, 1)
             if event_type == "gaps_updated" and self._rec_dir is not None:
                 body = {"gaps": data.get("gaps", [])}
                 atomic_write(self._rec_dir / "gaps.json", json.dumps(body).encode())
