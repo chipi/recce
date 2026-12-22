@@ -1,0 +1,30 @@
+{
+  "name": "recce-studio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "mock": "node mock/server.mjs",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.6.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/three": "^0.188.0",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  }
+}
