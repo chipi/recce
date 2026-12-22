@@ -1,0 +1,179 @@
+"""The full pass: send a project's depth and poses to a Recce server and bring the mesh home.
+
+Contract 3 as amended: originals never travel. The job's inputs are hashes of what the server
+needs to fuse a mesh: a JSON of intrinsics, a JSON of poses (already in the engine's convention),
+the depth and confidence PNGs, and the preview snapshot. The Studio uploads only blobs the server
+lacks (HEAD, then PUT), posts one job, polls it, and stores the outputs under a new reconstruction
+folder. Upload takes the first fifth of the progress bar; the server's own progress takes the rest.
+"""
+
+import hashlib
+import json
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+
+from recon.project import Project
+from recon.service.preview_api import wire_pose
+from recon.service.share import mesh_extension
+
+log = logging.getLogger("recon.service")
+
+UPLOAD_SHARE = 0.2
+RECIPE = "e2e-1"
+
+ClientFactory = Callable[[str, str], httpx.Client]
+
+
+class ServerError(Exception):
+    """The Recce server refused a request or reported a failed job."""
+
+
+def default_client_factory(server: str, token: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=server.rstrip("/") + "/server/v1/",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=httpx.Timeout(60.0, connect=10.0),
+    )
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(obj: object) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
+
+
+def put_blob(client: httpx.Client, data: bytes) -> str:
+    """Upload bytes unless the server already has them; returns the hash."""
+    sha = sha256_bytes(data)
+    head = client.head(f"blobs/{sha}")
+    if head.status_code == 200:
+        return sha
+    if head.status_code != 404:
+        raise ServerError(f"HEAD blob {sha[:12]}: HTTP {head.status_code}")
+    put = client.put(f"blobs/{sha}", content=data)
+    if put.status_code not in (200, 201):
+        raise ServerError(f"PUT blob {sha[:12]}: HTTP {put.status_code}")
+    return sha
+
+
+def get_blob(client: httpx.Client, sha: str) -> bytes:
+    resp = client.get(f"blobs/{sha}")
+    if resp.status_code != 200:
+        raise ServerError(f"GET blob {sha[:12]}: HTTP {resp.status_code}")
+    if sha256_bytes(resp.content) != sha:
+        raise ServerError(f"blob {sha[:12]} arrived with a different hash")
+    return resp.content
+
+
+def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) -> dict:
+    """Upload what the job needs; returns the `inputs` of the job."""
+    photos = project.photos()
+    if not photos:
+        raise ServerError("the project has no photographs")
+    runs: dict[str, dict] = {}
+    intrinsics, poses = [], []
+    for p in photos:
+        run = runs.setdefault(p["run"], project.run(p["run"]))
+        rec = p["record"]
+        key = {"photo_id": p["id"], "run_id": p["run"]}
+        # The photograph's hash is an identity here; the photograph itself never leaves.
+        intrinsics.append(
+            {
+                **key,
+                "sha256": p["sha256"],
+                "width": p["width"],
+                "height": p["height"],
+                **{k: rec["intrinsics"][k] for k in ("fx", "fy", "cx", "cy")},
+            }
+        )
+        if rec.get("pose"):
+            poses.append(
+                {
+                    **key,
+                    **wire_pose(rec["pose"], run["pose_convention"]),
+                    "source": rec["pose"].get("source"),
+                    "tracking_state": rec.get("tracking_state"),
+                }
+            )
+    inputs: dict = {
+        "intrinsics": put_blob(client, _json_bytes(intrinsics)),
+        "poses": put_blob(client, _json_bytes(poses)),
+        "depth": [],
+        "confidence": [],
+    }
+    with_depth = [p for p in photos if p["depth_file"]]
+    for i, p in enumerate(with_depth):
+        rdir = project.run_dir(p["run"])
+        key = {"photo_id": p["id"], "run_id": p["run"]}
+        sha = put_blob(client, (rdir / p["depth_file"]).read_bytes())
+        inputs["depth"].append({**key, "sha256": sha})
+        if p["confidence_file"]:
+            sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
+            inputs["confidence"].append({**key, "sha256": sha})
+        publish("running", UPLOAD_SHARE * (i + 1) / len(with_depth))
+    inputs["preview"] = put_blob(client, _json_bytes(snapshot))
+    return inputs
+
+
+def run_full_pass(
+    project: Project,
+    client: httpx.Client,
+    snapshot: dict,
+    publish: Callable[[str, float], None],
+    poll_interval_s: float = 1.0,
+    timeout_s: float = 6 * 3600,
+) -> dict:
+    """Run the pass to the end; returns the job's result. Raises ServerError on failure."""
+    inputs = job_inputs(project, client, snapshot, publish)
+    resp = client.post("jobs", json={"kind": "full_pass", "inputs": inputs, "recipe": RECIPE})
+    if resp.status_code not in (200, 201, 202):
+        raise ServerError(f"POST jobs: HTTP {resp.status_code}")
+    server_job = resp.json()["job_id"]
+
+    deadline = time.monotonic() + timeout_s
+    last: tuple[str | None, float] = (None, -1.0)
+    while True:
+        resp = client.get(f"jobs/{server_job}")
+        if resp.status_code != 200:
+            raise ServerError(f"GET job: HTTP {resp.status_code}")
+        job = resp.json()
+        state = job.get("state", "running")
+        progress = UPLOAD_SHARE + (1 - UPLOAD_SHARE) * float(job.get("progress") or 0.0)
+        if state == "failed":
+            raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
+        if state == "done":
+            return _store_outputs(project, client, job)
+        if (state, progress) != last:
+            publish("running", progress)
+            last = (state, progress)
+        if time.monotonic() > deadline:
+            raise ServerError("the server's job did not finish in time")
+        time.sleep(poll_interval_s)
+
+
+def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
+    outputs = job.get("outputs") or {}
+    if "mesh" not in outputs or "datasheet" not in outputs:
+        raise ServerError("the job finished without a mesh and a datasheet")
+    mesh = get_blob(client, outputs["mesh"])
+    datasheet_bytes = get_blob(client, outputs["datasheet"])
+    try:
+        datasheet = json.loads(datasheet_bytes)
+    except json.JSONDecodeError as exc:
+        raise ServerError(f"the datasheet is not JSON: {exc}") from exc
+    rec_id, folder = project.new_reconstruction("full", RECIPE)
+    ext = mesh_extension(mesh)
+    products = folder / "products"
+    products.mkdir()
+    (products / f"mesh.{ext}").write_bytes(mesh)
+    (folder / "datasheet.json").write_bytes(datasheet_bytes)
+    project.set_reconstruction_status(rec_id, "done")
+    rel = Path("recce") / "reconstructions" / rec_id / "products" / f"mesh.{ext}"
+    scale = (datasheet.get("scale") or {}).get("state")
+    return {"reconstruction": rec_id, "mesh": rel.as_posix(), "scale_state": scale}
