@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from recon import __version__
 from recon import capture_set as cs
 from recon.project import Project, ProjectError, ProjectStore, new_id
+from recon.project.store import atomic_write
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
 from recon.service.events import EventBus
@@ -56,6 +57,8 @@ except ImportError:  # pragma: no cover
     pass
 
 log = logging.getLogger("recon.service")
+# Long side of a scene thumbnail: enough to recognise a photograph in a camera frustum.
+THUMB_PX = 192
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
@@ -576,6 +579,28 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.add_share(answer.get("share_id") or new_id("shr"), url, body.kind, rec.name)
         project.log(f"published a share of {rec.name}")
         return {"url": url, "share_id": answer.get("share_id")}
+
+    @api.get(
+        "/projects/{project_id}/thumbs/{run_id}/{photo_id}", dependencies=[Depends(require_auth)]
+    )
+    def thumb(project_id: str, run_id: str, photo_id: str) -> FileResponse:
+        """A small JPEG of one photograph for the scene; made on this machine, cached."""
+        project = project_of(project_id)
+        # Only names the catalog holds: never a path built from the request.
+        run_of(project, run_id)
+        known = {p["id"] for p in project.photos(run_id)}
+        if photo_id not in known:
+            raise HTTPException(404, "no such photograph")
+        out = project.path / "recce" / "thumbs" / run_id / f"{Path(photo_id).stem}.jpg"
+        if not out.is_file():
+            with Image.open(project.run_dir(run_id) / "images" / photo_id) as im:
+                im = im.convert("RGB")
+                im.thumbnail((THUMB_PX, THUMB_PX))
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=80)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(out, buf.getvalue())
+        return FileResponse(out, media_type="image/jpeg")
 
     @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth)])
     def files(project_id: str, path: str):

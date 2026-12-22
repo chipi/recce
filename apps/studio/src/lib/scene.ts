@@ -19,6 +19,38 @@ interface Cam {
 }
 
 /** A photo id repeats in every run (000001.png), so a camera is keyed by run and photo. */
+export function severityColour(level?: string) {
+  if (level === 'critical') return '#ff4d4d';
+  if (level === 'major') return '#ff8a3d';
+  if (level === 'minor') return '#ffcf5c';
+  return '#9aa3b2';
+}
+
+/** A numbered disc that always faces the viewer and draws over the points it marks. */
+function makePin(n: number, colour: string, on: boolean) {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = colour;
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2 - 6, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = on ? 10 : 6;
+  g.strokeStyle = on ? '#ffffff' : '#0c0f14';
+  g.stroke();
+  g.fillStyle = '#0c0f14';
+  g.font = 'bold 64px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(n), size / 2, size / 2 + 3);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
 export function camKey(cam: { run_id: string; photo_id: string }) {
   return `${cam.run_id}/${cam.photo_id}`;
 }
@@ -149,6 +181,9 @@ export class StudioScene {
     return this.count;
   }
 
+  /** Fetches a camera's thumbnail; set by the page, which holds the token. */
+  thumbLoader: ((cam: Camera) => Promise<string | null>) | null = null;
+
   hasCamera(cam: Camera) {
     return this.cams.has(camKey(cam));
   }
@@ -173,7 +208,9 @@ export class StudioScene {
     group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rays), rayMat));
 
     // The image plane, drawn as a faint fill with no outline (RC-05 section 6).
-    const quad = new THREE.BufferGeometry().setFromPoints([c[0], c[1], c[2], c[0], c[2], c[3]]);
+    const quad = new THREE.BufferGeometry().setFromPoints(c);
+    quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
+    quad.setIndex([0, 1, 2, 0, 2, 3]);
     const planeMat = new THREE.MeshBasicMaterial({
       color: colour,
       transparent: true,
@@ -182,6 +219,19 @@ export class StudioScene {
       depthWrite: false
     });
     group.add(new THREE.Mesh(quad, planeMat));
+    if (this.thumbLoader) {
+      void this.thumbLoader(cam).then((url) => {
+        if (!url) return;
+        new THREE.TextureLoader().load(url, (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          planeMat.map = tex;
+          // The photograph shows in its own colours; a grey one (placed by prior) stays dimmer.
+          planeMat.color.set(placed ? '#8a8f99' : '#ffffff');
+          planeMat.opacity = placed ? 0.55 : 0.92;
+          planeMat.needsUpdate = true;
+        });
+      });
+    }
 
     const dotMat = new THREE.MeshBasicMaterial({ color: colour });
     group.add(new THREE.Mesh(new THREE.SphereGeometry(d * 0.06, 10, 8), dotMat));
@@ -244,21 +294,23 @@ export class StudioScene {
     for (const ch of [...this.gapGroup.children]) {
       this.gapGroup.remove(ch);
     }
-    for (const g of gaps) {
-      if (!g.region || g.region.shape !== 'sphere') continue;
+    gaps.forEach((g, i) => {
+      if (!g.region || g.region.shape !== 'sphere') return;
       const on = g.id === selected;
-      const m = new THREE.Mesh(
-        new THREE.SphereGeometry(g.region.radius, 20, 14),
-        new THREE.MeshBasicMaterial({
-          color: '#ffcf5c',
-          wireframe: true,
-          transparent: true,
-          opacity: on ? 0.8 : 0.22
-        })
-      );
-      m.position.set(...g.region.centre);
-      this.gapGroup.add(m);
-    }
+      const colour = severityColour(g.severity?.level);
+      const pin = makePin(i + 1, colour, on);
+      pin.position.set(...g.region.centre);
+      pin.scale.setScalar(this.frustumDepth * (on ? 1.6 : 1.1));
+      this.gapGroup.add(pin);
+      if (on) {
+        const outline = new THREE.Mesh(
+          new THREE.SphereGeometry(g.region.radius, 24, 16),
+          new THREE.MeshBasicMaterial({ color: colour, wireframe: true, transparent: true, opacity: 0.35 })
+        );
+        outline.position.set(...g.region.centre);
+        this.gapGroup.add(outline);
+      }
+    });
   }
 
   async setMeshGlb(buf: ArrayBuffer) {

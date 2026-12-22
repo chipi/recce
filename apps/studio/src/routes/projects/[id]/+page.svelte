@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { api, subscribe, type Camera, type Gap, type Job, type Snapshot, type StudioEvent } from '#lib/api.ts';
-  import { StudioScene, RUN_COLOURS } from '#lib/scene.ts';
+  import { StudioScene, RUN_COLOURS, severityColour } from '#lib/scene.ts';
   import Ring from '#lib/Ring.svelte';
 
   const id = page.params.id as string;
@@ -121,6 +121,7 @@
 
   onMount(() => {
     scene = new StudioScene(host);
+    scene.thumbLoader = (cam) => api.thumb(id, cam.run_id, cam.photo_id);
     // Subscribe before the snapshot so no event falls between them; apply() skips what the snapshot holds.
     const buffer: StudioEvent[] = [];
     let ready = false;
@@ -290,6 +291,12 @@
     <span class="chip">Frame: <b class="mono">{frame || 'unknown'}</b></span>
     {#if runEnded}<span class="chip ok">{runEnded} {runEnded === 1 ? 'run' : 'runs'} ended</span>{/if}
   </div>
+  <ul class="legend" aria-label="What the scene shows">
+    {#each runs as r, i (r.id)}<li><i class="cam" style:border-bottom-color={RUN_COLOURS[i % RUN_COLOURS.length]}></i>Photo, {r.id}</li>{/each}
+    <li><i class="cam" style:border-bottom-color="#6b7280"></i>Photo placed by the phone's pose only</li>
+    <li><i class="dot"></i>Point seen in several photos</li>
+    <li><i class="pin" style:background={severityColour('minor')}></i><i class="pin" style:background={severityColour('major')}></i>Gap, numbered as in the list</li>
+  </ul>
   </div>
 
   <aside class="right">
@@ -326,12 +333,12 @@
 
     <h2>Gap list <span class="chip">{gaps.length}</span></h2>
     {#if !gaps.length}<p class="faint">No gaps reported.</p>{/if}
-    {#each gaps as g (g.id)}
+    {#each gaps as g, gi (g.id)}
       <button class={['gap', selectedGap === g.id && 'on', g.status?.state === 'closed' && 'closed']} onclick={() => pick(g)}>
         {#if g.evidence?.ring}<Ring seen={g.evidence.ring.seen} />{/if}
         <span class="gtext">
           <span class="row">
-            <b>{g.text?.title ?? g.kind.replaceAll('_', ' ')}</b>
+            <b><span class="gnum" style:background={severityColour(g.severity?.level)}>{gi + 1}</span> {g.text?.title ?? g.kind.replaceAll('_', ' ')}</b>
           </span>
           <span class="meta">
             {#if g.status?.state === 'closed'}<span class="chip ok">closed{g.status.closed_by_run ? ` by ${g.status.closed_by_run}` : ''}</span>{/if}
@@ -383,6 +390,20 @@
     .left { order: 3; border-right: 0; border-top: 1px solid var(--border); overflow: visible; }
   }
   .chips .chip { background: rgba(12, 15, 20, .86); }
+  .legend {
+    position: absolute; left: var(--sp-3); bottom: var(--sp-3); z-index: 1; margin: 0; padding: var(--sp-2) var(--sp-3);
+    list-style: none; display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--text-dim);
+    background: rgba(12, 15, 20, .86); border: 1px solid var(--border); border-radius: var(--r-2); pointer-events: none;
+  }
+  .legend li { display: flex; align-items: center; gap: var(--sp-2); }
+  .legend i { display: inline-block; flex: none; }
+  .legend .cam { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid; }
+  .legend .dot { width: 6px; height: 6px; border-radius: 50%; background: #e8c39e; margin: 0 3px; }
+  .legend .pin { width: 11px; height: 11px; border-radius: 50%; border: 1px solid #0c0f14; }
+  .gnum {
+    display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 50%; margin-right: 4px;
+    color: #0c0f14; font-size: var(--fs-xs); font-weight: 700;
+  }
   .counts { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-3); margin: 0; }
   .counts dd, .sheet dd { margin: 0; text-align: right; }
   .counts dt { color: var(--text-dim); }

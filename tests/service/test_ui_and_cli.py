@@ -63,3 +63,20 @@ def test_share_viewer_reads_the_studio_about_card():
     page = (Path(recon.share.__file__).parent / "viewer" / "index.html").read_text()
     # The Studio's card has scale and limits, not lines; the page must build its lines from them.
     assert "a.lines??[a.scale?.statement,...(a.limits??[])]" in page
+
+
+def test_thumbnails_come_only_from_the_catalog(client, project, run):
+    import io
+
+    from PIL import Image
+    from svc_helpers import upload
+
+    assert upload(client, project, run, 1).status_code == 202
+    photo = client.app.state.store.get(project).photos(run)[0]["id"]
+    base = f"{API}/projects/{project}/thumbs"
+    r = client.get(f"{base}/{run}/{photo}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert max(Image.open(io.BytesIO(r.content)).size) <= 192
+    assert client.get(f"{base}/{run}/..%2F..%2Fproject.json").status_code == 404
+    assert client.get(f"{base}/nope/{photo}").status_code == 404
+    assert client.get(f"{base}/{run}/{photo}", headers={"Authorization": ""}).status_code == 401

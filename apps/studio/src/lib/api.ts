@@ -146,6 +146,14 @@ export const api = {
   job: (id: string, jobId: string) => request<Job>(`/projects/${id}/jobs/${jobId}`),
   share: (id: string) =>
     request<{ url: string }>(`/projects/${id}/shares`, { method: 'POST', body: JSON.stringify({ kind: 'anonymous' }) }),
+  /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */
+  async thumb(id: string, runId: string, photoId: string): Promise<string | null> {
+    const res = await fetch(
+      `${API_BASE}/projects/${id}/thumbs/${encodeURIComponent(runId)}/${encodeURIComponent(photoId)}`,
+      { headers: authHeaders() }
+    );
+    return res.ok ? URL.createObjectURL(await res.blob()) : null;
+  },
   async file(id: string, path: string): Promise<ArrayBuffer> {
     const res = await fetch(`${API_BASE}/projects/${id}/files/${path.split('/').map(encodeURIComponent).join('/')}`, {
       headers: authHeaders()
