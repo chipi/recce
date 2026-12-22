@@ -35,8 +35,19 @@ INITIAL_BLOCKS = 10000  # the grid grows past this on its own
 _ZUP_TO_YUP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=float)
 
 
-def _load(inputs: dict[str, Path], name: str) -> dict:
+def _load(inputs: dict[str, Path], name: str) -> dict | list:
     return json.loads(inputs[name].read_text()) if name in inputs else {}
+
+
+def uid(record: dict) -> str:
+    """A photo id is unique only within its run, so a record carrying its run is keyed by both."""
+    pid = record["photo_id"]
+    return f"{record['run_id']}/{pid}" if record.get("run_id") else pid
+
+
+def _by_photo(records: dict | list) -> dict:
+    """Per-photo records arrive as a list of records or as a mapping keyed by photo."""
+    return {uid(r): r for r in records} if isinstance(records, list) else records
 
 
 def world_to_cam(pose: dict) -> np.ndarray:
@@ -51,7 +62,12 @@ def world_to_cam(pose: dict) -> np.ndarray:
 def _pose_and_intrinsics(
     pid: str, mode: str, snapshot: dict, poses: dict, intrinsics: dict
 ) -> tuple[dict, dict] | None:
-    cam = next((c for c in snapshot.get("cameras", []) if c.get("photo_id") == pid), None)
+    # Inputs named by photo alone (one run) match a camera by its photo id; otherwise by both.
+    def key(c: dict) -> str:
+        return uid(c) if "/" in pid else c["photo_id"]
+
+    cams = (c for c in snapshot.get("cameras", []) if c.get("photo_id"))
+    cam = next((c for c in cams if key(c) == pid), None)
     if mode == "preview" and cam is not None and cam.get("registered"):
         pose = cam
     else:
@@ -102,7 +118,8 @@ def _colour_image(pid: str, inputs: dict[str, Path], w: int, h: int) -> o3d.t.ge
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
-    snapshot, poses, intrinsics = (_load(inputs, n) for n in ("preview", "poses", "intrinsics"))
+    snapshot = _load(inputs, "preview")
+    poses, intrinsics = (_by_photo(_load(inputs, n)) for n in ("poses", "intrinsics"))
     mode = params.get("poses", "preview")
     if mode not in ("preview", "prior"):
         raise ValueError(f"params.poses must be 'preview' or 'prior', not {mode!r}")

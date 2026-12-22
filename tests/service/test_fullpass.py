@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from svc_helpers import (
     AUTH,
     HEADER,
-    TOKEN,
     LiveServer,
     collect_events,
     depth_png,
@@ -211,7 +210,7 @@ def test_job_status_events_reach_the_stream(tmp_path, fake):
         )
         app.state.drain(pid)
         events, ready, done = collect_events(
-            f"{live.url}{API}/projects/{pid}/events?token={TOKEN}", 3, timeout=10
+            f"{live.url}{API}/projects/{pid}/events", 3, timeout=10
         )
         assert ready.wait(5)
         http.post(

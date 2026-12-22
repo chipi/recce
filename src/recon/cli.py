@@ -1,8 +1,8 @@
-"""`recon` command line. The reconstruction backend arrives with its prototype's graduation; today
-the CLI reads a capture set, writes the COLMAP model the backend starts from, and reports a mapper's
-components and the breaks between them."""
+"""`recon` command line: the capture-set tools, and the E2E-1 processes (`studio`, `server`,
+`agent`, `share`), each of which keeps its own options."""
 
 import argparse
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -45,8 +45,31 @@ def _components(args: argparse.Namespace) -> int:
     return 0
 
 
+PROCESSES = {
+    "studio": ("recon.service.__main__", "the Studio engine: the phone's and the UI's API"),
+    "server": ("recon.server.__main__", "a Recce server: coordinator and store"),
+    "agent": ("recon.agent.__main__", "a render agent that pulls tasks from a server"),
+    "share": ("recon.share.__main__", "the share gateway"),
+}
+
+
+def _run_process(name: str, rest: list[str]) -> int:
+    module = importlib.import_module(PROCESSES[name][0])
+    sys.argv = [f"recon {name}", *rest]
+    result = module.main() if "argv" not in module.main.__code__.co_varnames else module.main(rest)
+    return int(result or 0)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="recon")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in PROCESSES:
+        return _run_process(argv[0], argv[1:])
+    parser = argparse.ArgumentParser(
+        prog="recon",
+        epilog="processes: "
+        + "; ".join(f"recon {k} ({v[1]})" for k, v in PROCESSES.items())
+        + ". Each takes --help.",
+    )
     parser.add_argument("--version", action="version", version=f"recon {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("inspect", help="read a capture set and summarise it")

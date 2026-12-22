@@ -51,8 +51,9 @@ class ProjectRuntime:
             self._session = self._factory(self._rec_dir)
         return self._session
 
-    def _emit(self, events: list[dict]) -> None:
-        for event in events:
+    def _emit(self, events: list[dict] | None) -> None:
+        # start_run returns nothing: declaring a run changes no model.
+        for event in events or []:
             event_type, data = split_event(event)
             if event_type == "gaps_updated" and self._rec_dir is not None:
                 body = {"gaps": data.get("gaps", [])}

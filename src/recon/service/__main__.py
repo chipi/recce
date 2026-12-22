@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", help="the Studio's name, shown to a phone when it pairs")
     ap.add_argument("--token", help="the launch token (default: $RECCE_STUDIO_TOKEN or random)")
     ap.add_argument("--pair", action="store_true", help="print a pairing code at startup")
+    ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO)
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         studio_name=args.name,
         bind_host=args.host,
         port=args.port,
+        ui_dir=args.ui,
     )
     print(f"Studio engine on http://{args.host}:{args.port}/api/v1", file=sys.stderr)
     print(f"Studio token: {token}", file=sys.stderr)

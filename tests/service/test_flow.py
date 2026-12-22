@@ -2,7 +2,7 @@ import hashlib
 import json
 
 import httpx
-from svc_helpers import AUTH, HEADER, TOKEN, collect_events, png_bytes, record, upload
+from svc_helpers import AUTH, HEADER, collect_events, png_bytes, record, upload
 
 from recon import capture_set
 
@@ -155,7 +155,7 @@ def test_reads_before_and_after_a_preview(client, app):
 def test_events_stream_in_order_over_a_real_socket(live, app):
     http = httpx.Client(base_url=f"{live.url}{API}", headers=AUTH)
     pid = http.post("/projects", json={"name": "Live"}).json()["id"]
-    events, ready, done = collect_events(f"{live.url}{API}/projects/{pid}/events?token={TOKEN}", 8)
+    events, ready, done = collect_events(f"{live.url}{API}/projects/{pid}/events", 8)
     assert ready.wait(5)
     run_id = http.post(
         f"/projects/{pid}/runs", json={"kind": "capture_set", "manifest": HEADER}

@@ -257,6 +257,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     studio_name: str | None = None,
     bind_host: str = "127.0.0.1",
     port: int | None = None,
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     store = ProjectStore(projects_dir)
     auth = Auth(store.root / ".studio" / "tokens.json", launch_token, clock)
@@ -283,21 +284,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app.state.drain = drain
 
-    def bearer(request: Request, allow_query: bool = False) -> str | None:
+    def bearer(request: Request) -> str | None:
+        # Never from the query string: a token in a URL ends up in logs and browser history.
         header = request.headers.get("authorization", "")
         if header.lower().startswith("bearer "):
             return header[7:].strip()
-        return request.query_params.get("token") if allow_query else None
+        return None
 
     def require_auth(request: Request) -> None:
         if not auth.valid(bearer(request)):
-            raise HTTPException(
-                401, "bearer token required", headers={"WWW-Authenticate": "Bearer"}
-            )
-
-    def require_auth_query(request: Request) -> None:
-        # EventSource and image loaders cannot set headers, so these two routes take ?token=.
-        if not auth.valid(bearer(request, allow_query=True)):
             raise HTTPException(
                 401, "bearer token required", headers={"WWW-Authenticate": "Bearer"}
             )
@@ -466,7 +461,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no datasheet yet")
         return sheet
 
-    @api.get("/projects/{project_id}/events", dependencies=[Depends(require_auth_query)])
+    @api.get("/projects/{project_id}/events", dependencies=[Depends(require_auth)])
     async def events(project_id: str) -> StreamingResponse:
         project_of(project_id)
         queue = bus.subscribe(project_id)
@@ -582,7 +577,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.log(f"published a share of {rec.name}")
         return {"url": url, "share_id": answer.get("share_id")}
 
-    @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth_query)])
+    @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth)])
     def files(project_id: str, path: str):
         project = project_of(project_id)
         target = (project.path / path).resolve()
@@ -598,4 +593,21 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     api.include_router(protected)
     app.include_router(api)
+    if ui_dir is not None:
+        mount_ui(app, ui_dir)
     return app
+
+
+def mount_ui(app: FastAPI, ui_dir: Path) -> None:
+    """Serve the built web UI at /; any path that is not a file gets index.html (UI routes)."""
+    root = ui_dir.resolve()
+    index = root / "index.html"
+    if not index.is_file():
+        raise FileNotFoundError(f"no built UI at {root}; run npm run build in apps/studio")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def ui(path: str) -> FileResponse:
+        target = (root / path).resolve()
+        if target.is_relative_to(root) and target.is_file():
+            return FileResponse(target)
+        return FileResponse(index)

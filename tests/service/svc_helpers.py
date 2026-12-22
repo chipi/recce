@@ -171,7 +171,8 @@ def collect_events(url: str, want: int, timeout: float = 10.0):
 
     def read() -> None:
         etype = None
-        with httpx.stream("GET", url, timeout=timeout) as resp:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        with httpx.stream("GET", url, headers=headers, timeout=timeout) as resp:
             for line in resp.iter_lines():
                 if line.startswith(": connected"):
                     ready.set()

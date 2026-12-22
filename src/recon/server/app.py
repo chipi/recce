@@ -87,7 +87,10 @@ def _photo_inputs(inputs: dict[str, Any]) -> dict[str, str]:
         for i, entry in enumerate(inputs.get(key, [])):
             if not entry.get("photo_id") or not isinstance(entry.get("sha256"), str):
                 raise ValueError(f"{key}[{i}] needs a photo_id and a sha256")
-            named[f"{prefix}/{entry['photo_id']}"] = entry["sha256"]
+            # A photo id is unique only within its run (000001.png in every run).
+            pid = entry["photo_id"]
+            uid = f"{entry['run_id']}/{pid}" if entry.get("run_id") else pid
+            named[f"{prefix}/{uid}"] = entry["sha256"]
     return named
 
 

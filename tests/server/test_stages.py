@@ -114,3 +114,35 @@ def test_poses_param_chooses_which_pose_fuses(tmp_path, mode, floor_z):
     out = STAGES["mesh/tsdf"].fn(inputs, {"poses": mode}, tmp_path / "out")
     mesh = trimesh.load(out["mesh_ply"])
     assert abs(mesh.bounds[1][2] - floor_z) < 0.05
+
+
+def test_two_runs_with_the_same_photo_ids_both_fuse(tmp_path):
+    """What the Studio sends: list records keyed by run and photo, as in a two-run project."""
+    d = tmp_path / "in"
+    d.mkdir()
+    ids = scene.photo_ids(4)
+    runs = {"run-a": range(0, 4), "run-b": range(4, 8)}
+    poses, intr, cams, files = [], [], [], {}
+    for run, steps in runs.items():
+        for pid, i in zip(ids, steps, strict=True):
+            key = {"photo_id": pid, "run_id": run}
+            poses.append({**key, **scene.pose(i)})
+            intr.append({**key, **scene.INTRINSICS})
+            cams.append({**key, "registered": False})
+            (d / f"d-{run}-{pid}").write_bytes(scene.depth_png())
+            (d / f"c-{run}-{pid}").write_bytes(scene.png(2, np.uint8))
+            files[f"depth/{run}/{pid}"] = d / f"d-{run}-{pid}"
+            files[f"confidence/{run}/{pid}"] = d / f"c-{run}-{pid}"
+    snap = {**scene.snapshot(0), "cameras": cams}
+    for name, body in (("preview", snap), ("poses", poses), ("intrinsics", intr)):
+        (d / name).write_text(json.dumps(body))
+        files[name] = d / name
+    out = tmp_path / "out"
+    out.mkdir()
+    one = STAGES["mesh/tsdf"].fn({k: v for k, v in files.items() if "run-b" not in k}, {}, out)
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    both = STAGES["mesh/tsdf"].fn(files, {}, out2)
+    span = [np.ptp(trimesh.load(p["mesh_ply"]).vertices[:, 0]) for p in (one, both)]
+    # Run b's cameras continue along x, so fusing both runs makes a longer floor than run a alone.
+    assert span[1] > span[0] + 1.0
