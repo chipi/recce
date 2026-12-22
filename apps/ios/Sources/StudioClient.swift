@@ -1,0 +1,184 @@
+import Foundation
+
+enum StudioError: LocalizedError {
+    case badAddress
+    case http(Int, String)
+    case transport(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .badAddress: return "The Studio address is not valid."
+        case .http(let status, let detail): return "The Studio answers \(status): \(detail)"
+        case .transport(let why): return "The Studio is not reachable: \(why)"
+        }
+    }
+
+    /// A photograph the Studio rejects is not sent again; a lost connection or a busy Studio is.
+    var isPermanent: Bool {
+        guard case .http(let status, _) = self else { return false }
+        return (400..<500).contains(status) && ![401, 408, 429].contains(status)
+    }
+
+    var isAuth: Bool {
+        if case .http(401, _) = self { return true }
+        return false
+    }
+}
+
+struct PairResult: Decodable {
+    let token: String
+    let studioName: String?
+    let fingerprint: String?
+    let scheme: String?
+}
+
+struct ProjectSummary: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let photoCount: Int?
+}
+
+struct PhotoAck: Decodable {
+    let photoId: String
+    let sha256: String
+}
+
+/// The Studio's HTTP API (`/api/v1`): the same request shapes scripts/simulate_phone.py sends.
+struct StudioClient {
+    let base: URL
+    var token: String?
+    var session: URLSession = .shared
+
+    /// "192.168.1.20:8710" and "http://studio.local:8710/" both give the API root.
+    static func apiBase(from address: String) -> URL? {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") { text = "http://" + text }
+        guard var comps = URLComponents(string: text), comps.host?.isEmpty == false else { return nil }
+        comps.path = "/api/v1"
+        comps.query = nil
+        return comps.url
+    }
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    private func send(_ path: String, method: String = "POST", body: Data? = nil,
+                      contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
+        req.httpMethod = method
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = body == nil
+                ? try await session.data(for: req)
+                : try await session.upload(for: req, from: body!)
+        } catch {
+            throw StudioError.transport(error.localizedDescription)
+        }
+        guard let http = resp as? HTTPURLResponse else { throw StudioError.transport("no HTTP answer") }
+        guard (200..<300).contains(http.statusCode) else {
+            throw StudioError.http(http.statusCode, Self.detail(of: data))
+        }
+        return data
+    }
+
+    private static func detail(of data: Data) -> String {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let detail = obj["detail"] else {
+            return String(data: data.prefix(200), encoding: .utf8) ?? ""
+        }
+        if let s = detail as? String { return s }
+        if let d = detail as? [String: Any], let m = d["message"] as? String { return m }
+        return "\(detail)"
+    }
+
+    private func json<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        do { return try Self.decoder.decode(type, from: data) } catch {
+            throw StudioError.transport("unexpected answer: \(error.localizedDescription)")
+        }
+    }
+
+    private func jsonBody(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    func pair(code: String, clientName: String) async throws -> PairResult {
+        let body = try jsonBody(["code": code, "client_name": clientName])
+        return try json(PairResult.self, try await send("pair", body: body, contentType: "application/json"))
+    }
+
+    func projects() async throws -> [ProjectSummary] {
+        try json([ProjectSummary].self, try await send("projects", method: "GET"))
+    }
+
+    func createProject(name: String) async throws -> String {
+        let body = try jsonBody(["name": name])
+        struct Made: Decodable { let id: String }
+        return try json(Made.self, try await send("projects", body: body, contentType: "application/json")).id
+    }
+
+    func startRun(projectID: String, device: String, header: RunHeader) async throws -> String {
+        let manifest = try JSONSerialization.jsonObject(with: CaptureConvert.encodeJSON(header))
+        let body = try jsonBody(["kind": "capture_set", "device": device, "manifest": manifest])
+        struct Made: Decodable { let runId: String }
+        let data = try await send("projects/\(projectID)/runs", body: body, contentType: "application/json")
+        return try json(Made.self, data).runId
+    }
+
+    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto) async throws -> PhotoAck {
+        var form = MultipartForm()
+        let name = String(format: "%06d", photo.index)
+        form.addFile("image", filename: "\(name).\(photo.format.fileExtension)",
+                     mime: photo.format.mime, data: try Data(contentsOf: photo.imageURL))
+        if let depth = photo.depthURL {
+            form.addFile("depth", filename: "\(name).png", mime: "image/png", data: try Data(contentsOf: depth))
+        }
+        if let conf = photo.confidenceURL {
+            form.addFile("confidence", filename: "\(name).png", mime: "image/png", data: try Data(contentsOf: conf))
+        }
+        form.addField("meta", value: String(decoding: try Data(contentsOf: photo.metaURL), as: UTF8.self))
+        form.finish()
+        let data = try await send("projects/\(projectID)/runs/\(runID)/photos", body: form.body,
+                                  contentType: form.contentType, timeout: 120)
+        return try json(PhotoAck.self, data)
+    }
+
+    /// Ends the run with the manifest's sha256 list; the Studio answers 409 if its list differs.
+    func endRun(projectID: String, runID: String, sha256: [String], cameras: [String: Any]) async throws {
+        let body = try jsonBody([
+            "manifest": ["manifest": 1, "sha256": sha256] as [String: Any],
+            "cameras": cameras,
+        ])
+        _ = try await send("projects/\(projectID)/runs/\(runID)/end", body: body, contentType: "application/json")
+    }
+}
+
+/// multipart/form-data, built in memory (a photograph and its depth are a few MB).
+struct MultipartForm {
+    let boundary = "recce-" + UUID().uuidString
+    private(set) var body = Data()
+
+    var contentType: String { "multipart/form-data; boundary=\(boundary)" }
+
+    private mutating func append(_ text: String) { body.append(Data(text.utf8)) }
+
+    mutating func addField(_ name: String, value: String) {
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+    }
+
+    mutating func addFile(_ name: String, filename: String, mime: String, data: Data) {
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\n")
+        append("Content-Type: \(mime)\r\n\r\n")
+        body.append(data)
+        append("\r\n")
+    }
+
+    /// The closing boundary; `body` is complete only after this.
+    mutating func finish() { append("--\(boundary)--\r\n") }
+}
