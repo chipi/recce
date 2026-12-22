@@ -15,12 +15,14 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `docs/reference/` | Standing reference: primer, tools, datasets, product analysis |
 | `docs/wip/` | Dated research, reviews and drafts; may be superseded |
 | `docs/LICENSING.md` | The licensing boundary rules |
-| `src/recon/` | The engine package (`recon`) |
+| `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, stages, share gateway; `recon studio|server|agent|share` |
 | `tests/` | Tests for `src/recon` |
 | `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes, one folder each |
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |
-| `scripts/` | Repo tooling, such as `check_docs.sh` |
-| `apps/ios/`, `infra/` | Later; not created yet |
+| `scripts/` | Repo tooling, such as `check_docs.sh`, and `simulate_phone.py`, which replays a dataset as the phone |
+| `apps/studio/` | The Studio web UI (SvelteKit), served by `recon studio --ui` |
+| `apps/ios/` | The iPhone capture app (SwiftUI, ARKit), built on a Mac with Xcode |
+| `infra/` | Later; not created yet |
 
 ## Doc system
 
