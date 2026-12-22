@@ -1,0 +1,285 @@
+import hashlib
+import io
+import json
+import time
+import zipfile
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from svc_helpers import (
+    AUTH,
+    HEADER,
+    TOKEN,
+    LiveServer,
+    collect_events,
+    depth_png,
+    make_app,
+    png_bytes,
+    record,
+    upload,
+)
+
+API = "/api/v1"
+SERVER = "http://recce.test:9000"
+SERVER_TOKEN = "server-token"  # noqa: S105
+
+PLY = (
+    b"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n"
+    b"property float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
+    b"0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"
+)
+DATASHEET = {
+    "datasheet": 1,
+    "kind": "full",
+    "scale": {"state": "metric-from-priors", "statement": "Metres, from the phone's poses."},
+    "coverage": {"surface_share": {"seen_well": 0.8}},
+    "limits": ["000001.png sees only the floor.", "The ceiling is not seen."],
+    "provenance": {"file": "/home/someone/private/path.json"},
+    "georeference": {"lat": 1, "lon": 2},
+}
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class FakeServer:
+    """Contract 3 in memory: blobs, one job that runs then finishes, shares."""
+
+    def __init__(self, job_state="done", mesh=PLY) -> None:
+        self.blobs: dict[str, bytes] = {}
+        self.puts: list[str] = []
+        self.jobs: list[dict] = []
+        self.shares: list[dict] = []
+        self.polls = 0
+        self.job_state = job_state
+        self.mesh = mesh
+
+    def client(self, server: str, token: str) -> httpx.Client:
+        return httpx.Client(
+            transport=httpx.MockTransport(self.handle),
+            base_url=server.rstrip("/") + "/server/v1/",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == f"Bearer {SERVER_TOKEN}"
+        path = request.url.path.removeprefix("/server/v1/")
+        if path.startswith("blobs/"):
+            key = path.removeprefix("blobs/")
+            if request.method == "HEAD":
+                return httpx.Response(200 if key in self.blobs else 404)
+            if request.method == "PUT":
+                assert sha(request.content) == key, "the store refuses a different hash"
+                self.blobs[key] = request.content
+                self.puts.append(key)
+                return httpx.Response(201)
+            return httpx.Response(200, content=self.blobs[key])
+        if path == "jobs" and request.method == "POST":
+            self.jobs.append(json.loads(request.content))
+            return httpx.Response(200, json={"job_id": "sj-1"})
+        if path == "jobs/sj-1":
+            self.polls += 1
+            if self.job_state == "failed":
+                return httpx.Response(200, json={"state": "failed", "error": "no gpu"})
+            if self.polls < 3:
+                return httpx.Response(200, json={"state": "running", "progress": 0.5})
+            mesh_sha = sha(self.mesh)
+            sheet = json.dumps(DATASHEET).encode()
+            self.blobs[mesh_sha], self.blobs[sha(sheet)] = self.mesh, sheet
+            outputs = {"mesh": mesh_sha, "datasheet": sha(sheet)}
+            return httpx.Response(200, json={"state": "done", "progress": 1, "outputs": outputs})
+        if path == "shares":
+            self.shares.append(json.loads(request.content))
+            return httpx.Response(200, json={"share_id": "s" * 22, "url": f"/s/{'s' * 22}/"})
+        return httpx.Response(404)
+
+
+def wait_for(client, project, job_id, want=("done", "failed"), timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"{API}/projects/{project}/jobs/{job_id}").json()
+        if job["state"] in want:
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"job did not settle: {job}")
+
+
+@pytest.fixture
+def fake():
+    return FakeServer()
+
+
+@pytest.fixture
+def fclient(tmp_path, fake):
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        yield c
+
+
+@pytest.fixture
+def filled(fclient):
+    pid = fclient.post(f"{API}/projects", json={"name": "Room"}).json()["id"]
+    run = fclient.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    for i in (1, 2, 3):
+        assert upload(fclient, pid, run, i).status_code == 202
+    return pid
+
+
+def start(client, pid):
+    resp = client.post(
+        f"{API}/projects/{pid}/full-pass", json={"server": SERVER, "server_token": SERVER_TOKEN}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["job_id"]
+
+
+def test_full_pass_sends_depth_and_poses_never_the_photographs(fclient, filled, fake):
+    job_id = start(fclient, filled)
+    job = wait_for(fclient, filled, job_id)
+    assert job["state"] == "done" and job["progress"] == 1.0
+    assert job["result"]["scale_state"] == "metric-from-priors"
+
+    body = fake.jobs[0]
+    assert body["kind"] == "full_pass" and body["recipe"] == "e2e-1"
+    inputs = body["inputs"]
+    assert set(inputs) == {"intrinsics", "poses", "depth", "confidence", "preview"}
+    assert len(inputs["depth"]) == 3 and len(inputs["confidence"]) == 3
+    intrinsics = json.loads(fake.blobs[inputs["intrinsics"]])
+    assert intrinsics[0]["fx"] == 50.0 and intrinsics[0]["width"] == 64
+    poses = json.loads(fake.blobs[inputs["poses"]])
+    assert poses[0]["direction"] == "camera_to_world"
+    assert poses[0]["position"] == {"x": 1.0, "y": 0.0, "z": 0.0}
+    assert json.loads(fake.blobs[inputs["preview"]])["scale_state"] == "metric-from-priors"
+    assert not any(sha(png_bytes((i * 7 % 255, 20, 30))) in fake.blobs for i in (1, 2, 3))
+
+
+def test_full_pass_uploads_only_what_the_server_lacks(fclient, filled, fake):
+    fake.blobs[sha(depth_png())] = depth_png()  # the server already has the depth image
+    wait_for(fclient, filled, start(fclient, filled))
+    assert sha(depth_png()) not in fake.puts
+    assert sha(depth_png(2)) in fake.puts
+
+
+def test_outputs_are_stored_in_the_project_and_served(fclient, filled, tmp_path):
+    job = wait_for(fclient, filled, start(fclient, filled))
+    mesh = job["result"]["mesh"]
+    assert mesh.startswith("recce/reconstructions/rec-") and "/products/" in mesh
+    served = fclient.get(f"{API}/projects/{filled}/files/{mesh}")
+    assert served.status_code == 200 and served.content == PLY
+    sheet = fclient.get(f"{API}/projects/{filled}/datasheet").json()
+    assert sheet["kind"] == "full" and sheet["scale"]["state"] == "metric-from-priors"
+
+
+def test_files_route_serves_only_products(fclient, filled):
+    job = wait_for(fclient, filled, start(fclient, filled))
+    rec = job["result"]["reconstruction"]
+    base = f"{API}/projects/{filled}/files"
+    refused = [
+        "project.json",
+        "recce/project.json",
+        "recce/catalog.sqlite3",
+        f"recce/reconstructions/{rec}/datasheet.json",
+        f"recce/reconstructions/{rec}/products",
+        "runs",
+        "../../../etc/passwd",
+        f"recce/reconstructions/{rec}/products/../datasheet.json",
+        f"recce/reconstructions/{rec}/products/%2e%2e/datasheet.json",
+        f"recce/reconstructions/{rec}/products/..%2f..%2f..%2fproject.json",
+        "/etc/passwd",
+    ]
+    for path in refused:
+        resp = fclient.get(f"{base}/{path}")
+        assert resp.status_code in (404, 400), (path, resp.status_code)
+    runs = list((fclient.app.state.store.get(filled).path / "runs").glob("*/images/*"))
+    original = runs[0].relative_to(fclient.app.state.store.get(filled).path)
+    assert fclient.get(f"{base}/{original}").status_code == 404
+    assert TestClient(fclient.app).get(f"{base}/{job['result']['mesh']}").status_code == 401
+
+
+def test_job_status_events_reach_the_stream(tmp_path, fake):
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with LiveServer(app) as live:
+        http = httpx.Client(base_url=f"{live.url}{API}", headers=AUTH)
+        pid = http.post("/projects", json={"name": "J"}).json()["id"]
+        run = http.post(f"/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        http.post(
+            f"/projects/{pid}/runs/{run}/photos",
+            files={"image": ("1.png", png_bytes(), "image/png")},
+            data={"meta": json.dumps(record(1))},
+        )
+        app.state.drain(pid)
+        events, ready, done = collect_events(
+            f"{live.url}{API}/projects/{pid}/events?token={TOKEN}", 3, timeout=10
+        )
+        assert ready.wait(5)
+        http.post(
+            f"/projects/{pid}/full-pass",
+            json={"server": SERVER, "server_token": SERVER_TOKEN},
+        )
+        assert done.wait(10) or events
+        states = [e[1]["state"] for e in events if e[0] == "job_status"]
+        assert states[0] == "running"
+        http.close()
+
+
+def test_a_failed_server_job_fails_ours_with_the_reason(tmp_path):
+    fake = FakeServer(job_state="failed")
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "F"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        job = wait_for(c, pid, start(c, pid))
+        assert job["state"] == "failed" and "no gpu" in job["error"]
+        # A failed job leaves the project free to try again.
+        assert (
+            c.post(
+                f"{API}/projects/{pid}/full-pass",
+                json={"server": SERVER, "server_token": SERVER_TOKEN},
+            ).status_code
+            == 200
+        )
+
+
+def test_full_pass_refusals(fclient):
+    pid = fclient.post(f"{API}/projects", json={"name": "Empty"}).json()["id"]
+    body = {"server": SERVER, "server_token": SERVER_TOKEN}
+    assert fclient.post(f"{API}/projects/{pid}/full-pass", json=body).status_code == 409
+    bad = {"server": "ftp://x", "server_token": "t"}
+    assert fclient.post(f"{API}/projects/{pid}/full-pass", json=bad).status_code == 422
+    assert fclient.get(f"{API}/projects/{pid}/jobs/job-nope").status_code == 404
+
+
+def test_share_publishes_a_data_only_bundle(fclient, filled, fake):
+    assert fclient.post(f"{API}/projects/{filled}/shares", json={}).status_code == 409
+    wait_for(fclient, filled, start(fclient, filled))
+    resp = fclient.post(f"{API}/projects/{filled}/shares", json={"kind": "anonymous"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["url"] == f"{SERVER}/s/{'s' * 22}/"
+    posted = fake.shares[0]
+    assert posted["kind"] == "anonymous"
+    bundle = zipfile.ZipFile(io.BytesIO(fake.blobs[posted["bundle"]]))
+    assert sorted(bundle.namelist()) == ["about.json", "mesh.glb"]
+    assert bundle.read("mesh.glb")[:4] == b"glTF"  # the PLY was converted
+    about = json.loads(bundle.read("about.json"))
+    assert about == {
+        "scale": {"statement": "Metres, from the phone's poses."},
+        "coverage": {"surface_share": {"seen_well": 0.8}},
+        "limits": ["photo 1 sees only the floor.", "The ceiling is not seen."],
+    }
+    text = json.dumps(about)
+    assert "private" not in text and "georeference" not in text and ".png" not in text
+
+
+def test_share_refuses_other_kinds_and_an_unusable_mesh(tmp_path):
+    fake = FakeServer(mesh=b"not a mesh at all")
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "S"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        wait_for(c, pid, start(c, pid))
+        assert c.post(f"{API}/projects/{pid}/shares", json={"kind": "protected"}).status_code == 422
+        assert c.post(f"{API}/projects/{pid}/shares", json={}).status_code == 422
