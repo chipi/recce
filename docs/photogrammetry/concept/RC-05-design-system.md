@@ -336,8 +336,9 @@ connected. Learn is a feature inside the product (brief §4): a term in any view
 | Import | A source (folder, plugged-in camera, card, phone), the photographs found grouped by run, duplicates left out with a count, then the preview starts |
 | Empty project | What to do first: import, or pair the phone |
 | Preview running | The build-up live (7.1), a count of photographs waiting, registered and held, and the latest gap list |
-| Full pass at home | The job's stages and machines, its cost so far, and that the laptop may close; results arrive when the Studio next reaches home |
-| Closing during a job | The Studio asks whether to keep the job running at home |
+| Full pass on the server | The job's stages and render agents, its cost so far, and that the laptop may close; results arrive when the Studio next reaches the server |
+| Closing during a job | The Studio asks whether to keep the job running on the Recce server |
+| Share | Choose what to publish (mesh, splat, camera path, the About card, photographs only if added), anonymous or protected (password or invite), an expiry; the link to copy; a list of live shares with their view counts and a revoke button |
 | Offline | What works alone (everything but sending a job home or renting), stated in the status bar |
 | Error | What failed, in words, the stage and the photograph if any, and the next action; never only a code |
 | Loading a large scene | Cameras and the sparse model first, then mesh and splat as they stream |

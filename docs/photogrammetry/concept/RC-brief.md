@@ -361,7 +361,19 @@ plain to anyone who knows the field:
   capture app is a product, not only prototype RC-P11; it lives in `apps/ios/` and starts with
   the least that writes a capture set and sends it to the Studio.
 - **The engine's libraries are approved** *(owner, 2026-12-22)*. The libraries the build needs
-  (those the prototypes used and RC-04 lists) are added once the concept package is closed.
+  (those the prototypes used and RC-04 lists) are added once the concept package is closed. The
+  owner confirmed the whole list, including those no prototype ran, the same day.
+- **Modules, and who coordinates** *(owner, 2026-12-22)*. Work in the field with what is at hand,
+  use machines at home or rented ones for the heavy work, through a coordinator. The Studio
+  coordinates the preview; a Recce server coordinates full passes and runs at home (the X3), on a
+  rented cloud machine, or inside the Studio when alone. Render agents do the work on any machine.
+  This refines the 2026-11-23 decision that the X3 coordinates. Detail in RC-04 §3.
+- **Shares** *(owner, 2026-12-22)*. A model is shared by a link from the Recce server's share
+  gateway, anonymous or protected; viewers need no Recce and no tailnet.
+- **Platforms and stack** *(owner, 2026-12-22)*. The Studio ships for macOS first, then Linux and
+  Windows; the web UI is SvelteKit; the Studio bundles ExifTool, Brush and the IBM Plex fonts; the
+  capture app reaches the phone through TestFlight under the owner's Apple Developer account, and
+  its image encoding is a setting, HEIC at high quality by default.
 
 ### Open from the start
 

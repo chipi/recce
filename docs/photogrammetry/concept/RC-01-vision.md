@@ -300,8 +300,8 @@ checked against Recce's. Without AI, Recce is complete.
 **Measured, not assumed.** Recce began from complaints about existing tools and measured each one
 before trying to fix it; a recipe changes only when its scores on known scenes say so.
 
-**It is the person's.** Open source, running on their machines, with no Recce cloud to send
-anything to.
+**It is the person's.** Open source, running on their machines, with no Recce-run service to send
+anything to; a Recce server is the person's own, at home or on a machine they rent.
 
 ## Why now
 
@@ -351,7 +351,8 @@ a robot's capture set and frame).
 
 ## What Recce refuses to be
 
-Not a cloud service: there is no Recce server to send photographs to. Not a survey instrument:
+Not a cloud service: there is no Recce-run service to send photographs to; a Recce server is the
+person's own, at home or on a machine they rent. Not a survey instrument:
 reconstructions state their limits instead of claiming a grade. Not the controller of robots or
 drones: they capture with their own software, and Recce tells them what is missing. Not dependent
 on AI.

@@ -1,6 +1,6 @@
 # RC-02 — Project Concept
 
-**Version:** 0.2 · Draft
+**Version:** 0.3 · Draft
 **Date:** 2026-12-22
 **Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
 [RC-04 Technical Architecture](RC-04-technical-architecture.md) ·
@@ -44,9 +44,9 @@ seams, wrong colour underwater, untrustworthy scale, slowness
 |---|---|
 | **Captures** | A phone with the capture app; DSLR and mirrorless RAW; GoPro and other video; drones with GPS and RTK; robots' capture sets; underwater behind a flat port (a dome port later) |
 | **Use cases** | The heritage diver, the survey drone, the robot in a hazard, the enthusiast, the estate agent (RC-01) |
-| **The work** | Ingest and develop, the preview as photographs arrive, the gap list, the full pass (dense geometry, mesh, texture, splat), scale and accuracy from a toolbox of references, the datasheet and the quality report, exports for tools and robots; shared links, designed later (RC-04 §6) |
-| **Machines** | The laptop alone (macOS and Windows, Linux too); a GPU next to it; the person's home machines over their own network; rented CUDA GPUs for a night |
-| **Readers of the result** | A person, through the Studio or the web (shared links later); a robot's planner, through `gaps.json` and the capture-set format; an agent, through MCP |
+| **The work** | Ingest and develop, the preview as photographs arrive, the gap list, the full pass (dense geometry, mesh, texture, splat), scale and accuracy from a toolbox of references, the datasheet and the quality report, exports for tools and robots, shares by link |
+| **Machines** | The laptop alone (macOS first, then Linux and Windows); a GPU next to it; the person's home machines over their own network; rented CUDA GPUs for a night |
+| **Readers of the result** | A person, through the Studio, the web or a share link (no Recce or account needed); a robot's planner, through `gaps.json` and the capture-set format; an agent, through MCP |
 
 ## How it is used
 
@@ -65,10 +65,12 @@ an original (RC-03 §3).
 | Surface | What it is | Detail |
 |---|---|---|
 | **Recce Studio** | The web interface and the local engine, packaged in Electron *(owner, 2026-11-27)* | RC-04 §6 |
-| **Recce on the web** | The same interface, served by the home engine on the person's own network | RC-04 §6 |
+| **Recce on the web** | The same interface, served by the Recce server on the person's own network | RC-04 §6 |
+| **Recce server** | Coordinates full passes over render agents, keeps working sets and results, and serves shares; runs at home, on a rented cloud machine, or inside the Studio *(owner, 2026-12-22)* | RC-04 §3 |
+| **Shares** | A link anyone can open, anonymous or protected, from the server's share gateway *(owner, 2026-12-22)* | RC-04 §3.1 |
 | **Capture app** | iPhone first; photographs with ARKit's pose, intrinsics and depth, sent to the Studio as they are taken; ships from this repository, minimal *(owner, 2026-12-22)* | RC-04 §5 |
 | **Station** | The engine beside a robot's operator, receiving capture sets and returning the gap list | RC-01, RC-04 §3 |
-| **Workers** | The engine's workers on home machines and rented GPUs | RC-04 §3 |
+| **Render agents** | Do the heavy work on any machine: the X3, the GB10, rented GPUs | RC-04 §3.2 |
 | **HTTP API, MCP, CLI** | The same verbs for programs, agents and robots | RC-04 §2.4 |
 
 ## The design position
@@ -106,9 +108,10 @@ the owner to confirm:
 
 - A Python engine (`recon`) on COLMAP through pycolmap; dense depth on CUDA and HIP workers,
   gsplat on CUDA; Brush for splats on the laptop (to verify in the build).
-- The preview runs where the photographs land; a full pass is a job handed to the home engine,
-  which spreads it over its workers and rented GPUs *(proposed)*.
-- Workers pull leased tasks over HTTP *(proposed)*; data moves by content hash.
+- Five modules with one responsibility each *(owner, 2026-12-22)*: the Studio coordinates the
+  preview; a Recce server (at home, in the cloud or inside the Studio) coordinates full passes
+  over render agents and serves shares.
+- Render agents pull leased tasks over HTTP *(proposed)*; data moves by content hash.
 - Thin faces over one engine service; one three.js scene with Spark for splats.
 
 ## The licence and its boundary
