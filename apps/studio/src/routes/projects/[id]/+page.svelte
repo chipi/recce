@@ -64,6 +64,10 @@
         received += 1;
         break;
       case 'photo_registered': {
+        if (e.data.reset || !e.data.camera) {
+          void loadSnapshot();
+          break;
+        }
         // A camera already drawn came from the snapshot; its points are in the snapshot too.
         if (addCam(e.data.camera, true)) {
           scene.appendPoints(e.data.new_points.xyz, e.data.new_points.rgb);
@@ -71,7 +75,7 @@
           pointCount = scene.pointCount;
           scene.fit();
         }
-        held = held.filter((h) => h.photo_id !== e.data.camera.photo_id);
+        held = held.filter((h) => h.photo_id !== e.data.camera?.photo_id);
         break;
       }
       case 'photo_held':
@@ -90,6 +94,19 @@
         if (job && e.data.job_id === job.id) onJob(e.data.state, e.data.progress);
         break;
     }
+  }
+
+  async function loadSnapshot() {
+    const snap: Snapshot = await api.preview(id);
+    scaleState = snap.scale_state;
+    frame = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
+    runs = [];
+    scene!.setSnapshot(snap, runIndex);
+    registered = snap.cameras.filter((c) => c.registered).length;
+    for (const c of snap.cameras) if (c.registered) runs[runIndex(c.run_id)].registered += 1;
+    // Every photograph the engine holds is in the snapshot, joined or not.
+    received = Math.max(received, snap.cameras.length);
+    pointCount = scene!.pointCount;
   }
 
   async function loadDatasheet() {
@@ -113,13 +130,7 @@
     (async () => {
       try {
         api.health().then((h) => (mockMode = h.version.includes('mock'))).catch(() => {});
-        const snap: Snapshot = await api.preview(id);
-        scaleState = snap.scale_state;
-        frame = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
-        scene!.setSnapshot(snap, runIndex);
-        registered = snap.cameras.filter((c) => c.registered).length;
-        for (const c of snap.cameras) if (c.registered) runs[runIndex(c.run_id)].registered += 1;
-        pointCount = scene!.pointCount;
+        await loadSnapshot();
         gaps = (await api.gaps(id).catch(() => ({ gaps: [] }))).gaps;
         scene!.setGaps(gaps, null);
         await loadDatasheet();
@@ -269,12 +280,14 @@
     {/if}
   </aside>
 
+  <div class="stage">
   <section class="view" bind:this={host} aria-label="3D scene"></section>
   <div class="chips">
     <span class={['chip', connected ? 'ok' : 'warn']}>{connected ? 'Live' : 'Reconnecting'}</span>
     <span class="chip">Scale: <b class="mono">{scaleState}</b></span>
     <span class="chip">Frame: <b class="mono">{frame || 'unknown'}</b></span>
     {#if runEnded}<span class="chip ok">{runEnded} {runEnded === 1 ? 'run' : 'runs'} ended</span>{/if}
+  </div>
   </div>
 
   <aside class="right">
@@ -354,8 +367,19 @@
   h2 { font-size: var(--fs-lg); display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); }
   h3 { font-size: var(--fs-sm); color: var(--text-faint); text-transform: uppercase; letter-spacing: .08em; margin-top: var(--sp-2); }
   p { margin: 0; }
+  .stage { position: relative; min-width: 0; min-height: 0; display: grid; }
   .view { background: var(--view-bg); min-width: 0; min-height: 0; overflow: hidden; }
-  .chips { position: absolute; left: 302px; top: var(--sp-3); display: flex; gap: var(--sp-2); z-index: 1; }
+  .chips {
+    position: absolute; left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); z-index: 1;
+    display: flex; flex-wrap: wrap; gap: var(--sp-2); pointer-events: none;
+  }
+  /* A phone or a narrow window: the scene first and full width, then the gap list, then the counts. */
+  @media (max-width: 900px) {
+    .studio { grid-template-columns: minmax(0, 1fr); height: auto; }
+    .stage { order: 1; height: 62vh; }
+    .right { order: 2; border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
+    .left { order: 3; border-right: 0; border-top: 1px solid var(--border); overflow: visible; }
+  }
   .chips .chip { background: rgba(12, 15, 20, .86); }
   .counts { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-3); margin: 0; }
   .counts dd, .sheet dd { margin: 0; text-align: right; }

@@ -118,7 +118,8 @@ export type StudioEvent =
   | { type: 'photo_received'; data: { photo_id: string } }
   | {
       type: 'photo_registered';
-      data: { camera: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number };
+      // reset: aligning to the priors moved the whole model; the scene reloads the snapshot.
+      data: { camera?: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number; reset?: boolean };
     }
   | { type: 'photo_held'; data: { photo_id: string; reason: string } }
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; photo_id?: string; latency_ms?: number } }

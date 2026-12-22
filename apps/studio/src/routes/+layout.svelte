@@ -40,4 +40,11 @@
   main { min-height: 0; overflow: auto; }
   .tok { display: flex; gap: var(--sp-2); align-items: center; }
   .tok input { width: 260px; }
+  /* A phone: the bar wraps instead of squeezing every word onto two lines. */
+  @media (max-width: 600px) {
+    .shell { grid-template-rows: auto minmax(0, 1fr); }
+    .topbar { flex-wrap: wrap; height: auto; row-gap: var(--sp-2); padding-block: var(--sp-2); }
+    .topbar :global(a), .topbar :global(.btn), .topbar :global(.chip) { white-space: nowrap; }
+    .tok input { width: 100%; }
+  }
 </style>
