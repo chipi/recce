@@ -298,6 +298,12 @@ def _few_total_gap(inp: mv.Inputs, tracker: GapTracker, registered: int) -> list
     ]
 
 
+def _unjoined_severity(p) -> dict:
+    if p.prior_usable:
+        return _severity("minor", 0.3, "image not registered; placed by its prior pose")
+    return _severity("major", 0.7, "image not registered; location unknown")
+
+
 def _unjoined_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
     out = []
     joined = set(inp.registered_uids())
@@ -321,7 +327,7 @@ def _unjoined_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                 "kind": "photo_not_joined",
                 "scope": "photo",
                 "status": _status(tracker, gid),
-                "severity": _severity("major", 0.7, "image not registered; location unknown"),
+                "severity": _unjoined_severity(p),
                 "region": None,
                 "evidence": {
                     "photo": {"id": p.photo_id, "run_id": p.run_id, "sha256": p.sha256},
@@ -353,7 +359,12 @@ def build_gaps(
     """The gap list of the model now; `current_run` is the run that finds these gaps."""
     tracker.begin(current_run)
     registered = len(inp.registered_uids())
-    table = mv.point_table(inp.recon)
+    # Components with no shared frame (no priors) cannot be binned together; judge the largest.
+    comps = inp.comps
+    if not inp.aligned and len(comps) > 1:
+        biggest = max(comps, key=lambda c: comps[c].num_reg_images())
+        comps = {biggest: comps[biggest]}
+    table = mv.point_table(comps)
     gaps: list[dict] = []
     if registered >= MIN_PHOTOS:
         gaps += _thin_gaps(inp, table, tracker) + _few_gaps(inp, table, tracker)

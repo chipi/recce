@@ -41,11 +41,11 @@ def meta(i: int, run: str = "run-a", **kw) -> PhotoMeta:
     return PhotoMeta(**(base | kw))
 
 
-def feed(session: PreviewSession, tmp_path: Path, azimuths, run="run-a", priors=False):
+def feed(session, tmp_path: Path, azimuths, run="run-a", priors=False, other=False):
     events = []
     for i, az in enumerate(azimuths):
         centre = sc.arc_centre(az)
-        img = sc.write_jpeg(tmp_path / f"{run}-{i}.jpg", sc.render(centre))
+        img = sc.write_jpeg(tmp_path / f"{run}-{i}.jpg", sc.render(centre, other))
         extra = {"pose_record": sc.arkit_record(centre), "pose_source": "belief"} if priors else {}
         events += session.add_photo(img, meta(i, run, **extra))
     return events
@@ -101,6 +101,8 @@ def test_snapshot_shape_is_flat_points_and_structured_poses(no_priors):
         "photo_id",
         "run_id",
         "registered",
+        "component",
+        "placed_by",
         "position",
         "orientation",
         "direction",
@@ -465,3 +467,42 @@ def test_a_limited_tracking_state_keeps_a_prior_out_of_the_alignment():
     assert not meta(0, pose=pose, tracking_state="limited:excessiveMotion").prior_usable
     assert not meta(0, pose=pose, tracking_state="not_available").prior_usable
     assert not meta(0).prior_usable
+
+
+def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", ARKIT_HEADER)
+    azimuths = [30, 38, 46]
+    feed(session, tmp_path, azimuths, run="run-a", priors=True)
+    # The same camera poses seeing a room that shares no feature with the first.
+    session.start_run("run-b", ARKIT_HEADER)
+    feed(session, tmp_path, azimuths, run="run-b", priors=True, other=True)
+    stray_centre = sc.arc_centre(40)
+    stray = sc.write_jpeg(tmp_path / "stray.jpg", sc.noise_image())
+    session.add_photo(
+        stray,
+        meta(9, "run-b", pose_record=sc.arkit_record(stray_centre), pose_source="belief"),
+    )
+    session.end_run("run-b")
+
+    snap = session.snapshot()
+    cams = snap["cameras"]
+    joined = [c for c in cams if c["registered"]]
+    assert len(joined) == 6
+    assert {c["component"] for c in joined} == {0, 1}
+    assert snap["scale_state"] == "metric-from-priors"
+    for c in joined:
+        i = int(c["photo_id"].split(".")[0])
+        got = np.array([c["position"][k] for k in "xyz"])
+        assert np.linalg.norm(got - sc.arc_centre(azimuths[i])) < 0.3, c["photo_id"]
+    placed = [c for c in cams if not c["registered"]]
+    assert len(placed) == 1
+    assert placed[0]["placed_by"] == "prior"
+    assert placed[0]["component"] is None
+    assert np.allclose([placed[0]["position"][k] for k in "xyz"], stray_centre, atol=1e-6)
+
+    q = session.quality()["registration"]
+    assert q["components"] == 2
+    assert q["component_sizes"] == [3, 3]
+    gap = next(g for g in session.gaps()["gaps"] if g["kind"] == "photo_not_joined")
+    assert gap["severity"]["level"] == "minor"

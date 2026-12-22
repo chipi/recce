@@ -29,7 +29,10 @@ def _texture(seed: int) -> np.ndarray:
     return (img * 255).astype(np.uint8)
 
 
-_TEXTURES = {name: _texture(seed) for seed, name in enumerate(("floor", "wall_x", "wall_y"))}
+_NAMES = ("floor", "wall_x", "wall_y")
+_TEXTURES = {name: _texture(seed) for seed, name in enumerate(_NAMES)}
+# The same room with other surfaces: a second scene in the same frame that shares no features.
+_OTHER = {name: _texture(10 + seed) for seed, name in enumerate(_NAMES)}
 
 
 def look_at(centre: np.ndarray, target: np.ndarray = TARGET) -> tuple[np.ndarray, np.ndarray]:
@@ -51,7 +54,7 @@ def arc_centre(azimuth_deg: float, radius: float = 4.2, elevation_deg: float = 3
     return TARGET + offset
 
 
-def render(centre: np.ndarray) -> np.ndarray:
+def render(centre: np.ndarray, other: bool = False) -> np.ndarray:
     """A grey image of the corner as seen from `centre`, looking at `TARGET`."""
     rot, _ = look_at(centre)
     u, v = np.meshgrid(np.arange(W), np.arange(H))
@@ -74,7 +77,7 @@ def render(centre: np.ndarray) -> np.ndarray:
         )
         map_x = (hit[..., others[0]] * TEXELS_PER_M).astype(np.float32)
         map_y = (hit[..., others[1]] * TEXELS_PER_M).astype(np.float32)
-        sampled = cv2.remap(_TEXTURES[name], map_x, map_y, cv2.INTER_LINEAR)
+        sampled = cv2.remap((_OTHER if other else _TEXTURES)[name], map_x, map_y, cv2.INTER_LINEAR)
         out[inside] = sampled[inside]
         best[inside] = t[inside]
     return out

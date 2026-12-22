@@ -80,7 +80,7 @@ class Pose:
 class Inputs:
     """Everything the quality, datasheet and gap rules read from a session."""
 
-    recon: pycolmap.Reconstruction | None
+    comps: dict[int, pycolmap.Reconstruction]
     photos: list[PhotoMeta]
     image_ids: dict[str, int]
     held: dict[str, dict]
@@ -94,10 +94,11 @@ class Inputs:
     latencies: list[dict] = field(default_factory=list)
 
     def registered_uids(self) -> list[str]:
-        if self.recon is None:
-            return []
-        regs = {int(i) for i in self.recon.reg_image_ids()}
+        regs = {int(i) for r in self.comps.values() for i in r.reg_image_ids()}
         return [p.uid for p in self.photos if self.image_ids.get(p.uid) in regs]
+
+    def component_sizes(self) -> list[int]:
+        return sorted((int(r.num_reg_images()) for r in self.comps.values()), reverse=True)
 
     @property
     def scale_state(self) -> str:
@@ -119,14 +120,23 @@ class PointTable:
     images: list[list[int]]
 
 
-def point_table(recon: pycolmap.Reconstruction | None) -> PointTable:
+def point_table(comps: dict[int, pycolmap.Reconstruction]) -> PointTable:
+    """Points of every component together; a point's rays use only its own component's cameras."""
     empty = PointTable(np.zeros((0, 3)), np.zeros(0, int), np.zeros(0), np.zeros(0), [])
-    if recon is None or recon.num_points3D() == 0:
+    xyz, n_obs, ang, err, imgs = [], [], [], [], []
+    for recon in comps.values():
+        _collect_points(recon, xyz, n_obs, ang, err, imgs)
+    if not xyz:
         return empty
+    return PointTable(np.array(xyz), np.array(n_obs), np.array(ang), np.array(err), imgs)
+
+
+def _collect_points(recon, xyz, n_obs, ang, err, imgs) -> None:
+    if recon.num_points3D() == 0:
+        return
     centres = {
         int(i): np.asarray(recon.image(i).projection_center()) for i in recon.reg_image_ids()
     }
-    xyz, n_obs, ang, err, imgs = [], [], [], [], []
     for p in recon.points3D.values():
         ids = [int(e.image_id) for e in p.track.elements][:MAX_TRACK_FOR_ANGLE]
         ids = [i for i in ids if i in centres]
@@ -140,9 +150,6 @@ def point_table(recon: pycolmap.Reconstruction | None) -> PointTable:
         ang.append(np.degrees(np.arccos(cos)))
         err.append(p.error)
         imgs.append(sorted(set(ids)))
-    if not xyz:
-        return empty
-    return PointTable(np.array(xyz), np.array(n_obs), np.array(ang), np.array(err), imgs)
 
 
 def short_id(text: str, n: int = 6) -> str:
@@ -159,16 +166,25 @@ def _centre_and_orientation(image) -> tuple[dict, dict]:
 
 
 def camera_dict(
-    recon: pycolmap.Reconstruction | None,
+    comps: dict[int, pycolmap.Reconstruction],
     photos: list[PhotoMeta],
     image_ids: dict[str, int],
     uid: str,
+    place_by_prior: bool = False,
 ) -> dict:
+    """A camera as on the wire.
+
+    A photograph in a component has `registered: true` and its `component` id. One in none keeps
+    `registered: false`; with `place_by_prior` and a usable prior it still carries that prior's
+    pose, marked `placed_by: "prior"`, so the scene can draw where it was probably taken.
+    """
     meta = next(p for p in photos if p.uid == uid)
     out = {
         "photo_id": meta.photo_id,
         "run_id": meta.run_id,
         "registered": False,
+        "component": None,
+        "placed_by": None,
         "position": None,
         "orientation": None,
         "direction": "camera_to_world",
@@ -182,42 +198,59 @@ def camera_dict(
         },
     }
     iid = image_ids.get(uid)
-    if recon is not None and iid is not None and recon.exists_image(iid):
-        image = recon.image(iid)
-        if image.has_pose:
+    for comp, recon in comps.items():
+        if iid is not None and recon.exists_image(iid) and recon.image(iid).has_pose:
             out["registered"] = True
-            out["position"], out["orientation"] = _centre_and_orientation(image)
+            out["component"] = comp
+            out["position"], out["orientation"] = _centre_and_orientation(recon.image(iid))
+            return out
+    if place_by_prior and meta.prior_usable:
+        wire = meta.pose.to_wire()
+        out["placed_by"] = "prior"
+        out["position"], out["orientation"] = wire["position"], wire["orientation"]
     return out
 
 
-def point_ids(recon: pycolmap.Reconstruction | None) -> set[int]:
-    return set() if recon is None else {int(i) for i in recon.point3D_ids()}
+def point_ids(comps: dict[int, pycolmap.Reconstruction]) -> set[tuple[int, int]]:
+    """Point keys `(component, point id)`: ids repeat from 1 in every component."""
+    return {(c, int(i)) for c, r in comps.items() for i in r.point3D_ids()}
 
 
-def points_payload(recon: pycolmap.Reconstruction | None, ids: set[int] | None = None) -> dict:
+def points_payload(
+    comps: dict[int, pycolmap.Reconstruction], ids: set[tuple[int, int]] | None = None
+) -> dict:
     """`{count, xyz, rgb}` with flat lists; `ids=None` takes every point."""
-    if recon is None:
-        return {"count": 0, "xyz": [], "rgb": []}
-    chosen = sorted(point_ids(recon) if ids is None else ids)
-    pts = [recon.points3D[i] for i in chosen if recon.exists_point3D(i)]
+    chosen = sorted(point_ids(comps) if ids is None else ids)
+    pts = [comps[c].points3D[i] for c, i in chosen if c in comps and comps[c].exists_point3D(i)]
     xyz = np.array([p.xyz for p in pts], dtype=float).reshape(-1)
     rgb = np.array([p.color for p in pts], dtype=int).reshape(-1)
     return {"count": len(pts), "xyz": xyz.tolist(), "rgb": rgb.tolist()}
 
 
 def snapshot(
-    recon: pycolmap.Reconstruction | None,
+    comps: dict[int, pycolmap.Reconstruction],
     photos: list[PhotoMeta],
     image_ids: dict[str, int],
     scale_state: str,
     frame: dict,
+    place_by_prior: bool = False,
 ) -> dict:
     return {
         "scale_state": scale_state,
         "frame": frame,
-        "cameras": [camera_dict(recon, photos, image_ids, p.uid) for p in photos],
-        "points": points_payload(recon),
+        "cameras": [camera_dict(comps, photos, image_ids, p.uid, place_by_prior) for p in photos],
+        "points": points_payload(comps),
     }
+
+
+def all_verified_pairs(db_path: Path) -> dict[tuple[int, int], int]:
+    """`(image id, image id)` with the first smaller -> inlier count, for every verified pair."""
+    db = pycolmap.Database.open(db_path)
+    try:
+        pair_ids, counts = db.read_two_view_geometry_num_inliers()
+    finally:
+        db.close()
+    return {divmod(int(i), PAIR_ID_BASE): int(n) for i, n in zip(pair_ids, counts, strict=True)}
 
 
 def verified_pairs(db_path: Path, image_id: int) -> dict[int, int]:

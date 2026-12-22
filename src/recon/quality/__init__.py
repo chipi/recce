@@ -25,16 +25,16 @@ def frame_id(inp: mv.Inputs) -> str:
 
 def residual_rms_m(inp: mv.Inputs) -> float | None:
     """RMS distance between registered camera centres and their prior positions, in metres."""
-    if not inp.aligned or inp.recon is None:
+    if not inp.aligned:
         return None
     errs = []
     for p in inp.photos:
         iid = inp.image_ids.get(p.uid)
-        if not p.prior_usable or iid is None or not inp.recon.exists_image(iid):
+        if not p.prior_usable or iid is None:
             continue
-        image = inp.recon.image(iid)
-        if image.has_pose:
-            errs.append(math.dist(image.projection_center(), p.pose.centre))
+        for recon in inp.comps.values():
+            if recon.exists_image(iid) and recon.image(iid).has_pose:
+                errs.append(math.dist(recon.image(iid).projection_center(), p.pose.centre))
     if not errs:
         return None
     return float(np.sqrt(np.mean(np.square(errs))))
@@ -123,11 +123,11 @@ def build_quality(inp: mv.Inputs) -> dict:
             "images": total,
             "registered": registered,
             "rate": registered / total if total else 0.0,
-            "components": 1 if registered else 0,
-            "component_sizes": [registered] if registered else [],
+            "components": len(inp.comps),
+            "component_sizes": inp.component_sizes(),
         },
         "images": _verdicts(inp),
-        "reprojection": _reprojection(mv.point_table(inp.recon)),
+        "reprojection": _reprojection(mv.point_table(inp.comps)),
         "frame": {
             "id": frame_id(inp),
             "aligned": "similarity fit to prior camera positions" if inp.aligned else "none",
@@ -204,7 +204,8 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
         "registration": {
             "photos": len(inp.photos),
             "registered": registered,
-            "components": 1 if registered else 0,
+            "components": len(inp.comps),
+            "component_sizes": inp.component_sizes(),
             "not_joined": reasons,
         },
         "products": [],
