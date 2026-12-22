@@ -355,6 +355,13 @@ plain to anyone who knows the field:
 - **The vision leads with the standard terms** *(owner, 2026-11-29)*. RC-01 uses capture,
   capture run, quality report and gap list; the mission words stay beside them as this section's
   terminology rule says.
+- **The concept package closes before the build** *(owner, 2026-12-22)*. RC-03, RC-04, RC-05,
+  RC-02 and RC-00 are all written first; each is reviewed by the advisor as it is finished.
+- **The capture app ships, from this repository, minimal** *(owner, 2026-12-22)*. The iPhone
+  capture app is a product, not only prototype RC-P11; it lives in `apps/ios/` and starts with
+  the least that writes a capture set and sends it to the Studio.
+- **The engine's libraries are approved** *(owner, 2026-12-22)*. The libraries the build needs
+  (those the prototypes used and RC-04 lists) are added once the concept package is closed.
 
 ### Open from the start
 
