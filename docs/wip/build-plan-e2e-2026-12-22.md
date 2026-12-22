@@ -90,8 +90,10 @@ these fixes. Where this section and a contract below differ, this section wins.
     scan replayed as two runs shows the second run closing gaps the first left. `vga_wide` frames
     are 640 by 480, so they understate the cost of decoding and reducing 12 MP HEICs; any latency
     number says so beside it.
-11. **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `preview` (registered poses, the
-    prior for held photos; the default) or `prior`.
+11. **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `prior` (the phone's poses; the
+    default since the first end-to-end run) or `preview` (registered poses, the prior for held
+    photos). On ARKitScenes 42444858 the preview's poses gave 2,273 pieces and a 4.55 m tall room;
+    ARKit's gave one piece of 193,573 of 199,768 faces and 2.48 m (2026-12-22).
 12. **Layout.** The plan's paths stand for E2E-1 (`src/recon/server/`, `src/recon/project/`,
     `$RECCE_PROJECTS_DIR`); RC-04 §7 and §2.5 are brought in line at integration.
 13. **The files route** serves only `recce/reconstructions/*/products/` and refuses any other
