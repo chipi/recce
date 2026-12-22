@@ -49,3 +49,6 @@ runs/
 .env
 .env.*
 !.env.example
+
+# Agent worktrees (local, per session)
+.claude/worktrees/

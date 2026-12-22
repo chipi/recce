@@ -42,6 +42,64 @@ Each module owns only its paths. Shared files (`pyproject.toml`, `uv.lock`, `Mak
 `mkdocs.yml`, `src/recon/cli.py`) are changed only at integration. No new Python dependency is
 added; the UI's npm packages are those RC-04 §8 lists.
 
+## Amendment 1: after the advisor's review (2026-12-22)
+
+The advisor's readiness review found the architecture ready and the contracts below in need of
+these fixes. Where this section and a contract below differ, this section wins.
+
+1. **The run header comes first.** `POST /projects/{id}/runs` carries the manifest header:
+   `{"kind", "device", "manifest": {"pose_convention", "frame", "clock", "depth": {"registration"}}}`
+   (RC-03 §2). `/end` carries the final manifest (the sha256 list) and `cameras`. Each photo's
+   `meta` carries its `intrinsics`. The engine converts every pose on arrival with the run's
+   declared convention and records the conversion; it never assumes one.
+2. **The simulator declares the data's true convention.** ARKitScenes `.traj` lines are
+   world-to-camera, OpenCV camera axes, a z-up world (RC-P8, RC-P10), not ARKit's. The simulator
+   sends `pose_convention: {"direction": "world_to_camera", "axes": "opencv", "up": "+z"}` and
+   intrinsics from the `.pincam` files. A `--as-arkit` mode converts to ARKit's convention
+   (camera-to-world, OpenGL axes, +y up) so the phone's ingest path is exercised before the app
+   exists. A `--two-runs` mode splits one scan into two runs.
+3. **Originals never travel** (RC-04 constraint 4). A full-pass job's inputs are
+   `{"intrinsics", "poses", "depth": [...], "confidence": [...], "preview": "<sha256>",
+   "working_images": [...]}` by hash; `working_images` are the preview's reduced images and are
+   optional (the TSDF needs none). The Studio never uploads a photograph as taken.
+4. **Depth confidence travels with depth.** `PhotoMeta.confidence_path` (8-bit PNG, ARKit's 0, 1,
+   2); job inputs carry `confidence`; `mesh/tsdf` keeps confidence 2 by default, as RC-P10 did
+   (param `min_confidence`).
+5. **One pose type.** `recon.model.Pose`: `cam_from_world`, quaternion `{"x","y","z","w"}` and
+   translation `{"x","y","z"}`, OpenCV camera axes, world z up (RC-03 §1). On the wire a camera is
+   `{"photo_id", "run_id", "registered", "position": {"x","y","z"}, "orientation":
+   {"x","y","z","w"}, "direction": "camera_to_world", "intrinsics": {...}}`; never a bare array
+   for a pose. Point clouds may stay flat arrays (`xyz`, `rgb`).
+6. **Runs in the preview.** `PhotoMeta.run_id`; `PreviewSession.start_run(run_id, header)` and
+   `end_run(run_id)`; each gap records the run that found it and, when closed, the run that
+   closed it.
+7. **Stages live in `src/recon/stages/`** (RC-04 §7), owned by module 3, imported by both server
+   and agent: `Stage(name, version, backends, fn)`; the version goes into the cache key
+   (RC-03 §1).
+8. **The share bundle is data only.** A bundle holds `mesh.glb` and `about.json`, built from
+   RC-04 §3.2's allow-list (scale statement, coverage, accuracy, limits; no file names, paths,
+   notes, EXIF, georeference). The gateway serves one fixed viewer page (owned by module 3, in
+   `src/recon/share/viewer/`) at `/s/{share_id}/` that loads the bundle's data. Share ids carry at
+   least 128 random bits; `POST /shares` returns a URL under `/s/`.
+9. **Plain HTTP and bearer tokens stay a slice limit**, on three conditions: pairing answers
+   reserve `fingerprint` and `scheme` (null in E2E-1) so TLS is additive; the iOS app's
+   `NSAllowsLocalNetworking` exception goes in E2E-2; no capture of an interior leaves loopback or
+   the owner's LAN before TLS lands.
+10. **E2E-1 proves the two bets.** Added to the done list: the two latencies of RC-04 §4.4
+    (photo received to registered, photo received to gaps updated) are measured and shown; and a
+    scan replayed as two runs shows the second run closing gaps the first left. `vga_wide` frames
+    are 640 by 480, so they understate the cost of decoding and reducing 12 MP HEICs; any latency
+    number says so beside it.
+11. **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `preview` (registered poses, the
+    prior for held photos; the default) or `prior`.
+12. **Layout.** The plan's paths stand for E2E-1 (`src/recon/server/`, `src/recon/project/`,
+    `$RECCE_PROJECTS_DIR`); RC-04 §7 and §2.5 are brought in line at integration.
+13. **The files route** serves only `recce/reconstructions/*/products/` and refuses any other
+    path.
+14. **Intrinsics.** The engine converts the principal point to COLMAP's convention (pixel centre
+    at 0.5, 0.5) on ingest and records it under `conversions`; checked on a device when the app
+    runs.
+
 ## Contract 1: the preview engine's Python interface
 
 ```python
