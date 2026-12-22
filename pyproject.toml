@@ -69,7 +69,8 @@ select = ["E", "W", "F", "I", "N", "UP", "B", "S", "C90", "RUF"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config"]
+# Test temp dirs stay in the checkout, never /tmp (a tmpfs with a fixed inode count on the X3).
+addopts = ["-ra", "--strict-markers", "--strict-config", "--basetemp=.pytest-tmp"]
 markers = [
     "unit: pure-logic tests, no I/O (fast)",
     "integration: tests touching the filesystem or external processes",

@@ -54,6 +54,6 @@ check:
 	if [ $$fail -eq 0 ]; then echo "CHECK: PASS"; else echo "CHECK: FAIL"; exit 1; fi
 
 clean:
-	rm -rf site build dist .pytest_cache .ruff_cache .coverage htmlcov
+	rm -rf site build dist .pytest_cache .pytest-tmp .ruff_cache .coverage htmlcov
 	find . -name __pycache__ -type d -not -path './.venv/*' -prune -exec rm -rf {} +
 	@echo "clean: DONE"

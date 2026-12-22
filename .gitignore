@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 .ruff_cache/
 .pytest_cache/
+.pytest-tmp/
 .mypy_cache/
 .coverage
 .coverage.*
