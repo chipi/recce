@@ -1,9 +1,10 @@
 # LL-01 — Vision: live lidar scouting
 
-**Version:** 0.2 · Draft for brainstorming
-**Date:** 2026-11-29
+**Version:** 0.3 · Draft for brainstorming
+**Date:** 2026-12-22
 **Inputs:** the owner's direction (2026-11-29) · the review of RC-01 v0.10 (2026-11-29) · the
-screenshots the owner shared (2026-11-29, summarised under Sources)
+screenshots the owner shared (2026-11-29, summarised under Sources) · the owner's answer on who
+moves the vehicle (2026-12-22)
 **Working title:** live lidar scouting; prefix LL until the product has a name. A sister product
 to [Recce](../../photogrammetry/concept/RC-01-vision.md), which is photogrammetry only.
 
@@ -58,8 +59,10 @@ conditions before the hard ones.
 
 1. **Start from what is known.** Before the vehicle goes, the laptop shows what already exists:
    public airborne lidar, open map data, an earlier run. The live map is drawn on top of it.
-2. **Send the vehicle.** It moves by its own autonomy or by an operator's hand; this product does
-   not steer it.
+2. **Send the vehicle.** It explores on its own, or an operator steers it with the live map as
+   their view, and the two can trade places during a run *(owner, 2026-12-22)*. When it explores
+   on its own, its autonomy may use the gap list to choose where to look next; this product
+   supplies that list and does not steer.
 3. **Watch the place appear.** The live map grows from the vehicle's lidar sweeps and frames,
    with coverage, the gap list and candidates worth a closer look.
 4. **Decide.** Send the vehicle further, send it back to a gap, or go in.
@@ -133,8 +136,10 @@ None of these is measured; Step 0 measured nothing with a lidar on a vehicle.
 
 ## What it refuses to be
 
-Not a navigation system: the live map is for people to decide from, never for a vehicle to steer
-by; the vehicle's own autonomy steers it. Not a detector that decides what is there: it says what
+Not a navigation system: the live map is for people to decide from, and its gap list is data a
+vehicle's own explorer may use to choose its next goal, the way Recce's gap list feeds
+robotics-lab's planner. Path planning, obstacle avoidance and control stay with the vehicle's own
+software; the live map is never a safety map to drive by. Not a detector that decides what is there: it says what
 is unseen and what looks worth a look; whether a place is safe is the people's judgement. Not a
 cloud service.
 
@@ -169,9 +174,10 @@ To shape the next version:
 
 1. **Who is the person?** The owner exploring; search and rescue; cavers; archaeologists on
    survey; tunnel, mine and drain inspection; someone else?
-2. **Who moves the vehicle?** Autonomous exploration (the vehicle chooses where to go next),
-   an operator steering it with the live map as their view, or both? Autonomous exploration
-   pulls the product towards navigation, which this draft refuses.
+2. **Who moves the vehicle?** Answered *(owner, 2026-12-22)*: both. The vehicle explores on its
+   own, or an operator steers it using the live map. Open from it: how control passes between the
+   two during a run, and what the gap list has to carry for an explorer to use it (frontiers,
+   reachability, age).
 3. **Which vehicles and sensors** does the owner have or plan to get: which drone, which rover,
    which lidar, and what budget?
 4. **The link.** Which radio, and how far does it need to reach: a few hundred metres over the
