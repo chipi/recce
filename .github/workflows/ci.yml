@@ -17,6 +17,10 @@ jobs:
         with:
           enable-cache: true
 
+      # Open3D's wheel links libEGL and libGL even on CPU; the runner image ships neither.
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libgomp1
+
       - name: Setup
         run: make setup
 
