@@ -1,0 +1,203 @@
+import json
+
+import scene
+from fastapi.testclient import TestClient
+
+from recon.agent import Agent
+from recon.server import ServerConfig, create_app
+
+B = "/server/v1"
+
+
+def _register(server, stages=("mesh/tsdf", "datasheet/full")):
+    r = server.post(f"{B}/agents/register", json={"name": "a", "stages": list(stages)})
+    return r.json()["agent_id"]
+
+
+def _job(server):
+    body = scene.upload_scene(server)
+    return server.post(f"{B}/jobs", json=body).json()["job_id"]
+
+
+def test_blob_roundtrip_and_hash_refusal(server):
+    data = b"hello"
+    h = scene.sha(data)
+    assert server.head(f"{B}/blobs/{h}").status_code == 404
+    assert server.put(f"{B}/blobs/{h}", content=data).status_code == 201
+    assert server.head(f"{B}/blobs/{h}").status_code == 200
+    assert server.get(f"{B}/blobs/{h}").content == data
+
+    wrong = server.put(f"{B}/blobs/{scene.sha(b'other')}", content=data)
+    assert wrong.status_code == 400
+    assert server.head(f"{B}/blobs/{scene.sha(b'other')}").status_code == 404
+
+
+def test_blob_name_must_be_a_hash(server):
+    assert server.put(f"{B}/blobs/..%2F..%2Fetc", content=b"x").status_code in (400, 404)
+    assert server.put(f"{B}/blobs/{'A' * 64}", content=b"x").status_code == 400
+
+
+def test_bearer_token_required_and_pairing_is_single_use(tmp_path, clock):
+    app = create_app(ServerConfig(root=tmp_path / "s"), clock)
+    c = TestClient(app)
+    assert c.get(f"{B}/jobs/job-x").status_code == 401
+    assert c.put(f"{B}/blobs/{scene.sha(b'x')}", content=b"x").status_code == 401
+
+    code = c.post(f"{B}/pairing/start").json()["code"]
+    assert len(code) == 6
+    wrong = "000000" if code != "000000" else "111111"
+    assert c.post(f"{B}/pair", json={"code": wrong}).status_code == 403
+    first = c.post(f"{B}/pair", json={"code": code})
+    assert first.status_code == 200
+    assert c.post(f"{B}/pair", json={"code": code}).status_code == 403
+    token = first.json()["token"]
+    assert c.get(f"{B}/jobs/job-x", headers={"Authorization": f"Bearer {token}"}).status_code == 404
+
+
+def test_pairing_code_expires(tmp_path, clock):
+    c = TestClient(create_app(ServerConfig(root=tmp_path / "s"), clock))
+    code = c.post(f"{B}/pairing/start").json()["code"]
+    clock.now += 301
+    assert c.post(f"{B}/pair", json={"code": code}).status_code == 403
+
+
+def test_pairing_start_refused_off_machine(tmp_path, clock):
+    c = TestClient(create_app(ServerConfig(root=tmp_path / "s"), clock), client=("203.0.113.9", 1))
+    assert c.post(f"{B}/pairing/start").status_code == 403
+
+
+def test_lease_heartbeat_expiry_and_reoffer(server, clock):
+    a1, a2 = _register(server), _register(server)
+    job = _job(server)
+
+    t = server.post(f"{B}/tasks/lease", json={"agent_id": a1}).json()
+    assert t["stage"] == "mesh/tsdf" and t["lease_s"] == 60
+    # Nothing else is queued: the datasheet task exists only after the mesh is done.
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": a2}).status_code == 204
+    assert server.get(f"{B}/jobs/{job}").json()["state"] == "running"
+
+    clock.now += 50
+    assert server.post(f"{B}/tasks/{t['task_id']}/heartbeat", json={"agent_id": a1}).json() == {
+        "lease_s": 60
+    }
+    clock.now += 50  # 100 s after the lease, but only 50 s after the renewal
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": a2}).status_code == 204
+
+    clock.now += 20  # the renewed lease lapses
+    again = server.post(f"{B}/tasks/lease", json={"agent_id": a2}).json()
+    assert again["task_id"] == t["task_id"]
+
+    # The first agent has lost the task: it can neither renew nor complete it.
+    assert (
+        server.post(f"{B}/tasks/{t['task_id']}/heartbeat", json={"agent_id": a1}).status_code == 409
+    )
+    assert (
+        server.post(
+            f"{B}/tasks/{t['task_id']}/complete", json={"agent_id": a1, "outputs": {}}
+        ).status_code
+        == 409
+    )
+
+
+def test_lease_only_to_agents_advertising_the_stage(server):
+    a = _register(server, stages=["datasheet/full"])
+    _job(server)
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": a}).status_code == 204
+
+
+def test_repeated_lapse_fails_the_job(server, clock):
+    a = _register(server)
+    job = _job(server)
+    for _ in range(3):
+        assert server.post(f"{B}/tasks/lease", json={"agent_id": a}).status_code == 200
+        clock.now += 61
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": a}).status_code == 204
+    state = server.get(f"{B}/jobs/{job}").json()
+    assert state["state"] == "failed" and "lapsed" in state["error"]
+
+
+def test_job_rejects_missing_blobs(server):
+    body = scene.upload_scene(server)
+    body["inputs"]["depth"][0]["sha256"] = scene.sha(b"never uploaded")
+    assert server.post(f"{B}/jobs", json=body).status_code == 400
+
+
+def test_full_job_with_in_process_agent(server, tmp_path):
+    job = _job(server)
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    assert agent.run_once() and agent.run_once()
+    assert not agent.run_once()
+
+    done = server.get(f"{B}/jobs/{job}").json()
+    assert done["state"] == "done" and done["progress"] == 1.0
+    assert set(done["outputs"]) >= {"mesh", "datasheet"}
+
+    sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
+    assert sheet["datasheet"] == 1
+    assert sheet["scale"]["state"] == "metric-from-priors"
+    assert sheet["registration"] == {"photos": 4, "registered": 4}
+    assert sheet["mesh"]["triangles"] > 100
+    # Four views 0.4 m apart, each seeing ~1 m wide, cover about 2 m along x.
+    assert sheet["mesh"]["bbox_max"][0] - sheet["mesh"]["bbox_min"][0] > 1.2
+    assert abs(sheet["mesh"]["bbox_max"][2]) < 0.05  # the floor is at z = 0
+
+    glb = server.get(f"{B}/blobs/{done['outputs']['mesh']}").content
+    assert glb[:4] == b"glTF"
+
+
+def test_agent_reports_stage_exception_as_task_failure(server, tmp_path):
+    body = scene.upload_scene(server)
+    # No pose anywhere: an empty preview and an empty (inline) poses document.
+    empty = json.dumps({"scale_state": "arbitrary", "cameras": []}).encode()
+    body["inputs"]["preview"] = scene.put(server, empty)
+    body["inputs"]["poses"] = {}
+    job = server.post(f"{B}/jobs", json=body).json()["job_id"]
+
+    assert Agent(server, cache_dir=tmp_path / "agent").run_once()
+    state = server.get(f"{B}/jobs/{job}").json()
+    assert state["state"] == "failed"
+    assert "nothing to fuse" in state["error"]
+
+
+def test_same_inputs_reuse_the_mesh_by_cache_key(server, tmp_path):
+    first = _job(server)
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    while agent.run_once():
+        pass
+    assert server.get(f"{B}/jobs/{first}").json()["state"] == "done"
+
+    second = _job(server)
+    # The mesh task is a cache hit, so the only task left to lease is the datasheet.
+    lease = server.post(f"{B}/tasks/lease", json={"agent_id": agent.register()}).json()
+    assert lease["stage"] == "datasheet/full" and lease["version"] == "1"
+    assert server.get(f"{B}/jobs/{second}").json()["outputs"]["mesh"]
+
+
+def test_agent_without_a_usable_backend_gets_nothing(server):
+    gpu_only = server.post(
+        f"{B}/agents/register", json={"name": "g", "backends": ["quantum"], "stages": ["mesh/tsdf"]}
+    ).json()["agent_id"]
+    _job(server)
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": gpu_only}).status_code == 204
+
+
+def test_pairing_answers_reserve_tls_fields(tmp_path, clock):
+    c = TestClient(create_app(ServerConfig(root=tmp_path / "s"), clock))
+    start = c.post(f"{B}/pairing/start").json()
+    assert start["fingerprint"] is None and start["scheme"] == "http"
+    paired = c.post(f"{B}/pair", json={"code": start["code"]}).json()
+    assert paired["fingerprint"] is None and paired["scheme"] == "http"
+
+
+def test_job_inputs_are_validated(server):
+    ok = scene.upload_scene(server)
+
+    def post(**changes):
+        inputs = {**ok["inputs"], **changes}
+        return server.post(f"{B}/jobs", json={**ok, "inputs": inputs}).status_code
+
+    assert post(depth=[]) == 400
+    assert post(preview=None, poses=None) == 400
+    assert post(preview="nothex") == 400
+    assert server.post(f"{B}/jobs", json={**ok, "params": {"poses": "magic"}}).status_code == 400
+    assert server.post(f"{B}/jobs", json={**ok, "recipe": "other"}).status_code == 400

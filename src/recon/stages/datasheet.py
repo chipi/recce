@@ -1,0 +1,78 @@
+"""datasheet/full: the datasheet of a full pass (RC-03 §5.2), from the mesh and the preview."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import trimesh
+
+STATEMENTS = {
+    "metric": "True size, in metres, from exact poses.",
+    "metric-from-priors": (
+        "Metres from the device's own pose estimates; not checked against a reference."
+    ),
+    "scaled-by-markers": "True size, from references in the scene.",
+    "arbitrary": "Size unknown.",
+}
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
+    state = snapshot.get("scale_state", "arbitrary")
+    # Cached inputs have no file extension, so the format is named instead of guessed.
+    mesh = trimesh.load(inputs["mesh_ply"], file_type="ply", process=False)
+    verts = np.asarray(mesh.vertices)
+    counts = params.get("counts", {})
+    fusion = params.get("fusion", {})
+    cameras = snapshot.get("cameras", [])
+    registered = sum(1 for c in cameras if c.get("registered"))
+    metric = state.startswith("metric") or state == "scaled-by-markers"
+    limits = [
+        "Coverage was not computed in this pass.",
+        "The mesh is fused from the phone's depth maps; where depth was missing or low "
+        "confidence the surface is absent.",
+    ]
+    if state != "arbitrary":
+        limits.append("No accuracy check: no reference or check points were given.")
+
+    sheet: dict[str, Any] = {
+        "datasheet": 1,
+        "reconstruction": "rec-" + str(params.get("job_id", "unknown")).removeprefix("job-"),
+        "kind": "full",
+        "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "scale": {"state": state, "statement": STATEMENTS.get(state, "Size unknown.")},
+        "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},
+        "mesh": {
+            "vertices": len(verts),
+            "triangles": len(mesh.faces),
+            "bbox_min": verts.min(axis=0).round(4).tolist(),
+            "bbox_max": verts.max(axis=0).round(4).tolist(),
+            "unit": "m" if metric else "model units",
+            "depth_maps": counts.get("depth_maps"),
+            "poses": fusion.get("poses"),
+            "min_confidence": fusion.get("min_confidence"),
+        },
+        "products": [
+            {"kind": "mesh", "file": "products/mesh.glb", "sha256": _sha256(inputs["mesh_glb"])},
+            {
+                "kind": "mesh_ply",
+                "file": "products/mesh.ply",
+                "sha256": _sha256(inputs["mesh_ply"]),
+            },
+        ],
+        "limits": limits,
+    }
+    if "frame" in snapshot:
+        sheet["frame"] = snapshot["frame"]
+    out = workdir / "datasheet.json"
+    out.write_text(json.dumps(sheet, indent=2))
+    return {"datasheet": out}

@@ -1,0 +1,287 @@
+"""The Recce server's HTTP API (Contract 3 of the E2E-1 build plan)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import time
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from ..share.bundle import BundleError, unpack_bundle
+from .config import ServerConfig
+from .coordinator import Coordinator, LeaseError
+from .store import BlobStore, HashMismatchError, is_sha256
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+_MAX_PAIR_FAILURES = 5
+
+
+class PairBody(BaseModel):
+    code: str
+    client_name: str = "client"
+
+
+class JobBody(BaseModel):
+    kind: str
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    recipe: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class RegisterBody(BaseModel):
+    name: str
+    backends: list[str] = Field(default_factory=lambda: ["cpu"])
+    memory_gb: float | None = None
+    stages: list[str]
+
+
+class LeaseBody(BaseModel):
+    agent_id: str
+
+
+class HolderBody(BaseModel):
+    agent_id: str | None = None
+
+
+class CompleteBody(HolderBody):
+    outputs: dict[str, str]
+
+
+class FailBody(HolderBody):
+    error: str
+
+
+class ShareBody(BaseModel):
+    bundle: str
+    kind: str = "anonymous"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+_PER_PHOTO = {"depth": "depth", "confidence": "confidence", "working_images": "image"}
+
+
+def _document_inputs(inputs: dict[str, Any], store: BlobStore) -> dict[str, str]:
+    named: dict[str, str] = {}
+    for key in ("intrinsics", "poses", "preview"):
+        value = inputs.get(key)
+        if isinstance(value, dict):
+            data = json.dumps(value, sort_keys=True).encode()
+            value = hashlib.sha256(data).hexdigest()
+            store.put(value, data)
+        if value is not None:
+            named[key] = value
+    return named
+
+
+def _photo_inputs(inputs: dict[str, Any]) -> dict[str, str]:
+    named: dict[str, str] = {}
+    for key, prefix in _PER_PHOTO.items():
+        for i, entry in enumerate(inputs.get(key, [])):
+            if not entry.get("photo_id") or not isinstance(entry.get("sha256"), str):
+                raise ValueError(f"{key}[{i}] needs a photo_id and a sha256")
+            named[f"{prefix}/{entry['photo_id']}"] = entry["sha256"]
+    return named
+
+
+def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, str], dict]:
+    """Map a job's inputs (Amendment 1, item 3) to the first task's named blob hashes.
+
+    `intrinsics`, `poses` and `preview` are JSON documents, given as a blob hash or inline (an
+    inline one is stored here). Depth, confidence and working images are `[{photo_id, sha256}]`.
+    """
+    named = _document_inputs(inputs, store) | _photo_inputs(inputs)
+    if not inputs.get("depth"):
+        raise ValueError("inputs.depth is empty: the mesh is fused from depth")
+    if "preview" not in named and "poses" not in named:
+        raise ValueError("inputs need a preview or poses: depth alone has no camera")
+    bad = sorted(h for h in named.values() if not is_sha256(h))
+    if bad:
+        raise ValueError(f"not sha256 hashes: {bad}")
+    missing = sorted(h for h in named.values() if not store.has(h))
+    if missing:
+        raise ValueError(f"blobs not uploaded: {missing}")
+    counts = {
+        "photos": len(inputs["depth"]),
+        "depth_maps": len(inputs["depth"]),
+        "confidence_maps": len(inputs.get("confidence", [])),
+        "working_images": len(inputs.get("working_images", [])),
+    }
+    return named, counts
+
+
+def create_app(  # noqa: C901 -- one closure holds the route table
+    config: ServerConfig | None = None, clock: Callable[[], float] = time.time
+) -> FastAPI:
+    cfg = config or ServerConfig()
+    cfg.root.mkdir(parents=True, exist_ok=True)
+    bundles_dir = cfg.bundles_dir or cfg.root / "bundles"
+    store = BlobStore(cfg.root / "blobs")
+    coord = Coordinator(cfg.root / "server.sqlite", clock, cfg.lease_s, cfg.max_attempts)
+    pairing: dict[str, Any] = {"code": None, "expires": 0.0, "failures": 0}
+
+    app = FastAPI(title="Recce server", docs_url=None, redoc_url=None)
+    app.state.coordinator = coord
+    app.state.store = store
+    app.state.config = cfg
+    app.state.pairing = pairing
+
+    def require_token(request: Request) -> None:
+        header = request.headers.get("authorization", "")
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "bearer" or not coord.has_token(_hash_token(token)):
+            raise HTTPException(401, "missing or unknown bearer token")
+
+    auth = [Depends(require_token)]
+    base = "/server/v1"
+
+    @app.get(f"{base}/health")
+    def health() -> dict:
+        return {"ok": True, "name": cfg.server_name}
+
+    # Pairing: a code is shown on the server's own machine; exchanging it yields a bearer token.
+
+    @app.post(f"{base}/pairing/start")
+    def pairing_start(request: Request) -> dict:
+        host = request.client.host if request.client else ""
+        if host not in _LOOPBACK:
+            raise HTTPException(403, "pairing can only be started from the server's own machine")
+        code = f"{secrets.randbelow(10**6):06d}"
+        pairing.update(code=code, expires=clock() + cfg.pairing_ttl_s, failures=0)
+        print(f"recce-server pairing code: {code} (valid {cfg.pairing_ttl_s} s)", flush=True)
+        return {
+            "code": code,
+            "expires_in_s": cfg.pairing_ttl_s,
+            "fingerprint": None,
+            "scheme": "http",
+        }
+
+    @app.post(f"{base}/pair")
+    def pair(body: PairBody) -> dict:
+        code = pairing["code"]
+        if code is None or clock() > pairing["expires"]:
+            raise HTTPException(403, "no valid pairing code")
+        if not secrets.compare_digest(code, body.code):
+            pairing["failures"] += 1
+            if pairing["failures"] >= _MAX_PAIR_FAILURES:
+                pairing["code"] = None
+            raise HTTPException(403, "wrong pairing code")
+        pairing["code"] = None  # single use
+        token = secrets.token_urlsafe(32)
+        coord.add_token(_hash_token(token), body.client_name)
+        return {
+            "token": token,
+            "server_name": cfg.server_name,
+            "fingerprint": None,
+            "scheme": "http",
+        }
+
+    # Blobs
+
+    @app.put(f"{base}/blobs/{{sha256}}", status_code=201, dependencies=auth)
+    async def put_blob(sha256: str, request: Request) -> Response:
+        if not is_sha256(sha256):
+            raise HTTPException(400, "not a lower-case hex sha256")
+        try:
+            store.put(sha256, await request.body())
+        except HashMismatchError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(status_code=201)
+
+    @app.head(f"{base}/blobs/{{sha256}}", dependencies=auth)
+    def head_blob(sha256: str) -> Response:
+        return Response(status_code=200 if store.has(sha256) else 404)
+
+    @app.get(f"{base}/blobs/{{sha256}}", dependencies=auth)
+    def get_blob(sha256: str) -> Response:
+        if not store.has(sha256):
+            raise HTTPException(404, "no such blob")
+        return Response(store.get(sha256), media_type="application/octet-stream")
+
+    # Jobs
+
+    @app.post(f"{base}/jobs", dependencies=auth)
+    def create_job(body: JobBody) -> dict:
+        if body.kind != "full_pass" or body.recipe != "e2e-1":
+            raise HTTPException(400, "only kind=full_pass with recipe=e2e-1 is supported")
+        if body.params.get("poses", "preview") not in ("preview", "prior"):
+            raise HTTPException(400, "params.poses must be 'preview' or 'prior'")
+        try:
+            mesh_inputs, counts = _task_inputs(body.inputs, store)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts}
+        return {"job_id": coord.create_job(spec, mesh_inputs, body.params)}
+
+    @app.get(f"{base}/jobs/{{job_id}}", dependencies=auth)
+    def get_job(job_id: str) -> dict:
+        job = coord.job(job_id)
+        if job is None:
+            raise HTTPException(404, "no such job")
+        return job
+
+    # Agents and tasks
+
+    @app.post(f"{base}/agents/register", dependencies=auth)
+    def register(body: RegisterBody) -> dict:
+        return {"agent_id": coord.register_agent(
+            body.name, body.backends, body.memory_gb, body.stages)}  # fmt: skip
+
+    @app.post(f"{base}/tasks/lease", dependencies=auth, response_model=None)
+    def lease(body: LeaseBody) -> Response | dict:
+        try:
+            task = coord.lease(body.agent_id)
+        except KeyError:
+            raise HTTPException(404, "unknown agent") from None
+        if task is None:
+            return Response(status_code=204)
+        return task
+
+    def _lease_op(fn: Callable[[], Any]) -> Any:
+        try:
+            return fn()
+        except KeyError:
+            raise HTTPException(404, "no such task") from None
+        except LeaseError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post(f"{base}/tasks/{{task_id}}/heartbeat", dependencies=auth)
+    def heartbeat(task_id: str, body: HolderBody | None = None) -> dict:
+        agent_id = body.agent_id if body else None
+        return {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, agent_id))}
+
+    @app.post(f"{base}/tasks/{{task_id}}/complete", dependencies=auth)
+    def complete(task_id: str, body: CompleteBody) -> dict:
+        absent = sorted(h for h in body.outputs.values() if not store.has(h))
+        if absent:
+            raise HTTPException(400, f"output blobs not uploaded: {absent}")
+        _lease_op(lambda: coord.complete(task_id, body.outputs, body.agent_id))
+        return {"ok": True}
+
+    @app.post(f"{base}/tasks/{{task_id}}/fail", dependencies=auth)
+    def fail(task_id: str, body: FailBody) -> dict:
+        _lease_op(lambda: coord.fail(task_id, body.error, body.agent_id))
+        return {"ok": True}
+
+    # Shares
+
+    @app.post(f"{base}/shares", dependencies=auth)
+    def create_share(body: ShareBody) -> dict:
+        if body.kind != "anonymous":
+            raise HTTPException(400, "only anonymous shares exist in E2E-1")
+        if not store.has(body.bundle):
+            raise HTTPException(400, "bundle blob not uploaded")
+        try:
+            share_id = unpack_bundle(store.get(body.bundle), bundles_dir, cfg.max_bundle_bytes)
+        except BundleError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"share_id": share_id, "url": f"{cfg.share_base_url.rstrip('/')}/s/{share_id}/"}
+
+    return app
