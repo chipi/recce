@@ -1,46 +1,20 @@
 """The service's side of contract 1: the types it hands a PreviewSession, and the seam.
 
-Module 1's `recon.preview` and `recon.model` land from another branch. Until they do, the local
-stand-ins below carry the same fields, and `default_preview_factory` returns a session that holds
-photographs without registering any.
+`PhotoMeta` and `Pose` are module 1's own. `default_preview_factory` falls back to a session that
+holds photographs without registering any when the preview cannot load.
 """
 
 import importlib
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from recon import capture_set as cs
+from recon.model import Pose
+from recon.preview import PhotoMeta
 
 log = logging.getLogger("recon.service")
-
-
-@dataclass(frozen=True)
-class Pose:
-    """cam_from_world, OpenCV camera axes, world z up: `x_cam = R(quaternion) x_world + t`."""
-
-    quaternion: dict
-    translation: dict
-
-
-@dataclass(frozen=True)
-class PhotoMeta:
-    photo_id: str
-    run_id: str
-    sha256: str
-    width: int
-    height: int
-    fx: float
-    fy: float
-    cx: float
-    cy: float
-    pose: Pose | None
-    pose_source: str | None
-    tracking_state: str | None
-    depth_path: Path | None
-    confidence_path: Path | None
 
 
 class PreviewLike(Protocol):
@@ -157,16 +131,12 @@ def wire_pose(record_pose: dict, convention: dict) -> dict:
 
 def make_meta(record: dict, photo_id: str, run_id: str, run_dir: Path, convention: dict) -> Any:
     """Build a PhotoMeta from an images.json record, converting the prior on arrival."""
-    meta_cls = getattr(_module("recon.preview"), "PhotoMeta", PhotoMeta)
-    pose_cls = getattr(_module("recon.model"), "Pose", Pose)
     k = record["intrinsics"]
     pose = None
     rec_pose = record.get("pose")
     if rec_pose:
-        rot, trans = engine_pose(rec_pose, convention)
-        qx, qy, qz, qw = cs.matrix_to_quat(rot)
-        pose = pose_cls(quaternion={"x": qx, "y": qy, "z": qz, "w": qw}, translation=_xyz(trans))
-    return meta_cls(
+        pose = Pose(*engine_pose(rec_pose, convention))
+    return PhotoMeta(
         photo_id=photo_id,
         run_id=run_id,
         sha256=record["sha256"],

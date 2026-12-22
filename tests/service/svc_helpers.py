@@ -40,7 +40,7 @@ class FakePreview:
         assert image_path.is_file()
         self.metas.append(meta)
         n = len(self.metas)
-        t = meta.pose.translation if meta.pose else {"x": 0.0, "y": 0.0, "z": 0.0}
+        wire = meta.pose.to_wire() if meta.pose else None
         events = [
             {
                 "type": "photo_registered",
@@ -48,8 +48,8 @@ class FakePreview:
                     "photo_id": meta.photo_id,
                     "run_id": meta.run_id,
                     "registered": True,
-                    "position": t,
-                    "orientation": meta.pose.quaternion if meta.pose else None,
+                    "position": wire["position"] if wire else {"x": 0.0, "y": 0.0, "z": 0.0},
+                    "orientation": wire["orientation"] if wire else None,
                     "direction": "camera_to_world",
                 },
                 "new_points": {"xyz": [0.0, 0.0, float(n)], "rgb": [1, 2, 3]},

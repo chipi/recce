@@ -99,9 +99,7 @@ def test_poses_are_converted_on_arrival(client, project, app):
     meta = session.metas[0]
     assert meta.run_id == run_id and meta.photo_id == "000001.png"
     assert meta.depth_path.name == "000001.png" and meta.confidence_path.name == "000001.png"
-    q, t = meta.pose.quaternion, meta.pose.translation
-    rot = capture_set.quat_to_matrix(q["x"], q["y"], q["z"], q["w"])
-    centre = capture_set.camera_centre(rot, (t["x"], t["y"], t["z"]))
+    centre = meta.pose.centre
     # y-up (1, 2, 3) is z-up (1, -3, 2).
     assert [round(c, 6) for c in centre] == [1.0, -3.0, 2.0]
     assert session.started[0][0] == run_id

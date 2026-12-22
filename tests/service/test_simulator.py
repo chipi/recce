@@ -50,9 +50,7 @@ def scene(tmp_path):
 
 
 def centre_of(meta) -> list[float]:
-    q, t = meta.pose.quaternion, meta.pose.translation
-    rot = capture_set.quat_to_matrix(q["x"], q["y"], q["z"], q["w"])
-    return [round(c, 5) for c in capture_set.camera_centre(rot, (t["x"], t["y"], t["z"]))]
+    return [round(c, 5) for c in meta.pose.centre]
 
 
 def test_both_conventions_describe_the_same_camera(sim):
