@@ -433,9 +433,12 @@ table gains them then.
 
 ## 8. Libraries
 
-The owner approved the libraries "the prototypes used and RC-04 lists" *(owner, 2026-12-22)*; they
-are added once this concept package is closed. The table marks which ones a prototype already ran
-and which are new here; the new ones are listed for the owner once more (section 12).
+The owner approved every library in this table *(owner, 2026-12-22)*. The table marks which ones a
+prototype already ran and which are new here. The Python libraries are in `pyproject.toml` since
+2026-12-22: the core as the package's dependencies, torch and gsplat as the `gpu` extra (so the
+Studio's engine on a Mac installs neither), hypothesis in the `dev` group. The rest arrive with the
+code that needs them: MapAnything as an optional plug-in, the UI and Playwright with `apps/studio/`,
+the external programs per machine or inside the Studio.
 
 | Group | Library | Licence | Used for | Prototype |
 |---|---|---|---|---|
