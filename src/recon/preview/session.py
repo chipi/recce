@@ -37,6 +37,7 @@ PRIOR_ALIGN_MAX_ERROR_M = 0.5
 # A preview seeds on a modest baseline: a hand-held walk gives small angles between neighbours.
 INIT_MIN_TRI_ANGLE_DEG = 8.0
 INIT_MIN_INLIERS = 40
+MAX_SEED_TRIES = 6
 ABS_POSE_MIN_INLIERS = 15
 
 
@@ -95,10 +96,11 @@ class PreviewSession:
         self._runs: dict[str, RunHeader] = {}
         self._run_order: list[str] = []
         self._conversions: list[dict] = []
-        self._recon: pycolmap.Reconstruction | None = None
+        self._comps: list[pycolmap.Reconstruction] = []
+        self._comp_aligned: list[bool] = []
+        self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
-        self._emitted_points: set[int] = set()
-        self._aligned = False
+        self._emitted_points: set[tuple[int, int]] = set()
         self._ended = False
         self._received: dict[str, float] = {}
         self._latency: dict[str, dict] = {}
@@ -144,7 +146,7 @@ class PreviewSession:
             raise PreviewError(f"run {run_id} was never started")
         events: list[Event] = []
         self._ended = True
-        if self._recon is not None:
+        if self._comps:
             events += self._register_pending(trigger=None)
             self._refine_globally()
             if self._align_to_priors():
@@ -158,11 +160,12 @@ class PreviewSession:
 
     def snapshot(self) -> dict:
         return model_view.snapshot(
-            self._recon,
+            self._visible(),
             self._photos,
             self._image_ids,
             scale_state=self.scale_state,
             frame=self._frame_brief(),
+            place_by_prior=self._aligned,
         )
 
     def gaps(self) -> dict:
@@ -337,19 +340,18 @@ class PreviewSession:
         return tri
 
     def _register_pending(self, trigger: str | None) -> list[Event]:
-        """Seed the model if there is none, then register every photo that can join."""
+        """Join what can join the existing components, then seed new ones from what is left."""
         cache, mapper = self._mapper()
         opts = self._options()
         ba = pycolmap.BundleAdjustmentOptions()
         tri = self._triangulation_options()
         newly: list[str] = []
-        if self._recon is None:
-            newly = self._seed(mapper, opts, ba, tri) or []
-        else:
-            mapper.begin_reconstruction(self._recon)
-        if self._recon is not None:
+        for recon in list(self._comps):
+            mapper.begin_reconstruction(recon)
             newly += self._join_all(cache, mapper, opts, ba, tri)
             mapper.end_reconstruction(False)
+        while (seeded := self._seed(cache, mapper, opts, ba, tri)) is not None:
+            newly += seeded
         del mapper, cache
         registered = self._registered_ids()
         todo = [p.uid for p in self._photos if self._image_ids[p.uid] not in registered]
@@ -375,26 +377,47 @@ class PreviewSession:
                     registered.add(iid)
         return joined
 
-    def _seed(self, mapper, opts, ba, tri) -> list[str] | None:
-        if len(self._photos) < 2:
-            return None
-        recon = pycolmap.Reconstruction()
-        mapper.begin_reconstruction(recon)
-        pair = mapper.find_initial_image_pair(opts, -1, -1)
-        if pair is None:
-            mapper.end_reconstruction(True)
-            return None
-        (id1, id2), cam2_from_cam1 = pair
-        mapper.register_initial_image_pair(opts, id1, id2, cam2_from_cam1)
-        mapper.triangulate_image(tri, id1)
-        mapper.triangulate_image(tri, id2)
-        mapper.iterative_global_refinement(5, 0.005, opts, ba, tri, False)
-        if {id1, id2} - {int(i) for i in recon.reg_image_ids()}:
-            mapper.end_reconstruction(True)
-            return None
-        self._recon = recon
+    def _seed(self, cache, mapper, opts, ba, tri) -> list[str] | None:
+        """Start a new component from the best unregistered pair, then join what it can.
+
+        The scene splits when a gap in the walk breaks the chain of overlaps; a photograph that
+        stays held may still have neighbours among the other held photographs.
+        """
+        registered = self._registered_ids()
+        pairs = sorted(
+            (
+                (n, a, b)
+                for (a, b), n in model_view.all_verified_pairs(self._db_path).items()
+                if n >= INIT_MIN_INLIERS
+                and a not in registered
+                and b not in registered
+                and (a, b) not in self._failed_seeds
+                and cache.exists_image(a)
+                and cache.exists_image(b)
+            ),
+            reverse=True,
+        )
         by_id = {v: k for k, v in self._image_ids.items()}
-        return [by_id[id1], by_id[id2]]
+        for _, a, b in pairs[:MAX_SEED_TRIES]:
+            recon = pycolmap.Reconstruction()
+            mapper.begin_reconstruction(recon)
+            pair = mapper.find_initial_image_pair(opts, a, b)
+            if pair is not None:
+                (id1, id2), cam2_from_cam1 = pair
+                mapper.register_initial_image_pair(opts, id1, id2, cam2_from_cam1)
+                mapper.triangulate_image(tri, id1)
+                mapper.triangulate_image(tri, id2)
+                mapper.iterative_global_refinement(5, 0.005, opts, ba, tri, False)
+            if pair is None or {id1, id2} - {int(i) for i in recon.reg_image_ids()}:
+                mapper.end_reconstruction(True)
+                self._failed_seeds.add((a, b))
+                continue
+            self._comps.append(recon)
+            self._comp_aligned.append(False)
+            joined = [by_id[id1], by_id[id2], *self._join_all(cache, mapper, opts, ba, tri)]
+            mapper.end_reconstruction(False)
+            return joined
+        return None
 
     def _join(self, mapper, opts, ba, tri, image_id: int) -> bool:
         if not mapper.register_next_image(opts, image_id):
@@ -411,21 +434,44 @@ class PreviewSession:
         )["reason_code"]
 
     def _registered_ids(self) -> set[int]:
-        if self._recon is None:
-            return set()
-        return {int(i) for i in self._recon.reg_image_ids()}
+        return {int(i) for r in self._comps for i in r.reg_image_ids()}
+
+    def _comp_of(self, uid: str) -> int | None:
+        iid = self._image_ids[uid]
+        for ci, recon in enumerate(self._comps):
+            if recon.exists_image(iid) and recon.image(iid).has_pose:
+                return ci
+        return None
+
+    def _visible(self) -> dict[int, pycolmap.Reconstruction]:
+        """Components in the one frame the scene draws: with priors, only those aligned to them."""
+        has_priors = any(p.pose is not None for p in self._photos)
+        return {
+            ci: recon
+            for ci, recon in enumerate(self._comps)
+            if not has_priors or self._comp_aligned[ci]
+        }
+
+    @property
+    def _aligned(self) -> bool:
+        return any(self._comp_aligned)
 
     def _events_for(self, newly: list[str], todo: list[str], trigger: str | None) -> list[Event]:
         now = time.monotonic()
         for uid in newly:
             self._held.pop(uid, None)
             self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
-            self._recon.extract_colors_for_image(self._image_ids[uid], self._images_dir)
+            self._comps[self._comp_of(uid)].extract_colors_for_image(
+                self._image_ids[uid], self._images_dir
+            )
         events: list[Event] = []
         if self._try_align():
             events.append(self._reset_event())
         else:
-            events += [self._registered_event(uid) for uid in newly]
+            visible = self._visible()
+            events += [
+                self._registered_event(uid) for uid in newly if self._comp_of(uid) in visible
+            ]
         if trigger in todo:
             meta = next(p for p in self._photos if p.uid == trigger)
             events.append(
@@ -439,23 +485,25 @@ class PreviewSession:
         return events
 
     def _registered_event(self, uid: str) -> Event:
-        cam = model_view.camera_dict(self._recon, self._photos, self._image_ids, uid)
-        ids = model_view.point_ids(self._recon) - self._emitted_points
+        comps = self._visible()
+        ci = self._comp_of(uid)
+        cam = model_view.camera_dict(comps, self._photos, self._image_ids, uid)
+        ids = model_view.point_ids({ci: comps[ci]}) - self._emitted_points
         self._emitted_points |= ids
         return {
             "type": "photo_registered",
             "camera": cam,
-            "new_points": model_view.points_payload(self._recon, ids),
+            "new_points": model_view.points_payload(comps, ids),
             "latency_s": self._latency[uid]["received_to_registered_s"],
         }
 
     def _reset_event(self) -> Event:
-        """Aligning to the priors moves the whole model, so every camera and point is re-sent.
+        """Aligning to the priors moves a model, so every camera and point is re-sent.
 
         `reset: true` tells the scene to replace what it holds with `cameras` and `new_points`.
         """
         snap = self.snapshot()
-        self._emitted_points = model_view.point_ids(self._recon)
+        self._emitted_points = model_view.point_ids(self._visible())
         cameras = [c for c in snap["cameras"] if c["registered"]]
         return {
             "type": "photo_registered",
@@ -466,19 +514,25 @@ class PreviewSession:
         }
 
     def _try_align(self) -> bool:
-        if self._aligned or self._recon is None:
-            return False
-        if self._recon.num_reg_images() < MIN_REGISTERED_FOR_ALIGNMENT:
-            return False
-        return self._align_to_priors()
+        """Align every component that has enough usable priors and is not yet in their frame."""
+        changed = False
+        for ci in range(len(self._comps)):
+            if not self._comp_aligned[ci]:
+                changed |= self._align_component(ci)
+        return changed
 
     def _align_to_priors(self) -> bool:
-        if self._recon is None:
-            return False
+        changed = False
+        for ci in range(len(self._comps)):
+            changed |= self._align_component(ci)
+        return changed
+
+    def _align_component(self, ci: int) -> bool:
+        recon = self._comps[ci]
         names, locations = [], []
         for p in self._photos:
             iid = self._image_ids[p.uid]
-            if p.prior_usable and self._recon.exists_image(iid) and self._recon.image(iid).has_pose:
+            if p.prior_usable and recon.exists_image(iid) and recon.image(iid).has_pose:
                 names.append(self._names[p.uid])
                 locations.append(p.pose.centre)
         if len(names) < MIN_REGISTERED_FOR_ALIGNMENT:
@@ -486,7 +540,7 @@ class PreviewSession:
         ransac = pycolmap.RANSACOptions()
         ransac.max_error = PRIOR_ALIGN_MAX_ERROR_M
         sim = pycolmap.align_reconstruction_to_locations(
-            self._recon,
+            recon,
             names,
             np.asarray(locations, dtype=np.float64),
             MIN_REGISTERED_FOR_ALIGNMENT,
@@ -494,18 +548,19 @@ class PreviewSession:
         )
         if sim is None:
             return False
-        self._recon.transform(sim)
-        self._aligned = True
+        recon.transform(sim)
+        self._comp_aligned[ci] = True
         return True
 
     def _refine_globally(self) -> None:
         cache, mapper = self._mapper()
         opts = self._options()
-        mapper.begin_reconstruction(self._recon)
         ba = pycolmap.BundleAdjustmentOptions()
         tri = self._triangulation_options()
-        mapper.iterative_global_refinement(5, 0.005, opts, ba, tri, False)
-        mapper.end_reconstruction(False)
+        for recon in self._comps:
+            mapper.begin_reconstruction(recon)
+            mapper.iterative_global_refinement(5, 0.005, opts, ba, tri, False)
+            mapper.end_reconstruction(False)
         del mapper, cache
 
     def _gaps_event(self) -> Event:
@@ -526,7 +581,7 @@ class PreviewSession:
 
     def _inputs(self) -> model_view.Inputs:
         return model_view.Inputs(
-            recon=self._recon,
+            comps=self._visible(),
             photos=self._photos,
             image_ids=self._image_ids,
             held=self._held,
