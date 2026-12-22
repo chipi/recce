@@ -365,9 +365,13 @@ plain to anyone who knows the field:
   owner confirmed the whole list, including those no prototype ran, the same day.
 - **Modules, and who coordinates** *(owner, 2026-12-22)*. Work in the field with what is at hand,
   use machines at home or rented ones for the heavy work, through a coordinator. The Studio
-  coordinates the preview; a Recce server coordinates full passes and runs at home (the X3), on a
-  rented cloud machine, or inside the Studio when alone. Render agents do the work on any machine.
+  coordinates the preview; a Recce server coordinates full passes and runs inside the Studio, on a
+  machine at home, or on a rented one. Render agents do the work on any machine.
   This refines the 2026-11-23 decision that the X3 coordinates. Detail in RC-04 §3.
+- **A simple product, designed as a system** *(owner, 2026-12-22)*. Recce is a relatively simple
+  app that anyone runs with what they have: a laptop alone, a laptop and a machine at home, or a
+  laptop and rented machines. The owner's own machines (the X3, the GB10) are one deployment, not
+  the design; the architecture assumes no particular hardware and no particular VPN.
 - **Shares** *(owner, 2026-12-22)*. A model is shared by a link from the Recce server's share
   gateway, anonymous or protected; viewers need no Recce and no tailnet.
 - **Platforms and stack** *(owner, 2026-12-22)*. The Studio ships for macOS first, then Linux and

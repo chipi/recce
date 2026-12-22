@@ -65,12 +65,12 @@ an original (RC-03 §3).
 | Surface | What it is | Detail |
 |---|---|---|
 | **Recce Studio** | The web interface and the local engine, packaged in Electron *(owner, 2026-11-27)* | RC-04 §6 |
-| **Recce on the web** | The same interface, served by the Recce server on the person's own network | RC-04 §6 |
+| **Recce on the web** | The same interface, served by the Recce server to paired clients | RC-04 §6 |
 | **Recce server** | Coordinates full passes over render agents, keeps working sets and results, and serves shares; runs at home, on a rented cloud machine, or inside the Studio *(owner, 2026-12-22)* | RC-04 §3 |
-| **Shares** | A link anyone can open, anonymous or protected, from the server's share gateway *(owner, 2026-12-22)* | RC-04 §3.1 |
+| **Shares** | A link anyone can open, anonymous or protected, from the server's share gateway *(owner, 2026-12-22)* | RC-04 §3.2 |
 | **Capture app** | iPhone first; photographs with ARKit's pose, intrinsics and depth, sent to the Studio as they are taken; ships from this repository, minimal *(owner, 2026-12-22)* | RC-04 §5 |
 | **Station** | The engine beside a robot's operator, receiving capture sets and returning the gap list | RC-01, RC-04 §3 |
-| **Render agents** | Do the heavy work on any machine: the X3, the GB10, rented GPUs | RC-04 §3.2 |
+| **Render agents** | Do the heavy work on any machine with the agent: the laptop, a home PC, rented GPUs | RC-04 §3.3 |
 | **HTTP API, MCP, CLI** | The same verbs for programs, agents and robots | RC-04 §2.4 |
 
 ## The design position

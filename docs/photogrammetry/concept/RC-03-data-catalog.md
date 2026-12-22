@@ -514,12 +514,12 @@ The numbers the faces draw, the datasheet reports and an agent reads. Each has o
 | The working set: developed images at the working resolution, features, matches, the camera solution | To the person's own machines | To a rented render agent or a Recce server on a rented cloud machine (RC-04 §3) only for a project that is not `stays_home`, and only with the person's go for that rental | Derived from the originals, so it carries their content |
 | Quality state, datasheet, provenance, gap list | Yes | Yes | No image content; photo file names inside them are content (section 1) |
 | Products | Where the person sends them | When produced there | |
-| A share bundle: products reduced for the web, the camera path, the About card's fields | To the share gateway, when the person publishes (RC-04 §3.1) | Only if the gateway is there | Built from an allow-list; photographs only if added, EXIF stripped; a `stays_home` project asks first |
+| A share bundle: products reduced for the web, the camera path, the About card's fields | To the share gateway, when the person publishes (RC-04 §3.2) | Only if the gateway is there | Built from an allow-list; photographs only if added, EXIF stripped; a `stays_home` project asks first |
 | Telemetry | Only to the person's own observability stack | No | Section 5.6 |
 
 Deleting a project removes its originals, products and records, purges matching cache entries on
 every worker that holds them, revokes its shares, and produces a receipt that lists them (sketch §8;
-RC-04 §3.1).
+RC-04 §3.2).
 
 ## 9. Versioning
 

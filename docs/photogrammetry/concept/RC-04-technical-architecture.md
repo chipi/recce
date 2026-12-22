@@ -1,6 +1,6 @@
 # RC-04 — Technical Architecture
 
-**Version:** 0.3 · Draft
+**Version:** 0.4 · Draft
 **Date:** 2026-12-22
 **Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
 [brief](RC-brief.md) · [architecture sketch](RC-architecture-sketch.md) ·
@@ -29,7 +29,7 @@ open questions are answered or carried in section 12, with the owner's questions
    anything else favours the preview, except honesty about scale and coverage.
 2. **The laptop alone is a complete product.** Offline, the Studio captures, previews and runs the
    full pass as far as its hardware allows; more machines make it faster and complete it, never
-   different (brief §1). A dense mesh from photographs alone needs a CUDA or HIP worker (section
+   different (brief §1). A dense mesh from photographs alone needs a CUDA or HIP agent (section
    2.3).
 3. **Nothing leaves without a statement.** Every result carries its frame, scale state, coverage
    and provenance (RC-03 §5).
@@ -39,8 +39,9 @@ open questions are answered or carried in section 12, with the owner's questions
    separate processes; restricted weights never shipped; no data in the repository.
 6. **Private by default.** Interiors and robot captures stay on the person's machines; renting a
    GPU needs a human's go each time.
-7. **Four GPU platforms.** Metal (M4 Pro), CUDA on ARM (GB10), HIP or Vulkan (X3), CUDA on x86
-   (rented). Nothing assumes one NVIDIA box.
+7. **Whatever hardware the person has.** Metal on a Mac, CUDA on x86 or ARM, AMD through HIP or
+   Vulkan, or only a CPU; nothing assumes an NVIDIA box. Step 0 measured all four GPU platforms on
+   the owner's machines (an M4 Pro, a GB10, an X3).
 8. **The engine is the product; the faces are thin.** The Studio, the web, the HTTP API, the MCP
    server and the CLI call one engine service and hold no logic of their own.
 
@@ -51,7 +52,7 @@ open questions are answered or carried in section 12, with the owner's questions
 The engine is the Python package `recon` in `src/recon`, managed with `uv`, linted with `ruff`,
 tested with `pytest` (as today). Python because the registration core (pycolmap), the GPU stages
 (PyTorch, gsplat), RAW decoding (rawpy) and Open3D are Python-first, and every prototype ran in
-it *(Step 0)*. The on-disk formats are language-neutral (RC-03), so a Rust coordinator or worker
+it *(Step 0)*. The on-disk formats are language-neutral (RC-03), so a Rust coordinator or agent
 stays possible; it is reconsidered only on a measurement that Python is the bottleneck, which the
 preview's latency measurements (section 4.4) and RC-P7 provide *(proposed; answers sketch Q1)*.
 
@@ -66,21 +67,21 @@ re-runs incremental mapping on the photographs it leaves out. The incremental ma
 default for the preview, which adds photographs one at a time (section 4).
 
 Packaging *(Step 0)*: PyPI's `pycolmap` wheels are CPU-only (Linux x86_64, macOS arm64, Windows);
-PyPI's `pycolmap-cuda12` covers CUDA on Linux x86_64, the rented workers; the GB10 (Linux aarch64)
-uses conda-forge's CUDA build, as RC-P1 and RC-P2 did.
+PyPI's `pycolmap-cuda12` covers CUDA on Linux x86_64, rented machines; CUDA on Linux aarch64
+uses conda-forge's CUDA build, as RC-P1 and RC-P2 did on the GB10.
 
 ### 2.3 Dense, mesh, texture, splat
 
 | Stage | Default | Where it runs | Basis |
 |---|---|---|---|
-| Dense depth | COLMAP PatchMatch stereo (`pycolmap.patch_match_stereo`) | CUDA workers (GB10, rented); the X3 through COLMAP's HIP backend in a ROCm container | RC-P2: 1,169 s on the GB10, 3,205 s on the X3, 38 views at 2000 px |
-| Mesh from a dense cloud | COLMAP's Delaunay meshing | Machines with conda-forge's pycolmap or a COLMAP program (the GB10, the X3's container); PyPI's wheel has only Poisson, untested there | RC-P4 meshed with it; pycolmap's Poisson aborted there. Open3D's Poisson is untested *(to verify)* |
+| Dense depth | COLMAP PatchMatch stereo (`pycolmap.patch_match_stereo`) | CUDA agents; AMD GPUs through COLMAP's HIP backend in a ROCm container | RC-P2: 38 views at 2000 px in 1,169 s on a GB10 (CUDA), 3,205 s on an X3 (HIP) |
+| Mesh from a dense cloud | COLMAP's Delaunay meshing | Agents with conda-forge's pycolmap or a COLMAP program; PyPI's wheel has only Poisson, untested there | RC-P4 meshed with it; pycolmap's Poisson aborted there. Open3D's Poisson is untested *(to verify)* |
 | Mesh from depth | Open3D TSDF fusion (`UniformTSDFVolume`) | Any | RC-P10 (`ScalableTSDFVolume` returned no surface) |
-| Texture | mvs-texturing (`texrecon`, BSD-3), as an external program | The X3 | RC-P4 textured with it: 52.5 s, 16.2% of faces unseen, 89.2% of the area from one photograph. Its quality is what is open |
-| Splat, CUDA | gsplat 1.5 | GB10, rented | RC-P2, RC-P4 |
-| Splat, laptop | Brush (Apache-2.0, wgpu: Metal, Vulkan), as an external program | M4 Pro, X3 | Tools overview; not run in Step 0 *(to verify in the build, including a headless mode)* |
-| Learned first pass | MapAnything, Apache checkpoint, an optional stage behind the agreement check | GB10 | RC-P8: never sets scale |
-| Underwater | Refractive COLMAP's flat- and dome-port models (New BSD), as a separate program *(to verify; not run in Step 0)* | Workers that have it | RC-P12 modelled a flat interface with AquaMVS's calibration: +0.017% scale |
+| Texture | mvs-texturing (`texrecon`, BSD-3), as an external program | Any agent (CPU) | RC-P4 textured with it: 52.5 s, 16.2% of faces unseen, 89.2% of the area from one photograph. Its quality is what is open |
+| Splat, CUDA | gsplat 1.5 | CUDA agents | RC-P2, RC-P4 |
+| Splat, laptop | Brush (Apache-2.0, wgpu: Metal, Vulkan), as an external program | Macs and machines with Vulkan | Tools overview; not run in Step 0 *(to verify in the build, including a headless mode)* |
+| Learned first pass | MapAnything, Apache checkpoint, an optional stage behind the agreement check | CUDA agents with enough memory | RC-P8: never sets scale |
+| Underwater | Refractive COLMAP's flat- and dome-port models (New BSD), as a separate program *(to verify; not run in Step 0)* | Agents that have it | RC-P12 modelled a flat interface with AquaMVS's calibration: +0.017% scale |
 
 A Mac has no COLMAP dense path and no gsplat; on the laptop alone the full pass is registration,
 a Brush splat and a mesh fused from the depth the capture app recorded, if any *(Step 0; sketch
@@ -104,17 +105,17 @@ Q16 stays open)*.
 | Store | Choice | Basis |
 |---|---|---|
 | Project catalog | SQLite, one per project, `recce/catalog.sqlite` (RC-03 §3.2) | *(proposed; answers sketch Q3)*: a project is a folder that copies |
-| Engine state (workers, tasks, leases, jobs) | SQLite in `$RECCE_DATA_DIR/engine.sqlite` on each machine that coordinates | *(proposed)*: one writer per machine; no Postgres to run |
+| Engine state (agents, tasks, leases, jobs) | SQLite in `$RECCE_DATA_DIR/engine.sqlite` on each machine that coordinates | *(proposed)*: one writer per machine; no Postgres to run |
 | Large tables | Apache Parquet through pyarrow | RC-03 §4 |
 | Artifacts | Content-addressed files in `$RECCE_DATA_DIR/cache/<sha256[:2]>/<sha256>` (default `~/.cache/recce/cache/`); keep-class objects in the project folder | *(proposed; answers sketch Q2)*: no object store until a rented pool needs staging |
 
 ## 3. Modules and where they run
 
-The owner's direction *(owner, 2026-12-22)*: work in the field with what is at hand, use the
-machines at home or rented ones for the heavy work, have a coordinator, and split the system into
-modules with one responsibility each. Five modules (the capture app, the Studio, the station, the
-Recce server with its four parts, the render agent); the same server program runs at home, in the
-cloud or inside the Studio.
+The owner's direction *(owner, 2026-12-22)*: a relatively simple product, thought of as a system
+anyone can run with what they have. Work in the field with what is at hand, send the heavy work
+to a machine at home or a rented one, have a coordinator, and split the system into modules with
+one responsibility each. Five modules: the capture app, the Studio, the station, the Recce
+server (with four parts) and the render agent. The same server program runs on any machine.
 
 ```mermaid
 flowchart LR
@@ -122,15 +123,15 @@ flowchart LR
     PH["Capture app<br/>takes photographs with pose"]
     ST["Studio<br/>the person's workbench:<br/>projects, develop, preview"]
   end
-  subgraph Server["Recce server (the X3, a rented cloud machine,<br/>or inside the Studio when alone)"]
+  subgraph Server["Recce server (built into the Studio,<br/>on a machine at home, or rented)"]
     CO["Coordinator<br/>jobs, tasks, placement"]
     SO[("Store<br/>working sets and results by hash")]
     WEB["Web<br/>jobs and results"]
     SH["Share gateway<br/>public, read-only"]
   end
-  subgraph Agents["Render agents"]
-    A1["X3"]
-    A2["GB10"]
+  subgraph Agents["Render agents (any machine)"]
+    A1["The laptop"]
+    A2["A home machine"]
     A3["Rented GPUs"]
   end
   V["Anyone with a share link"]
@@ -141,8 +142,8 @@ flowchart LR
   A1 & A2 & A3 -- "outputs by hash" --> SO
   SO -- "results, datasheet, gap list" --> ST
   ST -- "publish a share" --> CO
-  CO -- "bundle, one authenticated channel" --> SH
-  V -- "browser, no account or tailnet" --> SH
+  CO -- "bundle" --> SH
+  V -- "browser, nothing to install" --> SH
 ```
 
 | Module | Responsibility | Runs on | Never does |
@@ -151,47 +152,75 @@ flowchart LR
 | **Studio** | The person's workbench: the project folder and its catalog, import, develop, **the preview** and the gap list, starting full passes, publishing shares | The laptop | Hand originals to anyone (constraint 4) |
 | **Coordinator** (in the Recce server) | Accepts a full-pass job, splits it into tasks, places each on a render agent by capability, cost and privacy, retries lost tasks, assembles the result | The Recce server | Run the preview; hold a project's catalog |
 | **Store** (in the Recce server) | Working sets, intermediate outputs and results, by hash; deletion with a receipt | The Recce server | Hold originals |
-| **Web** (in the Recce server) | Jobs and results for the person, over their own network | The Recce server | Face the internet |
-| **Share gateway** (in the Recce server, its own process) | Serves published shares to anyone with the link, read-only | The Recce server, reachable from the internet | Serve anything not published; reach the store or the coordinator |
-| **Render agent** | Runs one stage on one piece of work: pulls a task, fetches inputs by hash, returns outputs by hash | Any machine: the X3, the GB10, rented GPUs, the laptop | Know about projects, people or shares |
+| **Web** (in the Recce server) | Jobs and results for the person | The Recce server | Serve anyone but paired Studios and the person's own login |
+| **Share gateway** (in the Recce server, its own process) | Serves published shares to anyone with the link, read-only | The Recce server | Serve anything not published; reach the store or the coordinator |
+| **Render agent** | Runs one stage on one piece of work: pulls a task, fetches inputs by hash, returns outputs by hash | Any machine with the agent installed: the laptop, a home PC with or without a GPU, a rented GPU | Know about projects, people or shares |
 | **Station** | The Studio in a mode for a robot's operator: receives capture sets, runs the preview, returns the gap list | Beside the operator, or on the robot | Steer the robot |
 
-**Who coordinates what** *(owner, 2026-12-22, refining the 2026-11-23 decision that the X3
-coordinates)*:
+**Who coordinates what** *(owner, 2026-12-22)*:
 
 - **The preview** is coordinated by the Studio that holds the project, always. It is where the
   photographs land, every second counts, and in the field there may be no connection.
 - **A full pass** is a job the Studio hands to a Recce server, whose coordinator spreads it over
-  render agents and returns the results. The laptop can close meanwhile.
-- **Which Recce server:** the one on the X3 at home; a server deployed on a rented cloud machine
-  for a person with no home machine, or for a large job (a project marked `stays_home` never goes
-  to a cloud server); or the Studio's own, built in, when alone and offline. It is one program in
-  three places.
+  render agents and returns the results. The laptop can close meanwhile, unless the server is the
+  Studio's own.
 
-**The Studio and the server** talk over HTTPS with a token, over the person's tailnet. A server
-on a rented cloud machine joins the tailnet with an expiring key, as rented render agents do
-(section 3.2), and is reached only there; its coordinator, store and web never face the
-internet. Results, datasheet and gap list come back to the project when the
-Studio next reaches the server. The server keeps job records, the working set by hash and the
-results; the project catalog stays in the project folder. How one project stays in step on two
-computers is open (section 12).
+### 3.1 Deployments
+
+One program, three places, and a person picks what fits what they own:
+
+| Deployment | Who it suits | What runs where |
+|---|---|---|
+| **The laptop alone** | Anyone, to start; the field with no connection | The Studio with its built-in server and a render agent on the laptop. The full pass runs as far as the laptop's hardware allows (section 2.3) |
+| **Laptop and a machine at home** | Someone with an always-on PC, with or without a GPU | The Recce server and a render agent on the home machine; more agents on any other machine they own |
+| **Laptop and a rented server** | Someone with no machine at home, or a job too large for theirs | The Recce server on a rented cloud machine for the job, destroyed with its disk afterwards, with rented GPU agents |
+
+Any of the three adds rented GPU agents for a large job, with the person's go each time. A project
+marked `stays_home` never goes to rented machines. The owner's own deployment is the second: the
+server on the X3, an agent on the GB10 (hardware and parallelism note).
+
+**Connecting** *(proposed)*. Recce assumes no particular network: a home network, a VPN the
+person already uses (Tailscale, WireGuard) or a public address all work the same way.
+
+- **The server's own authority.** At first start a server makes a private certificate authority,
+  signs its own certificate and its clients' with it; clients pin that authority, so the server
+  can renew its certificate without breaking any pairing.
+- **Pairing.** The person starts pairing on the server; it shows a one-time code or QR, valid
+  for minutes and for one use, and the pairing listener is open only then, rate-limited per
+  address. The Studio or the agent receives a client certificate.
+- **The private API** asks for a client certificate during the TLS handshake (mutual TLS), so an
+  unpaired request never reaches the application.
+- **Unpairing.** The server lists its paired clients (name, fingerprint, paired at, last seen);
+  the person removes one and its certificate is refused from then on. A Studio's certificate
+  lasts until removed; a rented agent's expires with its job.
+- **Browsers** do not carry client certificates: the web module admits the person by a login they
+  set (a password or a passkey) over the same TLS, with a session cookie.
+- **A rented server** gets its authority's fingerprint to the Studio through the provisioning run
+  that created it, and is destroyed with its disk when the job ends, so no working set outlives it.
+- **Rented agents and a server at home.** A server behind a home router is reachable by rented
+  agents through the person's VPN if they use one, through an outbound tunnel to a relay (as the
+  share gateway, section 3.2, with mutual TLS end to end), or through one port the person opens;
+  chosen per deployment. The owner's first build uses the owner's VPN.
+
+Results, datasheet and gap list come back to the project when the Studio next reaches the server.
+The server keeps job records, the working set by hash and the results; the project catalog stays
+in the project folder. How one project stays in step on two computers is open (section 12).
 
 **What leaves the laptop** *(owner, 2026-11-27)*: the working set, never the originals: the
 developed images at the full pass's working resolution, the camera solution, and the preview's
 features and pairs. When an original must travel (full-detail texture, colour corrected by range
 underwater) is open in RC-01, and decided with the first project that needs it.
 
-### 3.1 Shares
+### 3.2 Shares
 
 A share is a link the person sends to someone without Recce (a buyer, a friend, an archaeologist),
-who opens the model in a browser *(owner, 2026-12-22)*. Viewers have no Recce, no account and no
-tailnet, so the share gateway is the one part of the system reachable from the internet.
+who opens the model in a browser *(owner, 2026-12-22)*. Viewers install nothing and have no
+account, so the share gateway is the one part of the system meant for the open internet.
 
-- **Publishing copies, it does not expose.** The Studio publishes to its Recce server over the
-  tailnet; the server pushes the bundle outward to the gateway, which accepts bundles only over
-  that one authenticated channel (the server's key, or the tunnel) and has no write route for
-  viewers. The gateway serves bundles and nothing else; it has no route to the store, the
-  coordinator or the web.
+- **Publishing copies, it does not expose.** The Studio publishes to its Recce server; the server
+  hands the bundle to the gateway, which accepts bundles only from its own server and has no write
+  route for viewers. The gateway serves bundles and nothing else; it has no route to the store,
+  the coordinator or the web.
 - **The bundle is built from an allow-list** *(proposed)*: the chosen products reduced for the
   web (a mesh, a splat), the presentation's camera path, and the "About this model" card's fields
   from the datasheet (scale statement, coverage, accuracy, limits with photo ids replaced by
@@ -207,44 +236,39 @@ tailnet, so the share gateway is the one part of the system reachable from the i
   - expiry, enforced by the gateway, not only by the publisher;
   - revoking deletes the bundle. Deleting a project revokes all its shares, and the deletion
     receipt lists them (RC-03 §8).
-- **Shares need a reachable server.** The Studio's built-in server has no internet-facing
-  gateway; a person alone queues a share until the Studio reaches a server at home or in the
-  cloud.
+- **Reaching the internet** depends on the deployment *(proposed)*. A rented server has a public
+  address, and its gateway listens there. A server at home needs a way in: the gateway opens an
+  outbound tunnel to a public relay the person chooses, so no port opens on the home router. The
+  laptop alone cannot share; the Studio queues the share until it reaches a server.
 - **A `stays_home` project** asks before its first share, since a share leaves home by design.
-- **How the gateway reaches the internet** *(proposed)*: an outbound tunnel from the server to a
-  public edge, so no port opens on the home network; or the gateway alone on a small public host
-  that receives bundles from the server. Chosen with the first share; open for the owner
-  (section 12).
 - No viewer analytics beyond counts the person can see; no Recce-run service in between.
 
-### 3.2 Render agents
+### 3.3 Render agents
 
 A render agent is what the sketch calls a worker.
 
-**Agents pull** *(proposed; the sketch §9 leaning, which RC-P7 confirms)*. An agent registers its
-backends, memory, installed stage implementations and availability with a coordinator, then pulls
-leased tasks over HTTP. A lease is 60 seconds, renewed by heartbeat; a task whose lease lapses is
-offered again. Tasks are idempotent: their outputs are named by the cache key (RC-03 §1), so a
-repeated task finds its result in the cache. Ray is reconsidered only if RC-P7 shows the own
-protocol outgrowing one module.
+**Agents pull** *(proposed; the sketch §9 leaning, which RC-P7 confirms)*. An agent pairs with a
+server, registers its backends, memory, installed stage implementations and availability, then
+pulls leased tasks over HTTPS. A lease is 60 seconds, renewed by heartbeat; a task whose lease
+lapses is offered again. Tasks are idempotent: their outputs are named by the cache key (RC-03
+§1), so a repeated task finds its result in the cache. Pulling means an agent needs only to reach
+its server, never the other way round, so an agent behind a home router or on a rented machine
+works the same. Ray is reconsidered only if RC-P7 shows the own protocol outgrowing one module.
 
 **Data moves by hash.** An agent fetches inputs from the store by hash and caches them.
 
-**Rented render agents** come from OpenTofu declarations in `infra/`, join the tailnet with an
-expiring key, run the same agent container as the other CUDA render agents, and are destroyed with their disks
-after the job. Starting a pool needs a human's go; an agent may propose one. The
-[GPU rental spec](../../wip/gpu-rental-p7.md) has the X3 pushing to the rented machine over SSH and
-a tailnet rule that lets only the X3 reach it; the pull protocol needs the reverse: the rented
-agent reaches the coordinator's port. That rule changes when RC-P7 is prepared, and a provider
-whose machines are containers (where the tailnet client runs in userspace) needs its proxy for the
-agent's outbound calls, or the provider is a VM host *(proposed: OpenTofu over Terraform, for its
-open licence; the provider chosen when RC-P7 runs; sketch Q12)*.
+**Rented render agents** come from OpenTofu declarations in `infra/`, pair with the server using a
+key that expires with the job, run the same agent container as any CUDA agent, and are destroyed
+with their disks after the job. Starting a pool needs a human's go; an agent may propose one. The
+provider is chosen when RC-P7 runs; the [GPU rental spec](../../wip/gpu-rental-p7.md) was written
+for a push over SSH and changes to the pull protocol then *(proposed: OpenTofu over Terraform, for
+its open licence; sketch Q12)*.
 
 **Agent packaging.** Container images per backend: CUDA x86_64 (PyPI's `pycolmap-cuda12`, torch,
-gsplat), CUDA arm64 for the GB10 (conda-forge's CUDA pycolmap and the CUDA toolkit, since gsplat
-compiles its kernels against `nvcc` on first import, RC-P2), ROCm for the X3 (COLMAP's HIP build,
-RC-P2), and CPU; a native install on the Macs. The GB10's GPU is shared on a schedule; its agent
-advertises itself only in the `free` window *(Step 0)*.
+gsplat), CUDA arm64 (conda-forge's CUDA pycolmap and the CUDA toolkit, since gsplat compiles its
+kernels against `nvcc` on first import, RC-P2), ROCm for AMD GPUs (COLMAP's HIP build, RC-P2), and
+CPU; a native install on Macs. An agent on a machine whose GPU is shared advertises itself only
+while the GPU is free.
 
 ## 4. The preview
 
@@ -340,7 +364,7 @@ The capture app ships, from this repository, minimal *(owner, 2026-12-22)*.
 | Image encoding | A setting in the app *(owner, 2026-12-22)*. The still arrives as an 8-bit YCbCr pixel buffer and the app encodes it. Default: HEIC at high quality (about 2–3 MB at 12 MP), the best compromise that streams photograph by photograph; the set says `lossy: true`. Options: JPEG (larger, and what an Android app writes, since not every Android phone encodes HEIC) and lossless PNG (about 20 MB, for a capture saved and sent at the end of the run). The engine reads all three |
 | Per photograph | Image, pose as ARKit gives it, intrinsics, tracking state, depth and confidence, exposure (RC-03 §2.3) |
 | Pairing | The Studio shows a QR code with every address it can be reached on, a one-time token and its certificate fingerprint; the app pins that certificate; the QR is shown again when the Studio's network changes |
-| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or the tailnet; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run |
+| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or a VPN the person uses; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run |
 | On screen, first version | Pairing, the camera, the shutter, photographs taken and acknowledged, the tracking state (RC-05 §9); the Studio shows the preview |
 | Later | The preview on the phone (RC-M8), guided capture from the gap list |
 | Tests | XCTest for the capture-set writer against the engine's JSON Schemas |
@@ -350,7 +374,7 @@ states it (`pose_convention`); the engine converts and records the conversion.
 
 Verified on the device in the first build: the still's resolution on the iPhone 15 Pro (12 MP is
 expected, not 48 MP or ProRAW); that `sceneDepth` is present on the high-resolution frame; iOS's
-local-network permission prompt (`NSLocalNetworkUsageDescription`) and whether a tailnet address
+local-network permission prompt (`NSLocalNetworkUsageDescription`) and whether an address on a VPN
 triggers it; the hotspot case.
 
 ## 6. The Studio
@@ -361,7 +385,7 @@ The Studio is the web UI, the engine and a built-in Recce server, packaged in El
   random port and a per-launch token, waits for its health check, and opens the window on the
   engine's UI. Closing the Studio stops the engine, unless a job is running, in which case the
   Studio asks.
-- **The phone's door.** The engine also listens on the local network or tailnet interface, with
+- **The phone's door.** The engine also listens on the local network or VPN interface, with
   TLS and the pairing token, while a capture session with a paired phone is active; it closes when
   the session ends. Pairing is the moment the token is exchanged.
 - **The engine inside the Studio** is a standalone Python runtime (python-build-standalone,
@@ -372,8 +396,8 @@ The Studio is the web UI, the engine and a built-in Recce server, packaged in El
   ingest (EXIF, XMP) and the laptop's splat depend on them. The Studio ships both as separate
   programs in its resources (ExifTool under Perl's Artistic licence, Brush under Apache-2.0)
   *(proposed; the owner's decision)*.
-- **Recce on the web** is the same UI served by the Recce server's web module over the person's
-  own network (section 3). Shares are the share gateway's (section 3.1).
+- **Recce on the web** is the same UI served by the Recce server's web module, behind the
+  person's own login (section 3.1). Shares are the share gateway's (section 3.2).
 
 ## 7. Repository layout
 
@@ -394,17 +418,17 @@ src/recon/              # the engine package
   export/               # PLY, GLB, USDZ, splat formats, Rerun
   service/              # FastAPI app, events, the MCP server
   coord/                # the coordinator: jobs, tasks, leases, placement
-  worker/               # the render agent
+  agent/                # the render agent
   share/                # the share gateway, its own process
 apps/studio/            # the web UI and the Electron shell
 apps/ios/               # the capture app
-workers/                # container files per backend
+agents/                 # container files per backend
 infra/                  # OpenTofu for rented pools
 tests/                  # unit, integration, slow (datasets, GPUs)
 prototypes/  mockups/  docs/  scripts/
 ```
 
-`apps/`, `workers/` and `infra/` are created when their first file lands, and AGENTS.md's layout
+`apps/`, `agents/` and `infra/` are created when their first file lands, and AGENTS.md's layout
 table gains them then.
 
 ## 8. Libraries
@@ -428,10 +452,10 @@ and which are new here; the new ones are listed for the owner once more (section
 | Ingest | ExifTool | Perl's terms (Artistic or GPL) | EXIF and XMP | New; an external program, never imported |
 | Geometry | open3d | MIT | TSDF fusion, point clouds | RC-P10 |
 | Geometry | trimesh | MIT | Mesh I/O, GLB export | New |
-| Service | fastapi, uvicorn, httpx | MIT, BSD-3, BSD-3 | Engine service, worker client | New |
+| Service | fastapi, uvicorn, httpx | MIT, BSD-3, BSD-3 | Engine service, agent client | New |
 | Agents | mcp | MIT | MCP server | RC-P3 |
 | Export | rerun-sdk | MIT or Apache-2.0 | Engineering view | RC-P6 |
-| GPU worker | torch, gsplat | BSD-3 with bundled Apache and MIT parts; Apache-2.0 | Splat training | RC-P2, RC-P4 |
+| GPU agent | torch, gsplat | BSD-3 with bundled Apache and MIT parts; Apache-2.0 | Splat training | RC-P2, RC-P4 |
 | Optional | MapAnything (Apache checkpoint) | Apache-2.0 | Learned first pass | RC-P8 |
 | Programs | mvs-texturing (`texrecon`), Brush, Refractive COLMAP, COLMAP's CUDA and HIP builds | BSD-3, Apache-2.0, New BSD, BSD-3 | Texture, laptop splat, underwater, dense | `texrecon` RC-P4; COLMAP builds RC-P2; Brush and Refractive COLMAP new |
 | UI | svelte, @sveltejs/kit, vite, three, @sparkjsdev/spark, electron | MIT | Studio and web | three and Spark RC-P6; the rest new |
@@ -453,10 +477,10 @@ Studio's engine on a Mac installs neither torch nor gsplat.
 - **Observability.** OpenTelemetry logs, metrics and traces to an observability stack the person
   runs, with ids, hashes, stage names, sizes and timings only (RC-03 §5.6). A full pass's trace
   shows which machine did what and how long each transfer took.
-- **Security.** Only the share gateway faces the internet, serving published shares read-only
-  (section 3.1). Every other listener is loopback (the Studio's engine), the local network during
-  a capture session with a paired phone (TLS and the pairing token), or the tailnet with a token
-  (the Recce server, render agents).
+- **Security.** Only the share gateway serves the open internet, read-only (section 3.2). The
+  Studio's engine listens on loopback, and on the local network only during a capture session with
+  a paired phone (TLS and the pairing token). The Recce server's private API answers only paired
+  Studios and agents (mutual TLS, section 3.1), whatever network it sits on.
 - **Determinism.** Seeds are recorded; GPU stages that are not deterministic say so in
   provenance (RC-03 §5.3).
 - **Deletion** reaches every copy, shares included, and ends with a receipt (RC-03 §8).
@@ -488,7 +512,7 @@ The build starts at home with the phone: an object on a table, then a whole room
    list, and the measurements of section 4.4 are recorded.
 3. **A room, in two runs:** the second run closes gaps the first left, and the gap list says so
    (RC-01's smallest test).
-4. **The full pass** runs on the Recce server on the X3 with one GPU render agent (the GB10 in its free window, or
+4. **The full pass** runs on a Recce server with one GPU render agent (in the owner's deployment, the server on the X3 and the agent on the GB10 in its free window, or
    one rented GPU with the owner's go) and comes back with a mesh, a splat and a datasheet.
 5. **The datasheet** states the scale from the phone's priors and is checked against a tape
    measure on at least five room dimensions.
@@ -506,7 +530,7 @@ From the sketch's §10, with where each stands:
 | 1 | Engine language beyond Python | Python; revisited on the measurements and RC-P7 (section 2.1) |
 | 2 | Artifact store | Content-addressed files (section 2.5); object storage only if a rented pool needs staging |
 | 3 | Metadata store | SQLite per project and per coordinating machine (section 2.5) |
-| 4 | Worker protocol | Own pull protocol, 60 s leases (section 3.2); Ray revisited on RC-P7 |
+| 4 | Agent protocol | Own pull protocol, 60 s leases (section 3.3); Ray revisited on RC-P7 |
 | 5 | Partitioning large registrations | Open; RC-P7 |
 | 6 | Metal and ROCm coverage | Measured in Step 0 (section 2.3); Brush on Metal to verify |
 | 7 | Texturing | mvs-texturing, from RC-P4; its quality against the seven complaints is open |
@@ -514,7 +538,7 @@ From the sketch's §10, with where each stands:
 | 9 | The develop module | rawpy route *(Step 0, RC-P5)*; lens correction and preset format open |
 | 10 | Splat renderer, point LOD | Spark *(Step 0, RC-P6)*; the point LOD format open |
 | 11 | Capture advice | Layered (sketch §9); the next-best-view method open |
-| 12 | Rented workers | OpenTofu; the provider and the access rule when RC-P7 runs |
+| 12 | Rented agents | OpenTofu; the provider and the access rule when RC-P7 runs |
 | 13 | When renting pays | RC-P7 |
 | 14 | Recipe selection | Open; the first build proposes `object-walkaround` and `interior` and says why |
 | 15 | The benchmark set | Starts with the first build's room and its tape-measured dimensions |
@@ -527,18 +551,18 @@ From the sketch's §10, with where each stands:
 Decided by the owner on 2026-12-22, from the questions of v0.2:
 
 - The modules of section 3, with the Studio coordinating the preview and a Recce server
-  coordinating full passes; the server runs at home, in the cloud or inside the Studio.
+  coordinating full passes; the server runs inside the Studio, on a machine at home, or rented.
+- Recce is a relatively simple product, designed as a system anyone can run with what they have;
+  the owner's own machines are one deployment, not the design (section 3.1).
 - All the libraries in section 8, including those marked "New".
 - The Studio ships ExifTool, Brush and the IBM Plex fonts.
 - The capture app's image encoding is a setting; HEIC at high quality by default.
 - TestFlight, under the owner's Apple Developer account.
 - Shares come from the Recce server's share gateway, anonymous or protected, and do not assume
-  the viewer has a tailnet.
+  the viewer has anything installed.
 - Platforms: macOS first, then Linux and Windows.
 - SvelteKit for the web UI.
 
 Still open for the owner:
 
-1. **How the share gateway reaches the internet** (section 3.1): a tunnel from the server, or the
-   gateway on a small public host.
-2. **The preview's budget** once the first build has measured it (section 4.4).
+1. **The preview's budget** once the first build has measured it (section 4.4).
