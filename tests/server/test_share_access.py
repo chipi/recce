@@ -1,6 +1,7 @@
 """Expiry, passwords and view counts: the settings the server writes and the gateway enforces."""
 
 import json
+import threading
 
 import pytest
 import scene
@@ -276,3 +277,160 @@ def test_removing_a_share_removes_its_settings_and_count(server, tmp_path):
     assert not (tmp_path / "bundles" / ".views" / f"{sid}.json").exists()
     assert server.get(f"{B}/shares").json() == []
     assert gw.get(f"/s/{sid}/").status_code == 404
+
+
+# hardening
+
+
+def _cookie_client(server, tmp_path):
+    sid = _publish(server, kind="protected", password=PW)["share_id"]
+    gw, _ = _gateway(tmp_path)
+    cookie = _cookie_value(_unlock(gw, sid, PW.replace(" ", "+")))
+    return sid, TestClient(gw.app, base_url="http://gw"), cookie
+
+
+@pytest.mark.parametrize("content", ["", "abcd", "00" * 31, "zz" * 32])
+def test_a_short_or_damaged_key_is_refused_not_replaced(tmp_path, content):
+    root = tmp_path / "bundles"
+    root.mkdir()
+    (root / ".gateway-key").write_text(content)
+    with pytest.raises(RuntimeError, match="key"):
+        create_gateway(root)
+    assert (root / ".gateway-key").read_text() == content
+
+
+def test_the_key_and_settings_are_private(server, tmp_path):
+    sid = _publish(server, kind="protected", password=PW)["share_id"]
+    root = tmp_path / "bundles"
+    _gateway(tmp_path)
+    (root / ".gateway-key").chmod(0o644)
+    gw, _ = _gateway(tmp_path)  # starting again tightens it
+    assert (root / ".gateway-key").stat().st_mode & 0o777 == 0o600
+    assert len((root / ".gateway-key").read_text().strip()) == 64
+    _unlock(gw, sid, PW.replace(" ", "+"))
+    gw.get(f"/s/{sid}/")  # writes a view count
+    for d in (".meta", ".views"):
+        assert (root / d).stat().st_mode & 0o777 == 0o700
+        for f in (root / d).iterdir():
+            assert f.stat().st_mode & 0o777 == 0o600
+
+
+def test_concurrent_wrong_guesses_cannot_pass_the_limit(server, tmp_path):
+    sid = _publish(server, kind="protected", password=PW)["share_id"]
+    app = create_gateway(tmp_path / "bundles", clock=lambda: 1000.0)
+    codes: list[int] = []
+
+    def guess():
+        c = TestClient(app, base_url="http://gw")
+        codes.append(_unlock(c, sid, "wrong-wrong").status_code)
+
+    threads = [threading.Thread(target=guess) for _ in range(gw_mod.MAX_FAILURES * 2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert codes.count(401) == gw_mod.MAX_FAILURES
+    assert codes.count(429) == gw_mod.MAX_FAILURES
+
+
+def test_a_huge_cookie_is_refused_not_an_error(server, tmp_path):
+    sid, c, _ = _cookie_client(server, tmp_path)
+    for value in ("9" * 5000 + ".abc", "9" * 13 + ".abc"):
+        r = c.get(f"/s/{sid}/", headers={"cookie": f"recce_share={value}"})
+        assert r.status_code == 401
+
+
+def test_a_protected_share_whose_settings_are_gone_is_not_served(server, tmp_path):
+    sid = _publish(server, kind="protected", password=PW)["share_id"]
+    gw, _ = _gateway(tmp_path)
+    (tmp_path / "bundles" / ".meta" / f"{sid}.json").unlink()
+    for path in ("", "mesh.glb"):
+        assert gw.get(f"/s/{sid}/{path}").status_code == 404
+    assert _unlock(gw, sid, PW.replace(" ", "+")).status_code == 404
+
+
+def test_a_bundle_from_before_settings_is_adopted_as_anonymous_at_start(tmp_path):
+    root = tmp_path / "bundles"
+    sid = "e" * 32
+    (root / sid).mkdir(parents=True)
+    (root / sid / "mesh.glb").write_bytes(b"glTF-old")
+    gw = TestClient(create_gateway(root))
+    assert gw.get(f"/s/{sid}/mesh.glb").content == b"glTF-old"
+    assert json.loads((root / ".meta" / f"{sid}.json").read_text()) == {"kind": "anonymous"}
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"kind": "weird"},
+        {"kind": "anonymous", "expires_at": "soon"},
+        {"kind": "anonymous", "expires_at": True},
+        {"kind": "protected"},
+        {"kind": "protected", "password": {"scheme": 1}},
+        [],
+    ],
+)
+def test_mistyped_settings_close_the_share_and_do_not_break_the_listing(server, tmp_path, meta):
+    bad = _publish(server)["share_id"]
+    good = _publish(server)["share_id"]
+    (tmp_path / "bundles" / ".meta" / f"{bad}.json").write_text(json.dumps(meta))
+    gw, _ = _gateway(tmp_path)
+    assert gw.get(f"/s/{bad}/").status_code == 404
+    assert gw.get(f"/s/{good}/").status_code == 200
+    listing = server.get(f"{B}/shares")
+    assert listing.status_code == 200
+    assert [x["share_id"] for x in listing.json()] == [good]
+
+
+def test_a_password_is_compared_after_unicode_normalisation(server, tmp_path):
+    composed, decomposed = "café-secret", "café-secret"
+    sid = _publish(server, kind="protected", password=composed)["share_id"]
+    gw, _ = _gateway(tmp_path)
+    assert _unlock(gw, sid, decomposed).status_code == 303
+
+
+def test_guarded_shares_are_not_cached_and_open_ones_are(server, tmp_path):
+    plain = _publish(server)["share_id"]
+    timed = _publish(server, expires_in_s=3600)["share_id"]
+    locked = _publish(server, kind="protected", password=PW)["share_id"]
+    gw, _ = _gateway(tmp_path)
+    assert "no-store" not in gw.get(f"/s/{plain}/mesh.glb").headers["cache-control"]
+    assert gw.get(f"/s/{timed}/").headers["cache-control"] == "no-store"
+    assert gw.get(f"/s/{timed}/mesh.glb").headers["cache-control"] == "no-store"
+    _unlock(gw, locked, PW.replace(" ", "+"))
+    assert gw.get(f"/s/{locked}/").headers["cache-control"] == "no-store"
+    assert gw.get(f"/s/{locked}/mesh.glb").headers["cache-control"] == "no-store"
+
+
+def test_head_and_odd_paths_on_a_protected_share_are_refused(server, tmp_path):
+    sid, c, cookie = _cookie_client(server, tmp_path)
+    anon = TestClient(c.app, base_url="http://gw")
+    head = anon.head(f"/s/{sid}/mesh.glb")
+    assert head.status_code in (401, 405) and head.content == b""
+    assert anon.get(f"/s/{sid}/mesh.glb/").status_code == 401
+    assert anon.get(f"/s/{sid}/./mesh.glb").status_code in (401, 404)
+    assert c.get(f"/s/{sid}/mesh.glb/", headers={"cookie": cookie}).status_code == 404
+    assert c.head(f"/s/{sid}/mesh.glb", headers={"cookie": cookie}).content == b""
+
+
+def test_traversal_and_internal_files_are_refused_even_with_a_valid_cookie(server, tmp_path):
+    sid, c, cookie = _cookie_client(server, tmp_path)
+    other = _publish(server)["share_id"]
+    h = {"cookie": cookie}
+    paths = [
+        f"/s/{sid}/..%2f{other}%2fmesh.glb",
+        f"/s/{sid}/%2e%2e/{other}/mesh.glb",
+        f"/s/{sid}/%2e%2e%2f.meta%2f{sid}.json",
+        f"/s/{sid}/.meta/{sid}.json",
+        f"/s/{sid}/.views/{sid}.json",
+        f"/s/{sid}/.gateway-key",
+        f"/s/{sid}/../.gateway-key",
+        "/s/.meta/" + sid + ".json",
+        "/s/.views/" + sid + ".json",
+        "/s/.gateway-key",
+        "/.gateway-key",
+    ]
+    for path in paths:
+        r = c.get(path, headers=h)
+        assert r.status_code == 404, path
+        assert "scrypt" not in r.text

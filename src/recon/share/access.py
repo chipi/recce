@@ -12,8 +12,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -31,27 +33,59 @@ _SALT_BYTES = 16
 _HASH_BYTES = 32
 MAX_PASSWORD_CHARS = 256
 
+KEY_BYTES = 32
+KINDS = ("anonymous", "protected")
+
+# The view counter's lock is per process, so one gateway process owns a bundles directory. Two
+# processes on one directory could lose counts (never corrupt a file: every write is a rename).
 _views_lock = threading.Lock()
 
 
+class MetaMissingError(ValueError):
+    """A bundle with no settings file: made before settings existed, or settings deleted."""
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_json_atomic(path: Path, data: Any) -> None:
-    """Write beside the target and rename over it, so a reader sees the old or the new file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write beside the target and rename over it, so a reader sees the old or the new file.
+
+    The directory is 0700 and the file 0600 (the settings hold a password hash), and the
+    directory is synced after the rename so the new name survives a crash.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.chmod(0o700)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
-        with open(tmp, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
             f.write(json.dumps(data))
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        _fsync_dir(path.parent)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+    # NFC, so the same typed password hashes the same on a keyboard that composes accents
+    # differently from the one that made the share.
     return hashlib.scrypt(
-        password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=_HASH_BYTES
+        unicodedata.normalize("NFC", password).encode(),
+        salt=salt,
+        n=n,
+        r=r,
+        p=p,
+        maxmem=_MAXMEM,
+        dklen=_HASH_BYTES,
     )
 
 
@@ -91,14 +125,15 @@ def views_path(bundles_dir: Path, share_id: str) -> Path:
 
 
 def read_meta(bundles_dir: Path, share_id: str) -> dict[str, Any]:
-    """A share's settings; `{}` for one made before settings existed (anonymous, no expiry).
+    """A share's validated settings.
 
-    Raises ValueError for a file that is there but unreadable, so the caller can fail closed.
+    Raises MetaMissingError when there is no file and ValueError when the file is unreadable or
+    its values are of the wrong type, so a caller can refuse or skip.
     """
     try:
         raw = meta_path(bundles_dir, share_id).read_text()
     except FileNotFoundError:
-        return {}
+        raise MetaMissingError(share_id) from None
     except OSError as exc:
         raise ValueError(str(exc)) from exc
     try:
@@ -107,7 +142,34 @@ def read_meta(bundles_dir: Path, share_id: str) -> dict[str, Any]:
         raise ValueError("settings are not JSON") from exc
     if not isinstance(data, dict):
         raise ValueError("settings are not an object")
+    if data.get("kind") not in KINDS:
+        raise ValueError("unknown kind")
+    for field in ("expires_at", "created_at"):
+        v = data.get(field)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int | float)):
+            raise ValueError(f"{field} is not a number")
+    if data["kind"] == "protected":
+        pw = data.get("password")
+        if not isinstance(pw, dict) or not all(
+            isinstance(pw.get(k), str) for k in ("scheme", "salt", "hash")
+        ):
+            raise ValueError("a protected share has no password hash")
     return data
+
+
+def adopt_legacy_bundles(bundles_dir: Path) -> None:
+    """Give every bundle that has no settings file anonymous settings.
+
+    Run once when the gateway starts. A bundle made before settings existed was public by design;
+    after this a missing file means damage, and the gateway refuses the share. The server writes
+    settings before a bundle appears, so a bundle without them at start is a legacy one.
+    """
+    if not bundles_dir.is_dir():
+        return
+    for child in bundles_dir.iterdir():
+        if re.fullmatch(r"[0-9a-f]{32}", child.name) and child.is_dir():
+            if not meta_path(bundles_dir, child.name).exists():
+                write_json_atomic(meta_path(bundles_dir, child.name), {"kind": "anonymous"})
 
 
 def remove_share_files(bundles_dir: Path, share_id: str) -> None:
@@ -134,7 +196,9 @@ def count_view(bundles_dir: Path, share_id: str) -> int:
 def load_gateway_key(bundles_dir: Path) -> bytes:
     """The cookie-signing key, kept in the gateway's directory so cookies outlive a restart.
 
-    Written to a temporary name and linked into place, so a second process never reads half a key.
+    Written to a synced temporary file and linked into place, so a second process never reads
+    half a key. A key file that is not 32 bytes of hex is refused rather than replaced: replacing
+    it would sign out every viewer without anyone saying so; delete the file to make a new one.
     """
     path = bundles_dir / KEY_FILE
     bundles_dir.mkdir(parents=True, exist_ok=True)
@@ -142,11 +206,21 @@ def load_gateway_key(bundles_dir: Path) -> bytes:
         tmp = bundles_dir / f".key.{secrets.token_hex(4)}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write(secrets.token_bytes(32).hex())
+            f.write(secrets.token_bytes(KEY_BYTES).hex())
+            f.flush()
+            os.fsync(f.fileno())
         try:
             os.link(tmp, path)
         except FileExistsError:
             pass
         finally:
             tmp.unlink(missing_ok=True)
-    return bytes.fromhex(path.read_text().strip())
+        _fsync_dir(bundles_dir)
+    path.chmod(0o600)
+    try:
+        key = bytes.fromhex(path.read_text().strip())
+    except ValueError:
+        key = b""
+    if len(key) < KEY_BYTES:
+        raise RuntimeError(f"{path} is not a {KEY_BYTES}-byte key; delete it to make a new one")
+    return key

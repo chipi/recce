@@ -85,8 +85,7 @@ def unpack_bundle(
         for name, info in infos.items():
             with zf.open(info) as src, open(staging / name, "wb") as out:
                 shutil.copyfileobj(src, out)
-        if settings is not None:
-            write_json_atomic(meta_path(bundles_dir, share_id), settings)
+        write_json_atomic(meta_path(bundles_dir, share_id), settings or {"kind": "anonymous"})
         os.rename(staging, bundles_dir / share_id)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)

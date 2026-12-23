@@ -249,8 +249,10 @@ account, so the share gateway is the one part of the system meant for the open i
 - **View counts** *(built, 2026-12-23)*: the gateway counts the opens of each share's index page,
   not every asset, and a protected share counts only after the password. The count is written
   atomically beside the bundles, so a restart keeps it; the server lists it and the Studio shows
-  it per share. A reload counts again, and the gateway keeps no viewer identity. One gateway
-  process owns a bundles directory.
+  it per share. A reload counts again, and the gateway keeps no viewer identity. The gateway runs
+  as one process per bundles directory: the view counter's lock and the password rate limit are
+  per process, so a second gateway on the same directory could lose counts and double the
+  allowed guesses.
 - **Reaching the internet** depends on the deployment *(proposed)*. A rented server has a public
   address, and its gateway listens there. A server at home needs a way in: the gateway opens an
   outbound tunnel to a public relay the person chooses, so no port opens on the home router. The

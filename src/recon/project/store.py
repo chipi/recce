@@ -502,7 +502,11 @@ class Project:
                 "revoked_at": r["revoked_at"],
                 "server": r["server"],
                 "expires_at": r["expires_at"],
-                "expired": r["expires_at"] is not None and r["expires_at"] <= now,
+                "expired": (
+                    r["revoked_at"] is None
+                    and r["expires_at"] is not None
+                    and r["expires_at"] <= now
+                ),
             }
             for r in rows
         ]

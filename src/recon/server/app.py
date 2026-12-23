@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..share.access import (
     MAX_PASSWORD_CHARS,
+    MetaMissingError,
     hash_password,
     read_meta,
     read_views,
@@ -340,8 +341,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 continue
             try:
                 meta = read_meta(bundles_dir, child.name)
+            except MetaMissingError:
+                meta = {"kind": "anonymous"}  # made before settings; the gateway adopts it
             except ValueError:
-                continue
+                continue  # a damaged file hides one share, it does not fail the listing
             expires = meta.get("expires_at")
             out.append(
                 {

@@ -46,6 +46,8 @@ def test_an_old_catalog_gains_the_new_columns_on_open(tmp_path):
     by_id = {x["share_id"]: x for x in project.shares()}
     assert by_id["shr-new"]["expired"] is True and by_id["shr-far"]["expired"] is False
     assert by_id["shr-new"]["kind"] == "protected"
+    project.revoke_share("shr-new")
+    assert {x["share_id"]: x for x in project.shares()}["shr-new"]["expired"] is False  # removed
     project.update_job("job-old", "running", 0.5, stages=[{"stage": "a", "state": "done"}])
     assert project.job("job-old")["stages"] == [{"stage": "a", "state": "done"}]
     assert project.revoke_share("shr-old")

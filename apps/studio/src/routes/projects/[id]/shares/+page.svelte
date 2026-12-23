@@ -130,7 +130,7 @@
 
   {#if live.length}
     <div class="table" role="table" aria-label="Live shares">
-      <div class="row head" role="row"><span role="columnheader">Link</span><span role="columnheader">For</span><span role="columnheader">Made</span><span role="columnheader">Expires</span><span role="columnheader">Views</span><span></span></div>
+      <div class="row head" role="row"><span role="columnheader">Link</span><span role="columnheader">For</span><span role="columnheader">Made</span><span role="columnheader">Expires</span><span role="columnheader">Views</span><span role="columnheader">Reconstruction</span><span></span></div>
       {#each live as s (s.share_id)}
         <div class="row" role="row">
           <span class="url" role="cell"><a class="mono" href={s.url} target="_blank" rel="noreferrer">{s.url}<Icon of={ArrowSquareOut} size={12} /></a></span>
@@ -138,6 +138,7 @@
           <span role="cell" class="faint">{when(s.created_at)}</span>
           <span role="cell" class={[s.expired && 'err']}>{expiryText(s)}</span>
           <span role="cell" class="mono faint">{viewsText(s.views)}</span>
+          <span role="cell" class="mono faint">{s.reconstruction ?? 'unknown'}</span>
           <span class="acts" role="cell">
             <button class="iconbtn" onclick={() => copy(s)} aria-label="Copy the link" title="Copy"><Icon of={copied === s.share_id ? Check : Copy} on={copied === s.share_id} /></button>
             <button class={['btn small', confirming === s.share_id && 'danger']} onclick={() => revoke(s)} onblur={() => confirming === s.share_id && (confirming = null)}>
@@ -161,7 +162,7 @@
 
 <style>
   .table { display: grid; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); overflow: hidden; }
-  .row { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .8fr) 236px; gap: var(--sp-3); align-items: center; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); }
+  .row { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1fr) 236px; gap: var(--sp-3); align-items: center; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); }
   .row.head { border-top: 0; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); background: var(--bg-panel); }
   .make { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; }
   .grow { flex: 1; min-width: 12rem; }
@@ -177,6 +178,6 @@
     .row { grid-template-columns: minmax(0, 1fr) auto; }
     .acts { min-width: 0; }
     .row.head { display: none; }
-    .row > :nth-child(2), .row > :nth-child(3), .row > :nth-child(4), .row > :nth-child(5) { display: none; }
+    .row > :nth-child(2), .row > :nth-child(3), .row > :nth-child(4), .row > :nth-child(5), .row > :nth-child(6) { display: none; }
   }
 </style>

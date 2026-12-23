@@ -17,16 +17,25 @@ import hmac
 import html
 import mimetypes
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from .access import MAX_PASSWORD_CHARS, check_password, count_view, load_gateway_key, read_meta
+from .access import (
+    MAX_PASSWORD_CHARS,
+    adopt_legacy_bundles,
+    check_password,
+    count_view,
+    load_gateway_key,
+    read_meta,
+)
 
 _SHARE_ID = re.compile(r"[0-9a-f]{32}")  # 128 bits
 _VIEWER = Path(__file__).parent / "viewer" / "index.html"
@@ -88,7 +97,11 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
     proxy's X-Forwarded-Proto)."""
     root = Path(bundles_dir).resolve()
     key = load_gateway_key(root)
+    adopt_legacy_bundles(root)
     failures: dict[str, list[float]] = {}
+    # One lock per share around check-and-record, so parallel wrong guesses cannot all slip
+    # under the limit. This is per process: the gateway runs as one process (see access.py).
+    locks: dict[str, threading.Lock] = {}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(HTTPException)
@@ -104,7 +117,8 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
     def has_cookie(request: Request, share_id: str) -> bool:
         value = request.cookies.get(_COOKIE, "")
         expires, _, _ = value.partition(".")
-        if not expires.isdigit() or int(expires) <= clock():
+        # Bounded before int(): a cookie of thousands of digits must not cost a conversion.
+        if not expires.isdigit() or len(expires) > 12 or int(expires) <= clock():
             return False
         return hmac.compare_digest(value.encode(), sign(share_id, int(expires)).encode())
 
@@ -118,39 +132,27 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         try:
             meta = read_meta(root, share_id)
         except ValueError:
-            raise HTTPException(404) from None  # unreadable settings: closed, not open
+            # Missing, unreadable or mistyped settings: closed, not open. Bundles from before
+            # settings existed were given anonymous ones when the gateway started.
+            raise HTTPException(404) from None
         expires = meta.get("expires_at")
         if expires is not None and clock() >= expires:
             raise HTTPException(410)
-        if meta.get("kind") == "protected" and not isinstance(meta.get("password"), dict):
-            raise HTTPException(404)
         return bundle, meta
 
-    @app.post("/s/{share_id}")
-    @app.post("/s/{share_id}/")
-    async def unlock(share_id: str, request: Request):
-        _bundle, meta = settings(share_id)
-        if meta.get("kind") != "protected":
-            raise HTTPException(405)
-        now = clock()
-        recent = [t for t in failures.get(share_id, []) if now - t < FAILURE_WINDOW_S]
-        failures[share_id] = recent
-        if len(recent) >= MAX_FAILURES:
-            resp = _form("Too many wrong passwords. Try again later.", 429)
-            resp.headers["Retry-After"] = str(int(FAILURE_WINDOW_S - (now - recent[0])) + 1)
-            return resp
-        form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
-        password = (form.get("password") or [""])[0]
-        if len(password) > MAX_PASSWORD_CHARS or not check_password(password, meta["password"]):
-            recent.append(now)
-            return _form("That password is not right.")
-        failures.pop(share_id, None)
-        secure = (
-            secure_cookie
-            if secure_cookie is not None
-            else request.url.scheme == "https"
-            or request.headers.get("x-forwarded-proto") == "https"
-        )
+    def attempt(share_id: str, meta: dict, password: str, secure: bool) -> Response:
+        with locks.setdefault(share_id, threading.Lock()):
+            now = clock()
+            recent = [t for t in failures.get(share_id, []) if now - t < FAILURE_WINDOW_S]
+            failures[share_id] = recent
+            if len(recent) >= MAX_FAILURES:
+                resp = _form("Too many wrong passwords. Try again later.", 429)
+                resp.headers["Retry-After"] = str(int(FAILURE_WINDOW_S - (now - recent[0])) + 1)
+                return resp
+            if len(password) > MAX_PASSWORD_CHARS or not check_password(password, meta["password"]):
+                recent.append(now)
+                return _form("That password is not right.")
+            failures.pop(share_id, None)
         resp = Response(status_code=303, headers={"Location": f"/s/{share_id}/"})
         resp.set_cookie(
             _COOKIE,
@@ -163,11 +165,32 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         )
         return resp
 
+    @app.post("/s/{share_id}")
+    @app.post("/s/{share_id}/")
+    async def unlock(share_id: str, request: Request):
+        _bundle, meta = settings(share_id)
+        if meta.get("kind") != "protected":
+            raise HTTPException(405)
+        form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
+        password = (form.get("password") or [""])[0]
+        secure = (
+            secure_cookie
+            if secure_cookie is not None
+            else request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto") == "https"
+        )
+        # scrypt takes ~0.1 s of CPU: off the event loop, so other viewers are not stalled.
+        return await run_in_threadpool(attempt, share_id, meta, password, secure)
+
     @app.get("/s/{share_id}")
     @app.get("/s/{share_id}/")
     @app.get("/s/{share_id}/{path:path}")
     def serve(share_id: str, request: Request, path: str = ""):
         bundle, meta = settings(share_id)
+        # Pages and files of a share that can be revoked by time or password are not kept by
+        # shared caches or the browser after the link stops working.
+        guarded = meta.get("kind") == "protected" or meta.get("expires_at") is not None
+        headers = {**_HEADERS, "Cache-Control": "no-store"} if guarded else _HEADERS
         if meta.get("kind") == "protected" and not has_cookie(request, share_id):
             if path:
                 raise HTTPException(401)
@@ -177,7 +200,7 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
             return FileResponse(
                 _VIEWER,
                 media_type="text/html",
-                headers={**_HEADERS, "Content-Security-Policy": _VIEWER_CSP},
+                headers={**headers, "Content-Security-Policy": _VIEWER_CSP},
             )
         parts = path.split("/")
         if any(p in ("", ".", "..") or "\\" in p or "\x00" in p for p in parts):
@@ -192,7 +215,7 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404)
         media = _TYPES.get(resolved.suffix) or mimetypes.guess_type(resolved.name)[0]
         return FileResponse(
-            resolved, media_type=media or "application/octet-stream", headers=_HEADERS
+            resolved, media_type=media or "application/octet-stream", headers=headers
         )
 
     return app
