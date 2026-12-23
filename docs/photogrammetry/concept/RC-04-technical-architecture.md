@@ -476,7 +476,8 @@ the external programs per machine or inside the Studio.
 | Optional | MapAnything (Apache checkpoint) | Apache-2.0 | Learned first pass | RC-P8 |
 | Programs | mvs-texturing (`texrecon`), Brush, Refractive COLMAP, COLMAP's CUDA and HIP builds | BSD-3, Apache-2.0, New BSD, BSD-3 | Texture, laptop splat, underwater, dense | `texrecon` RC-P4; COLMAP builds RC-P2; Brush and Refractive COLMAP new |
 | UI | svelte, @sveltejs/kit, vite, three, @sparkjsdev/spark, electron | MIT | Studio and web | three and Spark RC-P6; the rest new |
-| Fonts | IBM Plex Sans, Mono, Serif | SIL OFL-1.1 | Shipped with the Studio (RC-05 §3) | The mock-ups, from Google Fonts |
+| Fonts | IBM Plex Sans, Mono, Serif (`@fontsource/ibm-plex-*`) | SIL OFL-1.1 | Shipped with the Studio (RC-05 §3) | The mock-ups, from Google Fonts; bundled since 2026-12-23 |
+| Icons | Phosphor (`phosphor-svelte`) | MIT | Light weight, fill for a selected state (RC-05 §3) | New, 2026-12-23 |
 | Dev | pytest, pytest-cov, ruff, hypothesis, Playwright | MIT, MIT, MIT, MPL-2.0, Apache-2.0 | Tests and lint | pytest, ruff exist; the rest new |
 
 PyAV is not used: its wheels bundle an FFmpeg built with x264 and x265, which are GPL, and

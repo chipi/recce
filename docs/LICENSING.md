@@ -49,6 +49,19 @@ MIT stays honest only if nothing more restrictive is pulled into the MIT code. T
 | Restricted model weights | Downloaded by the user per plug-in |
 | Secrets (tailnet keys, cloud credentials) | Never committed; see the infrastructure docs when they exist |
 
+## Bundled with the Studio
+
+The Studio web UI ships two third-party asset sets inside its build, each under its own licence:
+
+| Asset | Licence | Package |
+|---|---|---|
+| IBM Plex Sans, Mono and Serif | SIL Open Font License 1.1 | `@fontsource/ibm-plex-sans`, `-mono`, `-serif` |
+| Phosphor icons | MIT | `phosphor-svelte` |
+
+The OFL lets the fonts be bundled and redistributed with software, provided the licence goes with
+them; they may not be sold on their own. The Studio uses them unmodified. The
+build carries every licence at `/licenses/` (`apps/studio/static/licenses`).
+
 ## Open points
 
 - Refractive COLMAP (the main underwater candidate) is New BSD (verified 2026-11-24); it has no

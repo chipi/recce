@@ -1,7 +1,7 @@
 # RC-05 — Design System
 
 **Version:** 0.2 · Draft
-**Date:** 2026-12-22
+**Date:** 2026-12-23
 **Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [visual ideas](../../wip/visual-ideas.md) ·
 the mock-ups RC-M1 to RC-M7, their CSS and their owner verdicts (2026-11-24 to 2026-11-27) ·
 [RC-03 Data Catalog](RC-03-data-catalog.md) · [RC-04 Technical Architecture](RC-04-technical-architecture.md) ·
@@ -151,9 +151,11 @@ idea); the water colour is `#4fd1d9` *(proposed)*.
 - Values sit right of their label, in mono, with their unit in `--text-faint`; rows align on the
   text baseline (RC-M1).
 - RC-M6's audience view sets no sizes of its own yet.
-- The mock-ups load the fonts from Google Fonts. The Studio works offline, so it ships the fonts
-  (IBM Plex is under the SIL Open Font License 1.1) *(proposed; adding the font files is the owner's
-  decision, and the licence goes into the licensing document)*.
+- The mock-ups load the fonts from Google Fonts. The Studio works offline, so it ships them, from
+  the `@fontsource/ibm-plex-sans`, `-mono` and `-serif` packages (IBM Plex is under the SIL Open
+  Font License 1.1; owner, 2026-12-23).
+- **Icons** are Phosphor (MIT), at the light weight, which sits with Plex at 14 to 16 px; the fill
+  weight marks a selected or active state (owner, 2026-12-23, after comparing it with Lucide).
 
 ## 4. Space, shape, motion (RC-M1)
 
@@ -198,6 +200,11 @@ instant and the scene's idle drift stops; a replay steps instead of animating.
 - **Narrow windows.** RC-M1 clips below about 1,400 px wide. Below that the inspector becomes a
   drawer, and on a phone-width web view the scene fills the screen with the outliner and inspector
   as sheets *(proposed)*.
+- **What the Studio builds (2026-12-23).** The frame as drawn above. Below 1,280 px the outliner
+  and the inspector open as drawers over the scene; below 760 px they are sheets from the bottom
+  and the timeline keeps only its strip. The timeline orders photographs as they arrived; moving
+  or playing its cursor draws the walk up to that photograph. The palette lists the view, gap,
+  full-pass and share verbs; the CLI and MCP verbs are not in it yet.
 
 ## 6. The 3D scene
 
@@ -390,8 +397,8 @@ coverage ring and live registration on the phone come with RC-M8, after the firs
    proposes it.
 2. **A second accent for "the other one"**: recipe B in a comparison, a camera path, a pin. The
    mock-ups used the new colour's orange, which already means "just changed".
-3. **Bundling the fonts** with the Studio (section 3).
+3. **Bundling the fonts** with the Studio: decided, bundled (owner, 2026-12-23; section 3).
 4. **The coverage rule's thresholds**, which set where light, shadow and hatching fall (RC-03,
    open 2).
 5. **The phone's coverage ring and live registration** (RC-M8), after the first capture app.
-6. **Icons**: a set is chosen with the Studio's first screens.
+6. **Icons**: decided, Phosphor light with fill for a selected state (owner, 2026-12-23; section 3).

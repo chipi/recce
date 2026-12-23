@@ -1,5 +1,5 @@
 // The 3D scene (RC-05 section 6, ADR-0001): z up; the device's surface, the walk as a path of
-// photo markers, one full camera (the latest or the picked one) with its photograph, gap pins.
+// photo markers, the latest and the picked camera drawn as their photographs, gap pins.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -96,11 +96,12 @@ export class StudioScene {
   onPick: ((key: string | null) => void) | null = null;
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // Transparent, so the view's own background (a token, per theme) shows behind the model.
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setClearColor(0x000000, 0);
     host.appendChild(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color('#0d1015');
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.01, 2000);
     this.camera.position.set(3, -3, 2.5);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -256,36 +257,61 @@ export class StudioScene {
     }
   }
 
-  /** The full camera for the latest photo and the picked one: a pyramid ending at its photograph. */
+  /** The latest (or the timeline's) photo and the picked one hang as photographs. */
   private redrawFrusta() {
-    const keys = [...new Set([this.picked, this.latest].filter((k): k is string => !!k && this.markers.has(k)))];
-    const sig = keys.map((k) => `${k}:${this.markers.get(k)!.cam.confirmed}`).join('|');
+    const now = this.cursorKey ?? this.latest;
+    const keys = [...new Set([this.picked, now].filter((k): k is string => !!k && this.markers.has(k)))];
+    const sig = keys.map((k) => `${k}:${this.markers.get(k)!.cam.confirmed}:${k === this.picked}`).join('|') + `@${this.scale}`;
     if (sig === this.shownFrusta) return;
     this.shownFrusta = sig;
     for (const ch of [...this.frustumGroup.children]) this.frustumGroup.remove(ch);
-    for (const k of keys) this.frustumGroup.add(this.frustum(this.markers.get(k)!, k === this.picked));
+    for (const k of keys) this.frustumGroup.add(this.cameraAsPhoto(this.markers.get(k)!, k === this.picked));
   }
 
-  private frustum(m: Marker, picked: boolean) {
+  /**
+   * A camera is its photo (RC-05 section 6): the photograph hangs where it was taken, with no
+   * outline of its own; four hairline rays run from its corners and fade towards the camera's
+   * centre, where the marker is the dot. No pyramid edges. The picked photo gets a thin accent
+   * edge, the one joining now a thin edge in the new colour, and both stronger rays.
+   */
+  private cameraAsPhoto(m: Marker, picked: boolean) {
     const cam = m.cam;
-    // The panel stands at the photo's own median depth, so the photograph meets what it shows.
-    const d = cam.depth_m && cam.depth_m > 0 ? cam.depth_m : this.scale;
+    // The photograph stands just short of its own median depth, so it meets what it shows without
+    // sinking into the surface there; the picked one draws over everything.
+    const d = (cam.depth_m && cam.depth_m > 0 ? cam.depth_m : this.scale) * 0.85;
+    const over = picked;
     const k = cam.intrinsics;
-    const confirmed = cam.confirmed ?? cam.registered;
-    const colour = new THREE.Color(picked ? '#ffffff' : confirmed ? RUN_COLOURS[m.runIndex % RUN_COLOURS.length] : UNCONFIRMED);
     // OpenCV camera axes: x right, y down, z forward.
     const corner = (u: number, v: number) => new THREE.Vector3(((u - k.cx) / k.fx) * d, ((v - k.cy) / k.fy) * d, d);
     const c = [corner(0, 0), corner(k.width, 0), corner(k.width, k.height), corner(0, k.height)];
-    const o = new THREE.Vector3();
     const group = new THREE.Group();
-    const edges: THREE.Vector3[] = [];
-    for (let i = 0; i < 4; i++) edges.push(o, c[i], c[i], c[(i + 1) % 4]);
-    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges), new THREE.LineBasicMaterial({ color: colour })));
+    const edge = new THREE.Color(picked ? this.colours.accent : this.colours.fresh);
+
+    const rayAlpha = 0.55;
+    const pos: number[] = [];
+    const col: number[] = [];
+    for (const p of c) {
+      pos.push(p.x, p.y, p.z, 0, 0, 0);
+      col.push(edge.r, edge.g, edge.b, rayAlpha, edge.r, edge.g, edge.b, 0);
+    }
+    const rays = new THREE.BufferGeometry();
+    rays.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    rays.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    group.add(new THREE.LineSegments(rays, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: !over })));
+
+    const outline = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(c),
+      new THREE.LineBasicMaterial({ color: edge, transparent: true, opacity: 0.9, depthTest: !over })
+    );
+    group.add(outline);
+
     const quad = new THREE.BufferGeometry().setFromPoints(c);
     quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
-    const planeMat = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.15, side: THREE.DoubleSide, depthWrite: false });
-    group.add(new THREE.Mesh(quad, planeMat));
+    const planeMat = new THREE.MeshBasicMaterial({ color: edge, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false, depthTest: !over });
+    const plane = new THREE.Mesh(quad, planeMat);
+    plane.renderOrder = over ? 9 : 2;
+    group.add(plane);
     if (this.thumbLoader) {
       void this.thumbLoader(cam).then((url) => {
         if (!url) return;
@@ -293,8 +319,8 @@ export class StudioScene {
           tex.colorSpace = THREE.SRGBColorSpace;
           planeMat.map = tex;
           planeMat.color.set('#ffffff');
-          // The latest photo stays see-through so it does not hide the room; a picked one is solid.
-          planeMat.opacity = picked ? 0.9 : 0.45;
+          // A picked photo is solid; the one joining now lets the room show through a little.
+          planeMat.opacity = picked ? 1 : 0.85;
           planeMat.needsUpdate = true;
         });
       });
@@ -307,6 +333,80 @@ export class StudioScene {
   pick(key: string | null) {
     this.picked = key;
     this.redrawFrusta();
+  }
+
+  /** Scene colours from the theme's tokens; three.js cannot read CSS variables itself. */
+  private colours = { accent: '#7cc4ff', fresh: '#ffb36b', gridMajor: '#2c3442', gridMinor: '#1b2029', surface: '#9aa3b2' };
+
+  setTheme(t: { accent: string; fresh: string; gridMajor: string; gridMinor: string; surface: string }) {
+    this.colours = t;
+    const mats = (Array.isArray(this.grid.material) ? this.grid.material : [this.grid.material]) as THREE.LineBasicMaterial[];
+    // GridHelper colours its lines per vertex: the centre lines in the first colour, the rest in the second.
+    const geo = this.grid.geometry;
+    const colour = geo.getAttribute('color') as THREE.BufferAttribute;
+    const major = new THREE.Color(t.gridMajor);
+    const minor = new THREE.Color(t.gridMinor);
+    const half = 10;
+    for (let i = 0, j = 0, k = -half; i <= 20; i++, k++) {
+      const c = k === 0 ? major : minor;
+      for (let n = 0; n < 4; n++, j++) colour.setXYZ(j, c.r, c.g, c.b);
+    }
+    colour.needsUpdate = true;
+    for (const m of mats) m.needsUpdate = true;
+    this.shownFrusta = '';
+    this.redrawFrusta();
+  }
+
+  /**
+   * The timeline's cursor: only the first `n` photographs in arrival order are drawn, and the
+   * n-th hangs as its photograph. null follows the live capture again.
+   */
+  private cursorKey: string | null = null;
+  setCursor(keys: string[] | null) {
+    if (keys === null) {
+      this.cursorKey = null;
+      for (const m of this.markers.values()) m.mesh.visible = true;
+    } else {
+      const on = new Set(keys);
+      for (const [k, m] of this.markers) m.mesh.visible = on.has(k);
+      this.cursorKey = keys.length ? keys[keys.length - 1] : null;
+    }
+    // The whole walk would give away what the cursor has not reached yet.
+    this.pathGroup.visible = keys === null && this.markerGroup.visible;
+    this.shownFrusta = '';
+    this.redrawFrusta();
+  }
+
+  /** Turns the photo markers and the walk on or off. */
+  set showCameras(on: boolean) {
+    this.markerGroup.visible = on;
+    this.pathGroup.visible = on && this.cursorKey === null;
+  }
+
+  set showGaps(on: boolean) {
+    this.gapGroup.visible = on;
+  }
+
+  set showSurface(on: boolean) {
+    if (this.surface) this.surface.visible = on && !this.mesh;
+    if (this.mesh) this.mesh.visible = on;
+  }
+
+  /** Brings a point into the middle of the view from where the view already looks. */
+  lookAt(centre: [number, number, number], radius = 0.5) {
+    const target = new THREE.Vector3(...centre);
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    const dist = Math.max(1.5, radius * 6);
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).add(dir.multiplyScalar(dist));
+    this.controls.update();
+  }
+
+  /** Metres per screen pixel at the point the view orbits, for the scale bar. */
+  metresPerPixel() {
+    const d = this.camera.position.distanceTo(this.controls.target);
+    const h = this.host.clientHeight || 1;
+    return (2 * d * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
   }
 
   private pickAt(x: number, y: number) {

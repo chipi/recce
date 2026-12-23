@@ -10,16 +10,30 @@ path that is not a file, because project ids are runtime data.
 
 ## What it shows
 
-- **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows the six-digit code and the Studio's
-  addresses large, with the time left.
-- **Projects** (`/`): list and create.
+The UI follows [RC-05](../../docs/photogrammetry/concept/RC-05-design-system.md) and the RC-M1 mock-up: its
+tokens in a dark and a light theme (the sun or moon button; the choice stays in `localStorage` under
+`recce.studio.theme`), IBM Plex bundled from `@fontsource`, Phosphor icons at the light weight with the fill
+weight for a selected state. The licences ship in the build at `/licenses/`.
+
+- **Top bar**: where you are (project, run, preview or full pass), the scale, frame and confirmation chips,
+  the command palette (Ctrl K or Cmd K), the theme and the Studio token.
+- **Projects** (`/`): the library as cards, newest first, and a card to create a project.
+- **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows the six-digit code large with the time
+  left and the Studio's addresses, each with a copy button.
 - **Project view** (`/projects/{id}`): loads `GET /projects/{id}/preview`, then applies the event stream
-  live. Cameras draw as frusta (z up, OpenCV camera axes) in the colour of their run, joining in the new
-  colour; sparse points append as coloured points; held photographs list with the reason; gap cards come from
-  `gaps_updated`, with the run that found each gap and the run that closed it; a stats panel shows the two
-  latencies per photograph (received to registered, received to gaps updated); a datasheet panel;
-  **Full pass** (asks for the Recce server URL and token, shows `job_status` progress, then loads the mesh
-  GLB from the files route); **Share** (shows the returned URL with a copy button).
+  live, in the RC-05 frame:
+  - the outliner: layers to show or hide (surface or full-pass mesh, photographs, gap pins, matched points),
+    runs, counts and the two latencies per photograph;
+  - the scene: the surface, the walk as photo markers, the latest and the picked camera hung as their
+    photographs with fading corner rays, numbered gap pins, a caption, a legend and a scale bar in metres
+    when the scale is metric;
+  - the inspector: the picked photograph, the gap list as shot cards (Stand: the nearest photograph taken;
+    Shoot; Why; Seen: the coverage ring), closed gaps struck through, the full pass, share, the datasheet;
+  - the timeline: every photograph in the order it arrived; play or drag the cursor to see the walk up to a
+    photograph, Live to follow the capture again;
+  - the status bar: the connection to the engine and the latest numbers.
+  Below 1,280 px wide the outliner and inspector are drawers; below 760 px they are sheets from the bottom.
+  Keys: F fits the view, G goes to the next gap, Esc clears.
 
 ## Run against the mock
 
@@ -33,11 +47,11 @@ npm run mock                 # API on http://127.0.0.1:8787/api/v1
 npm run dev                  # the UI on http://localhost:5173, /api proxied to the mock
 ```
 
-Open `http://localhost:5173`, choose Dev login, paste any non-empty token (the mock accepts one), and open
+Open `http://localhost:5173`, choose the key button, paste any non-empty token (the mock accepts one), and open
 the "Demo room" project: the scan starts when the project view first loads it. `MOCK_INTERVAL_MS` sets the
 time between photographs (default 700), `MOCK_PHOTOS` the count, `MOCK_RUNS=1` sends one run instead of two.
 After `npm run build`, the mock also serves `build/` at `http://127.0.0.1:8787/`, as the engine will.
-In mock mode the stats panel says that vga frames understate HEIC cost, and the latencies are invented.
+In mock mode the outliner says that VGA frames understate HEIC cost, and the latencies are invented.
 
 ## Run against a real Studio service
 
@@ -51,7 +65,7 @@ Or point the build at another origin: `VITE_API_BASE=http://127.0.0.1:8765/api/v
 `Authorization` header (CORS).
 
 **Token.** In E2E-1 the Studio window on loopback does not yet get its own token from the engine (that
-comes in E2E-2). Until then the Dev login field in the top bar takes a token pasted by hand, which the
+comes in E2E-2). Until then the key button in the top bar takes a token pasted by hand, which the
 app keeps in `localStorage` under `recce.studio.token`. Pair a phone, or ask the service for a token, to get one.
 
 ## Checks

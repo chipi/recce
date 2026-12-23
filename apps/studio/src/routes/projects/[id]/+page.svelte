@@ -3,20 +3,40 @@
   import { onMount } from 'svelte';
   import { api, subscribe, type Camera, type Gap, type Job, type Snapshot, type StudioEvent } from '#lib/api.ts';
   import { StudioScene, RUN_COLOURS, UNCONFIRMED, GAP_KINDS, camKey, gapColour } from '#lib/scene.ts';
-  import Ring from '#lib/Ring.svelte';
+  import { frame, theme, cssVar } from '#lib/frame.svelte.ts';
+  import { thumbCache, lazyThumb } from '#lib/thumbs.ts';
+  import GapCard from '#lib/GapCard.svelte';
+  import Timeline from '#lib/Timeline.svelte';
+  import Icon from '#lib/Icon.svelte';
+  import Eye from 'phosphor-svelte/lib/EyeIcon';
+  import EyeSlash from 'phosphor-svelte/lib/EyeSlashIcon';
+  import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
+  import Stack from 'phosphor-svelte/lib/StackIcon';
+  import ListChecks from 'phosphor-svelte/lib/ListChecksIcon';
+  import Cube from 'phosphor-svelte/lib/CubeIcon';
+  import X from 'phosphor-svelte/lib/XIcon';
+  import WarningCircle from 'phosphor-svelte/lib/WarningCircleIcon';
+  import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
+  import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
+  import Copy from 'phosphor-svelte/lib/CopyIcon';
+  import Check from 'phosphor-svelte/lib/CheckIcon';
+  import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
+  import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const id = page.params.id as string;
+  const thumbs = thumbCache(id);
 
   let host: HTMLElement;
-  let scene: StudioScene | undefined;
+  let scene = $state<StudioScene>();
 
+  let loaded = $state(false);
   let connected = $state(false);
   let error = $state('');
   let scaleState = $state('unknown');
-  let frame = $state('');
+  let frameName = $state('');
   let pointCount = $state(0);
   let received = $state(0);
-  // Every camera the engine has told us about, by run and photo.
+  // Every camera the engine has told us about, by run and photo, in the order they arrived.
   let cams = $state<Record<string, Camera>>({});
   let held = $state<{ photo_id: string; run_id?: string; reason: string }[]>([]);
   const heldKey = (h: { photo_id: string; run_id?: string }) => `${h.run_id ?? ''}/${h.photo_id}`;
@@ -31,10 +51,19 @@
   let latPlaced = $state<number[]>([]);
   let latGaps = $state<number[]>([]);
   let surface = $state<{ version: number; views: number; triangles?: number } | null>(null);
-  let showPoints = $state(false);
   let engineLatency = $state<Snapshot['latency'] | null>(null);
-  // The legend starts closed on a phone, where it would cover the scene.
-  const legendOpen = typeof window !== 'undefined' && window.matchMedia('(min-width: 901px)').matches;
+  let cursor = $state<number | null>(null);
+  let metresPerPx = $state(0);
+
+  // Layers the outliner switches.
+  let showSurface = $state(true);
+  let showCameras = $state(true);
+  let showGapPins = $state(true);
+  let showPoints = $state(false);
+
+  // A narrow window: the outliner and the inspector open as sheets over the scene.
+  let sheet = $state<'left' | 'right' | null>(null);
+
   type EngineStat = { n: number; median_s: number; p95_s: number; max_s: number } | null | undefined;
   const fromEngine = (s: EngineStat) =>
     s ? { n: s.n, median: s.median_s * 1000, p95: s.p95_s * 1000, max: s.max_s * 1000 } : null;
@@ -60,7 +89,8 @@
   }
 
   const camList = $derived(Object.values(cams));
-  const placed = $derived(camList.filter((c) => c.position).length);
+  const placedList = $derived(camList.filter((c) => c.position));
+  const placed = $derived(placedList.length);
   const byDevice = $derived(camList.filter((c) => c.placed_by === 'device').length);
   const confirmedCams = $derived(camList.filter((c) => c.confirmed ?? c.registered));
   const agreement = $derived.by(() => {
@@ -97,9 +127,10 @@
         surfaceWanted = null;
         await scene!.setSurfaceGlb(await api.file(id, f));
         scene!.showPoints = showPoints;
+        scene!.showSurface = showSurface;
       }
     } catch (err) {
-      error = `Surface not loaded: ${(err as Error).message}`;
+      error = `The surface did not load: ${(err as Error).message}`;
     } finally {
       surfaceBusy = false;
     }
@@ -153,7 +184,6 @@
       case 'gaps_updated':
         gaps = e.data.gaps;
         leftOut = e.data.left_out ?? {};
-        scene.setGaps(gaps, selectedGap);
         if (typeof e.data.latency_ms === 'number') latGaps = [...latGaps, e.data.latency_ms];
         break;
       case 'run_ended':
@@ -170,7 +200,7 @@
     const snap: Snapshot = await api.preview(id);
     scaleState = snap.scale_state;
     engineLatency = snap.latency ?? null;
-    frame = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
+    frameName = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
     runs = [];
     const next: Record<string, Camera> = {};
     for (const c of snap.cameras) next[camKey(c)] = c;
@@ -194,14 +224,13 @@
   }
 
   onMount(() => {
-    scene = new StudioScene(host);
-    scene.thumbLoader = (cam) => api.thumb(id, cam.run_id, cam.photo_id);
-    scene.onPick = (key) => {
-      picked = key;
-      scene?.pick(key);
-    };
+    const s = new StudioScene(host);
+    scene = s;
+    s.thumbLoader = (cam) => thumbs.get(cam.run_id, cam.photo_id);
+    s.onPick = (key) => pickPhoto(key);
     // For automated screenshots (scripts/ and the e2e checks): views and picks by key.
-    (window as unknown as { recceScene?: StudioScene }).recceScene = scene;
+    (window as unknown as { recceScene?: StudioScene }).recceScene = s;
+    const scaleTimer = setInterval(() => (metresPerPx = s.metresPerPixel()), 400);
     // Subscribe before the snapshot so no event falls between them; apply() skips what the snapshot holds.
     const buffer: StudioEvent[] = [];
     let ready = false;
@@ -217,12 +246,11 @@
         const doc = await api.gaps(id).catch(() => ({ gaps: [], left_out: {} }));
         gaps = doc.gaps;
         leftOut = doc.left_out ?? {};
-        scene!.setGaps(gaps, null);
         await loadDatasheet();
         // A full pass done before this page opened: show its mesh, as a finished job would.
         const mesh = (datasheet?.products as { kind: string; path?: string }[] | undefined)?.find((p) => p.kind === 'mesh');
         if (datasheet?.kind === 'full' && mesh?.path) {
-          await scene!.setMeshGlb(await api.file(id, mesh.path));
+          await s.setMeshGlb(await api.file(id, mesh.path));
           meshLoaded = true;
           fullMesh = true;
           meshNote = 'Showing the full pass mesh.';
@@ -230,21 +258,63 @@
       } catch (e) {
         error = (e as Error).message;
       }
+      loaded = true;
       ready = true;
       buffer.forEach(apply);
     })();
+
+    frame.chips = chips;
     return () => {
       stop();
       clearInterval(poll);
-      scene?.dispose();
+      clearInterval(scaleTimer);
+      s.dispose();
+      thumbs.dispose();
+      frame.crumbs = [];
+      frame.chips = null;
+      frame.commands = [];
     };
   });
 
   $effect(() => {
-    scene?.setGaps(gaps, selectedGap);
+    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: projectName }, ...(runs.length ? [{ label: runs[runs.length - 1], mono: true }] : []), { label: fullMesh ? 'Full pass' : 'Preview' }];
   });
   $effect(() => {
-    if (scene) scene.showPoints = showPoints || !surface;
+    frame.commands = [
+      { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => scene?.fit(true) },
+      { id: 'top', label: 'View from above', run: () => scene?.viewFrom([0, 0, 1]) },
+      { id: 'next-gap', label: 'Next gap', hint: 'G', run: nextGap },
+      { id: 'live', label: 'Follow the capture live', run: () => (cursor = null) },
+      { id: 'points', label: showPoints ? 'Hide the matched points' : 'Show the matched points', run: () => (showPoints = !showPoints) },
+      { id: 'full', label: 'Start a full pass on the Recce server', run: () => ((showFull = true), (sheet = 'right')) },
+      { id: 'share', label: 'Make a share link', run: share }
+    ];
+  });
+
+  $effect(() => {
+    scene?.setGaps(openGaps, selectedGap);
+  });
+  $effect(() => {
+    if (!scene) return;
+    scene.showPoints = showPoints || (!surface && !fullMesh);
+    scene.showSurface = showSurface;
+    scene.showCameras = showCameras;
+    scene.showGaps = showGapPins;
+  });
+  $effect(() => {
+    void theme.value;
+    scene?.setTheme({
+      accent: cssVar('--accent'),
+      fresh: cssVar('--new'),
+      gridMajor: cssVar('--grid-major'),
+      gridMinor: cssVar('--grid-minor'),
+      surface: cssVar('--surface-tint')
+    });
+  });
+  // The timeline's cursor: the scene shows the walk up to it.
+  $effect(() => {
+    if (!scene) return;
+    scene.setCursor(cursor === null ? null : camList.slice(0, cursor).filter((c) => c.position).map(camKey));
   });
 
   let poll: ReturnType<typeof setInterval> | undefined;
@@ -270,7 +340,7 @@
         }
       }, 2000);
     } catch (err) {
-      error = (err as Error).message;
+      error = `The full pass did not start: ${(err as Error).message}`;
     }
   }
 
@@ -285,38 +355,66 @@
     clearInterval(poll);
     await loadDatasheet();
     const result = full?.result ?? (await api.job(id, job.id).catch(() => null))?.result ?? {};
-    const products = (datasheet?.products as { kind: string; file: string }[] | undefined) ?? [];
-    const products2 = products as { kind: string; file: string; path?: string }[];
+    const products = (datasheet?.products as { kind: string; file: string; path?: string }[] | undefined) ?? [];
     const path =
-      (typeof result?.mesh === 'string' && result.mesh) ||
-      products2.find((p) => p.kind === 'mesh')?.path ||
-      'products/mesh.glb';
+      (typeof result?.mesh === 'string' && result.mesh) || products.find((p) => p.kind === 'mesh')?.path || 'products/mesh.glb';
     try {
       await scene!.setMeshGlb(await api.file(id, path));
-      meshNote = `Mesh loaded from ${path}`;
+      meshNote = `Mesh loaded from ${path}.`;
       fullMesh = true;
     } catch (err) {
-      meshNote = `Mesh not loaded: ${(err as Error).message}`;
+      meshNote = `The mesh did not load: ${(err as Error).message}`;
       meshLoaded = false;
     }
   }
 
   async function share() {
     error = '';
+    sheet = 'right';
     try {
       shareUrl = (await api.share(id)).url;
     } catch (err) {
-      error = (err as Error).message;
+      error = `No share link: ${(err as Error).message}`;
     }
   }
   async function copy() {
-    await navigator.clipboard.writeText(shareUrl);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch {
+      /* clipboard refused: the link stays selectable */
+    }
   }
 
-  function pick(g: Gap) {
+  function pickPhoto(key: string | null) {
+    picked = key;
+    scene?.pick(key);
+    if (key) sheet = sheet ?? null;
+  }
+  function selectGap(g: Gap) {
     selectedGap = selectedGap === g.id ? null : g.id;
+  }
+  function showGap(g: Gap) {
+    selectedGap = g.id;
+    if (g.region?.centre) scene?.lookAt(g.region.centre, g.region.radius);
+    if (sheet === 'right' && narrow) sheet = null;
+  }
+  function nextGap() {
+    if (!openGaps.length) return;
+    const i = openGaps.findIndex((g) => g.id === selectedGap);
+    showGap(openGaps[(i + 1) % openGaps.length]);
+  }
+  function standFor(g: Gap) {
+    const c = g.region?.centre;
+    if (!c) return null;
+    let best: { cam: Camera; distance: number } | null = null;
+    for (const cam of placedList) {
+      const p = cam.position!;
+      const d = Math.hypot(p.x - c[0], p.y - c[1], p.z - c[2]);
+      if (!best || d < best.distance) best = { cam, distance: d };
+    }
+    return best;
   }
 
   function flat(o: unknown, prefix = ''): [string, string][] {
@@ -335,252 +433,501 @@
   const sPlaced = $derived(stat(latPlaced) ?? fromEngine(engineLatency?.received_to_placed));
   const sGaps = $derived(stat(latGaps) ?? fromEngine(engineLatency?.received_to_gaps_updated));
   const ms = (x: number) => String(Math.round(x));
-  const runOf = (g: Gap) => g.found_in_run ?? g.run_id;
   const openGaps = $derived(gaps.filter((g) => g.status?.state !== 'closed'));
   const gapKinds = $derived([...new Set(openGaps.map((g) => g.kind))]);
   const leftOutTotal = $derived(Object.values(leftOut).reduce((a, b) => a + b, 0));
   const closedGaps = $derived(gaps.filter((g) => g.status?.state === 'closed'));
   const sheetRows = $derived(datasheet ? flat(datasheet).filter(([k]) => k !== 'datasheet') : []);
   const scaleStatement = $derived((datasheet?.scale as { statement?: string } | undefined)?.statement);
+  const metric = $derived(scaleState.startsWith('metric') || scaleState === 'scaled-by-markers');
+  // RC-05 section 7.7, short form.
+  const scaleShort = $derived(
+    scaleState === 'metric-from-priors'
+      ? "Size from the phone's positions"
+      : scaleState === 'scaled-by-markers'
+        ? 'True size from a scale bar'
+        : scaleState.startsWith('metric')
+          ? 'True size'
+          : scaleState === 'unknown'
+            ? 'Scale not read yet'
+            : 'Size unknown'
+  );
+  let projectName = $state(id);
+
+  // The scale bar: the longest round length that fits in 120 px.
+  const scaleBar = $derived.by(() => {
+    if (!metresPerPx || !metric) return null;
+    const max = metresPerPx * 120;
+    const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+    const m = [...steps].reverse().find((v) => v <= max) ?? steps[0];
+    return { px: m / metresPerPx, label: m < 1 ? `${Math.round(m * 100)} cm` : `${m} m` };
+  });
+
+  let narrow = $state(false);
+  let phone = $state(false);
+  onMount(() => {
+    const mq = window.matchMedia('(max-width: 1279px)');
+    const mp = window.matchMedia('(max-width: 760px)');
+    const set = () => ((narrow = mq.matches), (phone = mp.matches));
+    set();
+    mq.addEventListener('change', set);
+    mp.addEventListener('change', set);
+    api.projects().then((rows) => (projectName = rows.find((r) => r.id === id)?.name ?? id)).catch(() => {});
+    return () => {
+      mq.removeEventListener('change', set);
+      mp.removeEventListener('change', set);
+    };
+  });
+
+  function onKey(e: KeyboardEvent) {
+    const t = e.target;
+    if ((t instanceof Element && t.closest('input, textarea, select, [contenteditable]')) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'f') scene?.fit(true);
+    else if (e.key === 'g') nextGap();
+    else if (e.key === 'Escape') {
+      if (sheet) sheet = null;
+      else if (picked) pickPhoto(null);
+      else selectedGap = null;
+    }
+  }
+
+  const caption = $derived.by(() => {
+    if (!received) return null;
+    const big = cursor === null ? `${placed} of ${received} photographs placed` : `The walk at photograph ${cursor} of ${received}`;
+    const parts = [
+      byDevice ? `${byDevice} by the phone` : '',
+      `${confirmedCams.length} confirmed by the images${agreement !== null ? `, ${(agreement * 100).toFixed(1)} cm apart (median)` : ''}`,
+      fullMesh ? 'the full pass mesh' : surface ? `surface from ${surface.views} depth maps` : ''
+    ].filter(Boolean);
+    return { big, small: parts.join(' · ') };
+  });
 </script>
 
-<div class="studio">
-  <aside class="left">
-    <h2>Photographs</h2>
-    <dl class="counts">
-      <dt>Received</dt><dd class="mono">{received}</dd>
-      <dt>Placed by the phone</dt><dd class="mono">{byDevice}</dd>
-      <dt>Confirmed by the images</dt><dd class="mono">{confirmedCams.length}</dd>
-      <dt>Agreement, median</dt><dd class="mono">{agreement === null ? 'none yet' : `${(agreement * 100).toFixed(1)} cm`}</dd>
-      <dt>Surface</dt><dd class="mono">{surface ? `${surface.views} photos fused` : 'none yet'}</dd>
-      <dt>Matched points</dt><dd class="mono">{pointCount.toLocaleString()}</dd>
-    </dl>
-    <h3>Runs</h3>
-    {#if perRun.length}
-      <ul class="runs">
-        {#each perRun as r, i (r.id)}
-          <li><i style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></i><span class="mono">{r.id}</span><span class="dim">{r.placed} placed, {r.confirmed} confirmed</span></li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="faint">No run yet.</p>
-    {/if}
-    <h3>Latency per photograph, ms</h3>
-    <table class="lat">
-      <thead><tr><th></th><th>median</th><th>p95</th><th>max</th></tr></thead>
-      <tbody>
-        <tr><th>Received to placed</th>{#if sPlaced}<td class="mono">{ms(sPlaced.median)}</td><td class="mono">{ms(sPlaced.p95)}</td><td class="mono">{ms(sPlaced.max)}</td>{:else}<td colspan="3" class="faint">no data</td>{/if}</tr>
-        <tr><th>Received to gaps updated</th>{#if sGaps}<td class="mono">{ms(sGaps.median)}</td><td class="mono">{ms(sGaps.p95)}</td><td class="mono">{ms(sGaps.max)}</td>{:else}<td colspan="3" class="faint">no data</td>{/if}</tr>
-      </tbody>
-    </table>
-    {#if mockMode}<p class="faint note">Mock mode: vga frames understate HEIC cost. Numbers here are not the engine's.</p>{/if}
-    <h3>Photographs with no place</h3>
-    {#if unplacedHeld.length}
-      <ul class="held">
-        {#each unplacedHeld as h (heldKey(h))}
-          <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="dim">{h.reason.replaceAll('_', ' ')}</span></li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="faint">Every photograph has a place.</p>
-    {/if}
-  </aside>
+<svelte:window onkeydown={onKey} />
 
-  <div class="stage">
-  <section class="view" bind:this={host} aria-label="3D scene"></section>
-  <div class="overlay-top">
-  <div class="chips">
-    <span class={['chip', connected ? 'ok' : 'warn']}>{connected ? 'Live' : 'Reconnecting'}</span>
-    <span class="chip">Scale: <b class="mono">{scaleState}</b></span>
-    <span class="chip">Frame: <b class="mono">{frame || 'unknown'}</b></span>
-    {#if runEnded}<span class="chip ok">{runEnded} {runEnded === 1 ? 'run' : 'runs'} ended</span>{/if}
-  </div>
-  <p class="status" aria-live="polite">
-    {placed} of {received} photographs placed{byDevice ? ' by the phone' : ''}, {confirmedCams.length} confirmed by the images{agreement !== null ? ` (${(agreement * 100).toFixed(1)} cm apart, median)` : ''}{surface ? `; surface from ${surface.views} depth maps` : ''}.
-  </p>
-  </div>
-  {#if pickedCam}
-    <div class="picked">
-      <div class="row"><b class="mono">{pickedCam.run_id} · {pickedCam.photo_id}</b><button class="btn" onclick={() => scene?.onPick?.(null)}>Close</button></div>
-      <span class="dim">{(pickedCam.confirmed ?? pickedCam.registered) ? `Confirmed by the images${typeof pickedCam.agreement_m === 'number' ? `, ${(pickedCam.agreement_m * 100).toFixed(1)} cm from the phone's position` : ''}.` : "Placed by the phone; the images did not join it."}</span>
-      {#if typeof pickedCam.depth_m === 'number'}<span class="faint">Median distance to what it shows: {pickedCam.depth_m.toFixed(2)} m.</span>{/if}
-    </div>
-  {/if}
-  <details class="legend" open={legendOpen}>
-  <summary>Legend</summary>
-  <ul aria-label="What the scene shows">
-    {#if fullMesh}<li><i class="surf"></i>Full pass mesh</li>{:else if surface}<li><i class="surf"></i>Surface from the phone's depth</li>{/if}
-    {#each runs as r, i (r)}<li><i class="mk" style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></i>Photo confirmed by the images, {r}</li>{/each}
-    <li><i class="mk hollow" style:border-color={UNCONFIRMED}></i>Photo placed by the phone only</li>
-    <li><i class="cam"></i>Latest or picked photo, at the distance it saw</li>
-    {#each gapKinds as k (k)}<li><i class="pin" style:background={gapColour(k)}></i>{GAP_KINDS[k]?.label ?? k.replaceAll('_', ' ')}</li>{/each}
-    {#if surface}<li class="toggle"><label><input type="checkbox" bind:checked={showPoints} /> Matched points</label></li>{/if}
-  </ul>
-  </details>
-  </div>
+{#snippet chips()}
+  <span class={["chip", !metric && "warn"]} title={scaleStatement ?? scaleState}>Scale <b class="text">{scaleShort}</b></span>
+  <span class="chip" title="The frame the model is in">Frame <b>{frameName || 'unknown'}</b></span>
+  <span class="chip" title="Photographs the images confirmed, of those placed">Confirmed <b>{confirmedCams.length} / {placed}</b></span>
+{/snippet}
 
-  <aside class="right">
-    <div class="actions">
-      <button class="btn primary" onclick={() => (showFull = !showFull)} disabled={job?.state === 'running' || job?.state === 'queued'}>Full pass</button>
-      <button class="btn" onclick={share}>Share</button>
-    </div>
+{#snippet eye(on: boolean)}
+  <span class="eye"><Icon of={on ? Eye : EyeSlash} /></span>
+{/snippet}
 
-    {#if showFull}
-      <form class="box" onsubmit={startFull}>
-        <label>Recce server URL<input class="field mono" required placeholder="http://host:port" bind:value={server} /></label>
-        <label>Server token<input class="field mono" type="password" required bind:value={serverToken} /></label>
-        <div class="row"><button class="btn primary" type="submit">Start full pass</button><button class="btn" type="button" onclick={() => (showFull = false)}>Cancel</button></div>
-      </form>
-    {/if}
-
-    {#if job}
-      <div class="box" aria-live="polite">
-        <div class="row"><span>Full pass</span><span class={['chip', job.state === 'done' && 'ok', job.state === 'failed' && 'err']}>{job.state}</span></div>
-        <progress max="1" value={job.progress}></progress>
-        <div class="faint mono">{Math.round(job.progress * 100)}%</div>
-        {#if meshNote}<div class="dim">{meshNote}</div>{/if}
-      </div>
-    {/if}
-
-    {#if shareUrl}
-      <div class="box">
-        <div class="row"><span>Share link</span></div>
-        <div class="row"><a class="mono url" href={shareUrl} target="_blank" rel="noreferrer">{shareUrl}</a><button class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button></div>
-      </div>
-    {/if}
-
-    {#if error}<p class="err">{error}</p>{/if}
-
-    <h2>Gap list <span class="chip">{openGaps.length}</span></h2>
-    {#if !openGaps.length}<p class="faint">No open gaps.</p>{/if}
-    {#if leftOutTotal}<p class="faint">Showing the largest of each kind; {leftOutTotal} smaller {leftOutTotal === 1 ? 'area is' : 'areas are'} left out ({Object.entries(leftOut).map(([k, n]) => `${n} ${k.replaceAll('_', ' ')}`).join(', ')}).</p>{/if}
-    {#each openGaps as g, gi (g.id)}
-      <button class={['gap', selectedGap === g.id && 'on', g.status?.state === 'closed' && 'closed']} onclick={() => pick(g)}>
-        {#if g.evidence?.ring}<Ring seen={g.evidence.ring.seen} />{/if}
-        <span class="gtext">
-          <span class="row">
-            <b><span class="gnum" style:background={gapColour(g.kind)}>{gi + 1}</span> {g.text?.title ?? g.kind.replaceAll('_', ' ')}</b>
-          </span>
-          {#if g.text?.where}<span class="where">{g.text.where}</span>{/if}
-          <span class="meta">
-            {#if g.status?.state === 'closed'}<span class="chip ok">closed{g.status.closed_by_run ? ` by ${g.status.closed_by_run}` : ''}</span>{/if}
-            {#if runOf(g)}<span class="mono faint">found in {runOf(g)}</span>{/if}
-          </span>
-          <span class="meta"><span class={['chip', (g.severity?.level === 'major' || g.severity?.level === 'critical') && 'warn']}>{g.severity?.level ?? 'info'}</span> <span class="mono faint">{g.kind}</span></span>
-          {#if g.text?.instruction}<span class="dim">{g.text.instruction}</span>{/if}
-          {#if g.text?.why}<span class="faint">{g.text.why}</span>{/if}
-        </span>
+<div class={['app', sheet && `sheet-${sheet}`]}>
+  <aside class="left scroll" aria-label="Outliner">
+    <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
+    <section class="sec">
+      <h2>Layers</h2>
+      <button class={['row', !showSurface && 'off']} onclick={() => (showSurface = !showSurface)} aria-pressed={showSurface}>
+        <span class="sw surf"></span>{fullMesh ? 'Full pass mesh' : "Surface from the phone's depth"}
+        {#if surface && !fullMesh}<span class="sub end">v{surface.version}</span>{/if}
+        {@render eye(showSurface)}
       </button>
-    {/each}
+      <button class={['row', !showCameras && 'off']} onclick={() => (showCameras = !showCameras)} aria-pressed={showCameras}>
+        <span class="sw" style:background={RUN_COLOURS[0]}></span>Photographs <span class="sub end">{placed}</span>
+        {@render eye(showCameras)}
+      </button>
+      <button class={['row', !showGapPins && 'off']} onclick={() => (showGapPins = !showGapPins)} aria-pressed={showGapPins}>
+        <span class="sw" style:background="var(--new)"></span>Gap pins <span class="sub end">{openGaps.length}</span>
+        {@render eye(showGapPins)}
+      </button>
+      <button class={['row', !showPoints && 'off']} onclick={() => (showPoints = !showPoints)} aria-pressed={showPoints}>
+        <span class="sw pts"></span>Matched points <span class="sub end">{pointCount.toLocaleString()}</span>
+        {@render eye(showPoints)}
+      </button>
+    </section>
 
-    {#if closedGaps.length}
-      <h3>Closed</h3>
-      <ul class="closed-list">
-        {#each closedGaps as g (g.id)}
-          <li><span>{g.text?.title ?? g.kind.replaceAll('_', ' ')}</span><span class="chip ok">closed by {g.closed_in_run ?? g.status?.closed_by_run ?? 'a later run'}</span><span class="mono faint">found in {runOf(g)}</span></li>
-        {/each}
-      </ul>
-    {/if}
+    <section class="sec">
+      <h2>Runs <span class="meta">{perRun.length}</span></h2>
+      {#each perRun as r, i (r.id)}
+        <div class="row static">
+          <span class="sw round" style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></span>
+          <span class="mono">{r.id}</span>
+          <span class="sub end">{r.placed} · {r.confirmed} confirmed</span>
+        </div>
+      {:else}
+        <p class="note">No run yet. A run starts when the phone sends its first photograph.</p>
+      {/each}
+    </section>
 
-    <h2>Datasheet</h2>
-    {#if scaleStatement}<p class="statement">{scaleStatement}</p>{/if}
-    {#if sheetRows.length}
-      <dl class="sheet">
-        {#each sheetRows as [k, v]}
-          <dt class="faint">{k}</dt><dd class="mono">{v}</dd>
-        {/each}
+    <section class="sec">
+      <h2>Photographs</h2>
+      <dl class="kv">
+        <dt>Received</dt><dd>{received}</dd>
+        <dt>Placed by the phone</dt><dd>{byDevice}</dd>
+        <dt>Confirmed by the images</dt><dd>{confirmedCams.length}</dd>
+        <dt>Agreement, median</dt><dd>{#if agreement === null}<span class="unit">none yet</span>{:else}{(agreement * 100).toFixed(1)} <span class="unit">cm</span>{/if}</dd>
+        <dt>Surface</dt><dd>{#if surface}{surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
+        {#if surface?.triangles}<dt>Triangles</dt><dd>{surface.triangles.toLocaleString()}</dd>{/if}
       </dl>
-    {:else}
-      <p class="faint">No datasheet yet. Scale state is <span class="mono">{scaleState}</span>.</p>
+    </section>
+
+    <section class="sec">
+      <h2>Per photograph <span class="meta">median · p95</span></h2>
+      <dl class="kv">
+        <dt>Received to placed</dt>
+        <dd>{#if sPlaced}{ms(sPlaced.median)} · {ms(sPlaced.p95)} <span class="unit">ms</span>{:else}<span class="unit">no data</span>{/if}</dd>
+        <dt>Received to gaps</dt>
+        <dd>{#if sGaps}{ms(sGaps.median)} · {ms(sGaps.p95)} <span class="unit">ms</span>{:else}<span class="unit">no data</span>{/if}</dd>
+      </dl>
+      {#if mockMode}<p class="note">Mock mode: VGA frames understate HEIC cost; these are not the engine's numbers.</p>{/if}
+    </section>
+
+    {#if unplacedHeld.length}
+      <section class="sec">
+        <h2>Not placed <span class="meta">{unplacedHeld.length}</span></h2>
+        <ul class="held">
+          {#each unplacedHeld as h (heldKey(h))}
+            <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="faint">{h.reason.replaceAll('_', ' ')}</span></li>
+          {/each}
+        </ul>
+      </section>
     {/if}
   </aside>
+
+  <section class="view" aria-label="3D scene">
+    <div class="canvas" bind:this={host}></div>
+
+    {#if caption}
+      <div class="caption" aria-live="polite">
+        <div class="big">{caption.big}</div>
+        <div class="small">{caption.small}</div>
+      </div>
+    {/if}
+
+    <div class="viewtools">
+      <button class="iconbtn drawer-l" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts"><Icon of={Stack} on={sheet === 'left'} /></button>
+      <div class="seg" role="group" aria-label="View">
+        <button onclick={() => scene?.fit(true)} title="Fit (F)"><Icon of={CornersOut} /><span>Fit</span></button>
+        <button onclick={() => scene?.viewFrom([0, 0, 1])}>Top</button>
+        <button onclick={() => scene?.viewFrom([0, -1, 0.35])}>Front</button>
+        <button onclick={() => scene?.viewFrom([1, 0, 0.35])}>Side</button>
+      </div>
+      <button class="iconbtn drawer-r" onclick={() => (sheet = sheet === 'right' ? null : 'right')} aria-pressed={sheet === 'right'} title="Gaps and details">
+        <Icon of={ListChecks} on={sheet === 'right'} />{#if openGaps.length}<span class="mono">{openGaps.length}</span>{/if}
+      </button>
+    </div>
+
+    {#if error}
+      <div class="banner" role="alert">
+        <Icon of={WarningCircle} size={18} />
+        <span>{error}</span>
+        <button class="iconbtn" onclick={() => (error = '')} aria-label="Dismiss"><Icon of={X} /></button>
+      </div>
+    {/if}
+
+    {#if loaded && !received && !error}
+      <div class="empty">
+        <Icon of={DeviceMobile} size={40} />
+        <h2>No photographs yet</h2>
+        <p class="note">
+          Pair the phone and start a capture: each photograph appears here as it arrives, placed by the phone at once,
+          and the gap list says what to shoot next.
+        </p>
+        <a class="btn primary" href="/pairing">Pair a phone</a>
+        <p class="note faint">To replay a dataset as the phone, run <span class="mono">scripts/simulate_phone.py</span>.</p>
+      </div>
+    {:else if !loaded}
+      <div class="empty"><p class="note">Loading the project...</p></div>
+    {/if}
+
+    <ul class="legend" aria-label="What the scene shows">
+      {#each runs as r, i (r)}<li><i class="dotk" style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></i>Confirmed, {r}</li>{/each}
+      <li><i class="dotk hollow" style:border-color={UNCONFIRMED}></i>Placed by the phone only</li>
+      {#each gapKinds as k (k)}<li><i class="dotk" style:background={gapColour(k)}></i>{GAP_KINDS[k]?.label ?? k.replaceAll('_', ' ')}</li>{/each}
+    </ul>
+
+    <div class="scalebar" aria-label="Scale">
+      {#if scaleBar}
+        <span class="mono">{scaleBar.label}</span>
+        <div style:width="{scaleBar.px}px"></div>
+      {:else if received}
+        <span class="mono faint">model units</span>
+      {/if}
+    </div>
+  </section>
+
+  <aside class="right scroll" aria-label="Inspector">
+    <div class="sheethead"><b>Gaps and details</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
+
+    {#if pickedCam}
+      <section class="sec">
+        <h2>Photograph <button class="iconbtn close" onclick={() => pickPhoto(null)} aria-label="Close the photograph"><Icon of={X} size={14} /></button></h2>
+        <div class="photo" {@attach lazyThumb(thumbs, pickedCam.run_id, pickedCam.photo_id)}></div>
+        <dl class="kv">
+          <dt>Photo</dt><dd>{pickedCam.photo_id}</dd>
+          <dt>Run</dt><dd>{pickedCam.run_id}</dd>
+          <dt>Placed by</dt><dd>{pickedCam.placed_by === 'device' ? 'the phone' : pickedCam.placed_by === 'images' ? 'the images' : 'nothing yet'}</dd>
+          <dt>Confirmed</dt><dd>{(pickedCam.confirmed ?? pickedCam.registered) ? 'yes' : 'no'}</dd>
+          {#if typeof pickedCam.agreement_m === 'number'}<dt>Off the phone's position</dt><dd>{(pickedCam.agreement_m * 100).toFixed(1)} <span class="unit">cm</span></dd>{/if}
+          {#if typeof pickedCam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{pickedCam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
+        </dl>
+        <p class="note">
+          {(pickedCam.confirmed ?? pickedCam.registered)
+            ? 'The images joined this photograph to the others.'
+            : "The phone placed this photograph; the images have not joined it to the others."}
+        </p>
+      </section>
+    {/if}
+
+    <section class="sec">
+      <h2>Gap list <span class="meta">{openGaps.length} open</span></h2>
+      {#if leftOutTotal}
+        <p class="note first">
+          The largest of each kind; {leftOutTotal} smaller {leftOutTotal === 1 ? 'area is' : 'areas are'} left out
+          ({Object.entries(leftOut).map(([k, n]) => `${n} ${k.replaceAll('_', ' ')}`).join(', ')}).
+        </p>
+      {/if}
+      <div class="cards">
+        {#each openGaps as g, gi (g.id)}
+          <GapCard
+            gap={g}
+            n={gi + 1}
+            selected={selectedGap === g.id}
+            stand={standFor(g)}
+            {thumbs}
+            onselect={() => selectGap(g)}
+            onshow={() => showGap(g)}
+            onstand={(c) => pickPhoto(camKey(c))}
+            showRun={runs.length > 1}
+          />
+        {:else}
+          <p class="note">{received ? 'No open gaps: every part the photographs reached is covered.' : 'Gaps appear once photographs arrive.'}</p>
+        {/each}
+      </div>
+      {#if closedGaps.length}
+        <h3 class="subhead">Closed</h3>
+        <ul class="closed">
+          {#each closedGaps as g (g.id)}
+            <li>
+              <s>{g.text?.title ?? g.kind.replaceAll('_', ' ')}</s>
+              <span class="chip small ok">closed by {g.closed_in_run ?? g.status?.closed_by_run ?? 'a later run'}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="sec">
+      <h2>Full pass <span class="meta">Recce server</span></h2>
+      {#if job}
+        <div class="job" aria-live="polite">
+          <div class="jobline">
+            <span class={['chip small', job.state === 'done' && 'ok', job.state === 'failed' && 'err']}>{job.state}</span>
+            <span class="mono">{Math.round(job.progress * 100)}%</span>
+          </div>
+          <div class="bar"><i style:width="{job.progress * 100}%"></i></div>
+          {#if meshNote}<p class="note">{meshNote}</p>{/if}
+          {#if job.state === 'failed'}<p class="note err">The job failed on the server. Check its log there, then start it again.</p>{/if}
+        </div>
+      {:else if fullMesh}
+        <p class="note">{meshNote}</p>
+      {:else if !showFull}
+        <p class="note first">The full pass rebuilds the model from every photograph on the Recce server and returns a mesh and a datasheet.</p>
+      {/if}
+      {#if showFull}
+        <form class="form" onsubmit={startFull}>
+          <label class="field">Server address<input class="input mono" required placeholder="http://host:port" bind:value={server} /></label>
+          <label class="field">Server token<input class="input mono" type="password" required bind:value={serverToken} /></label>
+          <div class="acts">
+            <button class="btn" type="button" onclick={() => (showFull = false)}>Cancel</button>
+            <button class="btn primary" type="submit">Start</button>
+          </div>
+        </form>
+      {:else}
+        <div class="acts">
+          <button class="btn primary" onclick={() => (showFull = true)} disabled={job?.state === 'running' || job?.state === 'queued' || !received}>
+            <Icon of={HardDrives} />Start a full pass
+          </button>
+        </div>
+      {/if}
+    </section>
+
+    <section class="sec">
+      <h2>Share</h2>
+      {#if shareUrl}
+        <div class="share">
+          <a class="mono url" href={shareUrl} target="_blank" rel="noreferrer">{shareUrl}</a>
+          <button class="iconbtn" onclick={copy} aria-label="Copy the link" title="Copy"><Icon of={copied ? Check : Copy} on={copied} /></button>
+        </div>
+        <p class="note">Anyone with the link sees the model and its About card.</p>
+      {:else}
+        <div class="acts"><button class="btn" onclick={share} disabled={!received}><Icon of={ShareNetwork} />Make a share link</button></div>
+      {/if}
+    </section>
+
+    <section class="sec">
+      <h2>Datasheet <span class="meta"><Icon of={FileText} size={14} /></span></h2>
+      {#if scaleStatement}<p class="statement">{scaleStatement}</p>{/if}
+      {#if sheetRows.length}
+        <dl class="kv sheet">
+          {#each sheetRows as [k, v] (k)}<dt>{k}</dt><dd>{v}</dd>{/each}
+        </dl>
+      {:else}
+        <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{scaleState}</span>.</p>
+      {/if}
+    </section>
+  </aside>
+
+  <div class="timeline">
+    <Timeline cams={camList} bind:cursor picked={picked} {thumbs} onpick={(k) => pickPhoto(k)} compact={phone} />
+  </div>
+
+  <footer class="status" aria-live="polite">
+    <span class={['conn', connected ? 'ok' : 'warn']}><i class="dot"></i>{connected ? 'Studio engine live' : 'Reconnecting to the Studio engine'}</span>
+    {#if !connected && loaded}<span class="faint">The scene keeps what arrived; new photographs appear when the engine is back.</span>{/if}
+    {#if runEnded}<span>{runEnded} {runEnded === 1 ? 'run' : 'runs'} ended</span>{/if}
+    {#if surface}<span>Surface <span class="mono">v{surface.version}</span></span>{/if}
+    {#if sPlaced}<span>Placed in <span class="mono">{ms(sPlaced.median)} ms</span> <span class="faint">median</span></span>{/if}
+    {#if mockMode}<span class="warnc">Mock engine</span>{/if}
+    <span class="grow"></span>
+    <span class="keys faint"><span class="kbd">F</span> fit <span class="kbd">G</span> next gap <span class="kbd">Esc</span> clear</span>
+  </footer>
 </div>
 
 <style>
-  .studio {
-    display: grid; grid-template-columns: 290px minmax(0, 1fr) 360px; height: calc(100vh - 48px);
-    position: relative;
+  .app {
+    height: 100%; display: grid; position: relative;
+    grid-template-rows: minmax(0, 1fr) 176px 28px;
+    grid-template-columns: 264px minmax(0, 1fr) 300px;
+    grid-template-areas: "left view right" "time time time" "status status status";
   }
-  .left, .right { background: var(--bg-panel); padding: var(--sp-4); overflow-x: hidden; overflow-y: auto; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-  .left { border-right: 1px solid var(--border); }
-  .right { border-left: 1px solid var(--border); }
-  h2 { font-size: var(--fs-lg); display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); }
-  h3 { font-size: var(--fs-sm); color: var(--text-faint); text-transform: uppercase; letter-spacing: .08em; margin-top: var(--sp-2); }
-  p { margin: 0; }
-  .stage { position: relative; min-width: 0; min-height: 0; display: grid; }
-  .view { background: var(--view-bg); min-width: 0; min-height: 0; overflow: hidden; }
-  .overlay-top {
-    position: absolute; left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); z-index: 1;
-    display: grid; gap: var(--sp-2); pointer-events: none;
+  .left, .right { background: var(--bg-panel); overflow: auto; min-width: 0; }
+  .left { grid-area: left; border-right: 1px solid var(--border); }
+  .right { grid-area: right; border-left: 1px solid var(--border); }
+  .timeline { grid-area: time; min-width: 0; min-height: 0; }
+  .sheethead { display: none; }
+
+  /* Outliner rows */
+  .row {
+    display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); height: 28px; padding: 0 var(--sp-2);
+    margin: 0 calc(var(--sp-2) * -1); border: 0; background: transparent; border-radius: var(--r-2); cursor: pointer;
+    text-align: left; white-space: nowrap; transition: background var(--dur-fast);
   }
-  .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-  /* A phone or a narrow window: the scene first and full width, then the gap list, then the counts. */
-  @media (max-width: 900px) {
-    .studio { grid-template-columns: minmax(0, 1fr); height: auto; }
-    .stage { order: 1; height: 62vh; }
-    .right { order: 2; border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
-    .left { order: 3; border-right: 0; border-top: 1px solid var(--border); overflow: visible; }
+  .row:hover { background: var(--bg-hover); }
+  .row.static { cursor: default; }
+  .row.static:hover { background: transparent; }
+  .row.off { color: var(--text-faint); }
+  .row .sw { width: 10px; height: 10px; border-radius: var(--r-1); flex: none; }
+  .row .sw.round { border-radius: 50%; }
+  .sw.surf { background: linear-gradient(135deg, #b9a58a, #6f7f8f); }
+  .sw.pts { background: linear-gradient(135deg, #c9a77a, #6f8fa8); }
+  .row .sub { color: var(--text-faint); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; }
+  .row .sub.end { margin-left: auto; font-family: var(--mono); }
+  .row .eye { margin-left: var(--sp-2); display: inline-flex; color: var(--text-dim); }
+  .row .sub.end + .eye { margin-left: var(--sp-2); }
+  .row:not(:has(.sub.end)) .eye { margin-left: auto; }
+  .row.off .eye { opacity: .5; }
+  .held { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .held li { display: grid; gap: 2px; }
+
+  /* The scene */
+  .view {
+    grid-area: view; position: relative; min-width: 0; min-height: 0; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
   }
-  .chips .chip { background: rgba(12, 15, 20, .86); }
+  .canvas { position: absolute; inset: 0; }
+  .caption { position: absolute; left: var(--sp-4); top: var(--sp-4); right: 300px; pointer-events: none; }
+  .caption .big { font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
+  .caption .small { color: var(--text-dim); margin-top: var(--sp-1); }
+  .viewtools { position: absolute; right: var(--sp-4); top: var(--sp-4); display: flex; gap: var(--sp-2); align-items: center; }
+  .drawer-l, .drawer-r { display: none; }
+  .seg { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; }
+  .seg button {
+    height: 24px; border: 0; background: transparent; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim);
+    cursor: pointer; display: inline-flex; align-items: center; gap: var(--sp-1); transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .seg button:hover { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
   .legend {
-    position: absolute; left: var(--sp-3); bottom: var(--sp-3); z-index: 1; margin: 0; padding: var(--sp-2) var(--sp-3);
-    font-size: var(--fs-xs); color: var(--text-dim);
-    background: rgba(12, 15, 20, .86); border: 1px solid var(--border); border-radius: var(--r-2);
+    position: absolute; left: var(--sp-4); bottom: var(--sp-4); right: 160px; margin: 0; padding: 0; list-style: none;
+    display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--text-dim); pointer-events: none; font-size: var(--fs-sm);
+    width: fit-content; padding: var(--sp-2) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); backdrop-filter: blur(4px);
   }
-  .legend summary { cursor: pointer; color: var(--text-faint); }
-  .legend ul { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 4px; }
-  .legend li { display: flex; align-items: center; gap: var(--sp-2); }
-  .legend i { display: inline-block; flex: none; }
-  .legend .cam { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #e6e9ef; }
-  .legend .mk { width: 9px; height: 9px; border-radius: 50%; margin: 0 1px; }
-  .legend .mk.hollow { background: none; border: 1.5px solid; }
-  .legend .surf { width: 12px; height: 9px; background: linear-gradient(135deg, #b9a58a, #6f7f8f); border-radius: 2px; }
-  .legend .toggle { pointer-events: auto; }
-  .legend .toggle label { display: flex; gap: var(--sp-2); align-items: center; cursor: pointer; }
-  .status { margin: 0; font-size: var(--fs-sm); color: var(--text); text-shadow: 0 1px 2px #000; }
-  .picked {
-    position: absolute; right: var(--sp-3); bottom: var(--sp-3); z-index: 1; max-width: 320px; display: grid; gap: var(--sp-1);
-    padding: var(--sp-2) var(--sp-3); background: rgba(12, 15, 20, .9); border: 1px solid var(--border); border-radius: var(--r-2); font-size: var(--fs-sm);
+  .legend li { display: flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+  .dotk { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .dotk.hollow { background: none; border: 1.5px solid; }
+  .scalebar { position: absolute; right: var(--sp-4); bottom: var(--sp-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); color: var(--text-dim); pointer-events: none; }
+  .scalebar div { height: 6px; border: 1px solid var(--text-dim); border-top: 0; }
+  .banner {
+    position: absolute; left: 50%; top: 72px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
+    display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+    background: var(--bg-raised); border: 1px solid var(--error-ink); border-radius: var(--r-3); color: var(--error-ink); box-shadow: var(--shadow-pop);
   }
-  .gap .where { color: var(--text); font-size: var(--fs-sm); }
-  .legend .pin { width: 11px; height: 11px; border-radius: 50%; border: 1px solid #0c0f14; }
-  .gnum {
-    display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 50%; margin-right: 4px;
-    color: #0c0f14; font-size: var(--fs-xs); font-weight: 700;
+  .banner span { color: var(--text); }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--sp-3);
+    text-align: center; padding: var(--sp-6); color: var(--text-dim);
   }
-  .counts { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-3); margin: 0; }
-  .counts dd, .sheet dd { margin: 0; text-align: right; }
-  .counts dt { color: var(--text-dim); }
-  .held { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-2); }
-  .held li { display: grid; gap: 2px; padding: var(--sp-2); background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-2); }
-  .actions, .row { display: flex; gap: var(--sp-2); align-items: center; justify-content: space-between; }
-  .actions .btn { flex: 1; }
-  .box { min-width: 0; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-3); display: grid; gap: var(--sp-2); }
-  .box > * { min-width: 0; }
-  .box label { display: grid; gap: var(--sp-1); color: var(--text-dim); font-size: var(--fs-sm); }
-  progress { width: 100%; height: 8px; accent-color: var(--accent); }
-  .url { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .gap {
-    display: flex; gap: var(--sp-3); text-align: left; padding: var(--sp-3); border-radius: var(--r-3);
-    background: var(--bg-raised); border: 1px solid var(--border); cursor: pointer;
+  .empty h2 { font-size: var(--fs-xl); color: var(--text); }
+  .empty .note { max-width: 44ch; }
+
+  /* The inspector */
+  .sec > h2 .close { height: 22px; min-width: 22px; padding: 0; }
+  .photo { width: 100%; aspect-ratio: 4/3; border-radius: var(--r-2); background: var(--bg-field) center/cover no-repeat; border: 1px solid var(--border); margin-bottom: var(--sp-3); }
+  .note.first { margin-bottom: var(--sp-3); }
+  .cards { display: grid; gap: var(--sp-3); }
+  .subhead { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+  .closed { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .closed li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-dim); }
+  .closed s { text-decoration-color: var(--text-faint); }
+  .acts { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+  .acts .btn { flex: 1; }
+  .form { display: grid; gap: var(--sp-3); }
+  .job { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+  .jobline { display: flex; justify-content: space-between; align-items: center; }
+  .bar { height: 4px; border-radius: 2px; background: var(--bg-field); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--new)); transition: width var(--dur); }
+  .share { display: flex; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-2); }
+  .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .statement { margin-bottom: var(--sp-3); }
+  .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); font-size: var(--fs-sm); }
+  .sheet dt { overflow-wrap: anywhere; color: var(--text-faint); }
+  .sheet dd { text-align: left; }
+
+  /* The status bar */
+  .status {
+    grid-area: status; display: flex; gap: var(--sp-4); align-items: center; padding: 0 var(--sp-4); min-width: 0;
+    border-top: 1px solid var(--border); background: var(--bg-panel); color: var(--text-dim); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden;
   }
-  .gap.closed { opacity: .6; }
-  .closed-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
-  .closed-list li { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; opacity: .8; }
-  .runs { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-2); }
-  .runs li { display: grid; grid-template-columns: 12px 1fr auto; gap: var(--sp-2); align-items: center; }
-  .runs i { width: 10px; height: 10px; border-radius: 50%; display: block; }
-  .lat { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
-  .lat th { text-align: left; font-weight: 400; color: var(--text-dim); padding: 2px 0; }
-  .lat thead th { color: var(--text-faint); text-align: right; }
-  .lat td { white-space: nowrap; text-align: right; padding: 2px 0 2px var(--sp-2); }
-  .note { font-size: var(--fs-xs); }
-  .gap:hover { background: var(--bg-hover); }
-  .gap.on { border-color: var(--accent); background: var(--accent-soft); }
-  .gtext { display: grid; gap: var(--sp-1); font-size: var(--fs-sm); min-width: 0; }
-  .meta { display: flex; gap: var(--sp-2); align-items: center; }
-  .statement { color: var(--text); }
-  .sheet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--sp-1) var(--sp-3); margin: 0; font-size: var(--fs-sm); }
-  .sheet dt { overflow-wrap: anywhere; }
-  .sheet dd { overflow-wrap: anywhere; text-align: left; }
+  .conn { display: inline-flex; align-items: center; gap: var(--sp-2); }
+  .conn.ok { color: var(--truth-ink); }
+  .conn.warn { color: var(--warn-ink); }
+  .warnc { color: var(--warn-ink); }
+  .grow { flex: 1; }
+  .keys { display: inline-flex; gap: var(--sp-1); align-items: center; }
+  .keys .kbd { margin-left: var(--sp-2); }
+
+  /* Below 1,280 px the outliner and the inspector open as drawers over the scene. */
+  @media (max-width: 1279px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "view" "time" "status"; }
+    .left, .right {
+      position: absolute; top: 0; bottom: 204px; z-index: 4; width: 320px; max-width: 100%;
+      box-shadow: var(--shadow-pop); display: none;
+    }
+    .left { left: 0; }
+    .right { right: 0; width: 360px; }
+    .sheet-left .left, .sheet-right .right { display: block; }
+    .drawer-l, .drawer-r { display: inline-flex; }
+    .caption { right: 340px; }
+    .sheethead {
+      display: flex; align-items: center; justify-content: space-between; padding: var(--sp-2) var(--sp-4);
+      border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg-panel); z-index: 1;
+    }
+  }
+  /* A phone: the scene fills the screen; the panels are sheets from the bottom. */
+  @media (max-width: 760px) {
+    .app { grid-template-rows: minmax(0, 1fr) 100px 28px; }
+    .left, .right {
+      top: auto; bottom: 128px; left: 0; right: 0; width: auto; max-height: 72%;
+      border: 0; border-top: 1px solid var(--border-strong); border-radius: var(--r-3) var(--r-3) 0 0;
+    }
+    .caption { right: var(--sp-4); top: 56px; }
+    .caption .big { font-size: var(--fs-xl); }
+    .viewtools { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); justify-content: space-between; }
+    .seg button span { display: none; }
+    .legend { display: none; }
+    .status .keys, .status .faint { display: none; }
+  }
 </style>

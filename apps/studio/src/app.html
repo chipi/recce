@@ -2,8 +2,12 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
     <title>Recce Studio</title>
+    <script>
+      try { if (localStorage.getItem('recce.studio.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}
+    </script>
     %sveltekit.head%
   </head>
   <body>
