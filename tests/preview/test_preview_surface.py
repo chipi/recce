@@ -275,3 +275,16 @@ def test_incremental_edge_verdicts_match_a_full_pass():
     mid, away = surf.boundary_edges(s2.extract())
     step = tracker.update(mid, away, s2.views)
     assert np.mean(step == surf.classify_edges(mid, away, s2.views)) > 0.99
+
+
+def test_an_edge_gap_says_why_the_surface_stops(one_run):
+    """Each edge gap counts its edges by verdict; a piece mostly seen once says so."""
+    session, _, _ = one_run
+    edges = [g for g in session.gaps()["gaps"] if g["kind"] in ("not_seen", "no_depth")]
+    assert edges
+    for g in edges:
+        verdicts = g["evidence"]["edge_verdicts"]
+        assert sum(verdicts.values()) == g["evidence"]["edge_vertices"]
+        once = g["kind"] == "not_seen" and verdicts.get("seen_once", 0) * 2 > sum(verdicts.values())
+        want = "Only one photograph saw past this edge" if once else "The "
+        assert g["text"]["title"].startswith(want), (g["text"]["title"], verdicts)

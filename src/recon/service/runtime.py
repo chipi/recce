@@ -3,8 +3,8 @@
 A session that splits `place` from `match` (ADR-0001) gets three workers: one places photographs
 in upload order the moment they arrive, one matches them in the same order and may lag, and one
 re-extracts the surface, at most one extraction waiting. Such a session locks itself, so reads go
-straight to it (and wait for the match in flight). A session with only `add_photo` gets the one
-match worker and this runtime's lock, and reads wait for the photograph in flight.
+straight to it (and wait for the match in flight). A session with only `add_photo` runs whole on
+the placing worker under this runtime's lock, and reads wait for the photograph in flight.
 """
 
 import json
@@ -111,7 +111,7 @@ class ProjectRuntime:
                 meta = make_meta(record, photo_id, run_id, run_dir, convention)
                 session = self._ensure_session()
                 if not self._split:
-                    self.executor.submit(whole, session, meta)
+                    whole(session, meta)
                     return
                 self._emit(session.place(image_path, meta, received))
             except Exception as exc:  # the preview must not kill the worker thread

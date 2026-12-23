@@ -625,6 +625,11 @@ _EDGE_TEXT = {
         "it from the photographs. Otherwise take 2 photographs of it from closer.",
         "Photographs looked at this part from close by and got no depth back.",
     ),
+    "seen_once": (
+        "Only one photograph saw past this edge",
+        "Take 2 more photographs of it, from a step to either side.",
+        "The surface keeps a part only once two depth maps agree on it.",
+    ),
 }
 
 
@@ -676,7 +681,12 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
     extent = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0)))
     cov = inp.coverage
     near = np.linalg.norm(cov.xyz - c["centre"], axis=1) <= c["region"]["radius"] + CELL_M
-    title, instruction, why = _EDGE_TEXT[kind]
+    verdicts = inp.boundary_kind[c["members"]]
+    names = {surf.FRONTIER: "frontier", surf.NO_DEPTH: "no_depth", surf.SURFACE: "seen_once"}
+    counts = {n: int((verdicts == v).sum()) for v, n in names.items() if (verdicts == v).any()}
+    # Mostly seen by one view past the edge: the place was seen, too thinly to keep.
+    once = kind == "not_seen" and counts.get("seen_once", 0) * 2 > len(verdicts)
+    title, instruction, why = _EDGE_TEXT["seen_once" if once else kind]
     return {
         "id": c["id"],
         "kind": kind,
@@ -688,6 +698,7 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
         "region": c["region"],
         "evidence": {
             "edge_vertices": len(c["members"]),
+            "edge_verdicts": counts,
             "extent_m": round(extent, 2),
             **_photos_by_key(inp, cov.seen_by(near)),
         },
