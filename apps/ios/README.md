@@ -102,20 +102,29 @@ Without the camera, enter an address such as `192.168.1.20:8710` and the code; t
 the app shows the pin the Studio's pairing page prints for a person to compare. The phone and the Mac need the
 same Wi-Fi network, the phone's hotspot or the same tailnet.
 
-## Plain HTTP in E2E-1
+## HTTPS and the pin
 
-E2E-1 speaks plain HTTP with a bearer token. `Config/Info.plist` sets `NSAllowsLocalNetworking`, which allows
-HTTP to local network hosts only. It does not cover a Tailscale address: on 2026-12-23 pairing to
-a Tailscale `100.x` address failed with "The resource could not be loaded because the App Transport Security policy
-requires the use of a secure connection". ATS exceptions take domain names, not IP addresses, so the plist also
-allows plain HTTP to the owner's tailnet domain and its subdomains (`NSExceptionDomains`). Pair with the
-Studio's MagicDNS name, `<host>.<tailnet>.ts.net:8710`; that pairing works. The tailnet
-carries the traffic inside WireGuard, so the exception adds no cleartext hop, and it fits only the owner's own
-tailnet: another user's Studio needs TLS.
+The app speaks HTTPS to a Studio that serves TLS, and pins the Studio's key (above) in a `URLSessionDelegate`
+(`Sources/Pinning.swift`):
 
-TLS with a pinned certificate replaces both: the Studio side is built (above), and the exceptions are removed
-when the app pins. No capture of an interior leaves loopback, the
-owner's LAN or the owner's tailnet before then.
+- **A pair URL** (the QR code, opened by the Camera app through the `recce` URL scheme) sets the pin before the
+  first request and tries each `addr` in order. A key that does not match fails the handshake, so no request,
+  and no code, leaves the phone; the app says "The Studio's key does not match its pairing code". The pin
+  `POST /pair` answers must equal the URL's.
+- **A typed address and code** use HTTPS unless the address starts with `http://`. The app keeps the first key
+  it sees only if the pairing answer's `fingerprint` names it, then asks the person to compare the pin with the
+  Studio's pairing page.
+- The pin is kept in the Keychain beside the token.
+
+App Transport Security refuses a self-signed certificate whatever the delegate decides ("ATS failed system
+trust", -9802, on 2026-12-23; anchoring the pinned leaf on the trust object does not change that). So
+`Config/Info.plist` sets `NSAllowsArbitraryLoads`, and the pin is the only check on a Studio's identity. The app
+speaks plain HTTP only to a Studio paired without a pin (`recon studio --no-tls`). App Review asks why: the app
+connects to a server the person runs on their own network, identified by a key pinned at pairing.
+
+Checked on 2026-12-23 in the simulator against a TLS Studio: a link with one character of the pin changed was
+refused at the handshake (the delegate cancels it), and the correct link paired and listed the projects. The
+simulator opened the links with `simctl launch … -pairURL '<url>'`, a Debug-only launch argument.
 
 ## Not verified yet
 
@@ -123,6 +132,7 @@ These need a real device and are checked on the first run:
 
 - the resolution of the still on the iPhone 15 Pro (12 MP expected) and whether `sceneDepth` is present on the
   high-resolution frame (the app falls back to the video frame's depth and marks `depth_source: video`);
-- whether `NSAllowsLocalNetworking` covers a LAN IP address or a `.local` name (a Tailscale 100.x address is refused; see above);
+- a `--no-tls` Studio on a LAN, paired by a pair URL without `fp`;
+- the QR code scanned with the Camera app on the phone (the simulator test opened the link with `simctl openurl`);
 - the local network permission prompt, and the hotspot case;
 - the principal point convention (the Studio converts and records it).
