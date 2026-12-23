@@ -215,3 +215,65 @@ def test_a_photograph_fused_while_the_timer_waits_is_refreshed_too(tmp_path):
     assert "surface_updated" in kinds
     assert rt._session.refreshed == 1
     rt.shutdown()
+
+
+class RefusesPhotos(SlowMatch):
+    """The preview refuses every photograph, as it does one whose size disagrees with its meta."""
+
+    def place(self, image_path: Path, meta, received: float | None = None) -> list[dict]:
+        raise ValueError(f"{meta.photo_id}: decoded (192, 144), meta says 640x480")
+
+
+def test_a_photograph_the_preview_refuses_is_held_with_its_run_and_reason(tmp_path):
+    # It was only logged: the event carried no run, so the Studio matched it to no photograph,
+    # and the snapshot left it out, so a reload showed nothing (the capture app, 2026-12-23).
+    project = ProjectStore(tmp_path / "projects").create("Refused")
+    bus = Bus()
+    rt = ProjectRuntime(project, RefusesPhotos, bus)
+    run_id = project.create_run("capture_set", None, {})
+    rt.submit_start(run_id, {})
+    rt.drain()
+    stored = project.store_photo(
+        run_id, 1, "jpeg", png_bytes(), "sha1", {**record(1), "width": 640, "height": 480}, 64, 48
+    )
+    rt.submit_photo(stored["path"], stored["record"], run_id, {"direction": "camera_to_world"})
+    rt.drain()
+    (event,) = [e[2] for e in bus.events if e[1] == "photo_held"]
+    assert event["run_id"] == run_id and event["photo_id"] == stored["photo_id"]
+    assert event["reason"] == "preview_error"
+    assert "decoded (192, 144)" in event["detail"]
+    rt.shutdown()
+    fresh = ProjectRuntime(
+        ProjectStore(tmp_path / "projects").get(project.id), RefusesPhotos, Bus()
+    )
+    held = fresh.snapshot()["held"]
+    assert held == [{"photo_id": stored["photo_id"], "run_id": run_id, "reason": "preview_error"}]
+    fresh.shutdown()
+
+
+class HoldsOne(SlowMatch):
+    """The session holds a photograph of its own, as the preview does for one it flags."""
+
+    def snapshot(self) -> dict:
+        held = [{"photo_id": "000002.jpeg", "run_id": "run-x", "reason": "too_few_tracks"}]
+        return {"cameras": [], "points": {"count": 0}, "held": held}
+
+
+def test_the_snapshot_keeps_the_sessions_held_photographs_beside_the_catalogs(tmp_path):
+    # The catalog's list replaced the session's, so photographs the preview flagged vanished
+    # from every snapshot while their photo_held events had shown them (2026-12-23).
+    project = ProjectStore(tmp_path / "projects").create("Both held")
+    run_id = project.create_run("capture_set", None, {})
+    stored = project.store_photo(
+        run_id, 1, "png", png_bytes(), "sha1", {**record(1), "width": 64, "height": 48}, 64, 48
+    )
+    project.hold_photo(run_id, stored["photo_id"], "no_camera_calibration")
+    rt = ProjectRuntime(project, HoldsOne, Bus())
+    rt.submit_start(run_id, {})
+    rt.drain()
+    held = {(h["run_id"], h["photo_id"]): h["reason"] for h in rt.snapshot()["held"]}
+    assert held == {
+        (run_id, stored["photo_id"]): "no_camera_calibration",
+        ("run-x", "000002.jpeg"): "too_few_tracks",
+    }
+    rt.shutdown()

@@ -123,8 +123,11 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 The engine's event stream (the second half of contract 2).
 
 Events (`event: <type>`, `data: <json>`): `photo_received {photo_id}`, `photo_registered
-{camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, reason}`,
-`gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress, stages}`.
+{camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, run_id, reason, detail?}` (a
+photograph the preview refuses is held as `preview_error`, with the error in `detail`, and
+recorded in the catalog), `gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id,
+state, progress, stages}`. The snapshot's `held` joins the catalog's held photographs and the
+preview's flagged ones.
 Each event carries `id: <seq>`, numbered per project; `preview` and `gaps` return the `seq` read
 before their snapshot, so a client drops the buffered events at or below it.
 

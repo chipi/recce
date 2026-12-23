@@ -250,7 +250,7 @@ export type StudioEvent =
       // reset: aligning to the priors moved the whole model; the page reloads the snapshot.
       data: { camera?: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number; reset?: boolean };
     }
-  | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string } }
+  | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string; detail?: string } }
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; left_out?: Record<string, number>; photo_id?: string; latency_ms?: number } }
   | { type: 'run_ended'; data: { run_id?: string } }
   | { type: 'job_status'; data: { job_id: string; state: JobState; progress: number; stages?: JobStage[] } };

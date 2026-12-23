@@ -96,7 +96,7 @@
   <Panel title="Not placed" meta={String(store.unplacedHeld.length)}>
     <ul class="held">
       {#each store.unplacedHeld as h (heldKey(h))}
-        <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="faint">{h.reason.replaceAll('_', ' ')}</span></li>
+        <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="faint" title={h.detail}>{h.reason.replaceAll('_', ' ')}</span></li>
       {/each}
     </ul>
   </Panel>

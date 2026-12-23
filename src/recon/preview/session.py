@@ -330,6 +330,14 @@ class PreviewSession:
                 visible, self._kept_points(model_view.point_ids(visible))
             )
             snap["unaligned"] = self._unaligned()
+            held = self._held_view()
+            with self._state_lock:
+                metas = {uid: self._by_key[uid] for uid in held if uid in self._by_key}
+            # What the photo_held events said, so a reload or a reconnecting phone still has it.
+            snap["held"] = [
+                {"photo_id": m.photo_id, "run_id": m.run_id, "reason": held[uid].get("reason")}
+                for uid, m in metas.items()
+            ]
         snap["surface"] = surface
         snap["floor_z"] = floor_z
         snap["latency"] = quality_state.latency_summary(latencies)

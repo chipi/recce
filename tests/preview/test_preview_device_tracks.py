@@ -582,3 +582,20 @@ def test_the_clusters_match_the_loops_for_a_one_cell_grid_and_a_flat_one():
             assert len(new) == len(old)
             assert all(np.array_equal(a, b) for a, b in zip(new, old, strict=True))
     assert g._clusters(mv.point_table({}), lambda p: True) == []
+
+
+def test_the_snapshot_lists_every_photograph_the_events_left_held(perturbed):
+    # The snapshot carried no held list, so a reload, or the capture app reconnecting after a
+    # relaunch, lost every flagged photograph its events had shown (2026-12-23).
+    session, events = perturbed
+    last = {}
+    for e in events:
+        cam = e.get("camera") or {}
+        key = (e.get("run_id") or cam.get("run_id"), e.get("photo_id") or cam.get("photo_id"))
+        if e["type"] == "photo_held":
+            last[key] = e["reason"]
+        elif e["type"] == "photo_confirmed":
+            last.pop(key, None)
+    held = {(h["run_id"], h["photo_id"]): h["reason"] for h in session.snapshot()["held"]}
+    assert last
+    assert {k: held.get(k) for k in last} == last

@@ -8,6 +8,8 @@ export interface Held {
   photo_id: string;
   run_id?: string;
   reason: string;
+  /** Why, in the engine's words, when the reason alone does not say (a preview error). */
+  detail?: string;
 }
 
 export interface JobView {

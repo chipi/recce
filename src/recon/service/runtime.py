@@ -31,6 +31,10 @@ def split_event(event: dict) -> tuple[str, dict]:
     return event["type"], {k: v for k, v in event.items() if k != "type"}
 
 
+# The reason a photograph the preview refused is held under; the event's `detail` says why.
+PREVIEW_ERROR = "preview_error"
+
+
 class ProjectRuntime:
     def __init__(self, project: Project, factory: PreviewFactory, bus: EventBus) -> None:
         self.project = project
@@ -107,7 +111,19 @@ class ProjectRuntime:
 
         def held(exc: Exception) -> None:
             log.exception("preview failed for %s", photo_id)
-            self.publish("photo_held", {"photo_id": photo_id, "reason": f"preview error: {exc!r}"})
+            try:
+                self.project.hold_photo(run_id, photo_id, PREVIEW_ERROR)
+            except Exception:  # the catalog failing too must not hide the event
+                log.exception("could not record %s as held", photo_id)
+            self.publish(
+                "photo_held",
+                {
+                    "photo_id": photo_id,
+                    "run_id": run_id,
+                    "reason": PREVIEW_ERROR,
+                    "detail": str(exc),
+                },
+            )
 
         def place() -> None:
             try:
@@ -256,9 +272,12 @@ class ProjectRuntime:
 
     def snapshot(self) -> dict:
         snap = self._read(lambda s: s.snapshot(), "preview.json") or empty_snapshot()
-        # From the catalog, not the session: photographs held for a calibration never reach the
-        # session, and the catalog is what a restarted engine still has.
-        snap["held"] = self.project.held_photos()
+        # The catalog's (held before or outside the preview: no calibration, a preview error;
+        # what a restarted engine still has) and the session's (photographs it flagged).
+        held = {(h["run_id"], h["photo_id"]): h for h in self.project.held_photos()}
+        for h in snap.get("held") or []:
+            held.setdefault((h.get("run_id"), h["photo_id"]), h)
+        snap["held"] = list(held.values())
         if snap.get("surface"):
             snap["surface"] = {
                 **snap["surface"],
