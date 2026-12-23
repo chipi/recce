@@ -106,10 +106,10 @@ same Wi-Fi network, the phone's hotspot or the same tailnet.
 
 E2E-1 speaks plain HTTP with a bearer token. `Config/Info.plist` sets `NSAllowsLocalNetworking`, which allows
 HTTP to local network hosts only. It does not cover a Tailscale address: on 2026-12-23 pairing to
-`100.92.54.65:8710` failed with "The resource could not be loaded because the App Transport Security policy
+a Tailscale `100.x` address failed with "The resource could not be loaded because the App Transport Security policy
 requires the use of a secure connection". ATS exceptions take domain names, not IP addresses, so the plist also
-allows plain HTTP to the owner's tailnet, `tail6d0ed4.ts.net` and its subdomains (`NSExceptionDomains`). Pair
-with the Studio's MagicDNS name, such as `omarchy.tail6d0ed4.ts.net:8710`; that pairing works. The tailnet
+allows plain HTTP to the owner's tailnet domain and its subdomains (`NSExceptionDomains`). Pair with the
+Studio's MagicDNS name, `<host>.<tailnet>.ts.net:8710`; that pairing works. The tailnet
 carries the traffic inside WireGuard, so the exception adds no cleartext hop, and it fits only the owner's own
 tailnet: another user's Studio needs TLS.
 

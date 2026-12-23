@@ -81,7 +81,7 @@ enum CaptureConvert {
             position: Vec3Record(x: Double(t.x), y: Double(t.y), z: Double(t.z)),
             orientation: QuatRecord(x: q.x, y: q.y, z: q.z, w: q.w),
             frame: "arkit",
-            source: "device"
+            source: "belief"
         )
     }
 

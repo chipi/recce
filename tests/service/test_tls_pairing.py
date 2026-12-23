@@ -134,13 +134,13 @@ def _fake_tailscale(tmp_path, monkeypatch, body: str) -> None:
 
 
 def test_magicdns_name_comes_first(tmp_path, monkeypatch):
-    doc = json.dumps({"Self": {"DNSName": "omarchy.tail6d0ed4.ts.net."}})
+    doc = json.dumps({"Self": {"DNSName": "studio.tail0000.ts.net."}})
     _fake_tailscale(tmp_path, monkeypatch, f"echo '{doc}'")
     name = tailscale_name()
-    assert name == "omarchy.tail6d0ed4.ts.net"
+    assert name == "studio.tail0000.ts.net"
     ifaces = [Interface("wlan0", "192.168.1.20"), Interface("tailscale0", "100.64.0.5")]
     assert phone_hosts(ANY, ifaces, name) == [
-        "omarchy.tail6d0ed4.ts.net",
+        "studio.tail0000.ts.net",
         "192.168.1.20",
         "100.64.0.5",
     ]
@@ -163,7 +163,7 @@ def test_no_tailscale_binary_gives_no_name(tmp_path, monkeypatch):
 def test_pair_url_decodes_back_to_its_fields():
     fp = "sha256/ab+cd/ef0123456789ABCDEFghij=="
     name = "Marko's Studio & Co"
-    addrs = ["omarchy.tail6d0ed4.ts.net:8710", "192.168.1.20:8710", "100.64.0.5:8710"]
+    addrs = ["studio.tail0000.ts.net:8710", "192.168.1.20:8710", "100.64.0.5:8710"]
     url = build_pair_url("123456", name, fp, addrs)
     assert url.startswith("recce://pair?v=1&code=123456&name=")
     assert " " not in url and "&Co" not in url

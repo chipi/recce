@@ -94,10 +94,8 @@ reading from a sensor with no estimator behind it (a GPS fix, a gimbal angle) *(
 with robotics-lab with the manifest's version 2)*. Priors are inputs the engine weighs and reports
 on, never trusted silently.
 
-**The code does not follow this split yet.** The capture app writes `source: "device"` for ARKit's
-poses; `scripts/simulate_phone.py --as-arkit` writes `belief` for the same convention. This text says
-ARKit is a `belief` and reserves `device` for a sensor reading with no estimator. The two disagree,
-and the value is shared with robotics-lab, so the owner decides it (open item 9).
+An ARKit pose is a `belief`: visual-inertial tracking estimates it (owner, 2026-12-23). The capture
+app and `scripts/simulate_phone.py --as-arkit` both write `source: "belief"`.
 
 ## 2. What comes in
 
@@ -563,5 +561,5 @@ document can say.
    origin), with the first drone project.
 7. **The structured model's format** (section 4.2).
 8. **The capture app's still resolution** while ARKit tracks, on the owner's iPhone.
-9. **The pose source of an ARKit pose:** `belief` (this document, the simulator) or `device`
-   (the capture app). One value must hold for both; the owner decides with robotics-lab.
+9. **The pose source of an ARKit pose:** decided, `belief` (owner, 2026-12-23); the capture app
+   follows.

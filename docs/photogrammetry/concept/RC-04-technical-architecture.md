@@ -624,7 +624,7 @@ questions. Five more items are decisions for the owner, not RFCs:
 |---|---|---|
 | Manifest version 2 | RC-03 open 1 | Send the capture-set amendments, the `device` pose source and the depth registration to robotics-lab and agree them |
 | `scaled-by-markers` or `scaled-by-references` | RC-03 open 3 | Whether to rename the scale state that now covers every reference; agreed term with robotics-lab |
-| The pose source of an ARKit pose | RC-03 open 9 | `belief` (RC-03, the simulator) or `device` (the capture app); one value for both |
+| The pose source of an ARKit pose | RC-03 open 9 | Decided (owner, 2026-12-23): `belief`, as an estimate; the capture app follows |
 | Geographic frames | RC-03 open 6 | How a georeferenced project names its frame; decided with the first drone project |
 | More gap kinds | RC-03 open 4 | Proposed to the gap-list design when the first preview finds them |
 
