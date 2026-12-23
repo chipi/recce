@@ -617,3 +617,26 @@ def test_the_limit_is_the_same_angle_at_any_focal_length():
     assert device_model.limit_px(cam(1131.0)) / device_model.limit_px(cam(534.0)) == pytest.approx(
         1131 / 534
     )
+
+
+def test_compute_settings_default_to_every_core_but_one_and_refuse_a_gpu_that_is_not_there(
+    monkeypatch,
+):
+    import os
+
+    import pycolmap
+
+    from recon.preview import compute
+
+    monkeypatch.delenv("RECCE_THREADS", raising=False)
+    monkeypatch.delenv("RECCE_GPU", raising=False)
+    hw = compute.resolve()
+    assert hw.threads == max(1, (os.cpu_count() or 2) - 1)
+    assert compute.resolve(threads=3).threads == 3
+    monkeypatch.setenv("RECCE_THREADS", "2")
+    assert compute.resolve().threads == 2
+    assert compute.resolve(gpu="off").gpu is False
+    if not pycolmap.has_cuda:
+        assert compute.resolve(gpu="auto").gpu is False
+        with pytest.raises(ValueError):
+            compute.resolve(gpu="on")

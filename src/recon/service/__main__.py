@@ -10,6 +10,7 @@ from pathlib import Path
 
 import uvicorn
 
+from recon.preview import compute
 from recon.project import ProjectStore
 from recon.service.app import create_app
 from recon.service.network import is_loopback_host, plan_addresses
@@ -32,7 +33,23 @@ def main(argv: list[str] | None = None) -> int:
         "with a pinned certificate and the UI stays on plain HTTP at 127.0.0.1",
     )
     ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
+    ap.add_argument(
+        "--threads",
+        type=int,
+        help="CPU threads for feature extraction and matching "
+        "(default: $RECCE_THREADS or every core but one)",
+    )
+    ap.add_argument(
+        "--gpu",
+        choices=["auto", "on", "off"],
+        help="use the GPU where pycolmap has CUDA (default: $RECCE_GPU or auto)",
+    )
     args = ap.parse_args(argv)
+    try:
+        hw = compute.configure(args.threads, args.gpu)
+    except ValueError as exc:
+        print(f"recon studio: {exc}", file=sys.stderr)
+        return 2
 
     logging.basicConfig(level=logging.INFO)
     token = args.token or os.environ.get("RECCE_STUDIO_TOKEN") or secrets.token_urlsafe(24)
@@ -71,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         host = args.host
         print(f"Studio engine on http://{host}:{args.port}/api/v1", file=sys.stderr)
     print(f"Studio token: {token}", file=sys.stderr)
+    gpu = "on" if hw.gpu else "off"
+    print(f"Preview compute: {hw.threads} threads, GPU {gpu}", file=sys.stderr)
     if args.pair:
         print(f"Pairing code (300 s): {app.state.auth.start_pairing()}", file=sys.stderr)
     try:

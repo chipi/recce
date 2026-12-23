@@ -35,7 +35,7 @@ from recon import quality as quality_state
 from recon import surface as surf
 from recon.capture_set import CaptureSetError
 from recon.model import Pose
-from recon.preview import device_model
+from recon.preview import compute, device_model
 from recon.preview.types import Event, PhotoMeta, RunHeader
 
 register_heif_opener()
@@ -44,9 +44,11 @@ pycolmap.logging.minloglevel = 2  # COLMAP logs INFO per photo; the preview repo
 PAIRS_PER_PHOTO = 20
 MAX_VIEW_ANGLE_DEG = 90.0
 MAX_FEATURES = 4000
-# COLMAP's one-thread-per-core default cost more in start-up than it saved per photograph
-# (8 photos of 320x240: 18 s at the default, 8 s at 1 to 2 threads).
-WORKER_THREADS = 1
+# SIFT's first octave: -1 doubles the working image before the first octave (COLMAP's default).
+SIFT_FIRST_OCTAVE = -1
+# Threads and the GPU come from `recon.preview.compute` (every core but one by default). The old
+# single thread was measured on 8 photographs of 320 x 240, where start-up dominated; at 1600 px
+# and 20 partners a photograph, matching runs pairs in parallel (plan 2026-12-23, step 2).
 # A preview seeds on a modest baseline: a hand-held walk gives small angles between neighbours.
 INIT_MIN_TRI_ANGLE_DEG = 8.0
 INIT_MIN_INLIERS = 40
@@ -244,16 +246,31 @@ class PreviewSession:
                     held = {"type": "photo_held", "photo_id": meta.photo_id}
                     return [{**held, "run_id": meta.run_id, "reason": "not_checked"}]
                 self._skipped.discard(uid)
+            steps: dict[str, float] = {}
+            mark = time.monotonic()
+
+            def lap(step: str) -> None:
+                nonlocal mark
+                now = time.monotonic()
+                steps[step] = round(now - mark, 3)
+                mark = now
+
             iid = self._extract(name, meta)
+            lap("extract")
             with self._state_lock:
                 self._image_ids[uid] = iid
             self._match(index)
+            lap("match")
             events = self._register_pending(trigger=uid)
+            lap("register")
             gaps_event = self._gaps_event()
+            lap("gaps")
             gaps_event.update(photo_id=meta.photo_id, run_id=meta.run_id)
             with self._state_lock:
                 gaps_event["latency_s"] = time.monotonic() - self._received[uid]
-                self._latency_record(uid)["received_to_gaps_s"] = gaps_event["latency_s"]
+                record = self._latency_record(uid)
+                record["received_to_gaps_s"] = gaps_event["latency_s"]
+                record["match_steps_s"] = steps
             events.append(gaps_event)
             return events
 
@@ -503,8 +520,10 @@ class PreviewSession:
         reader.camera_params = f"{focal},{scale * (meta.cx + off)},{scale * (meta.cy + off)},0"
         extraction = pycolmap.FeatureExtractionOptions()
         extraction.sift.max_num_features = MAX_FEATURES
-        extraction.use_gpu = False
-        extraction.num_threads = WORKER_THREADS
+        extraction.sift.first_octave = SIFT_FIRST_OCTAVE
+        hw = compute.current()
+        extraction.use_gpu = hw.gpu
+        extraction.num_threads = hw.threads
         extraction.max_image_size = max(w, h)
         pycolmap.extract_features(
             self._db_path,
@@ -513,7 +532,7 @@ class PreviewSession:
             camera_mode=pycolmap.CameraMode.PER_IMAGE,
             reader_options=reader,
             extraction_options=extraction,
-            device=pycolmap.Device.cpu,
+            device=hw.device,
         )
         db = pycolmap.Database.open(self._db_path)
         try:
@@ -536,15 +555,16 @@ class PreviewSession:
         lines = (f"{self._names[self._photos[j].uid]} {mine}\n" for j in partners)
         pairs.write_text("".join(lines), encoding="utf-8")
         matching = pycolmap.FeatureMatchingOptions()
-        matching.use_gpu = False
-        matching.num_threads = WORKER_THREADS
+        hw = compute.current()
+        matching.use_gpu = hw.gpu
+        matching.num_threads = hw.threads
         pairing = pycolmap.ImportedPairingOptions()
         pairing.match_list_path = str(pairs)
         pycolmap.match_image_pairs(
             self._db_path,
             matching_options=matching,
             pairing_options=pairing,
-            device=pycolmap.Device.cpu,
+            device=hw.device,
         )
 
     def _mapper(self):
@@ -560,7 +580,7 @@ class PreviewSession:
         opts.init_min_num_inliers = INIT_MIN_INLIERS
         opts.init_min_tri_angle = INIT_MIN_TRI_ANGLE_DEG
         opts.abs_pose_min_num_inliers = ABS_POSE_MIN_INLIERS
-        opts.num_threads = WORKER_THREADS
+        opts.num_threads = compute.current().threads
         return opts
 
     def _triangulation_options(self) -> pycolmap.IncrementalTriangulatorOptions:

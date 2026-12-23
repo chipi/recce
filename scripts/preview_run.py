@@ -20,7 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
-from recon.preview import PreviewSession, device_model
+from recon.preview import PreviewSession, compute, device_model
+from recon.preview import session as session_mod
 from recon.service.preview_api import make_meta, normalize_convention
 
 
@@ -104,7 +105,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--by", type=float, default=0.10, help="metres to move them")
     ap.add_argument("--limit-deg", type=float, help="override the confirmation limit, in degrees")
     ap.add_argument("--across", action="store_true", help="move them across the camera's view")
+    ap.add_argument("--threads", type=int, help="CPU threads (default: every core but one)")
+    ap.add_argument("--first-octave", type=int, help="override SIFT's first octave (-1 upsamples)")
+    ap.add_argument("--features", type=int, help="override the most SIFT features per photograph")
     args = ap.parse_args(argv)
+    compute.configure(args.threads)
+    if args.first_octave is not None:
+        session_mod.SIFT_FIRST_OCTAVE = args.first_octave
+    if args.features:
+        session_mod.MAX_FEATURES = args.features
     if args.limit_deg:
         device_model.CONFIRM_MAX_REPROJ_DEG = args.limit_deg
     started = time.monotonic()
@@ -114,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
         session, metas, shifted = run(folder, Path(tmp) / "work", args.backlog, moved)
         rows = verdicts(session, metas)
         snap = session.snapshot()
+        laps = session._latency.values()
+        steps = [r["match_steps_s"] for r in laps if r.get("match_steps_s")]
     counts = collections.Counter(r["reason"] or "confirmed" for r in rows)
     med = {
         reason: round(
@@ -135,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
         "median_px_by_reason": med,
         "points": (snap.get("points") or {}).get("count"),
         "seconds": round(time.monotonic() - started),
+        "match_steps_median_s": {
+            k: round(statistics.median(x[k] for x in steps), 3) for k in (steps[0] if steps else {})
+        },
+        "match_steps_total_s": {
+            k: round(sum(x[k] for x in steps), 1) for k in (steps[0] if steps else {})
+        },
         "moved": len(moved_ids),
         "moved_flagged": len(moved_ids & flagged),
         "clean_flagged": len(flagged - moved_ids),
