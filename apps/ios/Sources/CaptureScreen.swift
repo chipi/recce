@@ -27,7 +27,7 @@ struct ARCameraView: UIViewRepresentable {
 /// The capture screen (RC-M8): guidance drawn on the camera view, the counts in one bar, Record and Photo.
 struct CaptureView: View {
     @EnvironmentObject var app: AppState
-    @StateObject private var capture = CaptureController()
+    @ObservedObject private var capture: CaptureController
     @StateObject private var holder = ARViewHolder()
     @StateObject private var guide = GapGuide()
     @ObservedObject private var live: LiveRun
@@ -37,7 +37,10 @@ struct CaptureView: View {
     @State private var showDebug = false
     @State private var confirmDrop = false
 
-    init(live: LiveRun) { _live = ObservedObject(wrappedValue: live) }
+    init(live: LiveRun, capture: CaptureController) {
+        _live = ObservedObject(wrappedValue: live)
+        _capture = ObservedObject(wrappedValue: capture)
+    }
 
     var body: some View {
         ZStack {
@@ -76,12 +79,12 @@ struct CaptureView: View {
             capture.start()
             if app.guided { guide.begin(with: live.gaps) }
         }
-        .onDisappear { capture.stop() }
+        .onDisappear { capture.pause() }
         .onChange(of: live.newlyHeld) { _, _ in capture.heldByStudio(live.takeHeld()) }
         .onChange(of: live.gaps) { _, gaps in if app.guided { guide.update(gaps) } }
         .confirmationDialog("End the run without the photographs still waiting?", isPresented: $confirmDrop,
                             titleVisibility: .visible) {
-            Button("End and drop \(app.queue.waiting) photographs", role: .destructive) {
+            Button(app.queue.waiting == 1 ? "End and drop 1 photograph" : "End and drop \(app.queue.waiting) photographs", role: .destructive) {
                 Task { await app.endRun(dropUnsent: true) }
             }
         }
@@ -298,10 +301,15 @@ final class GapGuide: ObservableObject {
     @Published private(set) var closed = false
     @Published private(set) var done = 0
     private var skipped: Set<String> = []
+    private var latest: [GapItem] = []
+    /// Whether the room's mesh lies between the phone and the gap; tested a few times a second, not per frame.
+    var blocked = false
+    var blockedAt: TimeInterval = 0
 
-    func begin(with gaps: [GapItem]) { pick(gaps) }
+    func begin(with gaps: [GapItem]) { latest = gaps; skipped = []; done = 0; pick(gaps) }
 
     func update(_ gaps: [GapItem]) {
+        latest = gaps
         guard let t = target, !closed else { if target == nil { pick(gaps) }; return }
         if !gaps.contains(where: { $0.id == t.id }) {
             closed = true
@@ -310,7 +318,7 @@ final class GapGuide: ObservableObject {
             Task {
                 try? await Task.sleep(nanoseconds: 1_600_000_000)
                 self.closed = false
-                self.pick(gaps)
+                self.pick(self.latest)
             }
         }
     }
@@ -322,6 +330,7 @@ final class GapGuide: ObservableObject {
 
     private func pick(_ gaps: [GapItem]) {
         target = gaps.first { $0.centre != nil && !skipped.contains($0.id) }
+        blocked = false
     }
 }
 
@@ -350,9 +359,13 @@ struct GuideOverlay: View {
                     let fy = CGFloat(frame.camera.intrinsics[1][1])
                     let scale = size.height / CGFloat(frame.camera.imageResolution.width)
                     let r = min(150, max(18, CGFloat(g.radius) * fy / CGFloat(max(0.2, dist)) * scale))
-                    let hits = view.scene.rootNode.hitTestWithSegment(from: SCNVector3(cam.x, cam.y, cam.z),
-                                                                      to: SCNVector3(c.x, c.y, c.z), options: nil)
-                    let blocked = !guide.closed && hits.contains { simd_distance(SIMD3($0.worldCoordinates), cam) < dist - max(0.25, g.radius) }
+                    if t - guide.blockedAt > 0.3 {
+                        guide.blockedAt = t
+                        let hits = view.scene.rootNode.hitTestWithSegment(from: SCNVector3(cam.x, cam.y, cam.z),
+                                                                          to: SCNVector3(c.x, c.y, c.z), options: nil)
+                        guide.blocked = hits.contains { simd_distance(SIMD3($0.worldCoordinates), cam) < dist - max(0.25, g.radius) }
+                    }
+                    let blocked = !guide.closed && guide.blocked
                     let disc = Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: 2 * r, height: 2 * r))
                     gc.fill(disc, with: .color(colour.opacity(0.16)))
                     let pulse = guide.closed ? 1 : 0.6 + 0.4 * sin(t * 6)

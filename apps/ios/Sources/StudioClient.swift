@@ -126,6 +126,11 @@ struct StudioClient {
         return bytes
     }
 
+    /// The project's preview now (cameras and points), as JSON; its cameras are the placed photographs.
+    func preview(projectID: String) async throws -> Data {
+        try await send("projects/\(projectID)/preview", method: "GET")
+    }
+
     /// The project's gap list now, as JSON; the same records `gaps_updated` carries.
     func gaps(projectID: String) async throws -> Data {
         try await send("projects/\(projectID)/gaps", method: "GET")

@@ -72,22 +72,20 @@ final class LiveRun: ObservableObject {
 
     func start(client: StudioClient, projectID: String, runID: String) {
         stop()
+        status = [:]; gaps = []; newlyHeld = []; indexOf = [:]; early = [:]
         task = Task { [weak self] in
             var delay: UInt64 = 1
             while !Task.isCancelled {
                 do {
-                    try await self?.reloadGaps(client: client, projectID: projectID)
+                    // Subscribe first, then read the list: a gaps_updated in between is not lost.
                     let lines = try await client.eventLines(projectID: projectID).lines
                     self?.connected = true
+                    try? await self?.reloadGaps(client: client, projectID: projectID)
+                    try? await self?.reloadPlaced(client: client, projectID: projectID, runID: runID)
                     delay = 1
-                    var event = "", data = ""
+                    var parser = EventParser()
                     for try await line in lines {
-                        if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
-                        else if line.hasPrefix("data: ") { data = String(line.dropFirst(6)) }
-                        if !event.isEmpty, !data.isEmpty {
-                            self?.handle(event, data, runID: runID)
-                            event = ""; data = ""
-                        }
+                        if let (event, data) = parser.feed(line) { self?.handle(event, data, runID: runID) }
                     }
                 } catch {
                     Self.log.error("event stream: \(error.localizedDescription, privacy: .public)")
@@ -121,6 +119,24 @@ final class LiveRun: ObservableObject {
         return newlyHeld
     }
 
+    /// After a relaunch or a lost connection: the photographs the Studio has placed, from its preview. Held
+    /// ones are not in the preview and stay as they were.
+    private func reloadPlaced(client: StudioClient, projectID: String, runID: String) async throws {
+        let data = try await client.preview(projectID: projectID)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cams = obj["cameras"] as? [[String: Any]] else { return }
+        for cam in cams where cam["run_id"] as? String == runID {
+            guard let id = cam["photo_id"] as? String, let index = Self.index(of: id) else { continue }
+            if case .held = status[index] { continue }
+            status[index] = cam["confirmed"] as? Bool == true ? .confirmed : .placed
+        }
+    }
+
+    /// The app names each upload after its index (`000042.jpg`), and the Studio keeps the name as the photo id.
+    static func index(of photoID: String) -> Int? {
+        Int((photoID as NSString).deletingPathExtension)
+    }
+
     private func reloadGaps(client: StudioClient, projectID: String) async throws {
         let data = try await client.gaps(projectID: projectID)
         if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] { setGaps(obj["gaps"]) }
@@ -131,14 +147,15 @@ final class LiveRun: ObservableObject {
         Self.log.info("gaps: \(self.gaps.count) open")
     }
 
-    private func handle(_ event: String, _ data: String, runID: String) {
+    func handle(_ event: String, _ data: String, runID: String) {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return }
         switch event {
         case "photo_placed", "photo_confirmed", "photo_registered":
             guard let cam = obj["camera"] as? [String: Any], cam["run_id"] as? String == runID,
                   let id = cam["photo_id"] as? String else { return }
             let s: PhotoStatus = (event == "photo_confirmed" || cam["confirmed"] as? Bool == true) ? .confirmed : .placed
-            guard let index = indexOf[id] else {
+            guard let index = indexOf[id] ?? Self.index(of: id) else {
+                if early.count > 5000 { early.removeAll() }
                 if case .held = early[id] {} else { early[id] = s }
                 return
             }
@@ -146,7 +163,7 @@ final class LiveRun: ObservableObject {
             status[index] = s
         case "photo_held":
             guard obj["run_id"] as? String == runID, let id = obj["photo_id"] as? String else { return }
-            guard let index = indexOf[id] else { early[id] = .held(obj["reason"] as? String ?? ""); return }
+            guard let index = indexOf[id] ?? Self.index(of: id) else { early[id] = .held(obj["reason"] as? String ?? ""); return }
             if case .held = status[index] {} else { newlyHeld.append(index) }
             status[index] = .held(obj["reason"] as? String ?? "")
         case "gaps_updated":
@@ -154,5 +171,44 @@ final class LiveRun: ObservableObject {
         default:
             break
         }
+    }
+}
+
+/// Server-sent events as the Studio writes them: `id:`, `event:`, then one `data:` line. `AsyncBytes.lines`
+/// drops the blank line that ends a message, so a message ends at its `data:` line, and an `id:` or `event:`
+/// line also closes one left open. A message without `event:` is a `message`.
+struct EventParser {
+    private var event: String?
+    private var data: [String] = []
+
+    mutating func feed(_ line: String) -> (String, String)? {
+        if line.hasPrefix(":") { return nil }
+        let (field, value) = Self.split(line)
+        switch field {
+        case "event":
+            let done = flush()
+            event = value
+            return done
+        case "id":
+            return flush()
+        case "data":
+            data.append(value)
+            return flush()
+        default:
+            return nil
+        }
+    }
+
+    private mutating func flush() -> (String, String)? {
+        guard !data.isEmpty else { return nil }
+        defer { event = nil; data = [] }
+        return (event ?? "message", data.joined(separator: "\n"))
+    }
+
+    private static func split(_ line: String) -> (String, String) {
+        guard let colon = line.firstIndex(of: ":") else { return (line, "") }
+        var value = line[line.index(after: colon)...]
+        if value.first == " " { value = value.dropFirst() }
+        return (String(line[..<colon]), String(value))
     }
 }

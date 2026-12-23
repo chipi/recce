@@ -35,6 +35,9 @@ final class AppState: ObservableObject {
     /// Capturing the gaps of the run just ended: the capture screen guides to one gap at a time.
     @Published var guided = false
     let live = LiveRun()
+    /// One ARKit session for the app's life: a gap run continues the world of the run that found the gaps,
+    /// so the Studio's gap centres land where they are. A relaunch starts a new world.
+    let capture = CaptureController()
     private var afterSplash: Stage = .pair
     @Published var address: String
     @Published var studioName: String?
@@ -162,6 +165,7 @@ final class AppState: ObservableObject {
     private func paired(_ result: PairResult, address: String, scheme: String, pin: String?) {
         Keychain.save(token: result.token)
         if let pin { Keychain.save(pin, as: Keychain.pinAccount) } else { Keychain.delete(Keychain.pinAccount) }
+        if result.studioName != studioName || address != self.address { project = nil; UserDefaults.standard.removeObject(forKey: Prefs.projectKey) }
         pinning.pin = pin
         token = result.token
         self.scheme = scheme
@@ -199,6 +203,7 @@ final class AppState: ObservableObject {
     }
 
     func unpair() {
+        live.stop()
         Keychain.delete()
         token = nil
         stage = .pair
@@ -225,6 +230,7 @@ final class AppState: ObservableObject {
             run = RunState(projectID: project.id, projectName: project.name, runID: id, withDepth: withDepth)
             persist()
             queue.attach(client: client, projectID: project.id, runID: id)
+            capture.newRun(keepCoverage: guided)
             live.start(client: client, projectID: project.id, runID: id)
             stage = .capture
         }

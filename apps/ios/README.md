@@ -7,12 +7,31 @@ and `RC-03-data-catalog.md` sections 2.2 and 2.3.
 
 ## What it does
 
+The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the owner on 2026-12-23.
+
 | Screen | Does |
 |---|---|
-| Pair | Takes the Studio's address and 6-digit code, calls `POST /api/v1/pair`, keeps the token in the Keychain |
-| Projects | Lists the Studio's projects, creates one, starts a run with `POST /projects/{id}/runs` |
-| Capture | Camera view, a shutter, an auto mode (0.5 to 4 photographs per second), the tracking state and the counts of taken, sent and waiting photographs, End run |
-| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), auto rate |
+| Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
+| Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
+| Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
+| Capture | The camera view with the coverage veil, a centre reticle (depth at the centre, each photograph's result), one counts bar with the coverage ring, the worst gap as one line, Record (0.5, 1 or 2 a second) and Photo, End, and a debug panel |
+| Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
+| End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
+| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
+
+**The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
+photograph has seen it, lighter after one, clear after two. Each photograph stamps the 12 cm cells it saw,
+under the Studio's limits (0.3 to 3 m, in the frame, facing within 75 degrees); a photograph the Studio holds
+takes its stamps back (`Sources/CoverageVeil.swift`).
+
+**The Studio's side** arrives on the project's event stream (`GET /projects/{id}/events`, `Sources/LiveRun.swift`):
+`photo_placed`, `photo_confirmed` and `photo_held` set each photograph's status, `gaps_updated` the open gaps. A
+gap's centre is in the Studio's world, ARKit's turned z up, so the app turns it back: (x, y, z) becomes
+(x, z, -y).
+
+**One ARKit world per app session.** The capture session pauses between runs and is never reset, so "Capture
+the gaps" draws the Studio's gaps where they are in the room. A relaunch starts a new world: gaps from an
+earlier launch are listed but cannot be placed correctly (saving ARKit's world map is later work).
 
 The run header declares ARKit's own convention and the app never converts a pose:
 `pose_convention` is `camera_to_world`, `camera_axes: opengl`, `world_up: +y`, with `frame.name: arkit`,
@@ -61,6 +80,12 @@ the simulator, sign it to run locally:
 xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Simulator,name=iPhone 17' \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build
 ```
+
+**Debug-only launch arguments**, for the simulator: `-pairURL '<recce://pair?…>'` pairs without the system's
+prompt; `-holdSplash` keeps the splash; `-captureIn <project id>` (or `new`) skips the splash and starts a
+run; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
+`thumbs/`) through the app's own queue, with each pose turned back into ARKit's convention and the intrinsics
+scaled to the thumbnail (`Sources/ReplayFeeder.swift`); `-endRun` ends the restored run once its queue is empty.
 
 The simulator has no camera and no ARKit world tracking: the app builds and its screens run there, but the
 capture screen shows "ARKit world tracking is not available".
@@ -120,9 +145,9 @@ The app speaks HTTPS to a Studio that serves TLS, and pins the Studio's key (abo
   first request and tries each `addr` in order. A key that does not match fails the handshake, so no request,
   and no code, leaves the phone; the app says "The Studio's key does not match its pairing code". The pin
   `POST /pair` answers must equal the URL's.
-- **A typed address and code** use HTTPS unless the address starts with `http://`. The app keeps the first key
-  it sees only if the pairing answer's `fingerprint` names it, then asks the person to compare the pin with the
-  Studio's pairing page.
+- **A typed address and code** use HTTPS unless the address starts with `http://`. This trusts the first key
+  the Studio presents (trust on first use): the app keeps it only if the pairing answer's `fingerprint` names
+  it, then asks the person to compare the pin with the Studio's pairing page. A QR pairing pins from the start.
 - The pin is kept in the Keychain beside the token.
 
 App Transport Security refuses a self-signed certificate whatever the delegate decides ("ATS failed system

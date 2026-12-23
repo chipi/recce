@@ -15,9 +15,16 @@ struct RecceApp: App {
                     if let i = args.firstIndex(of: "-pairURL"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
                         app.open(url)
                     }
-                    // `-captureIn <project id>` skips the splash and starts a run there, for simulator checks.
+                    // `-endRun` ends the restored run once its queue is empty, for simulator checks.
+                    if args.contains("-endRun"), app.run != nil {
+                        app.splashDone()
+                        while app.queue.waiting > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+                        await app.endRun(dropUnsent: false)
+                    }
+                    // `-captureIn <project id>` (or `new`) skips the splash and starts a run, for simulator checks.
                     if let i = args.firstIndex(of: "-captureIn"), i + 1 < args.count {
-                        app.choose(ProjectSummary(id: args[i + 1], name: args[i + 1], photoCount: nil))
+                        if args[i + 1] == "new" { app.project = nil }
+                        else { app.choose(ProjectSummary(id: args[i + 1], name: args[i + 1], photoCount: nil)) }
                         app.splashDone()
                         await app.startCapture(guided: args.contains("-guided"))
                     }
@@ -36,7 +43,7 @@ struct RootView: View {
             case .splash: SplashView()
             case .pair: PairView()
             case .start: StartView()
-            case .capture: CaptureView(live: app.live)
+            case .capture: CaptureView(live: app.live, capture: app.capture)
             case .end: EndRunView()
             }
         }

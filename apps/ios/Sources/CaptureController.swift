@@ -24,6 +24,10 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var debug = DebugFields()
 
     let veil = CoverageVeil()
+    #if DEBUG
+    /// Simulator only: `-replay <dir>` feeds a recorded run instead of the camera (`ReplayFeeder`).
+    private var replay: [ReplayFeeder.Shot] = []
+    #endif
     private var positions: [Int: SIMD3<Float>] = [:]
     private var lastSample: TimeInterval = 0
 
@@ -43,15 +47,47 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     func bind(_ app: AppState) { self.app = app }
 
     func start() {
+        guard !running else { return }
         guard supported else {
             trackingText = "ARKit is not available on this device"
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-replay"), i + 1 < args.count,
+               let shots = try? ReplayFeeder.shots(in: URL(fileURLWithPath: args[i + 1])), !shots.isEmpty {
+                replay = shots
+                trackingText = "Replay · \(shots.count) photographs"
+                if args.contains("-autoRecord") { auto = true }
+            }
+            #endif
             return
         }
         let config = ARWorldTrackingConfiguration()
         if hasDepth { config.frameSemantics.insert(.sceneDepth) }
         if CoverageVeil.supported { config.sceneReconstruction = .mesh }
         config.environmentTexturing = .none
+        // No reset options: after a pause ARKit relocalizes into the same world, so the next run's poses and
+        // the Studio's gaps share one frame.
         session.run(config)
+        running = true
+    }
+
+    private var running = false
+
+    /// Pauses the camera between runs; the world and the coverage stay for the next run.
+    func pause() {
+        auto = false
+        guard running else { return }
+        running = false
+        session.pause()
+    }
+
+    /// A new run: the counts start empty and the ARKit world carries on. A gap run keeps the coverage of the
+    /// run before it, which is the same room.
+    func newRun(keepCoverage: Bool) {
+        if !keepCoverage { veil.reset(); positions = [:] }
+        sides = [Int](repeating: 0, count: 12)
+        taken = 0
+        lastIndex = nil
     }
 
     func stop() {
@@ -70,16 +106,24 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    /// Samples the frame five times a second: the centre depth and the debug fields.
+    private nonisolated let sampleLock = NSLock()
+    private nonisolated(unsafe) var sampledAt: TimeInterval = 0
+
+    /// Samples the frame five times a second (the check comes before any work): the centre depth and the
+    /// debug fields. ARKit calls this for every frame.
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let t = frame.timestamp
+        let due = sampleLock.withLock { () -> Bool in
+            guard t - sampledAt > 0.2 else { return false }
+            sampledAt = t
+            return true
+        }
+        guard due else { return }
         let depth = frame.sceneDepth.flatMap { Self.centre(of: $0.depthMap) }
-        let fields = DebugFields(frame: frame)
+        let fields = DebugFields(frame: frame).with(device: Self.deviceFields())
         Task { @MainActor in
-            guard t - self.lastSample > 0.2 else { return }
-            self.lastSample = t
             self.centreDepth = depth
-            self.debug = fields.with(device: Self.deviceFields())
+            self.debug = fields
         }
     }
 
@@ -99,7 +143,11 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     nonisolated static func deviceFields() -> [String: String] {
         guard let d = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return [:] }
-        let g = d.deviceWhiteBalanceGains
+        // temperatureAndTintValues raises an Objective-C exception for gains outside 1...max, which happens
+        // while the camera settles; clamp them first.
+        let top = d.maxWhiteBalanceGain
+        var g = d.deviceWhiteBalanceGains
+        g.redGain = min(max(g.redGain, 1), top); g.greenGain = min(max(g.greenGain, 1), top); g.blueGain = min(max(g.blueGain, 1), top)
         let tt = d.temperatureAndTintValues(for: g)
         return [
             "ISO": String(format: "%.0f", d.iso),
@@ -157,9 +205,12 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func startTimer() {
         stopTimer()
         let period = 1.0 / Prefs.autoRate
-        timer = Timer.scheduledTimer(withTimeInterval: period, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: period, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.capture() }
         }
+        // Common modes, so scrolling the debug panel does not stall the shutter.
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     private func stopTimer() {
@@ -169,6 +220,25 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     func capture() async {
         guard let app, !capturing, let runID = app.run?.runID else { return }
+        #if DEBUG
+        if !supported, !replay.isEmpty {
+            let shot = replay.removeFirst()
+            guard let index = app.takeIndex() else { return }
+            do {
+                let (photo, record) = try ReplayFeeder.store(shot, index: index, dir: QueuedPhoto.dir(runID: runID, index: index))
+                app.noteIntrinsics(record.intrinsics)
+                app.queue.enqueue(photo)
+                taken += 1
+                lastIndex = index
+                let t = shot.transform.columns.3
+                noteSide(index: index, at: SIMD3(t.x, t.y, t.z))
+            } catch {
+                lastError = error.localizedDescription
+            }
+            if replay.isEmpty { auto = false }
+            return
+        }
+        #endif
         guard supported, session.currentFrame != nil else {
             lastError = "The camera is not ready."
             return
@@ -200,7 +270,9 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             lastIndex = index
             lastError = nil
             let size = CGSize(width: CVPixelBufferGetWidth(frame.capturedImage), height: CVPixelBufferGetHeight(frame.capturedImage))
-            let camera = frame.camera, anchors = frame.anchors, veil = self.veil
+            // The high-resolution still may carry no mesh anchors; the live frame's stand in.
+            let anchors = frame.anchors.contains(where: { $0 is ARMeshAnchor }) ? frame.anchors : (session.currentFrame?.anchors ?? [])
+            let camera = frame.camera, veil = self.veil
             Task.detached(priority: .utility) { veil.stamp(index: index, camera: camera, imageSize: size, anchors: anchors) }
             let t = frame.camera.transform.columns.3
             noteSide(index: index, at: SIMD3(t.x, t.y, t.z))

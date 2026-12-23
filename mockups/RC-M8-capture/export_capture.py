@@ -8,9 +8,13 @@ Usage:
     python3 export_capture.py <studio_address> <project_id> <token_file> [<data_dir> [<run_id>]]
 
 <token_file> is the JSON answer of POST /api/v1/pair (it holds "token"); keep it outside git.
+<studio_address> may carry a scheme (https://host:8710); without one it is http. Over HTTPS the
+Studio's self-signed certificate is not verified: this is a development recorder on the owner's own
+network, and the phone app, not this script, pins the key.
 """
 
 import json
+import ssl
 import sys
 import time
 import urllib.request
@@ -20,11 +24,16 @@ LIMIT_S = 900
 THUMBS = 300
 
 
+_TLS = ssl.create_default_context()
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE
+
+
 def request(base: str, token: str, path: str, timeout: float = 30):
-    req = urllib.request.Request(  # noqa: S310 (base is always http://<address>/api/v1)
+    req = urllib.request.Request(  # noqa: S310 (base is http(s)://<address>/api/v1)
         base + path, headers={"Authorization": f"Bearer {token}"}
     )
-    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 (as above)
+    return urllib.request.urlopen(req, timeout=timeout, context=_TLS)  # noqa: S310 (as above)
 
 
 def record(base: str, token: str, project: str, out: Path) -> list[dict]:
@@ -75,7 +84,7 @@ def main() -> int:
         return 2
     address, project, token_file = sys.argv[1:4]
     out = Path(sys.argv[4]) if len(sys.argv) > 4 else Path(__file__).parent / "data"
-    base = f"http://{address}/api/v1"
+    base = (address if "://" in address else f"http://{address}") + "/api/v1"
     token = json.loads(Path(token_file).read_text())["token"]
     out.mkdir(parents=True, exist_ok=True)
 
