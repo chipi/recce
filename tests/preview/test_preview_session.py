@@ -107,6 +107,7 @@ def test_snapshot_shape_is_flat_points_and_structured_poses(no_priors):
         "agreement_m",
         "depth_m",
         "reprojection_px",
+        "tracking_limited",
         "position",
         "orientation",
         "direction",

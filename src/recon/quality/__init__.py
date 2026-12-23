@@ -29,7 +29,8 @@ def _placement(inp: mv.Inputs) -> dict:
     `confirmed` and `flagged` are device-posed photographs the tracks confirm or hold back;
     `unjudgeable` have no verdict: no verified pair, or left unchecked. `reprojection_px` is the
     median and 95th percentile, over the confirmed photographs, of each one's median reprojection
-    error; None when none is confirmed.
+    error; None when none is confirmed. `tracking_limited` photographs carry a pose the device did
+    not trust: those the images placed are counted again as `tracking_limited_placed_by_images`.
     """
     dev = inp.device or {}
     return {
@@ -37,6 +38,8 @@ def _placement(inp: mv.Inputs) -> dict:
         "confirmed": len(inp.registered_uids()),
         "flagged": dev.get("flagged", 0),
         "unjudgeable": dev.get("unjudgeable", 0),
+        "tracking_limited": dev.get("tracking_limited", 0),
+        "tracking_limited_placed_by_images": dev.get("tracking_limited_placed", 0),
         "reprojection_px": dev.get("reprojection_px"),
     }
 

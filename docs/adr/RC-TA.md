@@ -132,9 +132,10 @@ With device poses ([ADR-0001](ADR-0001-preview-poses-from-the-device.md), 2026-1
 photograph is placed when it lands and never moves: `photo_placed {camera}`, then
 `photo_confirmed {camera}` when its tracks confirm it ([ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md);
 `confirmed`, `reprojection_px`), `photo_held {photo_id, reason}` with `too_few_tracks` or
-`disagrees_with_device` when they do not, `points_added {count, xyz, rgb}`, `points_reset
-{points, cameras}` when a photograph is found to contradict its pose and the points it helped
-make are taken back, and
+`disagrees_with_device` when they do not (sent for every photograph newly flagged or flagged for
+another reason, not only the one that arrived), `points_added {count, xyz, rgb}`, `points_reset
+{points, cameras}` (cameras empty) when a track merge deleted points on show and the picture is
+sent again whole, and
 `surface_updated {version, file, floor_z, triangles, views}` for the TSDF surface the preview
 grows from the depth. `gaps_updated` also carries `left_out`, the count per kind of the smaller
 gaps it does not list. `photo_registered` and its `reset` remain for photographs without device

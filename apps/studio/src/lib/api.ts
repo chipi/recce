@@ -65,6 +65,8 @@ export interface Camera {
   placed_by?: 'device' | 'images' | null;
   agreement_m?: number | null;
   reprojection_px?: number | null;
+  /** The device's pose had limited or lost tracking: untrusted, drawn until the images place it. */
+  tracking_limited?: boolean;
   depth_m?: number | null;
   component?: number | null;
   position: { x: number; y: number; z: number } | null;

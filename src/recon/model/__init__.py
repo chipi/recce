@@ -181,6 +181,8 @@ class PointTableCache:
         else:
             ids = sorted(i for i in changed if recon.exists_point3D(i))
             old = np.isin(self._pids, np.fromiter(changed, int, len(changed)), invert=True)
+            # A point deleted without being reported (a merge) is dropped too.
+            old &= np.isin(self._pids, np.fromiter(recon.point3D_ids(), int, recon.num_points3D()))
         built = _component_table(recon, ids) if ids else None
         if old is None:
             self._table, self._pids = built if built else (point_table({}), np.zeros(0, int))

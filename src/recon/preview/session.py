@@ -118,6 +118,7 @@ class PreviewSession:
         self._images_dir.mkdir(parents=True, exist_ok=True)
         self._db_path = self.workdir / "database.db"
         self._photos: list[PhotoMeta] = []
+        self._by_key: dict[str, PhotoMeta] = {}
         self._names: dict[str, str] = {}
         self._image_ids: dict[str, int] = {}
         self._runs: dict[str, RunHeader] = {}
@@ -205,12 +206,17 @@ class PreviewSession:
             name = f"{len(self._photos):06d}.jpg"
             self._prepare_image(Path(image_path), meta, name)
             self._photos.append(meta)
+            self._by_key[meta.uid] = meta
             self._names[meta.uid] = name
             self._received[meta.uid] = received
             self._ended = False
             self._run_order = [r for r in self._run_order if r != meta.run_id] + [meta.run_id]
         if not meta.prior_usable:
-            return []
+            # A pose with limited or lost tracking is drawn where the device put it, marked
+            # untrusted, until the images place the photograph; its depth is not fused.
+            if meta.pose is None or not self._has_priors:
+                return []
+            return [self._placed_event(meta.uid)]
         self._fuse(meta, name)
         return [self._placed_event(meta.uid)]
 
@@ -539,7 +545,7 @@ class PreviewSession:
             mapper.end_reconstruction(False)
         while (seeded := self._seed(cache, mapper, opts, ba, tri)) is not None:
             newly += seeded
-        self._triangulate_at_device_poses(cache, mapper, trigger)
+        self._triangulate_at_device_poses(cache, mapper, opts, trigger)
         del mapper, cache
         registered = self._registered_ids()
         todo = [p.uid for p in self._matched() if self._image_ids[p.uid] not in registered]
@@ -547,13 +553,15 @@ class PreviewSession:
             self._note_hold(uid)
         return self._events_for(newly, todo, trigger)
 
-    def _triangulate_at_device_poses(self, cache, mapper, trigger: str | None) -> None:
+    def _triangulate_at_device_poses(self, cache, mapper, opts, trigger: str | None) -> None:
         """Register the photographs that can be at their device poses, triangulate, and judge.
 
         A photograph with no verified pair yet (the first of a run) is registered once a later
         one gives it some. No pose is adjusted. The flagged photographs the trigger was matched
         with are judged again, on the tracks it added; at the end of a run (no trigger) every
-        flagged one is.
+        flagged one is. A photograph with a pose whose tracking was limited or lost is not
+        trusted at it: once the model has points, its pose is solved from its own tracks
+        (`register_next_image`, no adjustment) and it is placed by the images.
         """
         if trigger is None:
             self._judge([u for u, v in self._verdicts.items() if not v.confirmed])
@@ -565,7 +573,17 @@ class PreviewSession:
             and p.uid not in self._verdicts
             and cache.exists_image(self._image_ids[p.uid])
         ]
-        if not new:
+        taken = self._registered_ids()
+        limited = [
+            p
+            for p in self._matched()
+            if p.pose is not None
+            and not p.prior_usable
+            and self._has_priors
+            and self._image_ids[p.uid] not in taken
+            and cache.exists_image(self._image_ids[p.uid])
+        ]
+        if not new and not (limited and self._device_ci is not None):
             return
         recon = self._device_recon()
         # COLMAP's default skips tracks of two photographs: they confirm nothing here (a pose moved
@@ -577,6 +595,12 @@ class PreviewSession:
             device_model.register(recon, iid, meta.pose)
             mapper.triangulate_image(tri, iid)
             recon.extract_colors_for_image(iid, self._images_dir)
+        if recon.num_points3D():
+            for meta in limited:
+                iid = self._image_ids[meta.uid]
+                if mapper.register_next_image(opts, iid):
+                    mapper.triangulate_image(tri, iid)
+                    recon.extract_colors_for_image(iid, self._images_dir)
         recon.update_point_3d_errors()
         self._changed |= mapper.get_modified_points3D()
         mapper.clear_modified_points3D()
@@ -591,15 +615,18 @@ class PreviewSession:
             verdict = self._verdicts.get(uid)
             # A confirmed photograph stays confirmed: only a flagged or new one is judged.
             if verdict is None or not verdict.confirmed:
-                self._verdicts[uid] = device_model.judge(
-                    self._comps[self._device_ci], self._image_ids[uid]
-                )
+                judged = device_model.judge(self._comps[self._device_ci], self._image_ids[uid])
+                with self._state_lock:
+                    self._verdicts[uid] = judged
 
     def _device_recon(self) -> pycolmap.Reconstruction:
+        # The model lock is held; `place` and the readers take the state lock alone, so the
+        # lists they walk change under it (lock order: model, refresh, surface, state).
         if self._device_ci is None:
-            self._device_ci = len(self._comps)
-            self._comps.append(pycolmap.Reconstruction())
-            self._comp_aligned.append(True)
+            with self._state_lock:
+                self._comps.append(pycolmap.Reconstruction())
+                self._comp_aligned.append(True)
+                self._device_ci = len(self._comps) - 1
         return self._comps[self._device_ci]
 
     def _eligible(self) -> set[int]:
@@ -665,8 +692,9 @@ class PreviewSession:
                 mapper.end_reconstruction(True)
                 self._failed_seeds.add((a, b))
                 continue
-            self._comps.append(recon)
-            self._comp_aligned.append(False)
+            with self._state_lock:
+                self._comps.append(recon)
+                self._comp_aligned.append(False)
             joined = [by_id[id1], by_id[id2], *self._join_all(cache, mapper, opts, ba, tri)]
             mapper.end_reconstruction(False)
             return joined
@@ -701,8 +729,13 @@ class PreviewSession:
             return [p for p in self._photos if p.uid in self._image_ids]
 
     def _sfm_matched(self) -> list[PhotoMeta]:
-        """The matched photographs the incremental mapper places: those with no usable pose."""
-        return [p for p in self._matched() if not p.prior_usable]
+        """The matched photographs the incremental mapper places: those with no pose at all, or,
+        when no photograph has a usable pose, those whose pose is untrusted."""
+        return [
+            p
+            for p in self._matched()
+            if not p.prior_usable and (p.pose is None or not self._has_priors)
+        ]
 
     def _registered_ids(self) -> set[int]:
         return {int(i) for r in self._comps for i in r.reg_image_ids()}
@@ -736,11 +769,14 @@ class PreviewSession:
         now = time.monotonic()
         for uid in newly:
             self._held.pop(uid, None)
+        changed = []
         for uid, verdict in self._verdicts.items():
             if verdict.confirmed:
                 self._held.pop(uid, None)
                 continue
             entry = self._held.setdefault(uid, {"trials": 0, "since": len(self._photos)})
+            if entry.get("reason") != verdict.reason:
+                changed.append(uid)
             entry["reason"] = verdict.reason
         for uid in newly:
             self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
@@ -755,14 +791,16 @@ class PreviewSession:
             events += [
                 self._registered_event(uid) for uid in newly if self._comp_of(uid) in visible
             ]
-        if trigger in todo or trigger in self._flagged():
-            meta = next(p for p in self._photos if p.uid == trigger)
+        # Every photograph newly flagged in this pass, or flagged for another reason than
+        # before, not only the one that arrived; and the arrival if it did not join.
+        for uid in [*changed, *([trigger] if trigger in todo and trigger not in changed else [])]:
+            meta = self._by_key[uid]
             events.append(
                 {
                     "type": "photo_held",
                     "photo_id": meta.photo_id,
                     "run_id": meta.run_id,
-                    "reason": self._held[trigger]["reason"],
+                    "reason": self._held[uid]["reason"],
                 }
             )
         return events
@@ -795,8 +833,17 @@ class PreviewSession:
     def _annotate(self, cam: dict) -> dict:
         """What the tracks say about a camera. At the device pose the images' offset is nil, so
         `agreement_m` is None and `reprojection_px`, the median over its counted tracks, stands
-        for it."""
-        verdict = self._verdicts.get(f"{cam['run_id']}/{cam['photo_id']}")
+        for it. `tracking_limited` marks a pose the device itself did not trust: until the images
+        place the photograph it is drawn there, untrusted (`placed_by: device`, not confirmed)."""
+        key = f"{cam['run_id']}/{cam['photo_id']}"
+        verdict = self._verdicts.get(key)
+        meta = self._by_key.get(key)
+        limited = meta is not None and meta.pose is not None and not meta.prior_usable
+        cam["tracking_limited"] = limited
+        if limited and cam["position"] is None and self._aligned:
+            wire = meta.pose.to_wire()
+            cam["placed_by"] = "device"
+            cam["position"], cam["orientation"] = wire["position"], wire["orientation"]
         if cam["component"] is not None and cam["component"] == self._device_ci:
             cam["agreement_m"] = None
         counted = verdict is not None and verdict.confirmed and verdict.median_px is not None
@@ -827,6 +874,20 @@ class PreviewSession:
                 cam = self._camera(uid, visible)
                 events.append({"type": "photo_confirmed", "camera": cam})
                 self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
+        if self._device_ci is not None:
+            held = {pid for ci, pid in self._emitted_points if ci == self._device_ci}
+            gone = held - set(self._comps[self._device_ci].point3D_ids())
+            if gone:
+                # A track merge deleted points on show. Rare; the picture is sent again whole,
+                # since the points carry no ids on the wire.
+                self._emitted_points -= {(self._device_ci, pid) for pid in gone}
+                events.append(
+                    {
+                        "type": "points_reset",
+                        "points": model_view.points_payload(visible, self._emitted_points),
+                        "cameras": [],
+                    }
+                )
         ids = self._kept_points(model_view.point_ids(visible) - self._emitted_points)
         if ids:
             self._emitted_points |= ids
@@ -1076,6 +1137,16 @@ class PreviewSession:
             "confirmed": len(confirmed),
             "flagged": len(self._verdicts) - len(confirmed),
             "unjudgeable": sum(1 for p in mine if p.uid not in self._verdicts),
+            "tracking_limited": sum(
+                1 for p in self._photos if p.pose is not None and not p.prior_usable
+            ),
+            "tracking_limited_placed": sum(
+                1
+                for p in self._photos
+                if p.pose is not None
+                and not p.prior_usable
+                and self._image_ids.get(p.uid) in self._registered_ids()
+            ),
             "reprojection_px": {
                 "median": float(np.median(medians)),
                 "p95": float(np.percentile(medians, 95)),

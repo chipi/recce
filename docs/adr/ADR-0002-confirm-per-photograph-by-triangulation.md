@@ -63,7 +63,7 @@ none tuned after a result):
 - **Missed: flag exactly the 10 poses moved by 0.3 m** (random directions, seed 7). Three of the
   ten have no verified pair and are unjudgeable anyway. Of the seven confirmed in the clean run,
   six are flagged and `000017` stays confirmed. Two neighbours lose confirmation and three gain
-  it. On a clean walk 14% of the judgeable photographs are flagged at 4 px.
+  it. On the clean walk 38 of the 248 judgeable photographs (15%) are flagged at 4 px.
 - **Cost:** the median `match` is 0.55 s before and 0.47 s after (mean 0.59 and 0.45, 95th
   percentile 0.99 and 0.69), on a shared machine. The model grew from 105 points to 24,000, and the
   gap update, vectorised, takes 0.05 s; before that it took 0.30 s at 14,000 points.
@@ -79,6 +79,10 @@ none tuned after a result):
   and 238 of 248 registered photographs are confirmed at 4, 6 and 8 px. Not changed here: it was
   not chosen before the measurement.
 - **Negative:** with a device pose present, the model of unposed photographs is not drawn.
+- **Negative:** a confirmed photograph is never judged again, so one confirmed early on a short
+  baseline stays confirmed even if later tracks would flag it.
+- **Neutral:** a pose with limited or lost tracking is not trusted. Its photograph is placed by
+  the images (`register_next_image` against the device model), else drawn at its pose, marked.
 
 ## Alternatives considered
 

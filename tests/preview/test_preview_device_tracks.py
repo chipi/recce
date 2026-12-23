@@ -325,3 +325,228 @@ def test_the_vectorised_point_table_and_gap_clusters_match_the_loops_they_replac
             "photos": sorted(p.photo_id for p in seen),
             "runs": sorted({p.run_id for p in seen}),
         }
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    return replay(tmp_path)
+
+
+def test_a_point_deleted_without_a_report_leaves_the_kept_table(fresh):
+    from recon import model as mv
+
+    session, _ = fresh
+    recon = session._comps[session._device_ci]
+    cache = mv.PointTableCache()
+    before = cache.update(recon, None)
+    recon.delete_point3D(sorted(recon.point3D_ids())[5])
+    after = cache.update(recon, set())
+    assert len(after.xyz) == len(before.xyz) - 1
+    built = mv.point_table({0: recon})
+    for field in ("xyz", "n_obs", "angle_deg", "error_px", "image_matrix"):
+        assert np.array_equal(getattr(after, field), getattr(built, field)), field
+
+
+def test_points_deleted_by_a_merge_are_withdrawn_and_events_still_equal_the_snapshot(fresh):
+    session, events = fresh
+    recon = session._comps[session._device_ci]
+    shown = session.snapshot()["points"]["count"]
+    assert shown == sum(e["count"] for e in events if e["type"] == "points_added")
+    for pid in sorted(recon.point3D_ids())[:3]:
+        recon.delete_point3D(pid)
+    out = session._confirmed_events()
+    (reset,) = [e for e in out if e["type"] == "points_reset"]
+    assert reset["cameras"] == []
+    assert reset["points"]["count"] == session.snapshot()["points"]["count"] == shown - 3
+    assert not [e for e in session._confirmed_events() if e["type"] == "points_reset"]
+
+
+def test_every_flagged_photograph_is_reported_with_its_last_reason(perturbed):
+    session, events = perturbed
+    last = {}
+    for e in events:
+        if e["type"] == "photo_held":
+            last[e["photo_id"]] = e["reason"]
+    flagged = {u.split("/")[1]: v.reason for u, v in session._verdicts.items() if not v.confirmed}
+    assert flagged
+    assert {p: last[p] for p in flagged} == flagged
+
+
+def test_the_lists_a_reader_walks_do_not_change_under_it(tmp_path):
+    import threading
+
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", {})
+    errors, stop = [], threading.Event()
+
+    def reader():
+        while not stop.is_set():
+            try:
+                with session._state_lock:
+                    session._flagged()
+                    session._visible()
+                    session._drawn_ids()
+            except Exception as exc:
+                errors.append(exc)
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        for i, az in enumerate(AZ[:5]):
+            centre = sc.arc_centre(az)
+            img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
+            session.add_photo(img, photo(i, centre))
+    finally:
+        stop.set()
+        thread.join()
+    assert not errors
+
+
+def _limited(i, centre, shift=None):
+    import dataclasses
+
+    return dataclasses.replace(photo(i, centre, shift), tracking_state="limited:excessiveMotion")
+
+
+def test_a_photograph_with_limited_tracking_is_placed_by_the_images(tmp_path):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", {})
+    events = []
+    for i, az in enumerate(AZ[:6]):
+        centre = sc.arc_centre(az)
+        img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
+        events += session.add_photo(img, photo(i, centre))
+    centre = sc.arc_centre(47)
+    img = sc.write_jpeg(tmp_path / "limited.jpg", sc.render(centre))
+    # The device states a pose 0.2 m off; its tracking was limited, so it is not trusted.
+    events += session.add_photo(img, _limited(6, centre, np.array([0.2, 0.0, 0.0])))
+    events += session.end_run("run-a")
+    placed = [
+        e for e in events if e["type"] == "photo_placed" and e["camera"]["photo_id"] == "000006.jpg"
+    ]
+    assert placed and placed[0]["camera"]["placed_by"] == "device"
+    assert placed[0]["camera"]["tracking_limited"] and not placed[0]["camera"]["confirmed"]
+    cam = next(c for c in session.snapshot()["cameras"] if c["photo_id"] == "000006.jpg")
+    assert cam["confirmed"] and cam["placed_by"] == "images" and cam["tracking_limited"]
+    got = np.array([cam["position"][k] for k in "xyz"])
+    assert np.linalg.norm(got - centre) < 0.1
+    assert session.quality()["registration"]["unjudgeable"] == 0
+    assert any(
+        e["type"] == "photo_confirmed" and e["camera"]["photo_id"] == "000006.jpg" for e in events
+    )
+
+
+def test_a_photograph_with_limited_tracking_the_images_cannot_place_stays_drawn_untrusted(
+    tmp_path,
+):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", {})
+    for i, az in enumerate(AZ[:6]):
+        centre = sc.arc_centre(az)
+        img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
+        session.add_photo(img, photo(i, centre))
+    centre = sc.arc_centre(47)
+    img = sc.write_jpeg(tmp_path / "noise.jpg", sc.noise_image())
+    events = session.add_photo(img, _limited(6, centre))
+    events += session.end_run("run-a")
+    (placed,) = [e for e in events if e["type"] == "photo_placed"]
+    assert placed["camera"]["tracking_limited"] and placed["camera"]["placed_by"] == "device"
+    cam = next(c for c in session.snapshot()["cameras"] if c["photo_id"] == "000006.jpg")
+    assert not cam["confirmed"] and cam["placed_by"] == "device" and cam["tracking_limited"]
+    assert np.allclose([cam["position"][k] for k in "xyz"], centre, atol=1e-6)
+    assert cam["depth_m"] is None
+
+
+class _El:
+    def __init__(self, image_id):
+        self.image_id = image_id
+
+
+class _Track:
+    def __init__(self, ids):
+        self.elements = [_El(i) for i in ids]
+
+    def length(self):
+        return len(self.elements)
+
+
+class _Pt:
+    def __init__(self, xyz, ids, error=0.5):
+        self.xyz, self.error, self.track = np.asarray(xyz, float), error, _Track(ids)
+
+
+class _Img:
+    def __init__(self, centre):
+        self._c = centre
+
+    def projection_center(self):
+        return self._c
+
+
+class _Fake:
+    def __init__(self, centres, points):
+        self._centres, self.points3D = centres, points
+
+    def num_points3D(self):  # noqa: N802
+        return len(self.points3D)
+
+    def point3D_ids(self):  # noqa: N802
+        return list(self.points3D)
+
+    def reg_image_ids(self):
+        return list(self._centres)
+
+    def image(self, i):
+        return _Img(np.asarray(self._centres[i], float))
+
+
+def _same_as_the_loops(recon):
+    from recon import model as mv
+
+    table = mv.point_table({0: recon})
+    xyz, n_obs, ang, _err, imgs = _reference_table({0: recon})
+    assert table.xyz.shape == np.asarray(xyz).reshape(-1, 3).shape
+    assert np.array_equal(table.n_obs, n_obs)
+    assert np.allclose(table.angle_deg, ang, rtol=0, atol=1e-9, equal_nan=True)
+    assert table.images == imgs
+    return table
+
+
+def test_the_vectorised_table_matches_the_loops_at_the_edges():
+    from recon import model as mv
+
+    empty = mv.point_table({})
+    assert len(empty.xyz) == 0 and empty.image_matrix.shape == (0, 12)
+    assert len(mv.point_table({0: _Fake({1: (0, 0, 0)}, {})}).xyz) == 0
+    centres = {1: (0, 0, 0), 2: (1, 0, 0), 3: (0, 1, 0), **{i: (i, 2, 0) for i in range(4, 24)}}
+    points = {
+        1: _Pt((0.5, 0.5, 4), [1]),  # a single view: not in the table
+        2: _Pt((0.5, 0.5, 4), [1, 2]),
+        3: _Pt((0, 0, 0), [1, 2]),  # at a camera centre: the ray has no direction (NaN)
+        4: _Pt((0.5, 0.2, 5), list(range(1, 24))),  # a track longer than 12
+        5: _Pt((0.5, 0.2, 5), [2, 2, 3]),  # a photograph twice
+        6: _Pt((0.5, 0.2, 5), [1, 99]),  # one image the model does not hold
+    }
+    table = _same_as_the_loops(_Fake(centres, points))
+    assert len(table.xyz) == 4 and np.isnan(table.angle_deg).sum() == 1
+    assert table.n_obs.tolist() == [2, 2, 23, 3]
+    assert table.images[2] == list(range(1, 13))
+
+
+def test_the_clusters_match_the_loops_for_a_one_cell_grid_and_a_flat_one():
+    from recon import gaps as g
+    from recon import model as mv
+
+    centres = {1: (0, 0, 0), 2: (1, 0, 0)}
+    rng = np.random.default_rng(0)
+    for spread in (0.0, 1.0):
+        pts = {
+            i: _Pt(rng.normal(size=3) * spread + (0.5, 0.5, 4), [1, 2])
+            for i in range(1, 2 * g.CELL_MIN_POINTS)
+        }
+        table = mv.point_table({0: _Fake(centres, pts)})
+        for flag in (lambda p: True, lambda p: len(p) % 2 == 0, lambda p: False):
+            new, old = g._clusters(table, flag), _reference_clusters(table, flag)
+            assert len(new) == len(old)
+            assert all(np.array_equal(a, b) for a, b in zip(new, old, strict=True))
+    assert g._clusters(mv.point_table({}), lambda p: True) == []

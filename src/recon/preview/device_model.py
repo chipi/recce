@@ -88,8 +88,13 @@ def judge(recon: pycolmap.Reconstruction, image_id: int) -> Verdict:
 
 
 def _rays(recon, image_id: int, xyz: np.ndarray, points: list) -> tuple:
-    """Per point: the widest angle in degrees between this image's ray and another track ray, and
-    the number of photographs in the track."""
+    """Per point: the triangulation angle this image's track gives, and the track's photographs.
+
+    The angle is the widest, over the other photographs in the track, of the angle at the point
+    between this image's ray and theirs. It is not the track's widest pairwise angle: two other
+    photographs far apart do not widen it, because only a ray against this image's own says how
+    well this image's pose is pinned. A track with no other photograph has angle 0.
+    """
     own, other = [], []
     for k, p in enumerate(points):
         for element in p.track.elements:
