@@ -22,8 +22,8 @@ from pathlib import Path
 import numpy as np
 import open3d as o3d
 import open3d.core as o3c
-from PIL import Image
 from pi_heif import register_heif_opener
+from PIL import Image
 
 from recon import surface
 from recon.service.preview_api import engine_pose, normalize_convention
