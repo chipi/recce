@@ -12,8 +12,11 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
     private var fresh: [Int64: CFTimeInterval] = [:]
     private var nodes: [UUID: SCNNode] = [:]
     private var anchors: [UUID: ARMeshAnchor] = [:]
-    private var lastPaint: CFTimeInterval = 0
-    private var changedAt: CFTimeInterval = 0
+    /// Geometry is built on this queue, never on the render thread; the render thread only swaps it in.
+    private let paintQueue = DispatchQueue(label: "io.github.chipi.recce.veil", qos: .userInitiated)
+    private var pending: [UUID: SCNGeometry] = [:]
+    private var queued: Set<UUID> = []
+    private var anchorsOf: [Int: Set<UUID>] = [:]
     /// One material for every mesh, so a repaint swaps colours, not pipelines.
     private let material: SCNMaterial = {
         let m = SCNMaterial()
@@ -43,9 +46,13 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
         let worldToCam = camera.transform.inverse
         let k = camera.intrinsics
         let centre = SIMD3<Float>(camera.transform.columns.3.x, camera.transform.columns.3.y, camera.transform.columns.3.z)
-        var keys = Set<Int64>()
+        var keys = Set<Int64>(), touched = Set<UUID>()
         for anchor in meshes {
             let g = anchor.geometry, m = anchor.transform
+            // A mesh piece is a few metres across at most: one whose origin is over 6 m away cannot hold a
+            // vertex within the 3 m limit, so it is not read at all.
+            let o = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+            if simd_distance(o, centre) > 6 { continue }
             for i in 0..<g.vertices.count {
                 let local = g.vertex(i)
                 let w4 = m * SIMD4<Float>(local, 1)
@@ -60,6 +67,7 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
                 let n4 = m * SIMD4<Float>(g.normal(i), 0)
                 guard abs(simd_dot(SIMD3(n4.x, n4.y, n4.z), d)) / dist > 0.2588 else { continue }
                 keys.insert(Self.key(p))
+                touched.insert(anchor.identifier)
             }
         }
         let now = CACurrentMediaTime()
@@ -70,50 +78,76 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
                 fresh[key] = now
             }
             stampsOf[index] = Array(keys)
-            changedAt = now
+            anchorsOf[index] = touched
         }
+        // Only the meshes this photograph saw are repainted: now with the orange flash, and once it has faded.
+        schedule(touched)
+        schedule(touched, after: 0.45)
     }
 
     func unstamp(index: Int) {
-        lock.withLock {
+        let touched: Set<UUID> = lock.withLock {
             for key in stampsOf.removeValue(forKey: index) ?? [] {
                 if let c = counts[key] { counts[key] = c > 0 ? c - 1 : 0 }
             }
-            changedAt = CACurrentMediaTime()
+            return anchorsOf.removeValue(forKey: index) ?? []
         }
+        schedule(touched)
     }
 
-    func reset() { lock.withLock { counts = [:]; stampsOf = [:]; fresh = [:]; changedAt = CACurrentMediaTime() } }
+    func reset() {
+        let all: Set<UUID> = lock.withLock {
+            counts = [:]; stampsOf = [:]; fresh = [:]; anchorsOf = [:]
+            return Set(anchors.keys)
+        }
+        schedule(all)
+    }
+
+    /// Builds the given meshes' geometry off the render thread; a mesh already queued is not queued twice.
+    private func schedule(_ ids: Set<UUID>, after delay: Double = 0) {
+        guard !ids.isEmpty else { return }
+        paintQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            let todo: [(UUID, ARMeshAnchor)] = self.lock.withLock {
+                let ready = ids.subtracting(self.queued).compactMap { id in self.anchors[id].map { (id, $0) } }
+                self.queued.formUnion(ready.map(\.0))
+                return ready
+            }
+            let now = CACurrentMediaTime()
+            for (id, mesh) in todo {
+                let g = self.geometry(for: mesh, now: now)
+                self.lock.withLock { self.pending[id] = g; self.queued.remove(id) }
+            }
+        }
+    }
 
     // MARK: ARSCNViewDelegate (render thread)
 
     func renderer(_ renderer: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
         guard let mesh = anchor as? ARMeshAnchor else { return nil }
         let node = SCNNode()
-        node.geometry = geometry(for: mesh, now: CACurrentMediaTime())
         lock.withLock { nodes[anchor.identifier] = node; anchors[anchor.identifier] = mesh }
+        schedule([anchor.identifier])
         return node
     }
 
     func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
         guard let mesh = anchor as? ARMeshAnchor else { return }
         lock.withLock { anchors[anchor.identifier] = mesh }
-        node.geometry = geometry(for: mesh, now: CACurrentMediaTime())
+        schedule([anchor.identifier])
     }
 
     func renderer(_ renderer: SCNSceneRenderer, didRemove node: SCNNode, for anchor: ARAnchor) {
-        lock.withLock { nodes[anchor.identifier] = nil; anchors[anchor.identifier] = nil }
+        lock.withLock { nodes[anchor.identifier] = nil; anchors[anchor.identifier] = nil; pending[anchor.identifier] = nil }
     }
 
-    /// Repaints the meshes about four times a second while stamps are new or have changed, so a photograph's
-    /// cover shows without waiting for ARKit to update the mesh; idle, it does nothing.
+    /// Swaps in whatever geometry the paint queue has finished; the render thread builds nothing.
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        let now = CACurrentMediaTime()
-        guard now - lastPaint > 0.25 else { return }
-        let (current, dirty) = lock.withLock { (nodes.compactMap { id, n in anchors[id].map { (n, $0) } }, now - changedAt < 0.6) }
-        guard dirty else { return }
-        lastPaint = now
-        for (node, anchor) in current { node.geometry = geometry(for: anchor, now: now) }
+        let ready: [(SCNNode, SCNGeometry)] = lock.withLock {
+            defer { pending = [:] }
+            return pending.compactMap { id, g in nodes[id].map { ($0, g) } }
+        }
+        for (node, g) in ready { node.geometry = g }
     }
 
     private func geometry(for mesh: ARMeshAnchor, now: CFTimeInterval) -> SCNGeometry {
