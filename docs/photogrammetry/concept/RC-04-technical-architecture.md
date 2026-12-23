@@ -1,13 +1,14 @@
 # RC-04 — Technical Architecture
 
-**Version:** 0.4 · Draft
-**Date:** 2026-12-22
-**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
+**Version:** 0.5 · Draft
+**Date:** 2026-12-23
+**Audit:** [2026-12-23](../../reference/RC-audit-2026-12-23.md); not marked v1.0: it waits on the owner's confirmation of its 20 *(proposed)* choices and the evidence that closes the nineteen RFCs.
+**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.13 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
 [brief](RC-brief.md) · [architecture sketch](RC-architecture-sketch.md) ·
-[Step 0 close-out](../../wip/step0-closeout-2026-11-27.md) ·
-[hardware and parallelism](../../wip/hardware-and-parallelism.md) ·
+[Step 0 close-out](../../reference/step0-closeout-2026-11-27.md) ·
+[hardware and parallelism](../../reference/hardware-and-parallelism.md) ·
 [tools overview](../../reference/tools-overview.md) · [licensing](../../LICENSING.md) ·
-[GPU rental spec](../../wip/gpu-rental-p7.md) · the prototypes' READMEs and `pyproject.toml` files ·
+[GPU rental spec](../../reference/gpu-rental-p7.md) · the prototypes' READMEs and `pyproject.toml` files ·
 the advisor's review of v0.1 (2026-12-22)
 
 ---
@@ -21,7 +22,10 @@ as the record of how the shape was reached; where the two differ, this document 
 
 Each decision is marked: *(owner, date)* when the owner made it, *(Step 0)* when a prototype
 measured it, *(proposed)* when this document proposes it for the owner to confirm. The sketch's
-open questions are answered or carried in section 12, with the owner's questions at the end.
+open questions are answered or carried in section 12, "Open questions for Phase 2", each with
+the RFC that takes it. Where a decision is built, a *Build status* line says what the code does
+on 2026-12-23; where code and this document differ, the code is described and the difference
+named.
 
 ## 1. Guiding constraints
 
@@ -95,21 +99,21 @@ Q16 stays open)*.
 |---|---|---|
 | Engine service | FastAPI on Uvicorn; JSON over HTTP; server-sent events for progress and the preview's growth | *(proposed; the sketch named FastAPI or Litestar)*: the MCP SDK and the prototypes already sit on Starlette |
 | HTTP API | Versioned under `/api/v1`; an OpenAPI schema generated from the code | *(proposed)* |
-| MCP server | The official MCP Python SDK, stdio, as a client of the HTTP API with a token | Agreed with robotics-lab ([gap-list interface](../../wip/gap-list-interface.md), answer d, 2026-11-24) |
-| CLI `recon` | argparse, as today; calls the engine in-process, no server needed | Exists |
-| Web UI | SvelteKit 2 with Svelte 5, Vite, static build served by the engine | *(owner, 2026-12-22)* |
-| 3D scene | three.js with Spark for splats, one scene for cameras, points, meshes and splats | RC-P6 |
-| Studio | Electron wrapping the web UI and starting the local engine | *(owner, 2026-11-27)*; macOS first, then Linux and Windows *(owner, 2026-12-22)* |
-| Engineering view | A Rerun recording export | RC-P6 |
+| MCP server | The official MCP Python SDK, stdio, as a client of the HTTP API with a token | Agreed with robotics-lab ([gap-list interface](../../reference/gap-list-interface.md), answer d, 2026-11-24). **Not built:** `mcp` is a dependency, but no module in `src/recon` imports it; RC-P3's prototype holds the working server |
+| CLI `recon` | argparse; `recon inspect`, `colmap-model` and `components` call the engine in-process, no server needed; `recon studio`, `server`, `agent` and `share` start the four processes | Built (`src/recon/cli.py`) |
+| Web UI | SvelteKit 3 with Svelte 5 and Vite 8 (as locked in `apps/studio/package-lock.json`), static build served by the engine (`recon studio --ui`) | *(owner, 2026-12-22)*; built |
+| 3D scene | three.js with Spark for splats, one scene for cameras, points, meshes and splats | RC-P6. Built with three.js; Spark is not yet a dependency of `apps/studio/` |
+| Studio | Electron wrapping the web UI and starting the local engine | *(owner, 2026-11-27)*; macOS first, then Linux and Windows *(owner, 2026-12-22)*. **Not built:** today the Studio is `recon studio --ui apps/studio/build` opened in a browser |
+| Engineering view | A Rerun recording export | RC-P6. Not built in `src/recon` |
 
 ### 2.5 Stores
 
 | Store | Choice | Basis |
 |---|---|---|
-| Project catalog | SQLite, one per project, `recce/catalog.sqlite` (RC-03 §3.2) | *(proposed; answers sketch Q3)*: a project is a folder that copies |
-| Engine state (agents, tasks, leases, jobs) | SQLite in `$RECCE_DATA_DIR/engine.sqlite` on each machine that coordinates | *(proposed)*: one writer per machine; no Postgres to run |
-| Large tables | Apache Parquet through pyarrow | RC-03 §4 |
-| Artifacts | Content-addressed files in `$RECCE_DATA_DIR/cache/<sha256[:2]>/<sha256>` (default `~/.cache/recce/cache/`); keep-class objects in the project folder | *(proposed; answers sketch Q2)*: no object store until a rented pool needs staging |
+| Project catalog | SQLite, one per project, `recce/catalog.sqlite3` (RC-03 §3.2) | *(proposed; answers sketch Q3)*: a project is a folder that copies. Built (`src/recon/project/store.py`); project folders live under `$RECCE_PROJECTS_DIR`, default `~/Recce` |
+| Coordinator state (agents, tasks, leases, jobs) | SQLite, `server.sqlite` in the Recce server's directory (`$RECCE_SERVER_DIR`, default `$RECCE_DATA_DIR/server`) on each machine that runs a server | *(proposed)*: one writer per machine; no Postgres to run. Built (`src/recon/server/`) |
+| Large tables | Apache Parquet through pyarrow | RC-03 §4. Not written yet: `pyarrow` is a dependency no module imports |
+| Artifacts | Content-addressed files in the Recce server's `blobs/<sha256[:2]>/<sha256>`; keep-class objects in the project folder | *(proposed; answers sketch Q2)*: no object store until a rented pool needs staging. Built on the server; the Studio and an agent keep no hash-addressed cache of their own yet |
 
 ## 3. Modules and where they run
 
@@ -204,6 +208,13 @@ person already uses (Tailscale, WireGuard) or a public address all work the same
   share gateway, section 3.2, with mutual TLS end to end), or through one port the person opens;
   chosen per deployment. The owner's first build uses the owner's VPN.
 
+**Build status (2026-12-23): planned, not built.** The first slice (E2E-1) pairs with a one-time
+six-digit code, valid 300 s and single use, and a random bearer token that the Studio and the
+server keep only as a SHA-256, over plain HTTP on loopback, the local network or the owner's
+tailnet. The pairing answer already carries `fingerprint` and `scheme`, both empty, so TLS is
+additive. The private certificate authority, client certificates, mutual TLS, QR pairing, the
+list of paired clients with unpairing, and the web login are planned for E2E-2.
+
 Results, datasheet and gap list come back to the project when the Studio next reaches the server.
 The server keeps job records, the working set by hash and the results; the project catalog stays
 in the project folder. How one project stays in step on two computers is open (section 12).
@@ -277,7 +288,7 @@ works the same. Ray is reconsidered only if RC-P7 shows the own protocol outgrow
 **Rented render agents** come from OpenTofu declarations in `infra/`, pair with the server using a
 key that expires with the job, run the same agent container as any CUDA agent, and are destroyed
 with their disks after the job. Starting a pool needs a human's go; an agent may propose one. The
-provider is chosen when RC-P7 runs; the [GPU rental spec](../../wip/gpu-rental-p7.md) was written
+provider is chosen when RC-P7 runs; the [GPU rental spec](../../reference/gpu-rental-p7.md) was written
 for a push over SSH and changes to the pull protocol then *(proposed: OpenTofu over Terraform, for
 its open licence; sketch Q12)*.
 
@@ -389,14 +400,14 @@ The capture app ships, from this repository, minimal *(owner, 2026-12-22)*.
 |---|---|
 | Location | `apps/ios/`, an Xcode project, Swift and SwiftUI |
 | Device | iPhone 15 Pro (the owner's) first; LiDAR devices get depth, others do not |
-| Capture | ARKit world tracking with scene depth; a shutter button; the still from `ARSession.captureHighResolutionFrame(completion:)` (iOS 16 or later), which carries the frame's pose |
+| Capture | ARKit world tracking with scene depth; a shutter button; the still from `ARSession.captureHighResolutionFrame(completion:)` (the call needs iOS 16; the app's deployment target is iOS 17), which carries the frame's pose |
 | Image encoding | A setting in the app *(owner, 2026-12-22)*. The still arrives as an 8-bit YCbCr pixel buffer and the app encodes it. Default: HEIC at high quality (about 2–3 MB at 12 MP), the best compromise that streams photograph by photograph; the set says `lossy: true`. Options: JPEG (larger, and what an Android app writes, since not every Android phone encodes HEIC) and lossless PNG (about 20 MB, for a capture saved and sent at the end of the run). The engine reads all three |
 | Per photograph | Image, pose as ARKit gives it, intrinsics, tracking state, depth and confidence, exposure (RC-03 §2.3) |
-| Pairing | The Studio shows a QR code with every address it can be reached on, a one-time token and its certificate fingerprint; the app pins that certificate; the QR is shown again when the Studio's network changes |
-| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or a VPN the person uses; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run |
+| Pairing | **Planned (E2E-2):** the Studio shows a QR code with every address it can be reached on, a one-time token and its certificate fingerprint; the app pins that certificate; the QR is shown again when the Studio's network changes. **Built:** the person types the Studio's address and the six-digit code; the app keeps the token in the Keychain |
+| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or a VPN the person uses; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run. **Built:** the queue, the per-photograph request and the manifest; the connection is plain HTTP, with `NSAllowsLocalNetworking` and an App Transport Security exception for the owner's tailnet (`apps/ios/README.md`). TLS with a pinned certificate comes with QR pairing |
 | On screen, first version | Pairing, the camera, the shutter, photographs taken and acknowledged, the tracking state (RC-05 §9); the Studio shows the preview |
 | Later | The preview on the phone (RC-M8), guided capture from the gap list |
-| Tests | XCTest for the capture-set writer against the engine's JSON Schemas |
+| Tests | XCTest for the capture-set writer against the engine's JSON Schemas. Built: `apps/ios/Tests/ConversionTests.swift` checks the pose, intrinsics and record conversion against `scripts/simulate_phone.py --as-arkit` values; the JSON Schemas do not exist yet |
 
 The app writes nothing the engine would have to guess: it writes ARKit's convention as-is and
 states it (`pose_convention`); the engine converts and records the conversion.
@@ -409,6 +420,13 @@ triggers it; the hotspot case.
 ## 6. The Studio
 
 The Studio is the web UI, the engine and a built-in Recce server, packaged in Electron *(owner, 2026-11-27)*.
+
+**Build status (2026-12-23).** The web UI (`apps/studio/`) and the engine (`recon studio`) exist
+and run as two parts: the engine serves the built UI at `/` and the API at `/api/v1`. The
+Electron shell, the standalone Python runtime, the bundled ExifTool and Brush, and the engine's
+rule to listen on the network only during a capture session are not built:
+`recon studio --host 0.0.0.0 --pair` listens on the local network until it is stopped. The Recce
+server is a separate process (`recon server`), not yet built into the Studio.
 
 - **Processes.** Electron's main process starts the engine as a child process on 127.0.0.1 with a
   random port and a per-launch token, waits for its health check, and opens the window on the
@@ -432,33 +450,37 @@ The Studio is the web UI, the engine and a built-in Recce server, packaged in El
 
 ```text
 src/recon/              # the engine package
-  capture_set.py        # exists: reader and pose conversion
-  components.py         # exists: connected components report
-  cli.py                # exists: recon inspect, colmap-model, components
-  schemas/              # JSON Schemas for every RC-03 document
-  ingest/               # files, EXIF, video frames, capture sets, duplicates
-  develop/              # RAW to linear, white balance, presets (its own module)
-  model/                # the reconstruction model, Parquet and JSON I/O, COLMAP import and export
-  preview/              # section 4
-  stages/               # stage contracts and implementations, the registry
-  recipes/              # workflow and recipe loading, selection, fallbacks
-  quality/              # coverage, support, the quality state, the datasheet
-  gaps/                 # the gap list
-  export/               # PLY, GLB, USDZ, splat formats, Rerun
-  service/              # FastAPI app, events, the MCP server
-  coord/                # the coordinator: jobs, tasks, leases, placement
-  agent/                # the render agent
-  share/                # the share gateway, its own process
-apps/studio/            # the web UI and the Electron shell
-apps/ios/               # the capture app
-agents/                 # container files per backend
-infra/                  # OpenTofu for rented pools
-tests/                  # unit, integration, slow (datasets, GPUs)
+  capture_set.py        # built: reader and pose conversion
+  components.py         # built: connected components report
+  cli.py                # built: recon inspect, colmap-model, components; studio, server, agent, share
+  surface.py            # built: the TSDF surface the preview and the full pass share
+  preview/              # built: section 4 (PreviewSession and its workers)
+  model/                # built: cameras, points and the snapshot (Parquet and COLMAP I/O not yet)
+  gaps/  quality/       # built: the gap list, coverage, the quality state
+  project/              # built: the project folder and its SQLite catalog
+  service/              # built: the Studio engine's FastAPI app, events, pairing, import, full-pass client
+  server/               # built: the Recce server: coordinator, blob store, leases, shares
+  agent/                # built: the render agent
+  stages/               # built: the stage registry (mesh/tsdf, datasheet/full)
+  share/                # built: the share gateway and the bundle format
+  schemas/              # planned: JSON Schemas for every RC-03 document
+  ingest/               # planned: files, EXIF, video frames, duplicates (EXIF calibration and
+                        #   folder import live in service/ today)
+  develop/              # planned: RAW to linear, white balance, presets (its own module)
+  recipes/              # planned: workflow and recipe loading, selection, fallbacks
+  export/               # planned: PLY, GLB, USDZ, splat formats, Rerun
+  (MCP server)          # planned: no module yet
+apps/studio/            # built: the web UI; the Electron shell is planned
+apps/ios/               # built: the capture app
+agents/                 # planned: container files per backend
+infra/                  # planned: OpenTofu for rented pools
+tests/                  # built: unit and integration; the slow tier is planned
 prototypes/  mockups/  docs/  scripts/
 ```
 
-`apps/`, `agents/` and `infra/` are created when their first file lands, and AGENTS.md's layout
-table gains them then.
+The coordinator is `src/recon/server/coordinator.py`; there is no `coord/` package, and no module
+holds the MCP server yet. `agents/` and `infra/` are created when their first file
+lands, and AGENTS.md's layout table gains them then.
 
 ## 8. Libraries
 
@@ -466,8 +488,15 @@ The owner approved every library in this table *(owner, 2026-12-22)*. The table 
 prototype already ran and which are new here. The Python libraries are in `pyproject.toml` since
 2026-12-22: the core as the package's dependencies, torch and gsplat as the `gpu` extra (so the
 Studio's engine on a Mac installs neither), hypothesis in the `dev` group. The rest arrive with the
-code that needs them: MapAnything as an optional plug-in, the UI and Playwright with `apps/studio/`,
-the external programs per machine or inside the Studio.
+code that needs them: MapAnything as an optional plug-in, Electron and Spark with `apps/studio/`,
+the external programs per machine or inside the Studio. Playwright is not added: the UI's tests are
+`node --test` and `svelte-check`, run by `make ui` (section 10).
+
+*Used in code, 2026-12-23.* `src/recon` imports numpy, scipy, Pillow, pi-heif, pycolmap, open3d,
+trimesh, fastapi, uvicorn, httpx and pydantic. It does not import mcp, rerun-sdk, pyarrow,
+jsonschema, rawpy, tifffile or opencv-python-headless: they are declared, and each arrives with
+the module that needs it. `apps/studio/package.json` holds svelte, SvelteKit, Vite, three.js, the
+IBM Plex fonts and Phosphor; Electron and Spark are not there yet.
 
 | Group | Library | Licence | Used for | Prototype |
 |---|---|---|---|---|
@@ -493,7 +522,7 @@ the external programs per machine or inside the Studio.
 | UI | svelte, @sveltejs/kit, vite, three, @sparkjsdev/spark, electron | MIT | Studio and web | three and Spark RC-P6; the rest new |
 | Fonts | IBM Plex Sans, Mono, Serif (`@fontsource/ibm-plex-*`) | SIL OFL-1.1 | Shipped with the Studio (RC-05 §3) | The mock-ups, from Google Fonts; bundled since 2026-12-23 |
 | Icons | Phosphor (`phosphor-svelte`) | MIT | Light weight, fill for a selected state (RC-05 §3) | New, 2026-12-23 |
-| Dev | pytest, pytest-cov, ruff, hypothesis, Playwright | MIT, MIT, MIT, MPL-2.0, Apache-2.0 | Tests and lint | pytest, ruff exist; the rest new |
+| Dev | pytest, pytest-cov, ruff, hypothesis | MIT, MIT, MIT, MPL-2.0 | Tests and lint | In use. Playwright (Apache-2.0) was approved and is not added |
 
 PyAV is not used: its wheels bundle an FFmpeg built with x264 and x265, which are GPL, and
 importing it would break the licensing boundary. OpenCV's FFmpeg covers frame extraction; an
@@ -513,7 +542,9 @@ Studio's engine on a Mac installs neither torch nor gsplat.
 - **Security.** Only the share gateway serves the open internet, read-only (section 3.2). The
   Studio's engine listens on loopback, and on the local network only during a capture session with
   a paired phone (TLS and the pairing token). The Recce server's private API answers only paired
-  Studios and agents (mutual TLS, section 3.1), whatever network it sits on.
+  Studios and agents (mutual TLS, section 3.1), whatever network it sits on. **Build status
+  (2026-12-23):** the pairing token and the bearer check are built; TLS, mutual TLS and the
+  session-only listener are not (section 3.1).
 - **Determinism.** Seeds are recorded; GPU stages that are not deterministic say so in
   provenance (RC-03 §5.3).
 - **Deletion** reaches every copy, shares included, and ends with a receipt (RC-03 §8).
@@ -530,7 +561,7 @@ Studio's engine on a Mac installs neither torch nor gsplat.
 | Slow | Public datasets and GPU stages, against the Step 0 numbers as a floor | On demand, on the owner's machines |
 | Benchmark | The owner's captures with measured references; gates a recipe change | On demand |
 | Capture app | XCTest for the writer; a capture set from the device read by `recon inspect` | Xcode |
-| Studio | Playwright against the web UI; the Electron build starts and opens a project | CI for the web UI; the build on release |
+| Studio | Built: `svelte-check` and `node --test` on `apps/studio/tests` (the stream parser, the reducer, the numbers, the readiness rules), as `make ui`. Planned: a browser test (Playwright, approved, not added) and an Electron build that starts and opens a project | `make ui` on every push; the build on release |
 
 Every RC-03 example document is validated against its JSON Schema in the unit tests.
 
@@ -551,37 +582,66 @@ The build starts at home with the phone: an object on a table, then a whole room
    measure on at least five room dimensions.
 
 RC-P7 (distribution across machines and a rented GPU, the project's central bet) runs in the build
-after this, on the [GPU rental spec](../../wip/gpu-rental-p7.md), with its access rule changed for
+after this, on the [GPU rental spec](../../reference/gpu-rental-p7.md), with its access rule changed for
 the pull protocol (section 3).
 
-## 12. Open questions
+## 12. Open questions for Phase 2
 
-From the sketch's §10, with where each stands:
+Every question in the first table is open, has a named RFC in [`docs/rfc/`](../../rfc/index.md) that frames
+it, and names the evidence that closes it. The sketch's other questions are answered and listed
+after the table.
 
-| # | Question | Stands |
+| # | Question | Context | RFC |
+|---|---|---|---|
+| 1 | The preview's budget | The working budget (5 s per photograph, 2 minutes from a run's end to its gap list, up to 500 photographs) is proposed; the first build measures it (section 4.4) | [RFC-0001](../../rfc/RFC-0001-preview-budget.md) |
+| 2 | The coverage rule's thresholds | RC-M2's support rule is a mock-up's; its thresholds set where light, shadow and hatching fall (RC-03, open 2) | [RFC-0002](../../rfc/RFC-0002-coverage-rule-thresholds.md) |
+| 3 | Partitioning large registrations | How a view graph is cut, solved on several machines and merged, and whether GLOMAP's global approach changes it (sketch Q5) | [RFC-0003](../../rfc/RFC-0003-partitioning-large-registrations.md) |
+| 4 | Rented agents: provider and access rule | OpenTofu is chosen; the provider and how an agent reaches a server at home wait for RC-P7 (sketch Q12) | [RFC-0004](../../rfc/RFC-0004-rented-agents.md) |
+| 5 | When renting pays | The job size and stage mix where a rented GPU beats the person's machines after upload time and cost (sketch Q13) | [RFC-0005](../../rfc/RFC-0005-when-renting-pays.md) |
+| 6 | When an original must travel | Full-detail texture and colour corrected by range underwater may need the original; constraint 4 says originals stay home (RC-01, "Open") | [RFC-0006](../../rfc/RFC-0006-when-an-original-travels.md) |
+| 7 | One project on two computers | A project is a folder; how it stays in step on a laptop and a home machine (RC-01, "Open") | [RFC-0007](../../rfc/RFC-0007-one-project-on-two-computers.md) |
+| 8 | Texturing quality | mvs-texturing ran in RC-P4 (16.2% of faces unseen, 89.2% of the area from one photograph); whether it is good enough or texturing is built (sketch Q7) | [RFC-0008](../../rfc/RFC-0008-texturing.md) |
+| 9 | Refraction through housing ports | Refractive COLMAP is chosen for flat ports as a separate program; dome ports are untested (sketch Q8) | [RFC-0009](../../rfc/RFC-0009-refraction-and-housing-ports.md) |
+| 10 | The develop module | The rawpy route is chosen (RC-P5); lens correction and the preset format are open (sketch Q9) | [RFC-0010](../../rfc/RFC-0010-the-develop-module.md) |
+| 11 | The point level-of-detail format | Spark renders the splat (RC-P6); how a large cloud is streamed to the scene is open (sketch Q10) | [RFC-0011](../../rfc/RFC-0011-point-level-of-detail.md) |
+| 12 | Capture advice: next-best view | Advice is layered; the method that computes a viewpoint, and the actor profiles, are open (sketch Q11) | [RFC-0012](../../rfc/RFC-0012-next-best-view.md) |
+| 13 | Recipe selection | Which evidence drives the proposed recipe and how sure it must be before choosing unasked (sketch Q14) | [RFC-0013](../../rfc/RFC-0013-recipe-selection.md) |
+| 14 | The benchmark set | Which captures, how references are measured, which metrics gate a recipe change, where private photos live (sketch Q15) | [RFC-0014](../../rfc/RFC-0014-benchmark-set.md) |
+| 15 | A dense path on Macs | A Mac has no COLMAP dense path and no gsplat; depth from the capture app covers interiors meanwhile (sketch Q16) | [RFC-0015](../../rfc/RFC-0015-dense-path-on-macs.md) |
+| 16 | Sharing with live lidar scouting | Whether the two products share the gap-list format, the station or the viewer (sketch Q19) | [RFC-0016](../../rfc/RFC-0016-sharing-with-live-lidar.md) |
+| 17 | Photo identity in outgoing documents | RC-03 open 5: file name with sha256, or an opaque id so no file name leaves the project | [RFC-0017](../../rfc/RFC-0017-photo-identity-in-outgoing-documents.md) |
+| 18 | The structured model's format | RC-03 §4.2: RC-P13's `scene.json` is the starting point; a schema and a second consumer are open | [RFC-0018](../../rfc/RFC-0018-structured-model-format.md) |
+| 19 | The robot link | RC-01: transport for selected photographs over a weak link, back-pressure, and the unseen-against-unsafe rules, with robotics-lab | [RFC-0019](../../rfc/RFC-0019-robot-link.md) |
+
+Rows 17 to 19 come from RC-03 and RC-01, so that this section is the one list of open
+questions. Five more items are decisions for the owner, not RFCs:
+
+| Item | Where it sits | Decides |
 |---|---|---|
-| 1 | Engine language beyond Python | Python; revisited on the measurements and RC-P7 (section 2.1) |
-| 2 | Artifact store | Content-addressed files (section 2.5); object storage only if a rented pool needs staging |
-| 3 | Metadata store | SQLite per project and per coordinating machine (section 2.5) |
-| 4 | Agent protocol | Own pull protocol, 60 s leases (section 3.3); Ray revisited on RC-P7 |
-| 5 | Partitioning large registrations | Open; RC-P7 |
-| 6 | Metal and ROCm coverage | Measured in Step 0 (section 2.3); Brush on Metal to verify |
-| 7 | Texturing | mvs-texturing, from RC-P4; its quality against the seven complaints is open |
-| 8 | Refraction | Refractive COLMAP as a separate program (section 2.3); housing ports, flat and dome, untested |
-| 9 | The develop module | rawpy route *(Step 0, RC-P5)*; lens correction and preset format open |
-| 10 | Splat renderer, point LOD | Spark *(Step 0, RC-P6)*; the point LOD format open |
-| 11 | Capture advice | Layered (sketch §9); the next-best-view method open |
-| 12 | Rented agents | OpenTofu; the provider and the access rule when RC-P7 runs |
-| 13 | When renting pays | RC-P7 |
-| 14 | Recipe selection | Open; the first build proposes `object-walkaround` and `interior` and says why |
-| 15 | The benchmark set | Starts with the first build's room and its tape-measured dimensions |
-| 16 | A dense path on Macs | Open; depth from the capture app covers interiors meanwhile |
-| 17 | What leaves the laptop | The working set, never the originals (section 3) |
-| 18 | The field client | Decided: the Studio in Electron *(owner, 2026-11-27)* |
-| 19 | Sharing with live lidar scouting | Open; see the [live lidar vision](../../live-lidar/concept/LL-01-vision.md) |
-| 20 | One project on two computers | New; open (RC-01, "The project format") |
+| Manifest version 2 | RC-03 open 1 | Send the capture-set amendments, the `device` pose source and the depth registration to robotics-lab and agree them |
+| `scaled-by-markers` or `scaled-by-references` | RC-03 open 3 | Whether to rename the scale state that now covers every reference; agreed term with robotics-lab |
+| The pose source of an ARKit pose | RC-03 open 9 | `belief` (RC-03, the simulator) or `device` (the capture app); one value for both |
+| Geographic frames | RC-03 open 6 | How a georeferenced project names its frame; decided with the first drone project |
+| More gap kinds | RC-03 open 4 | Proposed to the gap-list design when the first preview finds them |
 
-Decided by the owner on 2026-12-22, from the questions of v0.2:
+Two checks are verifications, not questions, and need no RFC: whether Brush runs on Metal and
+headless (section 2.3), and the licence of COLMAP's vocabulary-tree file (section 4.1). The
+capture app's still resolution and depth on the high-resolution frame (section 5) are checked on
+the first device run.
+
+**Answered from the sketch's section 10**, each awaiting an ADR when the first build confirms it:
+
+| Sketch Q | Answer |
+|---|---|
+| 1 Engine language | Python; revisited only on a measurement that Python is the bottleneck (section 2.1) |
+| 2 Artifact store | Content-addressed files; object storage only if a rented pool needs staging (section 2.5) |
+| 3 Metadata store | SQLite per project and per coordinating machine (section 2.5) |
+| 4 Agent protocol | An own pull protocol with 60 s leases; Ray only if RC-P7 shows it outgrowing one module (section 3.3) |
+| 6 Metal and ROCm | Measured in Step 0 (section 2.3) |
+| 17 What leaves the laptop | The working set, never the originals (section 3.1) |
+| 18 The field client | The Studio in Electron *(owner, 2026-11-27)* |
+
+**Decided by the owner on 2026-12-22**, from the questions of v0.2:
 
 - The modules of section 3, with the Studio coordinating the preview and a Recce server
   coordinating full passes; the server runs inside the Studio, on a machine at home, or rented.
@@ -595,7 +655,3 @@ Decided by the owner on 2026-12-22, from the questions of v0.2:
   the viewer has anything installed.
 - Platforms: macOS first, then Linux and Windows.
 - SvelteKit for the web UI.
-
-Still open for the owner:
-
-1. **The preview's budget** once the first build has measured it (section 4.4).

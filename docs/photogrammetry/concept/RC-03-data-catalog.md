@@ -1,12 +1,13 @@
 # RC-03 — Data Catalog
 
-**Version:** 0.2 · Draft
-**Date:** 2026-12-22
-**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [brief](RC-brief.md) ·
+**Version:** 0.3 · Draft
+**Date:** 2026-12-23
+**Audit:** [2026-12-23](../../reference/RC-audit-2026-12-23.md); not marked v1.0: it waits on the pose-source value for an ARKit pose, manifest version 2 with robotics-lab and the scale-state name (open 9, 1 and 3).
+**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.13 · [brief](RC-brief.md) ·
 [architecture sketch](RC-architecture-sketch.md) §2, §3, §8 ·
-[robotics-lab contract](../../wip/robotics-lab-contract.md) ·
-[capture-set amendments](../../wip/capture-set-amendments.md) ·
-[gap-list interface](../../wip/gap-list-interface.md) ·
+[robotics-lab contract](../../reference/robotics-lab-contract.md) ·
+[capture-set amendments](../../reference/capture-set-amendments.md) ·
+[gap-list interface](../../reference/gap-list-interface.md) ·
 [public datasets](../../reference/public-datasets.md) · [licensing](../../LICENSING.md) ·
 `src/recon/capture_set.py` · the Step 0 prototypes' READMEs · the advisor's review of v0.1
 (2026-12-22)
@@ -77,7 +78,7 @@ gap-list design, agreed with robotics-lab). Nothing leaves Recce without it.
 | `arbitrary` | No size is known; the datasheet says "size unknown" | Photographs alone |
 
 A learned first pass never sets scale: its metric scale was up to 41% off in RC-P8 (measured).
-RC-01 v0.12 names a toolbox of references, not only markers, so `scaled-by-markers` now covers all
+RC-01 v0.13 names a toolbox of references, not only markers, so `scaled-by-markers` now covers all
 of them; whether to rename it is an open question for the owner, since the term is agreed with
 robotics-lab (Open 3).
 
@@ -92,6 +93,11 @@ phone's own estimate, such as cuVSLAM or ARKit) (agreed). This document adds `de
 reading from a sensor with no estimator behind it (a GPS fix, a gimbal angle) *(proposed; to agree
 with robotics-lab with the manifest's version 2)*. Priors are inputs the engine weighs and reports
 on, never trusted silently.
+
+**The code does not follow this split yet.** The capture app writes `source: "device"` for ARKit's
+poses; `scripts/simulate_phone.py --as-arkit` writes `belief` for the same convention. This text says
+ARKit is a `belief` and reserves `device` for a sensor reading with no estimator. The two disagree,
+and the value is shared with robotics-lab, so the owner decides it (open item 9).
 
 ## 2. What comes in
 
@@ -149,7 +155,7 @@ says which: `depth.registration` is `aligned` (same camera as the colour image, 
 `own_intrinsics`, with a `depth` sensor entry in `cameras.json` and its mount relative to the
 colour camera *(proposed)*. A confidence image has the depth image's shape.
 
-**Version 2.** The [capture-set amendments](../../wip/capture-set-amendments.md) (drafted
+**Version 2.** The [capture-set amendments](../../reference/capture-set-amendments.md) (drafted
 2026-11-24, not yet sent) add, all additively: per-image `intrinsics`; per-image `format` and
 `bit_depth` with the native extension kept, and `lossy: true` on a set that holds any lossy image;
 `pose_convention` (amendment 3, which the reader already accepts under version 1, so the code is
@@ -159,7 +165,7 @@ source and the depth registration above *(proposed)*.
 
 Robotics-lab expects its first real capture sets from its Jetson robot: a RealSense D435f's colour
 and aligned 16-bit depth, with the camera pose cuVSLAM believes (`source: belief`)
-([robotics-lab contract](../../wip/robotics-lab-contract.md), 2026-12-21).
+([robotics-lab contract](../../reference/robotics-lab-contract.md), 2026-12-21).
 
 ### 2.3 What the capture app writes
 
@@ -202,7 +208,7 @@ pass reads; the datasheet records which it used.
 
 ## 3. The project on disk
 
-A project holds one place (RC-01, "A project holds one place"). It is a folder the person names
+A project holds one place (RC-01, "The Studio: a darkroom and a catalog for reconstruction", paragraph "A project holds one place"). It is a folder the person names
 and can copy, back up or move; Recce finds its photographs again by their hashes.
 
 ```text
@@ -216,7 +222,7 @@ Wreck-2027/                          # the project folder
   references/                        # markers, scale bars, control points, charts (section 2.4)
   recce/                             # Recce's work; never inside runs/
     project.json                     # id, name, schema version, settings
-    catalog                          # the index (section 3.2); its store is RC-04's
+    catalog.sqlite3                  # the index (section 3.2); its store is RC-04's
     workflows/<name>.yaml
     recipes/<name>.yaml
     reconstructions/<rec-id>/
@@ -257,7 +263,9 @@ machines; interior and robot projects default to `true` (sketch §4).
 
 The catalog is the project's index, as a Lightroom catalog is: rebuilt from the files if it is
 lost, except for what only it holds (develop settings, typed dimensions, notes, history). Its
-tables *(proposed)*:
+tables *(proposed)*. The code (`src/recon/project/store.py`, 2026-12-23) writes `runs`, `photos`,
+`priors`, `reconstructions`, `jobs`, `shares` and `history`; `metadata`, `sensors`,
+`develop_groups` and `references` are not built yet:
 
 | Table | One row per | Key fields |
 |---|---|---|
@@ -270,6 +278,8 @@ tables *(proposed)*:
 | `references` | Scale or accuracy reference | id, kind, data, entered_by, entered_at |
 | `reconstructions` | Reconstruction | id, kind (`preview`, `full`), recipe, recipe_version, parent, status, created_at, folder |
 | `history` | Change the person or an agent made | id, at, who, client, what |
+| `jobs` | Full-pass job sent to a Recce server | id, kind, state, progress, result, error, created_at, server, stages *(code; not in the first draft of this table)* |
+| `shares` | Published share | id, url, kind, created_at, reconstruction, revoked_at, server *(code)* |
 
 **Develop settings** *(proposed; the module is its own, owner 2026-11-27)*: the RAW decode
 (demosaic, black and white levels), lens correction (source: a lens profile or the reconstruction's
@@ -436,7 +446,7 @@ convention beside the model, so robotics-lab needs no Parquet reader *(proposed)
 
 `gaps.json` is written beside `provenance.json` by every reconstruction, preview included (decided
 with robotics-lab, 2026-11-24). Its design, with the worked example, is the
-[gap-list interface](../../wip/gap-list-interface.md); this catalog repeats its enumerations
+[gap-list interface](../../reference/gap-list-interface.md); this catalog repeats its enumerations
 without changing them:
 
 - `frame` and `scale_state` repeated; viewpoints are usable as robot goals only when the scale is
@@ -510,7 +520,7 @@ The numbers the faces draw, the datasheet reports and an agent reads. Each has o
 
 ## 8. What is private, and where it may go
 
-| Data | Leaves the laptop | Goes to a rented worker | Notes |
+| Data | Leaves the laptop | Goes to a rented render agent | Notes |
 |---|---|---|---|
 | Originals | No | No | RC-01: "The originals never leave the person's disk." When an original must travel (full-detail texture, colour corrected by range underwater) is open in RC-01 |
 | The working set: developed images at the working resolution, features, matches, the camera solution | To the person's own machines | To a rented render agent or a Recce server on a rented cloud machine (RC-04 §3) only for a project that is not `stays_home`, and only with the person's go for that rental | Derived from the originals, so it carries their content |
@@ -520,7 +530,7 @@ The numbers the faces draw, the datasheet reports and an agent reads. Each has o
 | Telemetry | Only to the person's own observability stack | No | Section 5.6 |
 
 Deleting a project removes its originals, products and records, purges matching cache entries on
-every worker that holds them, revokes its shares, and produces a receipt that lists them (sketch §8;
+every render agent that holds them, revokes its shares, and produces a receipt that lists them (sketch §8;
 RC-04 §3.2).
 
 ## 9. Versioning
@@ -533,6 +543,10 @@ RC-04 §3.2).
   example in this document against it *(proposed)*.
 
 ## Open
+
+The questions that need a technical decision are consolidated in
+[RC-04 §12](RC-04-technical-architecture.md), with an RFC each. What stays here is what only this
+document can say.
 
 1. **Manifest version 2.** Send the amendments (section 2.2), the `device` pose source and the
    depth registration to robotics-lab and agree them, now that its first real capture sets are
@@ -549,3 +563,5 @@ RC-04 §3.2).
    origin), with the first drone project.
 7. **The structured model's format** (section 4.2).
 8. **The capture app's still resolution** while ARKit tracks, on the owner's iPhone.
+9. **The pose source of an ARKit pose:** `belief` (this document, the simulator) or `device`
+   (the capture app). One value must hold for both; the owner decides with robotics-lab.

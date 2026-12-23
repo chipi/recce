@@ -2,9 +2,9 @@
 
 Date: 2026-11-24. Status: draft. A design note, not a decision; nothing here is built on either side.
 
-Question from the owner: robots are a main consumer, and robotics-lab has a mission control and a planner. They need the gaps and shot cards through MCP (and the HTTP API and CLI) so their planning gets feedback from Recce. The human side is solved by shot cards ([visual ideas](visual-ideas.md), idea 21); this note solves it for other software.
+Question from the owner: robots are a main consumer, and robotics-lab has a mission control and a planner. They need the gaps and shot cards through MCP (and the HTTP API and CLI) so their planning gets feedback from Recce. The human side is solved by shot cards ([visual ideas, a dated working note](../wip/visual-ideas.md), idea 21); this note solves it for other software.
 
-Sources read, in this repository: [brief](../photogrammetry/concept/RC-brief.md) §2 and §4, [architecture sketch](../photogrammetry/concept/RC-architecture-sketch.md) §2, §3, §5, §9, §10, [visual ideas](visual-ideas.md), [robotics-lab contract](robotics-lab-contract.md), [capture-set amendments](capture-set-amendments.md), and `mockups/RC-M1-run/README.md` (outside `docs/`, so not linked).
+Sources read, in this repository: [brief](../photogrammetry/concept/RC-brief.md) §2 and §4, [architecture sketch](../photogrammetry/concept/RC-architecture-sketch.md) §2, §3, §5, §9, §10, [visual ideas](../wip/visual-ideas.md) (a dated working note), [robotics-lab contract](robotics-lab-contract.md), [capture-set amendments](capture-set-amendments.md), and `mockups/RC-M1-run/README.md` (outside `docs/`, so not linked).
 
 Sources read, in robotics-lab (read-only, `main` of 2026-11-24), under `https://github.com/chipi/robotics-lab/blob/main/`:
 

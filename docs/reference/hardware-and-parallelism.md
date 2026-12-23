@@ -30,7 +30,7 @@ assume one NVIDIA box.
 - **Mapping speed.** On the busy X3 COLMAP's incremental mapper took 57 s on kicker, the M4 Pro
   17 s, the GB10 22 s; GLOMAP 3–4 times faster on every machine.
 
-Summary of all findings: [Step 0 status and findings](step0-status.md).
+Summary of all findings: the [Step 0 close-out](step0-closeout-2026-11-27.md).
 
 ## The operator's goal, in their words (paraphrased)
 

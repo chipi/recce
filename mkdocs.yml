@@ -67,13 +67,48 @@ nav:
       - Brief: photogrammetry/concept/RC-brief.md
       - Architecture sketch: photogrammetry/concept/RC-architecture-sketch.md
       - Use cases: photogrammetry/concept/RC-use-cases.md
-  - Decisions:
+  - Product:
+      - prd/index.md
+      - RC-PA Product reference: prd/RC-PA.md
+  - UX:
+      - uxs/index.md
+      - RC-IA Information architecture: uxs/RC-IA.md
+  - Technical reference and decisions:
+      - RC-TA Technical architecture: adr/RC-TA.md
       - ADR-0001 Preview poses from the device: adr/ADR-0001-preview-poses-from-the-device.md
+      - RFCs:
+          - rfc/index.md
+          - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
+          - "RFC-0002 The coverage rule's thresholds": rfc/RFC-0002-coverage-rule-thresholds.md
+          - "RFC-0003 Partitioning large registrations": rfc/RFC-0003-partitioning-large-registrations.md
+          - "RFC-0004 Rented agents: provider and access rule": rfc/RFC-0004-rented-agents.md
+          - "RFC-0005 When renting pays": rfc/RFC-0005-when-renting-pays.md
+          - "RFC-0006 When an original must travel": rfc/RFC-0006-when-an-original-travels.md
+          - "RFC-0007 One project on two computers": rfc/RFC-0007-one-project-on-two-computers.md
+          - "RFC-0008 Texturing quality": rfc/RFC-0008-texturing.md
+          - "RFC-0009 Refraction through housing ports": rfc/RFC-0009-refraction-and-housing-ports.md
+          - "RFC-0010 The develop module": rfc/RFC-0010-the-develop-module.md
+          - "RFC-0011 The point level-of-detail format": rfc/RFC-0011-point-level-of-detail.md
+          - "RFC-0012 Capture advice: next-best view": rfc/RFC-0012-next-best-view.md
+          - "RFC-0013 Recipe selection": rfc/RFC-0013-recipe-selection.md
+          - "RFC-0014 The benchmark set": rfc/RFC-0014-benchmark-set.md
+          - "RFC-0015 A dense path on Macs": rfc/RFC-0015-dense-path-on-macs.md
+          - "RFC-0016 Sharing with live lidar scouting": rfc/RFC-0016-sharing-with-live-lidar.md
+          - "RFC-0017 Photo identity in outgoing documents": rfc/RFC-0017-photo-identity-in-outgoing-documents.md
+          - "RFC-0018 The structured model's format": rfc/RFC-0018-structured-model-format.md
+          - "RFC-0019 The robot link": rfc/RFC-0019-robot-link.md
   - Live lidar scouting:
       - live-lidar/concept/index.md
       - LL-01 Vision: live-lidar/concept/LL-01-vision.md
   - Reference:
       - reference/index.md
+      - Step 0 close-out report: reference/step0-closeout-2026-11-27.md
+      - RC audit, 2026-12-23: reference/RC-audit-2026-12-23.md
+      - Hardware and parallelism: reference/hardware-and-parallelism.md
+      - GPU rental for RC-P7: reference/gpu-rental-p7.md
+      - Robotics-lab contract: reference/robotics-lab-contract.md
+      - Gap list as an interface: reference/gap-list-interface.md
+      - Capture-set amendments: reference/capture-set-amendments.md
       - Photogrammetry primer: reference/photogrammetry-primer.md
       - Tools overview: reference/tools-overview.md
       - Product feature analysis: reference/product-feature-analysis.md
@@ -81,19 +116,13 @@ nav:
   - Licensing: LICENSING.md
   - Working notes:
       - wip/index.md
-      - Hardware and parallelism: wip/hardware-and-parallelism.md
       - Step 0 status and findings: wip/step0-status.md
-      - Step 0 close-out report: wip/step0-closeout-2026-11-27.md
-      - GPU rental for RC-P7: wip/gpu-rental-p7.md
       - Underwater benchmark spec: wip/underwater-benchmark-spec.md
-      - Robotics-lab contract: wip/robotics-lab-contract.md
       - Research, landscape: wip/research-landscape-2026-11-23.md
       - Research, Metashape and underwater: wip/research-metashape-underwater-2026-11-23.md
       - Review of the concept-phase start: wip/review-fable-2026-11-23.md
-      - Capture-set amendments: wip/capture-set-amendments.md
       - Verification of open facts: wip/verification-2026-11-24.md
       - "Build plan: end to end": wip/build-plan-e2e-2026-12-22.md
       - Visual ideas: wip/visual-ideas.md
       - Research, UX inspiration: wip/research-ux-inspiration-2026-11-24.md
       - Research, drone and phone datasets: wip/research-drone-phone-datasets-2026-11-26.md
-      - Gap list as an interface: wip/gap-list-interface.md

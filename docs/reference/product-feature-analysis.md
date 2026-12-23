@@ -2,8 +2,8 @@
 
 Date: 2026-11-23. Scope: features, workflows and user experience. Libraries, licences and platforms of
 the building blocks live in `tools-overview.md` and are not repeated here. Inputs:
-[brief](../photogrammetry/concept/RC-brief.md), [Metashape and underwater research](../wip/research-metashape-underwater-2026-11-23.md),
-[landscape research](../wip/research-landscape-2026-11-23.md).
+[brief](../photogrammetry/concept/RC-brief.md), dated research notes ([Metashape and underwater](../wip/research-metashape-underwater-2026-11-23.md),
+[landscape](../wip/research-landscape-2026-11-23.md)).
 
 ## Conventions
 

@@ -1,8 +1,9 @@
 # RC-05 — Design System
 
-**Version:** 0.2 · Draft
+**Version:** 0.3 · Draft
 **Date:** 2026-12-23
-**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [visual ideas](../../wip/visual-ideas.md) ·
+**Audit:** [2026-12-23](../../reference/RC-audit-2026-12-23.md); not marked v1.0: it waits on screenshots of the built Studio and a check of its 20 *(proposed)* items against it.
+**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.13 · [visual ideas, a dated working note](../../wip/visual-ideas.md) ·
 the mock-ups RC-M1 to RC-M7, their CSS and their owner verdicts (2026-11-24 to 2026-11-27) ·
 [RC-03 Data Catalog](RC-03-data-catalog.md) · [RC-04 Technical Architecture](RC-04-technical-architecture.md) ·
 the advisor's review of v0.1 (2026-12-22)
@@ -391,7 +392,7 @@ meanings, not its layout or fonts (it uses the system font).
 
 | Screen | Holds |
 |---|---|
-| Pairing | Scan the Studio's QR code (addresses, one-time token, certificate fingerprint, RC-04 §5); the paired Studio's name |
+| Pairing | Built: type the Studio's address and the six-digit code the Studio shows; the paired Studio's name. Planned (E2E-2): scan the Studio's QR code (addresses, one-time token, certificate fingerprint, RC-04 §5) instead of typing |
 | Capture | The camera full screen; one shutter button; photographs taken and acknowledged by the Studio; photographs queued while the connection is lost; ARKit's tracking state in words |
 | End of run | Send the run's manifest; the count that reached the Studio |
 
@@ -426,13 +427,15 @@ coverage ring and live registration on the phone come with RC-M8, after the firs
 
 ## 12. Open, for the owner
 
-1. **The UI framework** for the Studio and the web: the mock-ups are plain HTML with three.js; the
-   owner reopened SvelteKit to be decided on evidence from the mock-ups (2026-11-24); RC-04
-   proposes it.
-2. **A second accent for "the other one"**: recipe B in a comparison, a camera path, a pin. The
-   mock-ups used the new colour's orange, which already means "just changed".
-3. **Bundling the fonts** with the Studio: decided, bundled (owner, 2026-12-23; section 3).
-4. **The coverage rule's thresholds**, which set where light, shadow and hatching fall (RC-03,
-   open 2).
-5. **The phone's coverage ring and live registration** (RC-M8), after the first capture app.
-6. **Icons**: decided, Phosphor light with fill for a selected state (owner, 2026-12-23; section 3).
+1. **A second accent for "the other one"**: recipe B in a comparison, a camera path, a pin. The
+   mock-ups used the new colour's orange, which already means "just changed". A visual decision
+   for the first UX spec that needs it.
+2. **The coverage rule's thresholds**, which set where light, shadow and hatching fall (RC-03,
+   open 2; [RFC-0002](../../rfc/RFC-0002-coverage-rule-thresholds.md)).
+3. **The phone's coverage ring and live registration** (RC-M8), after the first capture app.
+4. **Screenshots.** This document describes surfaces with tokens and mock-up references and holds
+   no images; the built Studio's pages are not yet captured.
+
+**Decided since v0.1:** the UI framework, SvelteKit with Svelte 5 (owner, 2026-12-22); bundling the
+IBM Plex fonts (owner, 2026-12-23; section 3); icons, Phosphor light with fill for a selected
+state (owner, 2026-12-23; section 3).

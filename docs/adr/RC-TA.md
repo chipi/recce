@@ -1,0 +1,313 @@
+# RC-TA: Technical architecture reference
+
+> Status · v0.1 · 2026-12-23
+> Mode · Reference: read by linking into a section, never end to end
+> Sources · [RC-04 Technical Architecture](../photogrammetry/concept/RC-04-technical-architecture.md) v0.5 ·
+> [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
+> `apps/ios` at the head of 2026-12-23
+> Anchors · §components/X · §contracts/X · §constraints · §stack · §map
+
+RC-TA says what is true about the architecture now: which components exist, what crosses between
+them, what no change may break, which technologies are locked, and where each open question and
+settled decision stands. RC-04 holds the reasoning behind each choice; this page holds the state.
+It is amended whenever a build lands, an RFC opens or closes, or an ADR is accepted (see
+"Changelog").
+
+Build status words: **built** means the code is in the repository and its tests run in `make test`;
+**planned** means a document decides it and no code exists; **partial** says what is missing.
+
+## Components
+
+The components RC-04 §3 names and the code holds. The first end-to-end slice, E2E-1, builds every one except the station.
+
+| Anchor | Component | Responsibility | Code | Status, 2026-12-23 |
+|---|---|---|---|---|
+| §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken | `apps/ios/` | Built. Pairs with a typed address and a six-digit code over plain HTTP; no QR, no TLS |
+| §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
+| §components/preview-engine | Preview engine | Places each photograph, confirms it by matching, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places, matching confirms) |
+| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
+| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and backend only, not cost or privacy; the web module is not built |
+| §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
+| §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); stages `mesh/tsdf` and `datasheet/full` on cpu, cuda, mps and rocm backends |
+| §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
+
+Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
+imports it), the develop module, the recipe loader, the export module, the Electron shell, the
+agent container files (`agents/`) and the rented-pool declarations (`infra/`).
+
+**Deployments** (RC-04 §3.1). The laptop alone runs the Studio engine, a Recce server and an
+agent as three processes today; "built into the Studio" is planned. A server at home and a rented
+server run the same program.
+
+## Contracts
+
+Every contract below is live: the code answers it. Three Recce processes expose HTTP:
+
+| Anchor | Process | Base | Authentication |
+|---|---|---|---|
+| §contracts/engine-api | Studio engine | `/api/v1` | Bearer token from pairing, or the launch token |
+| §contracts/server-api | Recce server | `/server/v1` | Bearer token per client, from its own pairing |
+| §contracts/share-gateway | Share gateway | `/s/{share_id}/` | None: the link is the capability |
+
+All three speak plain HTTP in E2E-1; TLS and mutual TLS are planned (RC-04 §3.1). Contract
+numbers 2 to 4 keep the numbering of the build plan they were written in; contract 1, the preview
+engine's Python interface, is internal and stays in the
+[build plan](../wip/build-plan-e2e-2026-12-22.md) (a dated working note).
+
+### Rules that hold across the contracts
+
+- **A run starts with its header.** `POST /projects/{id}/runs` carries
+  `{"kind", "device", "manifest": {"pose_convention", "frame", "clock", "depth": {"registration"}}}`
+  (RC-03 §2); `/end` carries the final manifest (the sha256 list) and `cameras`; each photograph's
+  `meta` carries its `intrinsics`. The engine converts every pose on arrival with the declared
+  convention and records the conversion; it never assumes one.
+- **One pose type.** `recon.model.Pose` holds `cam_from_world` as a quaternion
+  `{"x","y","z","w"}` and a translation `{"x","y","z"}`, OpenCV camera axes, world z up (RC-03
+  §1). On the wire a camera is `{"photo_id", "run_id", "registered", "position": {"x","y","z"},
+  "orientation": {"x","y","z","w"}, "direction": "camera_to_world", "intrinsics": {...}}`;
+  never a bare array for a pose. Point clouds stay flat arrays (`xyz`, `rgb`).
+- **Originals never travel** (constraint C4). A full-pass job's inputs are `{"intrinsics",
+  "poses", "depth": [...], "confidence": [...], "preview": "<sha256>", "working_images": [...]}`
+  by hash; `working_images` are the preview's reduced images and are optional (the TSDF needs
+  none).
+- **Depth confidence travels with depth.** `PhotoMeta.confidence_path` is an 8-bit PNG with
+  ARKit's 0, 1 and 2; `mesh/tsdf` keeps confidence 2 by default (`min_confidence`).
+- **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `prior` (the phone's poses, the
+  default) or `preview` (registered poses, the prior for held photographs).
+- **A stage's version is in its cache key** (RC-03 §1): `Stage(name, version, backends, fn)`.
+- **The share bundle is data only:** `mesh.glb` and `about.json`, built from RC-04 §3.2's
+  allow-list; the gateway serves one fixed viewer page of its own at `/s/{share_id}/`. A share id
+  carries at least 128 random bits.
+- **The files route** serves only `recce/reconstructions/*/products/` and refuses any other path.
+- **Intrinsics.** The engine converts the principal point to COLMAP's convention (pixel centre at
+  0.5, 0.5) on ingest and records it under `conversions`.
+
+### contracts/engine-api
+
+The Studio engine's HTTP API (contract 2). Copied from the build plan as it stood on 2026-12-23. The import and share
+rows are the likeliest to go stale: check them against `src/recon/service/app.py` and amend this
+page when they differ.
+
+Base `http://127.0.0.1:<port>/api/v1`. Every request except `GET /health` and `POST /pair`
+carries `Authorization: Bearer <token>`. JSON unless stated.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /health` | | `{"ok": true, "version": "..."}` |
+| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["http://..."]}`; the Studio UI shows it |
+| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "..."}`; single use |
+| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null}]` |
+| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
+| `POST /projects` | `{"name"}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`) |
+| `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id"}` |
+| `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
+| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
+| `GET /projects/{id}/events` | | Server-sent events, below |
+| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use |
+| `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
+| `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
+| `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
+| `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
+| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
+| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done or failed", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down) |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
+| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
+| `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
+
+### contracts/event-stream
+
+The engine's event stream (the second half of contract 2).
+
+Events (`event: <type>`, `data: <json>`): `photo_received {photo_id}`, `photo_registered
+{camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, reason}`,
+`gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress, stages}`.
+Each event carries `id: <seq>`, numbered per project; `preview` and `gaps` return the `seq` read
+before their snapshot, so a client drops the buffered events at or below it.
+
+With device poses ([ADR-0001](ADR-0001-preview-poses-from-the-device.md), 2026-12-23) a
+photograph is placed when it lands and never moves: `photo_placed {camera}`, then
+`photo_confirmed {camera}` when the images join it (`confirmed`, `agreement_m`), `points_added
+{count, xyz, rgb}`, `points_reset {points, cameras}` after the end-of-run adjustment, and
+`surface_updated {version, file, floor_z, triangles, views}` for the TSDF surface the preview
+grows from the depth. `gaps_updated` also carries `left_out`, the count per kind of the smaller
+gaps it does not list. `photo_registered` and its `reset` remain for photographs without device
+poses. Cameras carry `placed_by` (`device` or `images`) and `depth_m`; the snapshot carries
+`surface`, `floor_z` and `latency`.
+
+The phone talks only to this API (pair, start a run, send photos, end the run).
+
+### contracts/server-api
+
+The Recce server's API (contract 3). Copied from the build plan as it stood on 2026-12-23. The share rows
+are the likeliest to go stale: check them against `src/recon/server/app.py` and amend this page
+when they differ.
+
+Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's;
+E2E-1 issues them from a pairing code as in contract 2).
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs |
+| `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing |
+| `GET /blobs/{sha256}` | | raw bytes |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1"}` | `{"job_id"}` |
+| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
+| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
+| `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204` |
+| `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
+| `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
+| `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |
+| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
+| `GET /shares` | | `[{"share_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first |
+| `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
+
+The server also answers three routes the table above does not list (from `src/recon/server/app.py`):
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /health` | | `{"ok": true, "name": "..."}` |
+| `POST /pairing/start` | | Only from the server's own machine (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint": null, "scheme": "http"}` |
+| `POST /pair` | `{"code": "...", "client_name": "..."}` | `{"token", "server_name", "fingerprint": null, "scheme": "http"}`; single use; a wrong code is `403`, and repeated wrong codes void the code |
+
+The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
+(a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
+
+### contracts/share-gateway
+
+The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
+(a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
+expired share answers `410` with a short page. A protected share answers `401` with a password
+form until `POST /s/{share_id}/` (form field `password`) succeeds with `303` and a one-hour signed
+cookie scoped to `/s/{share_id}/`; five wrong passwords per share in five minutes answer `429`. The
+gateway counts each served index page in `.views/` beside the bundles; settings live in `.meta/`.
+
+### contracts/agent-stage
+
+The agent's stage interface (contract 4).
+
+```python
+# src/recon/stages/__init__.py
+StageFn = Callable[
+    [dict[str, Path], dict, Path], dict[str, Path]
+]  # inputs, params, workdir -> outputs
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    version: str
+    backends: tuple[str, ...]
+    fn: StageFn
+
+
+STAGES: dict[str, Stage] = {"mesh/tsdf": ..., "datasheet/full": ...}
+```
+
+The build plan placed this interface in `src/recon/agent/stages.py` and typed `Stage` as the
+callable; the code puts the registry in `src/recon/stages/` and `Stage` is the record above.
+
+`STAGES` lives in `src/recon/stages/` and is imported by both the server (placement and cache
+keys) and the agent (execution).
+
+## Constraints
+
+Non-negotiables. A change to one needs an ADR that supersedes it (RC-04 §1 holds the rationale).
+
+| Anchor | Constraint | Source |
+|---|---|---|
+| §constraints/C1 | The preview first: any choice that trades preview speed against anything else favours the preview, except honesty about scale and coverage | owner, 2026-11-29 |
+| §constraints/C2 | The laptop alone is a complete product; more machines make it faster and complete, never different | brief §1 |
+| §constraints/C3 | Nothing leaves without a statement: every result carries its frame, scale state, coverage and provenance | RC-03 §5 |
+| §constraints/C4 | The originals never leave the person's disk; only the working set travels | owner, 2026-11-27 |
+| §constraints/C5 | The licensing boundary: MIT code, copyleft tools only as separate processes, restricted weights never shipped, no data in the repository | [LICENSING](../LICENSING.md) |
+| §constraints/C6 | Private by default: interiors and robot captures stay on the person's machines; renting a GPU needs a human's go each time | RC-04 §1 |
+| §constraints/C7 | Whatever hardware the person has: Metal, CUDA, HIP or Vulkan, or only a CPU; nothing assumes an NVIDIA box | RC-04 §1 |
+| §constraints/C8 | The engine is the product and the faces are thin: UI, HTTP API, MCP and CLI hold no logic of their own | RC-04 §1 |
+| §constraints/C9 | A scale statement is one of four states (`metric`, `metric-from-priors`, `scaled-by-markers`, `arbitrary`); a learned model never sets scale | RC-03 §1; RC-P8 |
+| §constraints/C10 | Only the share gateway serves the open internet, read-only; it has no route to the store or the coordinator | RC-04 §3.2 |
+
+Constraint C6 is stated but not enforced in code: `stays_home` is written to `project.json` and
+no placement rule reads it yet.
+
+## Stack
+
+Locked choices. "Decided" names who decided and when; an ADR number replaces it when one exists.
+
+| Anchor | Layer | Choice | Decided | Status |
+|---|---|---|---|---|
+| §stack/engine | Engine language | Python 3.12, one package `recon`, `uv`, `ruff`, `pytest` | RC-04 §2.1 (Step 0) | Built |
+| §stack/registration | Registration | COLMAP through pycolmap 4.2; global mapping for a whole set, incremental for the preview | RC-P1 | Built in the preview |
+| §stack/dense | Dense, mesh, texture, splat | PatchMatch (CUDA, HIP), Delaunay and TSDF meshing, mvs-texturing, gsplat on CUDA, Brush on the laptop | RC-04 §2.3 | TSDF mesh built; the rest planned |
+| §stack/service | Engine service | FastAPI on Uvicorn; JSON over HTTP; server-sent events | RC-04 §2.4 | Built |
+| §stack/ui | Web UI | SvelteKit 3, Svelte 5, Vite 8, static build; three.js | owner, 2026-12-22 | Built |
+| §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Planned |
+| §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
+| §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
+| §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
+| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | Planned (E2E-2); today a six-digit code and a bearer token |
+| §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
+| §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
+| §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
+| §stack/gate | The gate | `make check`: ruff, pytest, `make ui` (svelte-check and `node --test`), strict mkdocs build, `scripts/check_docs.sh` | AGENTS.md | Built |
+
+## Map
+
+The state board for the tech plane. When an RFC closes into an ADR, six places change together:
+the new ADR file, the RFC's status, this table's RFC row, this table's ADR rows, the stack entry if
+the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
+
+### RFCs
+
+Every RFC is Draft v0.1, opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three). "Closing gate" names the point in the
+build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
+test, **owner captures** are the first real captures after Step 0.
+
+| RFC | Title | Status | Closes into | Closing gate |
+|---|---|---|---|---|
+| [RFC-0001](../rfc/RFC-0001-preview-budget.md) | The preview's budget | Draft v0.1 | ADR (pending) | First build |
+| [RFC-0002](../rfc/RFC-0002-coverage-rule-thresholds.md) | The coverage rule's thresholds | Draft v0.1 | ADR (pending) | First build, against reference scans |
+| [RFC-0003](../rfc/RFC-0003-partitioning-large-registrations.md) | Partitioning large registrations | Draft v0.1 | ADR (pending) | RC-P7 |
+| [RFC-0004](../rfc/RFC-0004-rented-agents.md) | Rented agents: provider and access rule | Draft v0.1 | ADR (pending) | RC-P7 |
+| [RFC-0005](../rfc/RFC-0005-when-renting-pays.md) | When renting pays | Draft v0.1 | ADR (pending) | RC-P7 |
+| [RFC-0006](../rfc/RFC-0006-when-an-original-travels.md) | When an original must travel | Draft v0.1 | ADR (pending) | Owner captures |
+| [RFC-0007](../rfc/RFC-0007-one-project-on-two-computers.md) | One project on two computers | Draft v0.1 | ADR (pending) | Owner captures |
+| [RFC-0008](../rfc/RFC-0008-texturing.md) | Texturing quality | Draft v0.1 | ADR (pending) | First build with a textured product |
+| [RFC-0009](../rfc/RFC-0009-refraction-and-housing-ports.md) | Refraction through housing ports | Draft v0.1 | ADR (pending) | Underwater benchmark capture |
+| [RFC-0010](../rfc/RFC-0010-the-develop-module.md) | The develop module | Draft v0.1 | ADR (pending) | Develop module build |
+| [RFC-0011](../rfc/RFC-0011-point-level-of-detail.md) | The point level-of-detail format | Draft v0.1 | ADR (pending) | First scene past the scene's point budget |
+| [RFC-0012](../rfc/RFC-0012-next-best-view.md) | Capture advice: next-best view | Draft v0.1 | ADR (pending) | Second capture run of the first build |
+| [RFC-0013](../rfc/RFC-0013-recipe-selection.md) | Recipe selection | Draft v0.1 | ADR (pending) | Owner captures |
+| [RFC-0014](../rfc/RFC-0014-benchmark-set.md) | The benchmark set | Draft v0.1 | ADR (pending) | First build's room |
+| [RFC-0015](../rfc/RFC-0015-dense-path-on-macs.md) | A dense path on Macs | Draft v0.1 | ADR (pending) | First build on a Mac |
+| [RFC-0016](../rfc/RFC-0016-sharing-with-live-lidar.md) | Sharing with live lidar scouting | Draft v0.1 | ADR (pending) | The live lidar vision's first prototype |
+| [RFC-0017](../rfc/RFC-0017-photo-identity-in-outgoing-documents.md) | Photo identity in outgoing documents | Draft v0.1 | ADR (pending) | Owner captures |
+| [RFC-0018](../rfc/RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | ADR (pending) | The first build that needs a structured model |
+| [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
+
+### ADRs
+
+| ADR | Title | Status |
+|---|---|---|
+| [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted |
+
+### Decisions awaiting an ADR
+
+Decisions made in the concept package or by the owner that no ADR records yet. Each is a direct
+ADR (no RFC) once the first build confirms it:
+
+- Python as the engine language, revisited only on a measurement (RC-04 §2.1).
+- Content-addressed files as the artifact store; SQLite per project and per coordinating machine (RC-04 §2.5).
+- The own pull protocol with 60 s leases (RC-04 §3.3).
+- The Studio in Electron, with SvelteKit for the web UI (owner, 2026-11-27 and 2026-12-22).
+- The five modules and who coordinates what (owner, 2026-12-22).
+- Scale is stated, never inferred; a learned model never sets it (RC-P8, RC-01).
+- Recipes and tuned settings live in a private repository (owner, 2026-11-26).
+
+## Changelog
+
+- **v0.1, 2026-12-23.** First version. Components from the code at the head of 2026-12-23;
+  contracts 2 to 4 moved here from the build plan, as they stood on main, with the build plan's
+  amendments that bear on them folded in as "Rules that hold across the contracts"; constraints
+  and stack from RC-04 v0.5; the map lists the nineteen RFCs opened from RC-04 §12.

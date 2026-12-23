@@ -1,7 +1,7 @@
 # Tools overview
 
 The catalogue of every tool, library, model, format and product that bears on the photogrammetry
-project, kept open as a lookup while designing and prototyping. It merges the two research notes
+project, kept open as a lookup while designing and prototyping. It merges the two dated research notes
 ([landscape](../wip/research-landscape-2026-11-23.md),
 [Metashape and underwater](../wip/research-metashape-underwater-2026-11-23.md)) with a licence and
 platform pass done the same day. As of 2026-11-23.

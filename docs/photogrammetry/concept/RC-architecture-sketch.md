@@ -6,8 +6,8 @@ prototypes test, and every library choice is a candidate, not a decision.*
 
 **Version:** 0.1 · Draft · 2026-11-23
 **Inputs:** [brief](RC-brief.md) · [tools overview](../../reference/tools-overview.md) ·
-[primer](../../reference/photogrammetry-primer.md) · [hardware](../../wip/hardware-and-parallelism.md) ·
-[robotics-lab contract](../../wip/robotics-lab-contract.md)
+[primer](../../reference/photogrammetry-primer.md) · [hardware](../../reference/hardware-and-parallelism.md) ·
+[robotics-lab contract](../../reference/robotics-lab-contract.md)
 
 ---
 
@@ -423,6 +423,11 @@ Recommendations for the prototypes to confirm, not locked decisions.
   mesh-from-splat, underwater splats, splat LOD/tiles.
 
 ## 10. Open questions (feed RC-04 and the prototypes)
+
+*As of 2026-12-23 this list is the record of the sketch's questions. Where each stands, and the RFC
+that takes the open ones, is [RC-04 §12](RC-04-technical-architecture.md). The sketch says
+"worker" where RC-04 says "render agent"; the glossary in [RC-00](RC-00-introduction.md) maps the
+terms.*
 
 1. Engine language beyond the first version: Python throughout, or Rust for the coordinator and
    worker agent? Closes on RC-P1, RC-P2 and RC-P7 evidence.

@@ -1,8 +1,8 @@
 # Recce Studio web UI
 
 The Studio's web UI (module 4 of the first end-to-end slice, E2E-1; see
-[the build plan](../../docs/wip/build-plan-e2e-2026-12-22.md)). It talks only to Contract 2, the Studio engine's HTTP
-API, and Amendment 1 of the plan where that differs.
+[the technical architecture reference](../../docs/adr/RC-TA.md)). It talks only to the Studio engine's HTTP
+API (RC-TA, "Contract 2").
 
 SvelteKit with TypeScript, `adapter-static` (a single-page app built to `build/`), three.js for the scene.
 The engine serves `build/` and answers `/api/v1`; the app needs the fallback page `build/index.html` for any
@@ -117,8 +117,8 @@ the `.ts` extension. Playwright (approved in RC-04 section 8) is not added, so n
 
 ## Notes
 
-- Fonts: the UI asks for IBM Plex Sans and Mono and falls back to system fonts. The font files are not
-  shipped; adding them is the owner's decision (RC-05 section 3).
+- Fonts: IBM Plex Sans, Mono and Serif are bundled through `@fontsource` (owner, 2026-12-23; RC-05
+  section 3), with system fonts as the fallback.
 - The event stream is read with `fetch`, not `EventSource`, because `EventSource` cannot send the bearer header.
   The view subscribes before it loads the snapshot and skips cameras the snapshot already holds.
 - Assumed field names the contracts leave open: see "Assumptions" below.

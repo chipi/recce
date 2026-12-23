@@ -4,7 +4,7 @@ Canonical, tool-agnostic instructions for any coding agent working in this repos
 
 ## What this project is
 
-An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes, gaussian splats) and reports what it knows and what it does not: scale, frame, coverage and uncertainty. Read [README.md](README.md) and [docs/photogrammetry/concept/RC-brief.md](docs/photogrammetry/concept/RC-brief.md) first. The project is Recce, in its concept phase: prototypes (the technology) and mock-ups (the product) run side by side. Domain terms come first; see "Terminology" in the brief.
+An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes, gaussian splats) and reports what it knows and what it does not: scale, frame, coverage and uncertainty. Read [README.md](README.md) and [docs/photogrammetry/concept/RC-brief.md](docs/photogrammetry/concept/RC-brief.md) first. The project is Recce. Step 0 (prototypes for the technology, mock-ups for the product) is closed, the concept package is audited (2026-12-23), and the first end-to-end slice is built. Domain terms come first; see "Terminology" in the brief.
 
 ## Repository layout
 
@@ -12,7 +12,9 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 |---|---|
 | `docs/photogrammetry/concept/` | Recce's concept package RC-00..RC-05, narrative docs |
 | `docs/live-lidar/concept/` | Live lidar scouting, a sister product (LL-NN), separated on the owner's decision (2026-11-29) |
-| `docs/reference/` | Standing reference: primer, tools, datasets, product analysis |
+| `docs/prd/`, `docs/uxs/` | The product and UX planes: RC-PA and RC-IA, and the PRDs and UX specs to come |
+| `docs/rfc/`, `docs/adr/` | The tech plane: RFCs (open questions) and ADRs (settled decisions); RC-TA, the technical reference, sits with the ADRs |
+| `docs/reference/` | Standing reference: primer, tools, datasets, product analysis, the Step 0 close-out, the RC audit |
 | `docs/wip/` | Dated research, reviews and drafts; may be superseded |
 | `docs/LICENSING.md` | The licensing boundary rules |
 | `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, stages, share gateway; `recon studio|server|agent|share` |
@@ -27,7 +29,8 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 ## Doc system
 
 - The concept package RC-00..RC-05 is narrative prose in `docs/photogrammetry/concept/`.
-- Formal artifacts come later: `docs/prd`, `docs/rfc`, `docs/adr`, `docs/uxs`, with reference docs PA, IA and TA.
+- Formal artifacts live in `docs/prd`, `docs/rfc`, `docs/adr`, `docs/uxs`, with reference docs `RC-PA` (in `docs/prd`), `RC-IA` (in `docs/uxs`) and `RC-TA` (in `docs/adr`). PRDs are `PRD-NNNN`, UX specs `UXS-NNNN`, RFCs `RFC-NNNN` and ADRs `ADR-NNNN`, four digits each.
+- A change to a reference document, an RFC's status or an ADR updates RC-TA's map, the RFC index and the dependent documents in the same commit.
 - Each PRD has a "Why this is a PRD" sentence.
 - Each RFC has "Why this is an RFC", "Alternatives considered" and "Closing evidence".
 - ADRs are append-only and short; a changed decision is a new ADR that supersedes the old one. Each has a Status (Accepted or Superseded) and "Alternatives considered".

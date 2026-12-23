@@ -1,11 +1,12 @@
 # RC-02 — Project Concept
 
-**Version:** 0.3 · Draft
-**Date:** 2026-12-22
-**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.12 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
+**Version:** 0.4 · Draft
+**Date:** 2026-12-23
+**Audit:** [2026-12-23](../../reference/RC-audit-2026-12-23.md); not marked v1.0: it waits on the owner's confirmation of the architecture choices marked *(proposed)* in RC-04, which RC-02 repeats.
+**Inputs:** [RC-01 Vision](RC-01-vision.md) v0.13 · [RC-03 Data Catalog](RC-03-data-catalog.md) ·
 [RC-04 Technical Architecture](RC-04-technical-architecture.md) ·
 [RC-05 Design System](RC-05-design-system.md) · [brief](RC-brief.md) ·
-[Step 0 close-out](../../wip/step0-closeout-2026-11-27.md)
+[Step 0 close-out](../../reference/step0-closeout-2026-11-27.md)
 
 ---
 
@@ -36,7 +37,7 @@ photogrammetrist who bought a €20,000 workstation because 1,500 RAW photograph
 site would not assemble on a laptop in a day. The owner's complaints about existing tools' output
 (brief §0) each got a first number in Step 0: blurry textures, melted geometry, holes, colour
 seams, wrong colour underwater, untrustworthy scale, slowness
-([Step 0 close-out](../../wip/step0-closeout-2026-11-27.md), "The seven complaints").
+([Step 0 close-out](../../reference/step0-closeout-2026-11-27.md), "The seven complaints").
 
 ## What it covers
 
@@ -106,7 +107,7 @@ products).
 [RC-04](RC-04-technical-architecture.md) fixes the stack and proposes the shape of the build for
 the owner to confirm:
 
-- A Python engine (`recon`) on COLMAP through pycolmap; dense depth on CUDA and HIP workers,
+- A Python engine (`recon`) on COLMAP through pycolmap; dense depth on CUDA and HIP render agents,
   gsplat on CUDA; Brush for splats on the laptop (to verify in the build).
 - Five modules with one responsibility each *(owner, 2026-12-22)*: the Studio coordinates the
   preview; a Recce server (at home, in the cloud or inside the Studio) coordinates full passes
@@ -126,7 +127,7 @@ yet created *(owner, 2026-11-26)*.
 The build starts with an object on a table, then a whole room (brief §4). The first build's test
 is RC-01's smallest (RC-04 §11): one room at home, two capture runs with the
 phone, the preview naming gaps after the first run and the second closing them, the full pass on
-one GPU worker, and the datasheet checked against a measured reference. Then RC-P7, the test of
+one GPU render agent, and the datasheet checked against a measured reference. Then RC-P7, the test of
 the central bet that the work splits across machines and a rented GPU.
 
 ## What success looks like
@@ -144,7 +145,7 @@ RC-01, "What success looks like", holds the full list. In one line each:
 Step 0 proved the parts on public datasets: registration on three machines and three architectures,
 dense depth on CUDA and HIP, scale from a robot's poses within 0.021%, an agent finding a weak
 region from the quality state, mesh and splat together in a browser at 50 to 60 frames a second
-([Step 0 close-out](../../wip/step0-closeout-2026-11-27.md)). It did not test the central bet:
+([Step 0 close-out](../../reference/step0-closeout-2026-11-27.md)). It did not test the central bet:
 splitting the work across machines and a rented GPU (RC-P7) was never run. A room from inside
 photographs alone (RC-P10) was not proven, and the preview's speed, photograph by photograph, is
 not measured (RC-01, bet 1). RC-02 describes a project whose core is still a bet.

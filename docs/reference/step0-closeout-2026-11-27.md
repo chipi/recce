@@ -2,7 +2,7 @@
 
 The input to RC-01 Vision. It states what Step 0 set out to prove, what it proved and did not,
 what the mock-ups settled, and what carries into the build. The numbers come from
-[Step 0 status and findings](step0-status.md) and from each prototype's and mock-up's README,
+[Step 0 status and findings](../wip/step0-status.md) (a dated working note, 2026-11-25) and from each prototype's and mock-up's README,
 which hold the full results and their "Not covered" lists; this report adds no new measurement.
 
 ## What Step 0 set out to do
@@ -104,7 +104,7 @@ number (RC-P4, RC-P12):
 
 Seven mock-ups were built on real prototype output, except RC-M5, which is synthetic by design.
 The owner kept every concept of RC-M1 to RC-M7, the coach on RC-M1 and RC-M2 included; what goes into the product is
-decided when the build starts. The patterns they share ([visual ideas](visual-ideas.md)):
+decided when the build starts. The patterns they share ([visual ideas](../wip/visual-ideas.md), a dated working note):
 
 - **The reconstruction as a story with evidence** (RC-M1, RC-M3): the run replayed camera by
   camera, a debrief whose every claim opens its evidence in the scene, and a claim without

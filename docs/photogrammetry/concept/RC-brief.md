@@ -6,9 +6,9 @@
 **Prefix:** RC
 **Name:** Recce (chosen 2026-11-24; formerly the working name "photogrammetry")
 **Date:** 2026-11-23
-**Inputs:** [landscape research](../../wip/research-landscape-2026-11-23.md) ·
-[robotics-lab contract](../../wip/robotics-lab-contract.md) ·
-[hardware and parallelism](../../wip/hardware-and-parallelism.md)
+**Inputs:** [landscape research](../../wip/research-landscape-2026-11-23.md) (a dated note, 2026-11-23) ·
+[robotics-lab contract](../../reference/robotics-lab-contract.md) ·
+[hardware and parallelism](../../reference/hardware-and-parallelism.md)
 
 ---
 
@@ -228,7 +228,7 @@ subjects are the conditions the owner shoots in, not an edge case to ignore.
 $3,499 for the Professional edition with network processing. Its distribution splits work per
 task onto workers sharing one storage path; it documents CUDA and OpenCL but not Metal; and its
 2.3 release trains no gaussian splats and models no underwater refraction
-([research](../../wip/research-metashape-underwater-2026-11-23.md)). Those four gaps are this
+([research note of 2026-11-23, dated history](../../wip/research-metashape-underwater-2026-11-23.md)). Those four gaps are this
 project's openings.
 
 *Pending:* the minimal feature set — table stakes versus differentiators — is drafted in the
@@ -390,15 +390,16 @@ The hard parts here are computational and distributed; the architecture cannot b
 until they are proven. A prototype counts as **proven** when it meets its stated criterion — not
 when it looks plausible. A failure with its evidence is also a result.
 
-*Restructured 2026-11-24* after the [advisor review](../../wip/review-fable-2026-11-23.md): the
+*Restructured 2026-11-24* after the [advisor review of 2026-11-23, dated history](../../wip/review-fable-2026-11-23.md): the
 platform matrix merged into the baseline; the iMac Pro dropped from the prototypes; distribution
 moved onto a large set with dense depth as its unit of work; quality state moved early with a
 hold-out test; every criterion made measurable. Development runs on
 [public datasets](../../reference/public-datasets.md) until the owner's own captures and the
 friend's dive set arrive. Numeric tolerances were agreed with the owner on 2026-11-24.
 
-**Progress** is kept in [Step 0 status and findings](../../wip/step0-status.md); each prototype's
-README holds its numbers.
+**Progress** closed with the [Step 0 close-out](../../reference/step0-closeout-2026-11-27.md); each
+prototype's README holds its numbers. The running log of the work is the
+[Step 0 status note, dated 2026-11-25](../../wip/step0-status.md).
 
 **Old numbers → new:** P1 and P2 → P1 · new P2 · P6 → P3 · new P4 · P7b → P5 · P7 → P6 · P3 → P7 ·
 P4 → P8 · P5 → P9 · P9 → P10 · P10 → P11 · P8 → P12.
@@ -406,7 +407,7 @@ P4 → P8 · P5 → P9 · P9 → P10 · P10 → P11 · P8 → P12.
 **Two tracks, one meeting point** *(owner, 2026-11-24)*. Step 0 runs two tracks side by side. Below,
 the **prototypes** (RC-P1..P13) prove how the technology works. Above, the **mock-ups** (RC-M<n>,
 in `mockups/`) work out how the product looks and behaves: every concept in the
-[visual ideas](../../wip/visual-ideas.md) catalogue is mocked, looked at and critiqued before anything
+[visual ideas](../../wip/visual-ideas.md) catalogue (a dated working note) is mocked, looked at and critiqued before anything
 is built. A mock-up is proven when the owner has judged it on screen and the concepts it carries
 are kept, changed or dropped with a reason. Mock-ups use real outputs from the prototypes wherever
 they exist (RC-P1's cameras and points first), so the picture shows real data, not invented data.

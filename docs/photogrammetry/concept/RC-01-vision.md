@@ -1,8 +1,9 @@
 # RC-01 — Vision
 
-**Version:** 0.12 · Draft
-**Date:** 2026-11-29
-**Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../../wip/step0-closeout-2026-11-27.md) ·
+**Version:** 0.13 · Draft
+**Date:** 2026-12-23
+**Audit:** [2026-12-23](../../reference/RC-audit-2026-12-23.md); not marked v1.0: it waits on the owner's decision on how a robot's capture run meets Recce ([RFC-0019](../../rfc/RFC-0019-robot-link.md)).
+**Inputs:** [brief](RC-brief.md) · [Step 0 close-out report](../../reference/step0-closeout-2026-11-27.md) ·
 [architecture sketch](RC-architecture-sketch.md) · [use cases](RC-use-cases.md) ·
 the owner's direction after Step 0 (2026-11-27) · the review of v0.10 and the owner's decisions
 on it (2026-11-29): photogrammetry only, standard terms first
@@ -93,7 +94,7 @@ second. Photographs are harder: a few hundred frames, far apart, with no positio
 Recce's job is to bring that scanner feeling to photographs anyway, and everything else in the
 product comes after it.
 
-**The preview is a deliberate compromise.** The quick pass that builds it does not aim at the best
+**The preview is a deliberate compromise.** The preview pass that builds it does not aim at the best
 reconstruction; it aims at the quickest one that is right about the gaps. Reduced photographs; each new photograph
 matched against its likely neighbours instead of every other one; added to the model that is
 already there instead of solved again from the start; a sparse shape, no dense geometry, unless
@@ -199,11 +200,11 @@ The same product appears in a few places, built once.
 
 | Surface | Who uses it | Where | What runs there |
 |---|---|---|---|
-| **Recce Studio** (desktop, macOS and Windows, Linux too) | The person running the capture | Their laptop, in the field or at home | The interface, the local engine, the quick pass; the full pass when the laptop has the GPU for it; sends the rest out |
+| **Recce Studio** (desktop: macOS first, then Linux and Windows) | The person running the capture | Their laptop, in the field or at home | The interface, the local engine, the preview; the full pass when the laptop has the GPU for it; sends the rest out |
 | **Recce on the web** | The same person away from the laptop; anyone a model is shared with | A browser, reaching the person's own home machine, or a shared link | The same interface as the Studio; the viewer and the presentation for shared models |
 | **Capture app** (iPhone first) | The person capturing with a phone | On site | Photographs with position and depth; live coverage while shooting; sends to the Studio |
-| **Station** for robots | A robot and its operator | Beside the operator, or on the robot | Receives capture sets, runs the quick pass, returns the gap list for the next run |
-| **Workers** | Nobody directly | Home machines, rented GPUs | The full pass |
+| **Station** for robots | A robot and its operator | Beside the operator, or on the robot | Receives capture sets, runs the preview, returns the gap list for the next run |
+| **Render agents** | Nobody directly | Home machines, rented GPUs | The full pass |
 | **Agents** | A person's own agent | Anywhere | Everything above, through MCP |
 
 **The Studio is the website, packaged.** One web application (the interface, the 3D scenes,
@@ -240,7 +241,7 @@ decided by the owner) is:
 | | Heritage diver | Survey drone | Robot in a hazard | Enthusiast | Estate agent |
 |---|---|---|---|---|---|
 | **A capture run** | A dive | A battery | A pass inside | A walk round the subject | A room, a façade |
-| **Time for the quick pass** | The surface interval | The battery swap | Between passes, within the run's time budget | Before packing up | Before handing back the keys |
+| **Time for the preview** | The surface interval | The battery swap | Between passes, within the run's time budget | Before packing up | Before handing back the keys |
 | **How photos reach Recce** | Card to laptop on the boat | Card to laptop at the site | Selected frames over radio; the full set on return | Phone or card to laptop | Capture app, drone card |
 | **What gives the scale** | Reference markers on the site, a refractive camera model | GPS with RTK, control points | The robot's own poses and depth | The phone's position and depth, or a scale bar | The phone's position and depth |
 | **The hard part** | Refraction, colour lost in water | Height, distortion, large areas | A weak link, smoke, darkness | Shine, thin parts | Plain walls, many rooms |
@@ -308,7 +309,7 @@ anything to; a Recce server is the person's own, at home or on a machine they re
 
 Global camera solving made the mapping step three to four times faster than incremental mapping
 in Step 0 (RC-P1, on 14 to 38 photographs); finding and matching features now takes longer than
-mapping, and that is the part a quick pass has to shrink. Gaussian splats made reconstructions
+mapping, and that is the part the preview has to shrink. Gaussian splats made reconstructions
 something people want to look at. A capture app on a phone records position and depth with every
 photograph, and robots and drones carry the same. A CUDA GPU rents for about a third of a dollar
 an hour. Agents can drive tools, and local models run beside them. The desktop tools were built
@@ -320,12 +321,12 @@ still going on.
 **At home, with the phone and the Studio.** The capture app and an object on a table, then a
 whole room. It is the enthusiast's and the estate agent's capture at its smallest, and the room
 is the robots' world. The smallest version that tests the idea: one room, two capture runs, the
-quick pass naming gaps after the first, the second closing them, the full pass on one remote GPU,
+preview naming gaps after the first, the second closing them, the full pass on one remote GPU,
 and the datasheet checked against a measured reference.
 
-**The quick pass and the full pass, split, from the start.** The quick pass on the laptop and
+**The preview and the full pass, split, from the start.** The preview on the laptop and
 the full pass on a rented GPU and home machines, measured at every hand-off (what is sent, how
-long it takes, what it costs, how long each pass runs). Borrowed power and the quick pass are
+long it takes, what it costs, how long each pass runs). Borrowed power and the preview are
 what every capture depends on, so they are built first.
 
 The drone, the dive and the robot in a hazard follow on the same shape; Step 0 already measured
@@ -367,6 +368,10 @@ in Step 0 measured it. It starts in the
 [LL-01 live lidar vision](../../live-lidar/concept/LL-01-vision.md).
 
 ## Open
+
+The questions that need a technical decision are consolidated in
+[RC-04 §12](RC-04-technical-architecture.md), with an RFC each. What stays here is what only this
+document can say.
 
 - **The preview.** At which reduced resolution, how it adds a photograph or a run without starting over, how
   fast it runs on a laptop without a GPU, and how close it looks to the final model.

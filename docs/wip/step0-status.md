@@ -2,7 +2,8 @@
 
 Where the prototypes and mock-ups of [Step 0](../photogrammetry/concept/RC-brief.md) stand, and what they found.
 Each prototype's README in `prototypes/` holds its full numbers and its "Not covered" list; this
-page is the summary. Updated 2026-11-25; see "Resume here" for the handover.
+page is the summary. Updated 2026-11-25; see "Resume here" for the handover. This page is a dated working note: the settled summary is the
+[Step 0 close-out](../reference/step0-closeout-2026-11-27.md).
 
 ## Prototypes
 
@@ -14,11 +15,11 @@ page is the summary. Updated 2026-11-25; see "Resume here" for the handover.
 | [RC-P4 Dense, mesh, texture and splat, measured](https://github.com/chipi/recce/tree/main/prototypes/RC-P4-products) | **Proven** | Courtyard dense and mesh scored with the ETH3D tool (F1 at 5 cm: 0.35 with RC-P1 poses, 0.88 with ground-truth poses); splats on garden (PSNR 27.7) and counter (29.2); textured mesh via texrecon; all seven complaint measurements have a first number (underwater colour from RC-P12, on images). The courtyard splat at 30,000 steps reaches 18.2 dB, no better than at 7,000, so steps are not the cause. The texture-side parts of measurements 1 and 4 (2026-11-25): a texel covers a median 10.2 mm on seen faces; 89% of the textured area comes from exactly one photo, 11% is hole-filled; colour difference across seams (median ΔE 2.48) is close to that inside patches (2.14) |
 | [RC-P5 RAW to a consistent set](https://github.com/chipi/recce/tree/main/prototypes/RC-P5-raw) | **Proven** on one scene (pipes) | The minimal rawpy route registers 14/14 with the lowest white-balance spread and is chosen |
 | [RC-P6 Mesh and splat in the browser](https://github.com/chipi/recce/tree/main/prototypes/RC-P6-viewer) | **Proven** | The RC-P4 courtyard mesh and a 1,000,000-gaussian splat load together in three.js + Spark at 59.9 fps (display-limited) in Chromium on the X3's iGPU; the Rerun export is verified with Rerun's CLI. iPhone 15 Pro (owner, 2026-11-26): 50.0 fps against 30, at 1024 px atlases, after a fix to how the page decodes them. M4 Pro (owner, 2026-11-26): 60.0, 59.9 (Chrome) and 58.8 fps (Safari) on a 60 Hz display, judged by the owner to meet 60. The splat looks poor from outside the capture positions (needles, floaters); quality is not a clause |
-| RC-P7 Distribution on a large set | Deferred to the build phase | [GPU rental spec](gpu-rental-p7.md) ready. Owner (2026-11-26): important, but not piloted in Step 0 |
+| RC-P7 Distribution on a large set | Deferred to the build phase | [GPU rental spec](../reference/gpu-rental-p7.md) ready. Owner (2026-11-26): important, but not piloted in Step 0 |
 | [RC-P8 Learned and classical, compared](https://github.com/chipi/recce/tree/main/prototypes/RC-P8-learned) | **Proven** | MapAnything + bundle adjustment comes close to COLMAP on ETH3D and covers frames COLMAP drops on two ARKit videos, but fails without warning on two others; its metric scale is off by up to 29% (ETH3D) and 41% (ARKit). Owner's decision: an optional second route beside COLMAP, kept only after an agreement check, never the source of scale. The check (built 2026-11-25) gets 15 of 16 runs right with no wrong pass; once checked, the route keeps 1–13 frames COLMAP lacks, since on the low-texture videos the learned model is wrong and is rejected |
 | [RC-P9 A robot's capture set](https://github.com/chipi/recce/tree/main/prototypes/RC-P9-robot-capture) | **Proven** on the 1.2 m fixture | Scale error 0.021% (limit 0.5%), placement error 0.18% of extent (limit 1%) |
 | [RC-P10 A room from inside](https://github.com/chipi/recce/tree/main/prototypes/RC-P10-room) | **Not proven** | Against the Faro scans of three visits the TSDF mesh meets the wall-length limit (2% or 2 cm) on 183 of 190 distances; all seven failures are 1.0–1.1 m pairs in 42444858, 2.2–3.8 cm short, where the ARKit-posed reference agrees with Faro (−0.08%), so they are the mesh's own. The earlier reading that the reference explains the failures held in two rooms only and is withdrawn. Against the ARKit-posed reference (five videos): 329 of 332. Splat: walls 323 of 331 against that reference, not checked against Faro. Photos only: `recon components` reports components and breaks (1 of 5 rooms is one model). Open: the cause of 42444858's short walls |
-| RC-P11 The iPhone capture app | Not started | Starts once RC-P8 or RC-P10 shows pose priors help |
+| RC-P11 The iPhone capture app | Not started in Step 0; built since as `apps/ios/` (2026-12-22, build plan E2E-1) | Started once RC-P8 and RC-P10 showed pose priors help; it pairs with the Studio and sends photographs, and its device checks are listed in `apps/ios/README.md` |
 | [RC-P12 Underwater](https://github.com/chipi/recce/tree/main/prototypes/RC-P12-underwater) | **Proven**, one clause moved | AquaMVS: the refractive model measures the board to +0.017% scale and 1.15 mm rigid RMSE, the pinhole model to −1.50% and 5.83 mm (−4.8% on one frame). SQUID: one global white balance on the RAW makes the grey patches grey at 6–19 m (median 1.4°); haze is what remains, and range-based backscatter removal raises contrast (mean 0.21 to 0.47) but tints the near charts. Ranges from our own reconstruction fail on SQUID (8 barely overlapping hazy stereo pairs: 0–1.1% of pixels pass PatchMatch's consistency check), so that clause cannot be met on this data. The open underwater benchmark is [specified](underwater-benchmark-spec.md). The "ranges from the reconstruction" clause moved to the benchmark's site scene S1 (owner, 2026-11-26) |
 | [RC-P13 A structured model from a reconstruction](https://github.com/chipi/recce/tree/main/prototypes/RC-P13-structured) | **Partly proven**, closed by the owner (2026-11-27) | Added by the owner (2026-11-26): one tool-neutral description, Blender as the first tool, three segments. Room (ARKitScenes 42444793): 13 of 13 measured dimensions within 2% or 2 cm of the Faro scan, height −1.5 cm, 1.92 m² of floor tagged unknown, four agent iterations. Cave (Etna lava tube, CC BY 4.0): stations and cross-sections against the LiDAR; on covered sections 11 of 17 widths and heights within 2% or 5 cm (proposed), median −0.9 cm, p95 12 cm; the fork marked unknown. Drone (EuroSDR P4 RTK, no buildings on the site): a 2 m terrain grid against 58 survey points; as mapped with RTK only the ground reads 1.05 m low, 18 of 57 heights within the stated 2σ; after one shift from 7 control points 50 of 50 check points within it, std 0.27 m; the offset splits into the RTK frame (0.12 m, by PPK), the mapper's hold on the priors (0.26 m) and DJI's focal length (0.6% long, 0.28–0.36 m), with 0.25–0.38 m unexplained. Buildings (UseGeo Dataset-1, CC BY-NC-SA; from the providers' poses): our mapper's bend was distortion left in the "undistorted" photos; with an OPENCV lens free our own cameras land 0.26 m from the given, but the surface reads 1.11 m low (focal 1.3% long), the drone's focal-height trade again. LOD1 from a dense cloud against a tolerance fixed beforehand (f414c06) and OpenStreetMap's outlines. Not met: 31 of 49 buildings pass IoU 0.5 (80% needed); with the eaves stated (bias 0.32 m per metre of outline, calibrated on half the buildings) 30 of 31 areas within 2σ (σ a median 29% of the area), 29 of 31 heights; every mapped building is found; merged neighbours and roof-versus-wall outlines fail it |
 
@@ -46,8 +47,7 @@ a 0.6° result into 13°. Every score now counts only cameras that hold points.
 
 **GB10 GPU time.** The DGX serves production LLMs in gpu-mode `prod`, which leaves about 15 GB of
 memory. Recce GPU work runs in a `free` window: by day under the owner's standing go, switched by
-the Recce session as `markodragoljevic`, switched back to `prod` and verified by the homelab
-session. Dense depth needed 1.5 GB of GPU memory and a splat 6.6 GB; the machine peaked at 50 GB in use, 37 GB of it before the runs.
+the Recce session, switched back to `prod` and verified by the homelab session. Dense depth needed 1.5 GB of GPU memory and a splat 6.6 GB; the machine peaked at 50 GB in use, 37 GB of it before the runs.
 
 **Quality state.** Coverage per region is enough for an agent to find a removed region, when the
 removal is local: choosing the region whose removal touches the fewest neighbours matters, since a
@@ -142,7 +142,7 @@ Republish it (read it first, then publish to the same link) whenever a row here 
 - **RC-P10** stays not proven with its cause recorded; pose refinement moves to the build phase.
 - **RC-P13** closes as partly proven, each segment's verdict recorded.
 - **Step 0 ends** when the mock-ups (M2, M3, M4, M6, M7) have the owner's verdicts and a close-out
-  report is written for RC-01 Vision. The report is written: [Step 0 close-out report](step0-closeout-2026-11-27.md) (2026-11-27).
+  report is written for RC-01 Vision. The report is written: [Step 0 close-out report](../reference/step0-closeout-2026-11-27.md) (2026-11-27).
 - **AI is optional; Recce is complete without it.** Every feature works from geometry and rules
   alone and is good enough on its own. AI is opt-in: Recce is an MCP server for a person's own
   agent, and a person can bring their own AI (an OpenAI-compatible endpoint, hosted or local) to
@@ -155,7 +155,7 @@ Republish it (read it first, then publish to the same link) whenever a row here 
 **Deferred by the owner (2026-11-26)**
 
 - **RC-P7** to the build phase: important, but not piloted in Step 0
-  ([spec](gpu-rental-p7.md) ready).
+  ([spec](../reference/gpu-rental-p7.md) ready).
 - **RC-P12's ranges clause** to the underwater benchmark's site scene S1. RC-P12 is otherwise
   proven. Data on the X3: SQUID Satil (MD5 matches Zenodo's) and its evaluation code, AquaMVS core
   and `data.zip` (MD5 matches). SQUID is non-commercial: develop only, never redistribute.
@@ -179,10 +179,10 @@ Republish it (read it first, then publish to the same link) whenever a row here 
   repository, next to the owner's data; the public engine loads them from a path and falls back to
   public defaults. Not built yet; new work keeps engine code generic and tuned values separable,
   so they can move there.
-- **DGX GPU windows:** standing go by day. Message the homelab session before switching; switch with
-  `ssh markodragoljevic@dgx-llm-1 '~/bin/gpu-mode-swap.sh free --json'`; when the work's processes
-  have exited, send it "done"; it switches back to `prod` and verifies both vLLMs. The `claude`
-  account (reached through the Mac mini) runs the jobs and cannot switch modes.
+- **DGX GPU windows:** standing go by day. Message the homelab session before switching; switch the
+  DGX to its `free` mode with its mode-swap script; when the work's processes have exited, send it
+  "done"; it switches back to `prod` and verifies both vLLMs. The unprivileged account that runs
+  the jobs cannot switch modes.
 - **The X3** is shared with eval-harness, which announces its test runs; heavy Recce work stays
   sequential and off cores it pins. The HIP build is the Docker image `recce-p2-colmap-hip:latest`.
 - **Gate:** `make check; echo EXIT=$?` before every commit, never a filtered line; commits land on

@@ -149,91 +149,14 @@ the priors' frame; without, `arbitrary`.
 Positions are camera centres in the world, quaternions camera-to-world in OpenCV camera axes,
 world z up (RC-03 §1).
 
-## Contract 2: the Studio engine's HTTP API
+## Contracts 2, 3 and 4: moved (2026-12-23)
 
-Base `http://127.0.0.1:<port>/api/v1`. Every request except `GET /health` and `POST /pair`
-carries `Authorization: Bearer <token>`. JSON unless stated.
-
-| Method and path | Body | Answer |
-|---|---|---|
-| `GET /health` | | `{"ok": true, "version": "..."}` |
-| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["http://..."]}`; the Studio UI shows it |
-| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "..."}`; single use |
-| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null}]` |
-| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
-| `POST /projects` | `{"name"}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`) |
-| `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id"}` |
-| `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
-| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
-| `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use |
-| `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
-| `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
-| `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
-| `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
-| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
-| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued|running|done|failed", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down) |
-| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
-| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
-| `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
-
-Events (`event: <type>`, `data: <json>`): `photo_received {photo_id}`, `photo_registered
-{camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, reason}`,
-`gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress, stages}`.
-Each event carries `id: <seq>`, numbered per project; `preview` and `gaps` return the `seq` read
-before their snapshot, so a client drops the buffered events at or below it.
-
-With device poses ([ADR-0001](../adr/ADR-0001-preview-poses-from-the-device.md), 2026-12-23) a
-photograph is placed when it lands and never moves: `photo_placed {camera}`, then
-`photo_confirmed {camera}` when the images join it (`confirmed`, `agreement_m`), `points_added
-{count, xyz, rgb}`, `points_reset {points, cameras}` after the end-of-run adjustment, and
-`surface_updated {version, file, floor_z, triangles, views}` for the TSDF surface the preview
-grows from the depth. `gaps_updated` also carries `left_out`, the count per kind of the smaller
-gaps it does not list. `photo_registered` and its `reset` remain for photographs without device
-poses. Cameras carry `placed_by` (`device` or `images`) and `depth_m`; the snapshot carries
-`surface`, `floor_z` and `latency`.
-
-The phone talks only to this API (pair, start a run, send photos, end the run).
-
-## Contract 3: the Recce server's API
-
-Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's;
-E2E-1 issues them from a pairing code as in contract 2).
-
-| Method and path | Body | Answer |
-|---|---|---|
-| `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs |
-| `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing |
-| `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1"}` | `{"job_id"}` |
-| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
-| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204` |
-| `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
-| `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
-| `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |
-| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
-| `GET /shares` | | `[{"share_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first |
-| `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
-
-The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
-(a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
-expired share answers `410` with a short page. A protected share answers `401` with a password
-form until `POST /s/{share_id}/` (form field `password`) succeeds with `303` and a one-hour signed
-cookie scoped to `/s/{share_id}/`; five wrong passwords per share in five minutes answer `429`. The
-gateway counts each served index page in `.views/` beside the bundles; settings live in `.meta/`.
-
-## Contract 4: the agent's stage interface
-
-```python
-# src/recon/agent/stages.py
-Stage = Callable[
-    [dict[str, Path], dict, Path], dict[str, Path]
-]  # inputs, params, workdir -> outputs
-STAGES: dict[str, Stage] = {"mesh/tsdf": ..., "datasheet/full": ...}
-```
+The Studio engine's HTTP API and its event stream (contract 2), the Recce server's API
+(contract 3) and the agent's stage interface (contract 4) are live contracts and moved to the
+technical architecture reference, [RC-TA, "Contracts"](../adr/RC-TA.md#contracts). Amend them
+there; the copies in this note are gone so that two versions cannot drift. Contract 1 and
+Amendment 1 stay here as the record of the slice. Where the amendment above and RC-TA differ,
+RC-TA wins.
 
 ## How the five meet
 

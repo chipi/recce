@@ -28,8 +28,8 @@ Standard view transform, a fixed seed per frame. The camera runs a loop at 1.2 m
 swinging ±35° about the inward direction, no roll, 60 frames. Intrinsics come from the Blender
 lens: 24 mm on a 36 mm sensor width gives fx = fy = 853.333, cx = 640, cy = 480.
 
-The capture set follows [robotics-lab's format](../../docs/wip/robotics-lab-contract.md) with the
-[amendments](../../docs/wip/capture-set-amendments.md) 3 (`pose_convention`) in use:
+The capture set follows [robotics-lab's format](../../docs/reference/robotics-lab-contract.md) with the
+[amendments](../../docs/reference/capture-set-amendments.md) 3 (`pose_convention`) in use:
 
 ```text
 p9-room/h120/            manifest.json  images.json  cameras.json  images/000001.png …
