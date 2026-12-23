@@ -119,8 +119,8 @@ final class LiveRun: ObservableObject {
         return newlyHeld
     }
 
-    /// After a relaunch or a lost connection: the photographs the Studio has placed, from its preview. Held
-    /// ones are not in the preview and stay as they were.
+    /// After a relaunch or a lost connection: the photographs the Studio has placed and held, from its
+    /// preview (`cameras` and `held`).
     private func reloadPlaced(client: StudioClient, projectID: String, runID: String) async throws {
         let data = try await client.preview(projectID: projectID)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -129,6 +129,10 @@ final class LiveRun: ObservableObject {
             guard let id = cam["photo_id"] as? String, let index = Self.index(of: id) else { continue }
             if case .held = status[index] { continue }
             status[index] = cam["confirmed"] as? Bool == true ? .confirmed : .placed
+        }
+        for h in (obj["held"] as? [[String: Any]]) ?? [] where h["run_id"] as? String == runID {
+            guard let id = h["photo_id"] as? String, let index = Self.index(of: id) else { continue }
+            status[index] = .held(h["reason"] as? String ?? "")
         }
     }
 
