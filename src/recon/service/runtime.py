@@ -149,6 +149,8 @@ class ProjectRuntime:
                 self._emit(session.match(uid, behind))
             except Exception as exc:
                 held(exc)
+            # Idle now: match one photograph skipped while the matcher was behind, then look again.
+            self._catch_up(session)
 
         def whole(session, meta) -> None:
             try:
@@ -159,6 +161,25 @@ class ProjectRuntime:
                 held(exc)
 
         return self.placer.submit(place)
+
+    def _catch_up(self, session) -> None:
+        """While nothing new waits, match skipped photographs one at a time on the matcher."""
+        if not hasattr(session, "catch_up"):
+            return
+        with self._count_lock:
+            if self._matches_waiting > 0 or self._closed:
+                return
+        if not session.skipped_count():
+            return
+
+        def work() -> None:
+            try:
+                self._emit(session.catch_up(limit=1))
+            except Exception:
+                log.exception("catch-up match failed")
+            self._catch_up(session)
+
+        self.executor.submit(work)
 
     def _schedule_surface(self, session) -> None:
         """Refresh now if due, else when the clock makes it due: a pause in the capture must not

@@ -5,7 +5,7 @@ import pytest
 import synthetic_scene as sc
 
 from recon.model import Pose
-from recon.preview import PhotoMeta, PreviewSession
+from recon.preview import PhotoMeta, PreviewSession, device_model
 from recon.preview.device_model import CONFIRM_MIN_TRACKS
 
 AZ = [20, 26, 32, 38, 44, 50, 56, 62]
@@ -164,9 +164,12 @@ def test_flagged_photographs_raise_a_pose_disagreement_gap_with_the_judgement(pe
     for photo, row in listed.items():
         assert row["reason"] == "disagrees_with_device"
         assert row["reprojection_px"] == pytest.approx(contradicted[photo].median_px, abs=0.01)
+    # The limit is 1 degree at the focal length (ADR-0003): 5.24 px at the synthetic 300 px.
+    limit = sc.FOCAL * np.tan(np.radians(device_model.CONFIRM_MAX_REPROJ_DEG))
     for g in gaps:
-        assert g["scope"] == "region" and g["evidence"]["limit_px"] == 4.0
-        assert g["evidence"]["median_reprojection_px"] > 4.0
+        assert g["scope"] == "region"
+        assert g["evidence"]["limit_px"] == pytest.approx(limit, rel=0.01)
+        assert g["evidence"]["median_reprojection_px"] > g["evidence"]["limit_px"]
 
 
 def test_a_clean_walk_raises_no_pose_disagreement_gap(correct):
@@ -599,3 +602,18 @@ def test_the_snapshot_lists_every_photograph_the_events_left_held(perturbed):
     held = {(h["run_id"], h["photo_id"]): h["reason"] for h in session.snapshot()["held"]}
     assert last
     assert {k: held.get(k) for k in last} == last
+
+
+def test_the_limit_is_the_same_angle_at_any_focal_length():
+    """ADR-0003: the confirmation limit is an angle; the pixels follow the focal length."""
+    import pycolmap
+
+    def cam(f):
+        return pycolmap.Camera.create_from_model_name(1, "SIMPLE_RADIAL", f, 1600, 1200)
+
+    deg = device_model.CONFIRM_MAX_REPROJ_DEG
+    for f in (300.0, 534.0, 1131.0):
+        assert device_model.limit_px(cam(f)) == pytest.approx(f * np.tan(np.radians(deg)))
+    assert device_model.limit_px(cam(1131.0)) / device_model.limit_px(cam(534.0)) == pytest.approx(
+        1131 / 534
+    )

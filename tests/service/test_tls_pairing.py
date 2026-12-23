@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, make_app
 
-from recon.service import tls
+from recon.service import network, tls
 from recon.service.network import Interface, phone_hosts, tailscale_name
 from recon.service.pairing import build_pair_url, parse_pair_url, qr_svg
 from recon.service.serving import HttpsListener
@@ -166,6 +166,8 @@ def test_a_broken_or_slow_tailscale_gives_no_name(tmp_path, monkeypatch, body):
 
 def test_no_tailscale_binary_gives_no_name(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
+    # On a Mac with Tailscale.app the app's own binary is the fallback: hide it too.
+    monkeypatch.setattr(network, "TAILSCALE_APP", str(tmp_path / "Tailscale.app" / "tailscale"))
     assert tailscale_name() is None
 
 

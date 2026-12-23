@@ -267,6 +267,67 @@ def test_a_photo_behind_a_backlog_is_placed_and_left_unchecked(tmp_path):
     assert session.snapshot()["cameras"][0]["placed_by"] == "device"
 
 
+def _arc_photo(tmp_path, n, az):
+    centre = sc.arc_centre(az, radius=RADIUS)
+    img = sc.write_jpeg(tmp_path / f"{n:06d}.jpg", sc.render(centre))
+    meta = PhotoMeta(
+        photo_id=f"{n:06d}.jpg",
+        run_id="run-a",
+        sha256=f"{n:064d}",
+        width=sc.W,
+        height=sc.H,
+        fx=sc.FOCAL,
+        fy=sc.FOCAL,
+        cx=sc.CX,
+        cy=sc.CY,
+        pose_record=sc.arkit_record(centre),
+        pose_source="belief",
+    )
+    return img, meta
+
+
+def test_photos_skipped_behind_a_backlog_are_matched_when_it_catches_up(tmp_path):
+    """A phone that sends faster than the matcher keeps up (2026-12-23: 51 of 89 photographs of a
+    real run stayed `not_checked` for good) gets every photograph checked once the matcher is
+    idle."""
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", ARKIT_HEADER)
+    metas = []
+    for n, az in enumerate([0, 8, 16, 24, 32, 40], start=1):
+        img, meta = _arc_photo(tmp_path, n, az)
+        session.place(img, meta)
+        metas.append(meta)
+    session.match(metas[0].uid, behind=0)
+    session.match(metas[1].uid, behind=0)
+    for meta in metas[2:]:
+        assert [e["reason"] for e in session.match(meta.uid, behind=4)] == ["not_checked"]
+    assert session.skipped_count() == 4
+    session.catch_up(limit=1)
+    assert session.skipped_count() == 3
+    reasons = [v["reason"] for v in session.quality()["images"]]
+    assert reasons.count("not_checked") == 3
+    session.catch_up(limit=None)
+    assert session.skipped_count() == 0
+    assert "not_checked" not in [v["reason"] for v in session.quality()["images"]]
+
+
+def test_the_end_of_a_run_matches_what_was_skipped(tmp_path):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", ARKIT_HEADER)
+    metas = []
+    for n, az in enumerate([0, 8, 16, 24], start=1):
+        img, meta = _arc_photo(tmp_path, n, az)
+        session.place(img, meta)
+        metas.append(meta)
+    session.match(metas[0].uid, behind=0)
+    for meta in metas[1:]:
+        session.match(meta.uid, behind=4)
+    events = session.end_run("run-a")
+    assert session.skipped_count() == 0
+    assert events[-1]["type"] == "run_ended"
+    assert "not_checked" not in [v["reason"] for v in session.quality()["images"]]
+
+
 def test_incremental_edge_verdicts_match_a_full_pass():
     s = _corner_surface(AZ[:3])
     tracker = surf.EdgeTracker()

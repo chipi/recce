@@ -351,9 +351,11 @@ flowchart LR
    metric-from-priors from the first photograph), and the incremental triangulator
    (`triangulate_image`) makes tracks from its matches with the earlier photographs, with no
    bundle adjustment. It is confirmed when at least 30 tracks of three or more photographs, seen
-   at 2 degrees or wider, reproject within 4 px and their median error is within 4 px; otherwise
-   it is flagged `too_few_tracks` or `disagrees_with_device` and judged again as later photographs
-   add tracks. A confirmed photograph stays confirmed. A single similarity fit of an image-made
+   at 2 degrees or wider, reproject within 1 degree (in pixels, the focal length times tan 1
+   degree; ADR-0003) and their median error is within it; otherwise it is flagged
+   `too_few_tracks` or `disagrees_with_device` and judged again as later photographs add tracks.
+   A photograph skipped while the matcher is behind is matched once it is idle, and at the end of
+   the run. A confirmed photograph stays confirmed. A single similarity fit of an image-made
    model to the poses is not used: it cannot follow drift that accumulates along a walk.
 6. **Not registered.** A photograph with no device pose that does not join is held and retried
    after later ones; if it stays out it becomes a `photo_not_joined` gap with its reason

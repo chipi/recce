@@ -15,8 +15,12 @@ from recon.model import Pose
 
 # COLMAP's own `abs_pose_min_num_inliers` (30): the count at which it trusts a pose it estimated.
 CONFIRM_MIN_TRACKS = 30
-# COLMAP's `filter_max_reproj_error` (4 px): a track observation farther than this is an outlier.
-CONFIRM_MAX_REPROJ_PX = 4.0
+# The reprojection limit is an angle, so it means the same at any image size (ADR-0003): 1 degree
+# lies above the device's measured rotation noise (median 0.3 to 0.8 degrees, ADR-0002 Probe A) and
+# below the error the check exists to catch (10 cm at 3 m is 1.9 degrees). In pixels it is
+# `focal * tan(1 degree)`: 9.3 px at ARKitScenes' 534 px, 19.7 px at an iPhone 15 Pro's 1131 px at
+# working size. ADR-0002's fixed 4 px was 0.43 degrees there and 0.20 degrees here.
+CONFIRM_MAX_REPROJ_DEG = 1.0
 # A track seen at under about 2 degrees fixes its depth only to about 1/20 of the range (a pixel in
 # a 530 px focal length is 0.1 degree), which hides a pose off by 0.15 m at 3 m; wider ones do not.
 CONFIRM_MIN_TRI_ANGLE_DEG = 2.0
@@ -35,7 +39,8 @@ class Verdict:
 
     A track counts when it has `CONFIRM_MIN_TRACK_VIEWS` photographs and a triangulation angle of
     at least `CONFIRM_MIN_TRI_ANGLE_DEG`. `tracks` is how many of those reproject within
-    `CONFIRM_MAX_REPROJ_PX`; `median_px` is the median error of all of them. A photograph needs
+    the photograph's limit (`limit_px`, `CONFIRM_MAX_REPROJ_DEG` at its focal length); `median_px`
+    is the median error of all of them. A photograph needs
     `CONFIRM_MIN_TRACKS` of the first and a median under the limit, so a few tracks that land by
     chance among many that do not confirm nothing. `reason` is None when confirmed, else
     `TOO_FEW_TRACKS` or `DISAGREES`.
@@ -45,6 +50,7 @@ class Verdict:
     observed: int
     median_px: float | None
     reason: str | None
+    limit_px: float | None = None
 
     @property
     def confirmed(self) -> bool:
@@ -62,12 +68,18 @@ def register(recon: pycolmap.Reconstruction, image_id: int, pose: Pose) -> None:
     recon.register_frame(image.frame_id)
 
 
+def limit_px(camera: pycolmap.Camera) -> float:
+    """`CONFIRM_MAX_REPROJ_DEG` in this camera's pixels."""
+    return float(camera.mean_focal_length() * np.tan(np.radians(CONFIRM_MAX_REPROJ_DEG)))
+
+
 def judge(recon: pycolmap.Reconstruction, image_id: int) -> Verdict:
     """Confirm or flag one registered image by the tracks it is in."""
     image = recon.image(image_id)
+    limit = limit_px(image.camera)
     seen = image.get_observation_points2D()
     if len(seen) == 0:
-        return Verdict(0, 0, None, TOO_FEW_TRACKS)
+        return Verdict(0, 0, None, TOO_FEW_TRACKS, limit)
     xy = np.array([p.xy for p in seen])
     points = [recon.points3D[p.point3D_id] for p in seen]
     xyz = np.array([p.xyz for p in points])
@@ -76,15 +88,15 @@ def judge(recon: pycolmap.Reconstruction, image_id: int) -> Verdict:
     error = np.linalg.norm(pixels - xy, axis=1)
     angle, views = _rays(recon, image_id, xyz, points)
     wide = (angle >= CONFIRM_MIN_TRI_ANGLE_DEG) & (views >= CONFIRM_MIN_TRACK_VIEWS)
-    good = wide & (error <= CONFIRM_MAX_REPROJ_PX)
+    good = wide & (error <= limit)
     median = float(np.median(error[wide])) if wide.any() else None
     if int(wide.sum()) < CONFIRM_MIN_TRACKS:
         reason = TOO_FEW_TRACKS
-    elif int(good.sum()) < CONFIRM_MIN_TRACKS or median > CONFIRM_MAX_REPROJ_PX:
+    elif int(good.sum()) < CONFIRM_MIN_TRACKS or median > limit:
         reason = DISAGREES
     else:
         reason = None
-    return Verdict(int(good.sum()), len(seen), median, reason)
+    return Verdict(int(good.sum()), len(seen), median, reason, limit)
 
 
 def _rays(recon, image_id: int, xyz: np.ndarray, points: list) -> tuple:

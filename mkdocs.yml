@@ -77,6 +77,7 @@ nav:
       - RC-TA Technical architecture: adr/RC-TA.md
       - ADR-0001 Preview poses from the device: adr/ADR-0001-preview-poses-from-the-device.md
       - ADR-0002 Confirm each photograph by triangulation at its device pose: adr/ADR-0002-confirm-per-photograph-by-triangulation.md
+      - ADR-0003 The confirmation limit is an angle: adr/ADR-0003-confirmation-limit-is-an-angle.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

@@ -231,7 +231,9 @@ class PreviewSession:
         """Features, matching and registration for a placed photograph, then the gaps.
 
         `behind` is how many photographs wait to be matched after this one; past
-        `MATCH_BACKLOG_MAX` a photograph the device placed is skipped and stays unchecked.
+        `MATCH_BACKLOG_MAX` a photograph the device placed is skipped for now, held as
+        `not_checked`, and matched later by `catch_up` (when the matcher is idle) or at the end of
+        its run.
         """
         with self._model_lock:
             with self._state_lock:
@@ -241,6 +243,7 @@ class PreviewSession:
                     self._skipped.add(uid)
                     held = {"type": "photo_held", "photo_id": meta.photo_id}
                     return [{**held, "run_id": meta.run_id, "reason": "not_checked"}]
+                self._skipped.discard(uid)
             iid = self._extract(name, meta)
             with self._state_lock:
                 self._image_ids[uid] = iid
@@ -275,10 +278,31 @@ class PreviewSession:
         """The current gap list as an event, for a caller that refreshed the surface."""
         return self._gaps_event()
 
+    def catch_up(self, limit: int | None = 1) -> list[Event]:
+        """Matches photographs skipped while the matcher was behind, oldest first: `limit` of them,
+        or all with `limit=None`. The live view stays fast while the phone sends faster than the
+        matcher keeps up; nothing stays unchecked once it has caught up."""
+        events: list[Event] = []
+        done = 0
+        while limit is None or done < limit:
+            with self._state_lock:
+                waiting = [p.uid for p in self._photos if p.uid in self._skipped]
+            if not waiting:
+                break
+            events += self.match(waiting[0], behind=0)
+            done += 1
+        return events
+
+    def skipped_count(self) -> int:
+        with self._state_lock:
+            return len(self._skipped)
+
     def end_run(self, run_id: str | None = None) -> list[Event]:
-        """Global adjustment, a last retry of held photographs, and the run's gap verdicts."""
+        """Every skipped photograph matched, global adjustment, a last retry of held photographs,
+        and the run's gap verdicts."""
+        events = self.catch_up(limit=None)
         with self._model_lock:
-            return self._end_run(run_id)
+            return events + self._end_run(run_id)
 
     def _end_run(self, run_id: str | None) -> list[Event]:
         run_id = run_id or (self._run_order[-1] if self._run_order else None)
@@ -1143,7 +1167,7 @@ class PreviewSession:
                 "reason": v.reason,
                 "reprojection_px": v.median_px,
                 "tracks": v.tracks,
-                "limit_px": device_model.CONFIRM_MAX_REPROJ_PX,
+                "limit_px": v.limit_px,
             }
             for u, v in self._verdicts.items()
             if v.reason == device_model.DISAGREES
@@ -1157,6 +1181,7 @@ class PreviewSession:
         registered = self._registered_ids()
         confirmed = [v for v in self._verdicts.values() if v.confirmed]
         medians = [v.median_px for v in confirmed if v.median_px is not None]
+        limits = [v.limit_px for v in self._verdicts.values() if v.limit_px]
         return {
             "placed": len(mine),
             "confirmed": len(confirmed),
@@ -1179,5 +1204,6 @@ class PreviewSession:
             }
             if medians
             else None,
-            "limit_px": device_model.CONFIRM_MAX_REPROJ_PX,
+            "limit_px": float(np.median(limits)) if limits else None,
+            "limit_deg": device_model.CONFIRM_MAX_REPROJ_DEG,
         }

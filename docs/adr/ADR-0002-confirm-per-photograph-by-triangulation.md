@@ -1,6 +1,6 @@
 # ADR-0002: Confirm each photograph by triangulation at its device pose
 
-**Status:** Accepted. Supersedes the confirmation rule of [ADR-0001](ADR-0001-preview-poses-from-the-device.md) only; its placement rule (a photograph with a usable device pose stands at that pose on arrival and is never hidden) stands.
+**Status:** Accepted; its reprojection limit (4 px) superseded by [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md). Supersedes the confirmation rule of [ADR-0001](ADR-0001-preview-poses-from-the-device.md) only; its placement rule (a photograph with a usable device pose stands at that pose on arrival and is never hidden) stands.
 **Date:** 2026-12-23
 **TA anchor:** [RC-TA §components/preview-engine](RC-TA.md#components)
 
