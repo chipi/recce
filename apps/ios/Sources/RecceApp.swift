@@ -7,6 +7,7 @@ struct RecceApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(app)
+                .onOpenURL { app.open($0) }
         }
     }
 }

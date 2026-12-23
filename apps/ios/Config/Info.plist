@@ -26,6 +26,17 @@
 	<string>Recce Capture photographs the scene and records where the camera is for each photograph.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Recce Capture sends the photographs to the Recce Studio on this network.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.chipi.recce.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>recce</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

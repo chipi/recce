@@ -31,7 +31,7 @@ struct PairView: View {
                     .disabled(app.busy || code.count != 6 || app.address.isEmpty)
                 MessageLine(text: app.message)
             } footer: {
-                Text("The Studio shows the address and the code when pairing is on.")
+                Text("Scan the QR code on the Studio's pairing page with the Camera app, or type its address and code.")
             }
         }
         .navigationTitle("Pair with Studio")
@@ -103,6 +103,13 @@ struct ProjectsView: View {
             Section { MessageLine(text: app.message) }
         }
         .navigationTitle("Projects")
+        .alert("Check the Studio's pin", isPresented: Binding(
+            get: { app.pinToCompare != nil }, set: { if !$0 { app.pinToCompare = nil } })) {
+            Button("It matches") { app.pinToCompare = nil }
+            Button("It does not match", role: .destructive) { app.pinToCompare = nil; app.unpair() }
+        } message: {
+            Text("The Studio's pairing page shows its pin. It should read:\n\n\(app.pinToCompare ?? "")")
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { Button("Unpair") { app.unpair() } }
             ToolbarItem(placement: .topBarTrailing) { Button("Settings") { showSettings = true } }

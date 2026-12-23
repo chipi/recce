@@ -1,0 +1,128 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// The Studio's pair URL, as its QR code and `pair_url` give it:
+/// `recce://pair?v=1&code=…&name=…&fp=sha256/…&addr=host:port&addr=…`.
+struct PairLink: Equatable {
+    let code: String
+    let name: String?
+    let pin: String?
+    let addresses: [String]
+
+    var scheme: String { pin == nil ? "http" : "https" }
+
+    enum Problem: LocalizedError, Equatable {
+        case notAPairLink, unknownVersion(String), noCode, noAddress, badPin
+
+        var errorDescription: String? {
+            switch self {
+            case .notAPairLink: return "This is not a Recce pairing code."
+            case .unknownVersion(let v): return "This pairing code is version \(v); update the app to read it."
+            case .noCode: return "The pairing code has no one-time code."
+            case .noAddress: return "The pairing code has no Studio address."
+            case .badPin: return "The pairing code's certificate pin is not valid."
+            }
+        }
+    }
+
+    init(code: String, name: String?, pin: String?, addresses: [String]) {
+        self.code = code
+        self.name = name
+        self.pin = pin
+        self.addresses = addresses
+    }
+
+    init(url: URL) throws {
+        guard url.scheme == "recce", url.host == "pair",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            throw Problem.notAPairLink
+        }
+        let one = { (key: String) in items.first { $0.name == key }?.value }
+        guard let v = one("v") else { throw Problem.notAPairLink }
+        guard v == "1" else { throw Problem.unknownVersion(v) }
+        guard let code = one("code"), !code.isEmpty else { throw Problem.noCode }
+        let addresses = items.filter { $0.name == "addr" }.compactMap(\.value).filter { !$0.isEmpty }
+        guard !addresses.isEmpty else { throw Problem.noAddress }
+        let pin = one("fp")
+        if let pin, !Pin.isWellFormed(pin) { throw Problem.badPin }
+        self.init(code: code, name: one("name"), pin: pin, addresses: addresses)
+    }
+}
+
+/// `sha256/<base64>` of the DER SubjectPublicKeyInfo: the Studio's key, which outlives its certificate.
+enum Pin {
+    /// The DER prefix of a P-256 SubjectPublicKeyInfo; the 65-byte X9.63 point follows it.
+    private static let p256Header = Data([
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+    ])
+
+    static func isWellFormed(_ pin: String) -> Bool {
+        guard pin.hasPrefix("sha256/"), let raw = Data(base64Encoded: String(pin.dropFirst(7))) else { return false }
+        return raw.count == 32
+    }
+
+    /// The pin of a P-256 public key given as Security's external representation (the X9.63 point).
+    static func of(p256Point point: Data) -> String? {
+        guard point.count == 65, point.first == 0x04 else { return nil }
+        return "sha256/" + Data(SHA256.hash(data: p256Header + point)).base64EncodedString()
+    }
+
+    static func of(key: SecKey) -> String? {
+        guard let attrs = SecKeyCopyAttributes(key) as? [CFString: Any],
+              attrs[kSecAttrKeyType] as? String == (kSecAttrKeyTypeECSECPrimeRandom as String),
+              attrs[kSecAttrKeySizeInBits] as? Int == 256,
+              let point = SecKeyCopyExternalRepresentation(key, nil) as Data? else { return nil }
+        return of(p256Point: point)
+    }
+
+    static func ofLeaf(_ trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first, let key = SecCertificateCopyKey(leaf) else { return nil }
+        return of(key: key)
+    }
+}
+
+/// Accepts the Studio's self-signed certificate only when its key matches the pin. Pinning replaces the
+/// chain and host-name checks, which a self-signed certificate cannot pass.
+///
+/// With no pin yet (a typed code, no QR), it accepts the first key it sees and records it; the caller
+/// then compares that with the `fingerprint` the pairing answers, and the person with the Studio's page.
+final class PinningDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var expected: String?
+    private var seen: String?
+
+    init(pin: String?) { expected = pin }
+
+    var pin: String? {
+        get { lock.withLock { expected } }
+        set { lock.withLock { expected = newValue } }
+    }
+
+    /// The key the server last presented; set even when it did not match.
+    var lastSeen: String? { lock.withLock { seen } }
+
+    func forget() { lock.withLock { seen = nil } }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        let presented = Pin.ofLeaf(trust)
+        let accept: Bool = lock.withLock {
+            seen = presented
+            guard let presented else { return false }
+            return expected == nil || expected == presented
+        }
+        if accept {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}

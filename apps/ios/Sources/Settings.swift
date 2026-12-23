@@ -18,6 +18,7 @@ enum Prefs {
     static let rateKey = "autoRate"
     static let addressKey = "studioAddress"
     static let studioNameKey = "studioName"
+    static let schemeKey = "studioScheme"
     static let runKey = "activeRun"
 
     static var format: ImageFormat {
@@ -36,27 +37,31 @@ enum Prefs {
     }
 }
 
-/// The bearer token lives in the Keychain, never in UserDefaults.
+/// The bearer token and the Studio's pin live in the Keychain, never in UserDefaults.
 enum Keychain {
     private static let service = "io.github.chipi.recce.capture"
-    private static let account = "studio-token"
+    static let tokenAccount = "studio-token"
+    static let pinAccount = "studio-pin"
 
-    private static var base: [String: Any] {
+    private static func base(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
          kSecAttrAccount as String: account]
     }
 
-    static func save(token: String) {
-        delete()
-        var item = base
-        item[kSecValueData as String] = Data(token.utf8)
+    static func save(token: String) { save(token, as: tokenAccount) }
+    static func load() -> String? { load(tokenAccount) }
+
+    static func save(_ value: String, as account: String) {
+        delete(account)
+        var item = base(account)
+        item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(item as CFDictionary, nil)
     }
 
-    static func load() -> String? {
-        var query = base
+    static func load(_ account: String) -> String? {
+        var query = base(account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
@@ -65,7 +70,12 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    static func delete(_ account: String) {
+        SecItemDelete(base(account) as CFDictionary)
+    }
+
     static func delete() {
-        SecItemDelete(base as CFDictionary)
+        delete(tokenAccount)
+        delete(pinAccount)
     }
 }

@@ -2,12 +2,14 @@ import Foundation
 
 enum StudioError: LocalizedError {
     case badAddress
+    case pinMismatch
     case http(Int, String)
     case transport(String)
 
     var errorDescription: String? {
         switch self {
         case .badAddress: return "The Studio address is not valid."
+        case .pinMismatch: return "The Studio's key does not match its pairing code. Pair again from the Studio's page."
         case .http(let status, let detail): return "The Studio answers \(status): \(detail)"
         case .transport(let why): return "The Studio is not reachable: \(why)"
         }
@@ -49,11 +51,12 @@ struct StudioClient {
     var token: String?
     var session: URLSession = .shared
 
-    /// "192.168.1.20:8710" and "http://studio.local:8710/" both give the API root.
-    static func apiBase(from address: String) -> URL? {
+    /// "192.168.1.20:8710" and "https://studio.local:8710/" both give the API root; an address without a
+    /// scheme takes `scheme`.
+    static func apiBase(from address: String, scheme: String = "http") -> URL? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if !text.contains("://") { text = "http://" + text }
+        if !text.contains("://") { text = "\(scheme)://" + text }
         guard var comps = URLComponents(string: text), comps.host?.isEmpty == false else { return nil }
         comps.path = "/api/v1"
         comps.query = nil
