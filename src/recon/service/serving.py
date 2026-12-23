@@ -28,7 +28,13 @@ def bind(ip: str, port: int) -> socket.socket:
 
 class HttpsListener:
     def __init__(self, app, ips: list[str], port: int, identity: TlsIdentity) -> None:
-        self.sockets = [bind(ip, port) for ip in ips]
+        self.sockets: list[socket.socket] = []
+        try:
+            for ip in ips:
+                self.sockets.append(bind(ip, port))
+        except OSError:
+            self._close()
+            raise
         config = uvicorn.Config(
             app,
             ssl_certfile=str(identity.cert_path),
@@ -49,11 +55,16 @@ class HttpsListener:
         deadline = time.monotonic() + timeout_s
         while not self.server.started:
             if not self.thread.is_alive() or time.monotonic() > deadline:
+                self.stop()
                 raise RuntimeError("the HTTPS listener did not start")
             time.sleep(0.02)
 
     def stop(self) -> None:
         self.server.should_exit = True
-        self.thread.join(10)
+        if self.thread.ident is not None:
+            self.thread.join(10)
+        self._close()
+
+    def _close(self) -> None:
         for sock in self.sockets:
             sock.close()

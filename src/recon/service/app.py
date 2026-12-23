@@ -51,7 +51,7 @@ from recon.service.importing import (
     iso,
     list_sources,
 )
-from recon.service.network import is_loopback_host, list_interfaces, phone_hosts, tailscale_name
+from recon.service.network import plan_addresses
 from recon.service.pairing import build_pair_url, qr_svg
 from recon.service.preview_api import (
     PreviewFactory,
@@ -90,9 +90,20 @@ def sniff_format(data: bytes) -> str | None:
 
 def default_hosts(bind_host: str) -> list[str]:
     """The hosts the phone can try on this machine: MagicDNS first, then LAN, no bridges."""
-    if is_loopback_host(bind_host):
-        return phone_hosts(bind_host)
-    return phone_hosts(bind_host, list_interfaces(), tailscale_name())
+    return plan_addresses(bind_host)[0]
+
+
+def cached(fn: Callable[[], list[str]], ttl_s: float = 30.0) -> Callable[[], list[str]]:
+    """Look the hosts up at most every `ttl_s`: a request must not run `tailscale` each time."""
+    state: list = []
+
+    def get() -> list[str]:
+        now = time.monotonic()
+        if not state or now - state[0] > ttl_s:
+            state[:] = [now, fn()]
+        return state[1]
+
+    return get
 
 
 class PairBody(BaseModel):
@@ -357,7 +368,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     name = studio_name or socket.gethostname()
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
-    phone_hosts_now = hosts or (lambda: default_hosts(bind_host))
+    phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
 

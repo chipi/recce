@@ -13,6 +13,8 @@
   let left = $state(0);
   let copied = $state<string | null>(null);
   let qr = $state<string | null>(null);
+  let qrError = $state('');
+  let destroyed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
 
   async function start() {
@@ -21,9 +23,14 @@
     try {
       pairing = await api.pairingStart();
       // /pairing/qr shows the code just started: it is the newest live one.
-      const blob = await api.pairingQr().catch(() => null);
+      qrError = '';
+      const blob = await api.pairingQr().catch((e: Error) => {
+        qrError = e.message;
+        return null;
+      });
       if (qr) URL.revokeObjectURL(qr);
-      qr = blob ? URL.createObjectURL(blob) : null;
+      qr = blob && !destroyed ? URL.createObjectURL(blob) : null;
+      if (destroyed) return;
       left = pairing.expires_in_s;
       clearInterval(timer);
       timer = setInterval(() => (left = Math.max(0, left - 1)), 1000);
@@ -43,6 +50,7 @@
     }
   }
   onDestroy(() => {
+    destroyed = true;
     clearInterval(timer);
     if (qr) URL.revokeObjectURL(qr);
   });
@@ -67,7 +75,7 @@
       <div class="code-box" aria-live="polite">
         <span class="label">Pairing code</span>
         <div class="scan">
-          {#if qr}<img class={['qr', left === 0 && 'expired']} src={qr} alt="QR code that pairs the phone with {pairing.studio_name ?? 'this Studio'}" />{/if}
+          {#if qrError}<p class="err" role="alert">The QR code did not load: {qrError}. Type the code and an address instead.</p>{:else if qr}<img class={['qr', left === 0 && 'expired']} src={qr} alt="QR code that pairs the phone with {pairing.studio_name ?? 'this Studio'}" />{/if}
           <span class={['code mono', left === 0 && 'expired']}>{pairing.code.slice(0, 3)}<span class="gap"></span>{pairing.code.slice(3)}</span>
         </div>
         <div class="timer">

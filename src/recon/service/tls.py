@@ -8,16 +8,19 @@ address set keeps the pin and no phone pairs again.
 import base64
 import hashlib
 import ipaddress
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+log = logging.getLogger("recon.service")
 VALID_DAYS = 3650
 RENEW_BEFORE_DAYS = 30
 
@@ -62,21 +65,29 @@ def cert_sans(cert: x509.Certificate) -> set[str]:
 
 
 def _load_or_make_key(key_path: Path) -> ec.EllipticCurvePrivateKey:
-    if key_path.is_file():
-        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    if key_path.exists():
+        try:
+            key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+        except (ValueError, TypeError, UnsupportedAlgorithm):
+            key = None
         if isinstance(key, ec.EllipticCurvePrivateKey):
             os.chmod(key_path, 0o600)
             return key
+        log.warning("replacing %s: it is not a readable EC key, so the pin changes", key_path)
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
-    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = key_path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(pem)
-    os.chmod(key_path, 0o600)  # an existing file keeps its mode through O_CREAT
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.replace(key_path)
     return key
 
 

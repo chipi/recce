@@ -236,7 +236,7 @@ def test_qr_route_needs_auth_and_reuses_the_live_code(tmp_path):
 # HTTPS round trip
 
 
-def _pinned_get(port: int, pin: str, path: str = "/api/v1/health") -> bytes:
+def _pinned_get(port: int, pin: str, path: str = "/api/v1/health", headers: str = "") -> bytes:
     """Connect over TLS, check the SPKI pin before sending anything, then GET."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
@@ -246,7 +246,9 @@ def _pinned_get(port: int, pin: str, path: str = "/api/v1/health") -> bytes:
             der = conn.getpeercert(binary_form=True)
             if tls.cert_pin(x509.load_der_x509_certificate(der)) != pin:
                 raise ssl.SSLError("certificate pin mismatch")
-            conn.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+            conn.sendall(
+                f"GET {path} HTTP/1.1\r\nHost: x\r\n{headers}Connection: close\r\n\r\n".encode()
+            )
             data = b""
             while chunk := conn.recv(65536):
                 data += chunk

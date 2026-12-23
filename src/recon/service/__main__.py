@@ -11,8 +11,8 @@ from pathlib import Path
 import uvicorn
 
 from recon.project import ProjectStore
-from recon.service.app import create_app, default_hosts
-from recon.service.network import is_loopback_host
+from recon.service.app import create_app
+from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.serving import HttpsListener
 from recon.service.tls import load_or_create
 
@@ -38,8 +38,13 @@ def main(argv: list[str] | None = None) -> int:
     token = args.token or os.environ.get("RECCE_STUDIO_TOKEN") or secrets.token_urlsafe(24)
     use_tls = not args.no_tls and not is_loopback_host(args.host)
     identity = None
+    hosts = bind_ips = None
     if use_tls:
-        hosts = default_hosts(args.host)
+        # One lookup: the certificate, the sockets and the pairing answer all use these.
+        hosts, bind_ips = plan_addresses(args.host)
+        if not bind_ips:
+            print("recon studio: no network address to serve HTTPS on", file=sys.stderr)
+            return 2
         state_dir = ProjectStore(args.projects_dir).root / ".studio" / "tls"
         identity = load_or_create(
             state_dir, [*hosts, socket.gethostname()], args.name or "Recce Studio"
@@ -52,15 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         port=args.port,
         ui_dir=args.ui,
         tls=identity,
+        hosts=(lambda: hosts) if hosts else None,
     )
     listener = None
     if identity:
-        ips = [h for h in hosts if h.replace(".", "").isdigit()] or [args.host]
-        listener = HttpsListener(app, ips, args.port, identity)
+        listener = HttpsListener(app, bind_ips, args.port, identity)
         listener.start()
-        print(
-            f"Studio engine on https://{args.host}:{args.port}/api/v1 for phones", file=sys.stderr
-        )
+        print(f"Studio engine on https://{', '.join(bind_ips)}:{args.port}/api/v1", file=sys.stderr)
         print(f"Certificate pin: {identity.pin}", file=sys.stderr)
         print(f"Studio UI on http://127.0.0.1:{args.port}/ (loopback only)", file=sys.stderr)
         host = "127.0.0.1"
