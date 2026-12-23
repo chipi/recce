@@ -87,22 +87,39 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: 34px; letter
 .glass { background: var(--glass); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3); border: 1px solid rgba(255,255,255,.08); }
 .topbar { position: absolute; top: 54px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: center; z-index: 8; }
 .chip { border-radius: var(--r-pill); height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; }
-.chip.icon { width: 36px; padding: 0; justify-content: center; }
+.chip.icon { width: 36px; flex: none; padding: 0; justify-content: center; }
 .track { margin: 0 auto; }
 .track.limited { color: var(--warn); }
 #arCanvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; z-index: 2; }
 #arMarks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
-.nextline { position: absolute; top: 102px; left: 50%; transform: translateX(-50%); max-width: 345px; height: 32px; border-radius: 999px; padding: 0 14px; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; z-index: 7; }
+.nextline { position: absolute; top: 100px; left: 12px; right: 12px; height: 32px; border-radius: 999px; padding: 0 14px; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; z-index: 7; }
 .nextline span:last-child { overflow: hidden; text-overflow: ellipsis; }
-.reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; text-align: center; pointer-events: none; }
-.reticle svg { transition: transform 140ms var(--ease); }
-.reticle.shot svg { transform: scale(1.25); }
-.reticle svg { display: block; margin: 0 auto; filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
-.reticle .band { margin-top: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.45); color: #fff; display: inline-block; }
+.reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -44px); z-index: 6; pointer-events: none; width: 120px; }
+#afCorners, #afCross { stroke: #fff; transition: stroke 200ms var(--ease); }
+.reticle.good #afCorners, .reticle.good #afCross { stroke: var(--truth); }
+.reticle.off #afCorners, .reticle.off #afCross { stroke: var(--warn); }
+.reticle.lost #afCorners, .reticle.lost #afCross { stroke: var(--error); }
+.afrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.afrow .prog { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.25); overflow: hidden; }
+.afrow .prog i { display: block; height: 100%; width: 0; background: #fff; }
+.afrow .tl { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.3); box-shadow: 0 0 0 2px rgba(0,0,0,.45); }
+.tally { position: absolute; inset: 0; z-index: 4; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(255,69,58,.9); border-radius: 44px; opacity: 0; transition: opacity 200ms; }
+#capture.recording .tally, .tally.on { opacity: 1; }
+.level { position: absolute; left: 50%; top: 50%; width: 220px; margin-left: -110px; height: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; pointer-events: none; transition: transform 120ms linear; }
+.level span { width: 44px; height: 1.5px; background: rgba(255,255,255,.75); box-shadow: 0 0 2px rgba(0,0,0,.6); }
+.level.ok span { background: var(--truth); }
+.datastrip { min-width: 0; overflow: hidden; white-space: nowrap; gap: 7px; font-size: 12px; font-weight: 600; letter-spacing: .02em; flex: 1; justify-content: center; height: 36px; }
+.datastrip .rectc { display: none; color: #ff453a; }
+#capture.recording .datastrip .rectc { display: none; }
+.datastrip .trk { display: inline-flex; align-items: center; gap: 8px; }
+#capture.recording .datastrip .rectc + .sep { display: inline-block; }
+.datastrip .sep { width: 1px; height: 14px; background: rgba(255,255,255,.2); }
+.reticle svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); transition: transform 120ms var(--ease); }
+.reticle.shot svg { transform: scale(0.92); }
 .ringsmall { position: absolute; left: 12px; bottom: 232px; width: 64px; height: 76px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; z-index: 7; }
 .ringsmall .n { font-size: 10px; color: var(--text-dim); }
 #capture.guided .nextline, #capture.guided .counts, #capture.guided .strip { display: none; }
-#capture.recording .counts { bottom: 168px; }
+#capture.recording .counts { bottom: 164px; }
 #capture.recording .strip { display: none; }
 #capture:not(.guided) .next { display: none !important; }
 #capture.guided .next { bottom: 160px; }
@@ -125,9 +142,21 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: 34px; letter
 .next .i { color: var(--text-dim); font-size: 13px; margin-top: 3px; line-height: 1.35; }
 .next .dir { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 13px; }
 .next .dir svg { flex: none; transition: transform 300ms var(--ease); }
-.counts .hud { height: 40px; gap: 12px; padding: 0 14px 0 10px; }
+.shadekey { position: absolute; left: 50%; transform: translateX(-50%); bottom: 212px; z-index: 7; height: 32px; border-radius: 999px; padding: 0 14px; display: flex; gap: 12px; align-items: center; }
+.shadekey .lg { display: inline-flex; align-items: center; gap: 4px; color: rgba(255,255,255,.85); }
+.shadekey i { display: inline-block; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); background-image: linear-gradient(135deg, rgba(255,255,255,.0), rgba(255,255,255,.0)); }
+.shadekey b { font: 600 11px var(--mono); }
+.edgeglow { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0; transition: opacity 500ms var(--ease), background 500ms var(--ease); }
+#capture.guided .shadekey, #capture.guided .edgeglow { display: none; }
+.counts .hud { height: 40px; gap: 12px; padding: 0 14px 0 10px; white-space: nowrap; cursor: pointer; }
+.counts .keyview { display: none; align-items: center; gap: 12px; }
+.counts .keyview .lg { display: inline-flex; align-items: center; gap: 4px; color: rgba(255,255,255,.85); }
+.counts .keyview i { display: inline-block; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.counts .keyview b { font: 600 11px var(--mono); }
+.counts .hud.key .keyview { display: inline-flex; }
+.counts .hud.key > :not(.keyview) { display: none !important; }
 .counts .sides { display: inline-flex; align-items: center; gap: 6px; padding-right: 12px; border-right: 1px solid rgba(255,255,255,.14); height: 22px; }
-.counts { position: absolute; left: 12px; right: 12px; bottom: 234px; height: 40px; align-items: center; display: flex; justify-content: center; gap: 8px; z-index: 7; }
+.counts { position: absolute; left: 12px; right: 12px; bottom: 164px; height: 40px; align-items: center; display: flex; justify-content: center; gap: 8px; z-index: 7; }
 .counts .chip { height: 30px; font-size: 13px; padding: 0 12px; }
 .strip { position: absolute; left: 0; right: 0; bottom: 158px; height: 62px; display: flex; gap: 6px; padding: 0 12px; overflow-x: auto; z-index: 7; scrollbar-width: none; flex-direction: row-reverse; justify-content: flex-start; }
 .strip::-webkit-scrollbar { display: none; }
@@ -139,10 +168,11 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: 34px; letter
 .modes { position: absolute; top: 14px; left: 0; right: 0; display: flex; justify-content: center; gap: 22px; font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .modes button { color: rgba(255,255,255,.6); padding: 4px 2px; }
 .modes button.on { color: var(--warn); }
-.rec { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: var(--r-pill); background: rgba(255,69,58,.9); color: #fff; font-size: 13px; font-weight: 700; }
+.rec { white-space: nowrap; position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: var(--r-pill); background: rgba(255,69,58,.9); color: #fff; font-size: 13px; font-weight: 700; }
 .rec .d { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: blink 1s steps(2) infinite; }
 .dock.recording .modes { display: none; }
-.dock.recording .rec { display: inline-flex; }
+.dock.recording .rec { display: inline-flex; background: none; padding: 0; height: 28px; top: 14px; color: #ff453a; font-size: 15px; letter-spacing: .04em; }
+.dock.recording .rec .d { background: #ff453a; }
 .dock .controls { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; }
 .shutter { width: 78px; height: 78px; border-radius: 50%; border: 4px solid #fff; display: flex; align-items: center; justify-content: center; position: relative; }
 .shutter .core { width: 62px; height: 62px; border-radius: 50%; background: #fff; transition: transform 160ms var(--ease), border-radius 160ms var(--ease), background 160ms; }
@@ -254,11 +284,20 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: 34px; letter
     <canvas id="arCanvas" width="640" height="480"></canvas>
     <svg id="arMarks" width="369" height="828" viewBox="0 0 369 828"></svg>
     <div class="nextline glass" id="nextLine"><span class="eyebrow" style="color:var(--new);font-size:10px">Next</span><span id="nextLineT"></span></div>
-    <div class="reticle" id="reticle"><svg width="64" height="64" viewBox="-32 -32 64 64"><circle r="26" fill="none" stroke="#fff" stroke-width="2" id="retRing"/><circle r="3" fill="#fff"/></svg><div class="band mono" id="retBand">—</div><div class="band mono" id="retLast" style="display:block;margin:4px auto 0;width:max-content"></div></div>
+    <div class="tally" id="tally"></div>
+    <div class="level" id="level"><span></span><i></i><span></span></div>
+    <div class="reticle" id="reticle">
+      <svg width="120" height="88" viewBox="0 0 120 88" id="afbox">
+        <path d="M1 18V1h18M101 1h18v17M119 70v17h-18M19 87H1V70" fill="none" stroke-width="2" id="afCorners"/>
+        <path d="M60 38v12M54 44h12" stroke-width="1.2" id="afCross"/>
+      </svg>
+      <div class="afrow mono"><span id="retBand">—</span><span class="prog"><i id="afProg"></i></span><span class="tl" id="retLast"></span></div>
+      <span id="retRing" style="display:none"></span>
+    </div>
 
     <div class="topbar">
       <button class="chip glass icon" id="closeBtn" title="End run">&#10005;</button>
-      <div class="chip glass track" id="track"><span class="dot" style="background:var(--truth)"></span><span id="trackText">Tracking</span></div>
+      <div class="chip glass datastrip mono" id="track"><span class="rectc" id="recTc">● <span id="recT2">00:00</span></span><span class="trk"><span class="dot" id="trkDot" style="background:var(--truth)"></span><span id="trackText">TRK</span></span><span class="sep trk"></span><span id="sDist">— m</span><span class="sep"></span><span>ISO —</span><span class="sep"></span><span>1/—</span><span class="sep"></span><span>WB —</span><span id="sDone" style="display:none"></span></div>
       <button class="chip glass icon mono" id="dbgBtn" title="Debug details" style="font-size:12px">i</button>
     </div>
     <div class="overlay-row" style="display:none">
@@ -267,20 +306,24 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: 34px; letter
     </div>
     <div class="next glass" id="next"><div class="row"><span class="eyebrow" style="color:var(--new)" id="nextLbl">Next shot</span><span class="grow"></span><span class="sev mono" id="nextN" style="color:var(--text-faint)"></span><button class="pill ghost small" id="skipBtn" style="height:26px;margin-left:8px;display:none">Skip</button></div><div class="t" id="nextT"></div><div class="i" id="nextI"></div><div class="dir" id="nextDir"><svg width="34" height="34" viewBox="-17 -17 34 34" id="nextArrow"><circle r="16" fill="rgba(255,179,107,.16)"/><path d="M0 -10 L7 6 L0 2 L-7 6 Z" fill="var(--new)"/></svg><div><div class="mono" id="nextDist" style="color:var(--text)"></div><div id="nextWhere" style="color:var(--text-dim);font-size:12px"></div></div></div></div>
     <div class="debug glass-strong" id="debug" style="background:var(--glass-strong);backdrop-filter:blur(12px)"></div>
+    <div class="edgeglow" id="edgeGlow"><svg id="edgeArrow" width="32" height="32" viewBox="-16 -16 32 32" style="position:absolute"><path d="M11 0 L-6 -9 L-2 0 L-6 9 Z" fill="#ffb36b" stroke="rgba(0,0,0,.5)" stroke-width="1"/></svg></div>
     <div class="counts">
-      <span class="chip glass mono hud">
-        <span class="sides" title="Sides photographed"><svg id="ring" width="22" height="22" viewBox="-38 -38 76 76"></svg><span id="ringN">0/12</span></span>
-        <span title="Photographs taken"><span id="cTaken">0</span> photos</span>
+      <span class="chip glass mono hud" id="hud">
+        <span class="keyview"><span class="lg"><i style="background:rgba(5,5,8,.62)"></i><svg width="16" height="11" viewBox="0 0 16 11"><path d="M1 5.5C3 2 5.5 1 8 1s5 1 7 4.5C13 9 10.5 10 8 10S3 9 1 5.5Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="5.5" r="2" fill="currentColor"/></svg><b>0</b></span>
+      <span class="lg"><i style="background:rgba(5,5,8,.34)"></i><svg width="16" height="11" viewBox="0 0 16 11"><path d="M1 5.5C3 2 5.5 1 8 1s5 1 7 4.5C13 9 10.5 10 8 10S3 9 1 5.5Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="5.5" r="2" fill="currentColor"/></svg><b>1</b></span>
+      <span class="lg"><i style="background:transparent;border:1.5px solid rgba(255,255,255,.8)"></i><svg width="16" height="11" viewBox="0 0 16 11"><path d="M1 5.5C3 2 5.5 1 8 1s5 1 7 4.5C13 9 10.5 10 8 10S3 9 1 5.5Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="5.5" r="2" fill="currentColor"/></svg><b>2+</b></span></span>
+        <span class="sides" title="Share of the surface seen twice or more"><svg id="done" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="3"/><circle id="doneArc" cx="12" cy="12" r="9.5" fill="none" stroke="#5ee0a0" stroke-width="3" stroke-linecap="round" transform="rotate(-90 12 12)" stroke-dasharray="0 60"/></svg><span id="doneN">0%</span><svg id="ring" width="0" height="0" style="display:none"></svg><span id="ringN" style="display:none"></span></span>
+        <span title="Photographs taken" class="cv"><span id="cTaken">0</span> photos</span>
         <span title="Confirmed by the images"><span class="dot" style="display:inline-block;background:var(--truth)"></span> <span id="cConf">0</span></span>
         <span title="Held by the Studio"><span class="dot" style="display:inline-block;background:var(--warn)"></span> <span id="cHeld">0</span></span>
         <span id="cWaitBox" style="display:none;color:var(--warn)"><span id="cWait">0</span> waiting</span>
         <span id="cAck" style="display:none"></span>
       </span>
     </div>
-    <div class="strip" id="strip"></div>
+    <div class="strip" id="strip" style="display:none"></div>
     <div class="dock" id="dock">
-      <div class="modes"><button data-mode="photo">Photo</button><button data-mode="record" class="on">Record</button></div>
-      <div class="rec mono"><span class="d"></span><span id="recT">00:00</span><span style="opacity:.8">· <span id="recRate">1</span> a second</span></div>
+      <div class="modes"><button data-mode="photo">Photo</button><button data-mode="record" class="on">Video</button></div>
+      <div class="rec mono"><span class="d"></span><span id="recT">00:00</span><span id="recRate" style="display:none">1</span></div>
       <div class="controls">
         <div class="side"><button class="chip glass mono" id="rateBtn">1 / s</button><span>rate</span></div>
         <button class="shutter record" id="shutter" aria-label="Shutter"><span class="core"></span></button>
@@ -368,7 +411,7 @@ function show(v) {
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.v === v);
   if (v === "splash") runSplash();
   if (v === "end") renderEnd();
-  if (v === "capture") resize();
+  if (v === "capture") { resize(); showKey(); }
   const u = new URLSearchParams(location.search); u.set("view", v); history.replaceState(null, "", `?${u}`);
 }
 for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => show(b.dataset.v);
@@ -599,6 +642,11 @@ $("splash").onclick = () => show("start");
 const sheet = $("studioSheet"), scrim = $("scrim");
 $("studioRow").onclick = () => { sheet.classList.add("open"); scrim.classList.add("open"); };
 scrim.onclick = () => { sheet.classList.remove("open"); scrim.classList.remove("open"); };
+function showKey(ms = 6000) {
+  const h = $("hud"); h.classList.add("key");
+  clearTimeout(showKey.t); showKey.t = setTimeout(() => h.classList.remove("key"), ms);
+}
+$("hud").onclick = () => showKey(4000);
 $("startBtn").onclick = () => { guide = null; $("capture").classList.remove("guided"); show("capture"); seek(0); play(true); };
 
 // ---------- replay state ----------
@@ -658,7 +706,7 @@ function addThumb(id) {
   $("strip").prepend(el);
   for (const old of $("strip").querySelectorAll(".thumb.new")) if (old !== el) old.classList.remove("new");
   const s = $("shutter"); s.classList.add("flash"); setTimeout(() => s.classList.remove("flash"), 110);
-  const r = $("reticle"); r.classList.add("shot"); setTimeout(() => r.classList.remove("shot"), 160);
+  const r = $("reticle"); r.classList.add("shot"); setTimeout(() => r.classList.remove("shot"), 140);
 }
 function updateThumb(p) {
   const el = $(`th-${p.id}`); if (el) el.querySelector(".s").style.background = statusColour[p.status];
@@ -680,6 +728,7 @@ function render() {
   if (g0) $("nextLineT").textContent = g0.text.title;
   renderRing(); renderNext(); renderDebug();
   $("tLbl").textContent = `${(now / 1000).toFixed(1)} s`;
+  const sec0 = Math.floor(now / 1000); $("recT2").textContent = `${String(Math.floor(sec0 / 60)).padStart(2, "0")}:${String(sec0 % 60).padStart(2, "0")}`;
   const sec = Math.floor(now / 1000); $("recT").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
   $("scrub").value = Math.round((now / T_END) * 1000);
   $("clock").textContent = "16:53";
@@ -1010,22 +1059,65 @@ function marks(t) {
   }
 }
 const SHORT = { pose_not_solved: "pose not solved", no_pairs_matched: "no match", too_few_matches: "few matches", not_checked: "not checked" };
-function renderReticle() {
-  const last = state.newest ? camOf(state.newest) : null, lb = $("retLast");
-  if (!last) { lb.style.display = "none"; }
-  else {
-    lb.style.display = "";
-    const txt = { received: "sent", placed: "placed", confirmed: "confirmed", held: `held · ${SHORT[last.reason] || "not placed"}` }[last.status];
-    lb.textContent = `#${state.order.length} ${txt}`;
-    lb.style.color = { received: "#fff", placed: C.accent, confirmed: C.truth, held: C.warn }[last.status];
+let coverAt = 0;
+function renderCover(t) {
+  if (!AR.ready() || t - coverAt < 400) return;
+  coverAt = t;
+  const c = AR.st.count, n = c.length;
+  let two = 0;
+  for (let i = 0; i < n; i++) if (c[i] >= 2) two++;
+  const pct = Math.round((100 * two) / n);
+  $("doneN").textContent = `${pct}%`;
+  $("sDone").textContent = `${pct}% done`;
+  $("doneArc").setAttribute("stroke-dasharray", `${(pct / 100) * 59.7} 60`);
+  // Where the unseen surface is, seen from the phone: the mean screen direction of unseen vertices.
+  const pos = AR.st.pos, v = new THREE.Vector3();
+  let sx = 0, sy = 0, k = 0;
+  for (let i = 0; i < n; i += 9) {
+    if (c[i] > 0) continue;
+    v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+    const local = v.clone().applyMatrix4(AR.cam.matrixWorldInverse);
+    const p = v.project(AR.cam);
+    let x = p.x, y = p.y;
+    if (local.z > 0) { x = -x; y = -y; }
+    if (Math.abs(x) < 0.9 && Math.abs(y) < 0.9 && local.z < 0) continue; // already in view: the veil shows it
+    sx += Math.max(-3, Math.min(3, x)); sy += Math.max(-3, Math.min(3, y)); k++;
   }
-  const cam = newestPose(), band = $("retBand"), ringEl = $("retRing");
-  const dm = cam?.depth_m;
-  if (dm == null) { band.textContent = "no depth"; band.style.color = "#fff"; ringEl.setAttribute("stroke", "#fff"); return; }
-  const far = dm > 3, near = dm < 0.5;
-  band.textContent = far ? `${dm.toFixed(1)} m · too far` : near ? `${dm.toFixed(1)} m · too close` : `${dm.toFixed(1)} m`;
-  band.style.color = far || near ? C.warn : "#fff";
-  ringEl.setAttribute("stroke", far || near ? C.warn : C.accent);
+  const g = $("edgeGlow");
+  if (k < 30) { g.style.opacity = 0; return; }
+  const a = Math.atan2(-sy, sx); // screen: y grows down
+  // Where that direction leaves the screen: the glow sits on the edge, the arrow just inside it.
+  const W = 369, H = 828, dx = Math.cos(a), dy = Math.sin(a);
+  const k2 = Math.min((W / 2) / Math.max(1e-6, Math.abs(dx)), (H / 2 - 120) / Math.max(1e-6, Math.abs(dy)));
+  const ex = W / 2 + dx * k2, ey = H / 2 + dy * k2;
+  g.style.background = `radial-gradient(150px 150px at ${ex}px ${ey}px, rgba(255,179,107,.75), rgba(255,179,107,.25) 45%, rgba(255,179,107,0) 75%)`;
+  g.style.opacity = 1;
+  const ar = $("edgeArrow");
+  ar.style.left = `${ex - dx * 34 - 16}px`; ar.style.top = `${ey - dy * 34 - 16}px`;
+  ar.style.transform = `rotate(${(a * 180) / Math.PI}deg)`;
+}
+function renderReticle() {
+  const r = $("reticle"), last = state.newest ? camOf(state.newest) : null, tl = $("retLast");
+  tl.style.background = !last ? "rgba(255,255,255,.3)" : { received: "#fff", placed: C.accent, confirmed: C.truth, held: C.warn }[last.status];
+  const cam = newestPose(), dm = cam?.depth_m;
+  const off = dm != null && (dm > 3 || dm < 0.5);
+  r.classList.toggle("good", dm != null && !off);
+  r.classList.toggle("off", off);
+  $("retBand").textContent = dm == null ? "— m" : `${dm.toFixed(1)} m`;
+  $("retBand").style.color = off ? C.warn : "#fff";
+  $("sDist").textContent = dm == null ? "— m" : `${dm.toFixed(1)} m`;
+  // Progress to the next frame: time since the last photograph over the run's spacing.
+  const ts = state.order.map((id) => camOf(id).t), lastT = ts[ts.length - 1] ?? 0;
+  const gap = ts.length > 1 ? (ts[ts.length - 1] - ts[0]) / (ts.length - 1) : 500;
+  $("afProg").style.width = `${Math.min(100, (100 * (now - lastT)) / gap)}%`;
+  // The level: the camera's roll against the Studio's z-up world.
+  if (cam) {
+    const q = new THREE.Quaternion(cam.orientation.x, cam.orientation.y, cam.orientation.z, cam.orientation.w);
+    const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const roll = (Math.asin(Math.max(-1, Math.min(1, xAxis.z))) * 180) / Math.PI;
+    $("level").style.transform = `rotate(${roll.toFixed(1)}deg)`;
+    $("level").classList.toggle("ok", Math.abs(roll) < 2);
+  }
 }
 
 // ---------- clock ----------
@@ -1065,6 +1157,7 @@ function frame(t) {
     const pc = newestPose();
     if (pc && AR.ready()) { AR.pose(pc); AR.paint(t); AR.render(); }
     marks(t);
+    renderCover(t);
     guideTick(t);
   }
   requestAnimationFrame(frame);

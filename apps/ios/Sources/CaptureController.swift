@@ -1,5 +1,6 @@
 import ARKit
 import AVFoundation
+import CoreMotion
 import Foundation
 
 /// Owns the ARKit session; one capture is: a frame, its files on disk, an entry in the queue.
@@ -22,6 +23,16 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     /// Sides of the scene photographed: 12 sectors of 30 degrees around the photographs' centre.
     @Published private(set) var sides = [Int](repeating: 0, count: 12)
     @Published private(set) var debug = DebugFields()
+    /// The data strip's camera values: ISO, shutter and white balance.
+    @Published private(set) var exposure: (iso: String, shutter: String, wb: String) = ("—", "—", "—")
+    /// The phone's roll in degrees, from the motion sensor, for the level.
+    @Published private(set) var roll: Double = 0
+    /// Share of the room found so far that two or more photographs have seen.
+    @Published private(set) var donePercent = 0
+    /// Video: how far toward the next kept frame (movement or turn), 0 to 1.
+    @Published private(set) var nextProgress: Double = 0
+    private let motion = CMMotionManager()
+    private nonisolated(unsafe) var doneAt: TimeInterval = 0
 
     let veil = CoverageVeil()
     #if DEBUG
@@ -69,6 +80,14 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         // the Studio's gaps share one frame.
         session.run(config)
         running = true
+        if motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = 1.0 / 30
+            motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
+                // Portrait: upright, gravity points down the screen (0, -1); the roll is the tilt from that.
+                guard let g = m?.gravity else { return }
+                self?.roll = atan2(g.x, -g.y) * 180 / .pi
+            }
+        }
     }
 
     private var running = false
@@ -78,6 +97,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         auto = false
         guard running else { return }
         running = false
+        motion.stopDeviceMotionUpdates()
         session.pause()
     }
 
@@ -120,10 +140,29 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
         guard due else { return }
         let depth = frame.sceneDepth.flatMap { Self.centre(of: $0.depthMap) }
-        let fields = DebugFields(frame: frame).with(device: Self.deviceFields())
+        let device = Self.deviceFields()
+        let fields = DebugFields(frame: frame).with(device: device)
+        let wb = device["white balance"].map { String($0.prefix(while: { $0 != "," })) } ?? "—"
+        let exposure = (device["ISO"].map { "ISO \($0)" } ?? "ISO —", device["exposure"]?.replacingOccurrences(of: " s", with: "") ?? "1/—", wb)
+        let camera = frame.camera.transform, veil = self.veil
+        let doneDue = sampleLock.withLock { () -> Bool in
+            guard t - doneAt > 1 else { return false }
+            doneAt = t
+            return true
+        }
         Task { @MainActor in
             self.centreDepth = depth
             self.debug = fields
+            self.exposure = exposure
+            if case .normal = frame.camera.trackingState, let last = self.lastKept, self.auto {
+                self.nextProgress = Self.progress(from: last, to: camera)
+            }
+        }
+        if doneDue {
+            Task.detached(priority: .utility) {
+                let pct = veil.donePercent()
+                await MainActor.run { self.donePercent = pct }
+            }
         }
     }
 
@@ -229,9 +268,27 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         guard frame.timestamp - lastKeptAt >= 1 / Prefs.autoRate else { return }
         if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }
         pacing = nil
+        nextProgress = 0
         lastKept = frame.camera.transform
         lastKeptAt = frame.timestamp
         await capture(frame: frame)
+    }
+
+    /// 0 to 1: the larger of the distance over 15 cm and the turn over 10 degrees.
+    nonisolated static func progress(from a: simd_float4x4, to b: simd_float4x4) -> Double {
+        let (d, deg) = change(a, b)
+        return Double(min(1, max(d / keepAfterMetres, deg / keepAfterDegrees)))
+    }
+
+    nonisolated static func change(_ a: simd_float4x4, _ b: simd_float4x4) -> (Float, Float) {
+        let d = simd_distance(SIMD3(a.columns.3.x, a.columns.3.y, a.columns.3.z), SIMD3(b.columns.3.x, b.columns.3.y, b.columns.3.z))
+        let ra = simd_float3x3(SIMD3(a.columns.0.x, a.columns.0.y, a.columns.0.z), SIMD3(a.columns.1.x, a.columns.1.y, a.columns.1.z),
+                               SIMD3(a.columns.2.x, a.columns.2.y, a.columns.2.z))
+        let rb = simd_float3x3(SIMD3(b.columns.0.x, b.columns.0.y, b.columns.0.z), SIMD3(b.columns.1.x, b.columns.1.y, b.columns.1.z),
+                               SIMD3(b.columns.2.x, b.columns.2.y, b.columns.2.z))
+        let r = ra.transpose * rb
+        let c = max(-1, min(1, (r[0][0] + r[1][1] + r[2][2] - 1) / 2))
+        return (d, acos(c) * 180 / .pi)
     }
 
     nonisolated static func moved(from a: simd_float4x4, to b: simd_float4x4) -> Bool {

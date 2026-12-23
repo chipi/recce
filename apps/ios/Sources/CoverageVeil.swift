@@ -17,6 +17,8 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
     private var pending: [UUID: SCNGeometry] = [:]
     private var queued: Set<UUID> = []
     private var anchorsOf: [Int: Set<UUID>] = [:]
+    /// The cells each mesh piece covers, so "done" and "where is the unseen part" count the room found so far.
+    private var meshKeys: [UUID: Set<Int64>] = [:]
     /// One material for every mesh, so a repaint swaps colours, not pipelines.
     private let material: SCNMaterial = {
         let m = SCNMaterial()
@@ -31,6 +33,36 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
 
     static let supported = ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     private static let cell: Float = 0.12
+
+    /// The centre of a cell, back from its key.
+    static func centre(of key: Int64) -> SIMD3<Float> {
+        func field(_ shift: Int64) -> Float {
+            var v = (key >> shift) & 0x1FFFFF
+            if v & 0x100000 != 0 { v -= 0x200000 }
+            return (Float(v) + 0.5) * cell
+        }
+        return SIMD3(field(42), field(21), field(0))
+    }
+
+    /// The share of the room's mesh cells found so far that two or more photographs have seen.
+    func donePercent() -> Int {
+        lock.withLock {
+            let all = meshKeys.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }
+            guard !all.isEmpty else { return 0 }
+            return Int((100 * Double(all.filter { (counts[$0] ?? 0) >= 2 }.count) / Double(all.count)).rounded())
+        }
+    }
+
+    /// Up to `limit` cells of the mesh found so far that no photograph has seen, as world points; the
+    /// screen projects them to show which way to turn.
+    func unseenCells(limit: Int = 400) -> [SIMD3<Float>] {
+        let unseen: [Int64] = lock.withLock {
+            let all = meshKeys.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }
+            return all.filter { (counts[$0] ?? 0) == 0 }
+        }
+        let step = max(1, unseen.count / limit)
+        return stride(from: 0, to: unseen.count, by: step).map { Self.centre(of: unseen[$0]) }
+    }
 
     static func key(_ p: SIMD3<Float>) -> Int64 {
         let q = (p / cell).rounded(.down)
@@ -138,7 +170,10 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
     }
 
     func renderer(_ renderer: SCNSceneRenderer, didRemove node: SCNNode, for anchor: ARAnchor) {
-        lock.withLock { nodes[anchor.identifier] = nil; anchors[anchor.identifier] = nil; pending[anchor.identifier] = nil }
+        lock.withLock {
+            nodes[anchor.identifier] = nil; anchors[anchor.identifier] = nil; pending[anchor.identifier] = nil
+            meshKeys[anchor.identifier] = nil
+        }
     }
 
     /// Swaps in whatever geometry the paint queue has finished; the render thread builds nothing.
@@ -159,6 +194,7 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
             keys[i] = Self.key(SIMD3(w.x, w.y, w.z))
         }
         lock.withLock {
+            meshKeys[mesh.identifier] = Set(keys)
             for i in 0..<keys.count {
                 let key = keys[i]
                 if let t = fresh[key], now - t < 0.4 { colors[i] = SIMD4(1, 0.702, 0.42, 0.38); continue }

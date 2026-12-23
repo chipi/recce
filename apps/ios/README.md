@@ -14,7 +14,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
 | Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
-| Capture | The camera view with the coverage veil, a centre reticle (depth at the centre, each photograph's result, or why Video is waiting), one counts bar with the coverage ring, the worst gap as one line, Video and Photo, End (it waits for the queue, then ends the run), and a debug panel |
+| Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and a debug panel |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
 | Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
