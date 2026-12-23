@@ -53,6 +53,15 @@ xcodebuild -project Recce.xcodeproj -scheme Recce \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test
 ```
 
+`CODE_SIGNING_ALLOWED=NO` is enough to build and test, but an unsigned app has no Keychain access
+(`errSecMissingEntitlement`, -34018, in the log), so it forgets its pairing at every launch. To run the app in
+the simulator, sign it to run locally:
+
+```sh
+xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Simulator,name=iPhone 17' \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build
+```
+
 The simulator has no camera and no ARKit world tracking: the app builds and its screens run there, but the
 capture screen shows "ARKit world tracking is not available".
 

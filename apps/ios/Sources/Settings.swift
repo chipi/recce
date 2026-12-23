@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 enum ImageFormat: String, CaseIterable, Identifiable {
@@ -42,6 +43,7 @@ enum Keychain {
     private static let service = "io.github.chipi.recce.capture"
     static let tokenAccount = "studio-token"
     static let pinAccount = "studio-pin"
+    private static let log = Logger(subsystem: "io.github.chipi.recce.capture", category: "keychain")
 
     private static func base(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -57,7 +59,8 @@ enum Keychain {
         var item = base(account)
         item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        let status = SecItemAdd(item as CFDictionary, nil)
+        if status != errSecSuccess { log.error("Keychain save \(account, privacy: .public) failed: \(status)") }
     }
 
     static func load(_ account: String) -> String? {
@@ -65,7 +68,11 @@ enum Keychain {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            log.error("Keychain load \(account, privacy: .public) failed: \(status)")
+        }
+        guard status == errSecSuccess,
               let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
