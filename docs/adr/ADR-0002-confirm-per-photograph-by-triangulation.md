@@ -81,8 +81,8 @@ none tuned after a result):
 - **Negative:** with a device pose present, the model of unposed photographs is not drawn.
 - **Negative:** a confirmed photograph is never judged again, so one confirmed early on a short
   baseline stays confirmed even if later tracks would flag it.
-- **Neutral:** a pose with limited or lost tracking is not trusted. Its photograph is placed by
-  the images (`register_next_image` against the device model), else drawn at its pose, marked.
+- **Neutral:** a limited-tracking pose is not trusted: the images place the photograph (`photo_placed`,
+  `placed_by` images, not counted confirmed), retried at run end, else it is drawn marked.
 
 ## Alternatives considered
 

@@ -203,6 +203,13 @@ class PreviewSession:
             if meta.uid in self._names:
                 raise PreviewError(f"{meta.uid} was already added")
             meta = self._ingest_pose(meta)
+            # The first usable pose makes the frame metric: the limited photographs that came
+            # before it, which the snapshot now draws, are placed by event too.
+            earlier = (
+                [p.uid for p in self._photos if p.pose is not None and not p.prior_usable]
+                if meta.prior_usable and not self._has_priors
+                else []
+            )
             name = f"{len(self._photos):06d}.jpg"
             self._prepare_image(Path(image_path), meta, name)
             self._photos.append(meta)
@@ -218,7 +225,7 @@ class PreviewSession:
                 return []
             return [self._placed_event(meta.uid)]
         self._fuse(meta, name)
-        return [self._placed_event(meta.uid)]
+        return [*(self._placed_event(u) for u in earlier), self._placed_event(meta.uid)]
 
     def match(self, uid: str, behind: int = 0) -> list[Event]:
         """Features, matching and registration for a placed photograph, then the gaps.
@@ -563,13 +570,11 @@ class PreviewSession:
         trusted at it: once the model has points, its pose is solved from its own tracks
         (`register_next_image`, no adjustment) and it is placed by the images.
         """
-        if trigger is None:
-            self._judge([u for u, v in self._verdicts.items() if not v.confirmed])
-            return
         new = [
             p
             for p in self._matched()
-            if p.prior_usable
+            if trigger is not None
+            and p.prior_usable
             and p.uid not in self._verdicts
             and cache.exists_image(self._image_ids[p.uid])
         ]
@@ -584,6 +589,8 @@ class PreviewSession:
             and cache.exists_image(self._image_ids[p.uid])
         ]
         if not new and not (limited and self._device_ci is not None):
+            if trigger is None:
+                self._judge([u for u, v in self._verdicts.items() if not v.confirmed])
             return
         recon = self._device_recon()
         # COLMAP's default skips tracks of two photographs: they confirm nothing here (a pose moved
@@ -605,9 +612,12 @@ class PreviewSession:
         self._changed |= mapper.get_modified_points3D()
         mapper.clear_modified_points3D()
         mapper.end_reconstruction(False)
-        index = next(i for i, p in enumerate(self._photos) if p.uid == trigger)
-        partners = choose_pairs(index, self._photos, eligible=self._eligible())
-        flagged = [u for j in partners if (u := self._photos[j].uid) in self._verdicts]
+        if trigger is None:
+            flagged = [u for u, v in self._verdicts.items() if not v.confirmed]
+        else:
+            index = next(i for i, p in enumerate(self._photos) if p.uid == trigger)
+            partners = choose_pairs(index, self._photos, eligible=self._eligible())
+            flagged = [u for j in partners if (u := self._photos[j].uid) in self._verdicts]
         self._judge([*flagged, *(p.uid for p in new)])
 
     def _judge(self, uids: list[str]) -> None:
@@ -872,8 +882,14 @@ class PreviewSession:
                     continue
                 self._announced.add(uid)
                 cam = self._camera(uid, visible)
-                events.append({"type": "photo_confirmed", "camera": cam})
                 self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
+                if cam["tracking_limited"]:
+                    # The images solved its pose; no tracks were judged at a device pose, so it
+                    # is placed (by the images), not confirmed.
+                    latency = now - self._received[uid]
+                    events.append({"type": "photo_placed", "camera": cam, "latency_s": latency})
+                else:
+                    events.append({"type": "photo_confirmed", "camera": cam})
         if self._device_ci is not None:
             held = {pid for ci, pid in self._emitted_points if ci == self._device_ci}
             gone = held - set(self._comps[self._device_ci].point3D_ids())
@@ -1130,6 +1146,7 @@ class PreviewSession:
         mine = [p for p in self._photos if p.prior_usable]
         if not mine:
             return None
+        registered = self._registered_ids()
         confirmed = [v for v in self._verdicts.values() if v.confirmed]
         medians = [v.median_px for v in confirmed if v.median_px is not None]
         return {
@@ -1145,7 +1162,7 @@ class PreviewSession:
                 for p in self._photos
                 if p.pose is not None
                 and not p.prior_usable
-                and self._image_ids.get(p.uid) in self._registered_ids()
+                and self._image_ids.get(p.uid) in registered
             ),
             "reprojection_px": {
                 "median": float(np.median(medians)),

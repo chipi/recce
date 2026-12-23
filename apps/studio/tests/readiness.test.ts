@@ -54,4 +54,6 @@ test('a preview with device poses says how many were confirmed, flagged and not 
   const localise = stamps(sheet).find((s) => s.id === 'localise');
   assert.equal(localise?.verdict, 'fail');
   assert.match(localise?.because ?? '', /210 of 300 photographs confirmed \(70%\), 34 flagged, 56 not judged/);
+  const placed: Datasheet = { ...sheet, registration: { ...sheet.registration, placed_by_images: 4 } };
+  assert.match(stamps(placed).find((s) => s.id === 'localise')?.because ?? '', /210 of 300 photographs confirmed or placed \(70%\)/);
 });

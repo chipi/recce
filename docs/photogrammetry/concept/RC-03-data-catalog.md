@@ -360,8 +360,8 @@ tools over it named a held-out region. Its fields, from RC-P3: `scale` (state, r
 `registration` (images, registered, rate, components, component sizes), per-image verdicts and
 reasons, `reprojection` (mean, p95, p99 and max in pixels, mean track length), `frame` (id, how it
 was aligned, residual, up) and `regions` (coverage per region). With device poses the preview
-has no fit to leave a residual: `registration` carries `placed_by_device`, `confirmed`, `flagged`
-and `unjudgeable` photograph counts and `reprojection_px` (`median` and `p95` over the confirmed
+has no fit to leave a residual: `registration` carries `placed_by_device`, `confirmed`, `flagged`,
+`unjudgeable` and `placed_by_images` photograph counts and `reprojection_px` (`median` and `p95` over the confirmed
 photographs, each one's median error over its counted tracks), and `frame` carries no
 `residual_rms_m` (ADR-0002).
 

@@ -253,7 +253,9 @@ def _reference_table(comps):
             if len(ids) < 2:
                 continue
             rays = np.array([centres[i] - p.xyz for i in ids])
-            rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+            # A point on a camera centre divides 0 by 0: the NaN is the edge case under test.
+            with np.errstate(invalid="ignore"):
+                rays /= np.linalg.norm(rays, axis=1, keepdims=True)
             cos = np.clip(rays @ rays.T, -1.0, 1.0).min()
             xyz.append(p.xyz)
             n_obs.append(p.track.length())
@@ -372,34 +374,37 @@ def test_every_flagged_photograph_is_reported_with_its_last_reason(perturbed):
     assert {p: last[p] for p in flagged} == flagged
 
 
-def test_the_lists_a_reader_walks_do_not_change_under_it(tmp_path):
-    import threading
-
+def test_the_lists_a_reader_walks_are_written_only_under_the_state_lock(tmp_path):
+    """Readers hold the state lock to walk these; a write outside it changes a list under them."""
     session = PreviewSession(tmp_path / "work")
     session.start_run("run-a", {})
-    errors, stop = [], threading.Event()
+    lock = session._state_lock
+    writes = []
 
-    def reader():
-        while not stop.is_set():
-            try:
-                with session._state_lock:
-                    session._flagged()
-                    session._visible()
-                    session._drawn_ids()
-            except Exception as exc:
-                errors.append(exc)
+    class Dict(dict):
+        def __setitem__(self, key, value):
+            writes.append(lock._is_owned())
+            super().__setitem__(key, value)
 
-    thread = threading.Thread(target=reader)
-    thread.start()
-    try:
-        for i, az in enumerate(AZ[:5]):
-            centre = sc.arc_centre(az)
-            img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
-            session.add_photo(img, photo(i, centre))
-    finally:
-        stop.set()
-        thread.join()
-    assert not errors
+    class List(list):
+        def append(self, item):
+            writes.append(lock._is_owned())
+            super().append(item)
+
+    for name, kind in (
+        ("_verdicts", Dict),
+        ("_by_key", Dict),
+        ("_names", Dict),
+        ("_photos", List),
+        ("_comps", List),
+        ("_comp_aligned", List),
+    ):
+        setattr(session, name, kind(getattr(session, name)))
+    for i, az in enumerate(AZ[:5]):
+        centre = sc.arc_centre(az)
+        img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
+        session.add_photo(img, photo(i, centre))
+    assert len(writes) > 15 and all(writes)
 
 
 def _limited(i, centre, shift=None):
@@ -431,9 +436,36 @@ def test_a_photograph_with_limited_tracking_is_placed_by_the_images(tmp_path):
     got = np.array([cam["position"][k] for k in "xyz"])
     assert np.linalg.norm(got - centre) < 0.1
     assert session.quality()["registration"]["unjudgeable"] == 0
-    assert any(
+    assert placed[-1]["camera"]["placed_by"] == "images"
+    assert not any(
         e["type"] == "photo_confirmed" and e["camera"]["photo_id"] == "000006.jpg" for e in events
     )
+    reg = session.quality()["registration"]
+    assert reg["placed_by_images"] == 1 and reg["confirmed"] == reg["registered"] - 1
+    assert session.datasheet()["registration"]["placed_by_images"] == 1
+
+
+def test_a_limited_photograph_that_comes_first_is_placed_when_the_first_usable_pose_arrives(
+    tmp_path,
+):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", {})
+    events = []
+    for i, az in enumerate(AZ[:3]):
+        centre = sc.arc_centre(az)
+        img = sc.write_jpeg(tmp_path / f"{i}.jpg", sc.render(centre))
+        meta = _limited(i, centre) if i == 0 else photo(i, centre)
+        events += session.add_photo(img, meta)
+    events += session.end_run("run-a")
+    snap = {c["photo_id"]: c for c in session.snapshot()["cameras"]}
+    assert snap["000000.jpg"]["position"] is not None
+    seen = {}
+    for e in events:
+        if e["type"] in ("photo_placed", "photo_confirmed"):
+            seen[e["camera"]["photo_id"]] = e["camera"]
+    assert set(seen) == set(snap)
+    assert seen["000000.jpg"]["placed_by"] == snap["000000.jpg"]["placed_by"]
+    assert seen["000000.jpg"]["tracking_limited"]
 
 
 def test_a_photograph_with_limited_tracking_the_images_cannot_place_stays_drawn_untrusted(

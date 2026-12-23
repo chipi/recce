@@ -23,6 +23,8 @@ interface Registration {
   /** Preview with device poses (ADR-0002): the tracks confirm or flag each photograph. */
   flagged?: number;
   unjudgeable?: number;
+  /** Photographs whose device pose was untrusted and the images placed; counted in `registered`. */
+  placed_by_images?: number;
 }
 
 export function stamps(sheet: Datasheet | null): Stamp[] {
@@ -62,7 +64,7 @@ export function stamps(sheet: Datasheet | null): Stamp[] {
     const share = (reg.registered ?? 0) / reg.photos;
     const judged =
       typeof reg.flagged === 'number' && typeof reg.unjudgeable === 'number'
-        ? `${reg.registered ?? 0} of ${reg.photos} photographs confirmed (${Math.round(share * 100)}%), ${reg.flagged} flagged, ${reg.unjudgeable} not judged`
+        ? `${reg.registered ?? 0} of ${reg.photos} photographs ${reg.placed_by_images ? 'confirmed or placed' : 'confirmed'} (${Math.round(share * 100)}%), ${reg.flagged} flagged, ${reg.unjudgeable} not judged`
         : null;
     const pct = judged ?? `${reg.registered ?? 0} of ${reg.photos} photographs joined (${Math.round(share * 100)}%)`;
     if (share < LOCALISE_MIN_REGISTERED) localise = { ...lbase, verdict: 'fail', because: `${pct}.` };
