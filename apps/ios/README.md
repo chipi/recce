@@ -80,9 +80,17 @@ Mac need the same Wi-Fi network or the phone's hotspot.
 ## Plain HTTP in E2E-1
 
 E2E-1 speaks plain HTTP with a bearer token. `Config/Info.plist` sets `NSAllowsLocalNetworking`, which allows
-HTTP to local network hosts only. TLS with a pinned certificate replaces this in E2E-2: the pairing answer
-already carries `fingerprint` and `scheme` (both unused now), and the exception is removed then. No capture of
-an interior leaves loopback or the owner's LAN before then.
+HTTP to local network hosts only. It does not cover a Tailscale address: on 2026-12-23 pairing to
+`100.92.54.65:8710` failed with "The resource could not be loaded because the App Transport Security policy
+requires the use of a secure connection". ATS exceptions take domain names, not IP addresses, so the plist also
+allows plain HTTP to the owner's tailnet, `tail6d0ed4.ts.net` and its subdomains (`NSExceptionDomains`). Pair
+with the Studio's MagicDNS name, such as `omarchy.tail6d0ed4.ts.net:8710`; that pairing works. The tailnet
+carries the traffic inside WireGuard, so the exception adds no cleartext hop, and it fits only the owner's own
+tailnet: another user's Studio needs TLS.
+
+TLS with a pinned certificate replaces both in E2E-2: the pairing answer already carries `fingerprint` and
+`scheme` (both unused now), and the exceptions are removed then. No capture of an interior leaves loopback, the
+owner's LAN or the owner's tailnet before then.
 
 ## Not verified yet
 
@@ -90,6 +98,6 @@ These need a real device and are checked on the first run:
 
 - the resolution of the still on the iPhone 15 Pro (12 MP expected) and whether `sceneDepth` is present on the
   high-resolution frame (the app falls back to the video frame's depth and marks `depth_source: video`);
-- whether `NSAllowsLocalNetworking` covers the address you type (an IP address, a `.local` name, a VPN address);
+- whether `NSAllowsLocalNetworking` covers a LAN IP address or a `.local` name (a Tailscale 100.x address is refused; see above);
 - the local network permission prompt, and the hotspot case;
 - the principal point convention (the Studio converts and records it).
