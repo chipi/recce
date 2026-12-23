@@ -95,7 +95,10 @@ class FakeServer:
         return httpx.Response(404)
 
 
-def wait_for(client, project, job_id, want=("done", "failed"), timeout=10):
+def wait_for(client, project, job_id, want=("done", "failed"), timeout=30):
+    # The limit is only how long to wait; it returns the moment the job settles. Under several
+    # parallel `make check` runs the catalog's writes stalled for seconds on btrfs (2026-12-23),
+    # and test_jobs_list_and_stages timed out at 10 s with the job at progress 1.0.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         job = client.get(f"{API}/projects/{project}/jobs/{job_id}").json()
@@ -215,7 +218,8 @@ def test_files_route_serves_only_products(fclient, filled):
 def test_job_status_events_reach_the_stream(tmp_path, fake):
     app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
     with LiveServer(app) as live:
-        http = httpx.Client(base_url=f"{live.url}{API}", headers=AUTH)
+        # httpx's default 5 s timed out on a project create under parallel load (2026-12-23).
+        http = httpx.Client(base_url=f"{live.url}{API}", headers=AUTH, timeout=30)
         pid = http.post("/projects", json={"name": "J"}).json()["id"]
         run = http.post(f"/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
         http.post(
@@ -297,3 +301,24 @@ def test_share_refuses_other_kinds_and_an_unusable_mesh(tmp_path):
         wait_for(c, pid, start(c, pid))
         assert c.post(f"{API}/projects/{pid}/shares", json={"kind": "protected"}).status_code == 422
         assert c.post(f"{API}/projects/{pid}/shares", json={}).status_code == 422
+
+
+def test_an_unexpected_error_fails_the_job_rather_than_leaving_it_running(tmp_path, monkeypatch):
+    # A locked catalog raised sqlite3.OperationalError, which the job thread did not catch: the
+    # thread died and the job read "running" at progress 1.0 for ever (2026-12-23).
+    import sqlite3
+
+    import recon.service.fullpass as fp
+
+    def locked(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(fp, "_store_outputs", locked)
+    fake = FakeServer()
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "L"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        job = wait_for(c, pid, start(c, pid))
+        assert job["state"] == "failed" and "database is locked" in job["error"]

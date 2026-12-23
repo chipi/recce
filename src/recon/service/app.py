@@ -750,6 +750,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except (ServerError, httpx.HTTPError, OSError, KeyError, ValueError) as exc:
             log.warning("full pass %s failed: %r", job_id, exc)
             publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
+        except Exception as exc:
+            # Anything else, such as a locked catalog, would end the thread with the job still
+            # "running" for ever; the job fails with the reason and the traceback is logged.
+            log.exception("full pass %s failed unexpectedly", job_id)
+            publish("failed", 0.0, error=f"{exc.__class__.__name__}: {exc}")
         finally:
             if client is not None:
                 client.close()

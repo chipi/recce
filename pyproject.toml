@@ -9,7 +9,7 @@ description = "Recce: open-source photogrammetry reconstruction engine."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
-authors = [{ name = "Marko Mrdjenovic" }]
+authors = [{ name = "Marko Dragoljevic" }]
 dependencies = [
     "fastapi>=0.168.4",
     "httpx>=0.29.0",

@@ -5,7 +5,7 @@ site_url: https://chipi.github.io/recce/
 repo_url: https://github.com/chipi/recce
 repo_name: chipi/recce
 edit_uri: edit/main/docs/
-copyright: MIT, Marko Mrdjenovic and contributors
+copyright: MIT, Marko Dragoljevic and contributors
 docs_dir: docs
 
 theme:
