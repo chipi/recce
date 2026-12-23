@@ -259,6 +259,14 @@ class Project:
             ).fetchall()
         return [{"photo_id": r["id"], "run_id": r["run"], "reason": r["reason"]} for r in rows]
 
+    def hold_photo(self, run_id: str, photo_id: str, reason: str) -> None:
+        """Records why a stored photograph is not in the preview, so a fresh snapshot lists it."""
+        with self.db() as conn:
+            conn.execute(
+                "update photos set record = json_set(record, '$.held', ?) where run = ? and id = ?",
+                (reason, run_id, photo_id),
+            )
+
     def run_dir(self, run_id: str) -> Path:
         return self.runs_dir / run_id
 
@@ -555,25 +563,29 @@ class ProjectStore:
             raise ProjectError("name must be 1 to 200 characters")
         pid = new_id("prj")
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "project"
+        # Made whole in a hidden folder, which list() skips, then renamed into place: a request
+        # listing the projects meanwhile must not open a project.json beside an empty catalog.
+        staging = self.root / f".creating-{pid}"
+        (staging / "runs").mkdir(parents=True)
+        (staging / "references").mkdir()
+        (staging / "recce").mkdir()
+        meta = {
+            "project": PROJECT_SCHEMA,
+            "id": pid,
+            "name": name,
+            "created_at": now_iso(),
+            "purpose": "measurement",
+            "stays_home": True,
+            "default_workflow": None,
+            "frame": {"id": None, "georeference": None},
+        }
+        (staging / "recce" / "project.json").write_text(json.dumps(meta, indent=2))
+        Project(staging).init_catalog()
         with self._lock:
             folder = self.root / slug
             if folder.exists():
                 folder = self.root / f"{slug}-{pid[4:]}"
-            (folder / "runs").mkdir(parents=True)
-            (folder / "references").mkdir()
-            (folder / "recce").mkdir()
-            meta = {
-                "project": PROJECT_SCHEMA,
-                "id": pid,
-                "name": name,
-                "created_at": now_iso(),
-                "purpose": "measurement",
-                "stays_home": True,
-                "default_workflow": None,
-                "frame": {"id": None, "georeference": None},
-            }
-            (folder / "recce" / "project.json").write_text(json.dumps(meta, indent=2))
+            staging.rename(folder)
         project = Project(folder)
-        project.init_catalog()
         project.log(f"created project {pid}")
         return project

@@ -113,3 +113,24 @@ def test_another_process_adding_the_column_first_is_harmless(tmp_path, monkeypat
         cols = [r["name"] for r in conn.execute("pragma table_info(shares)")]
     assert cols.count("server") == 1 and cols.count("revoked_at") == 1
     assert cols.count("expires_at") == 1
+
+
+def test_a_project_being_created_is_not_listed_half_made(tmp_path, monkeypatch):
+    # An upload listed the projects while the capture app created one: the new folder had its
+    # project.json and an empty catalog, and opening it failed with "no such table: jobs", so
+    # the upload to another project answered 500 (2026-12-23).
+    store = ProjectStore(tmp_path)
+    store.create("Already here")
+    seen: list[list[str]] = []
+    real = st.Project.init_catalog
+
+    def init_catalog(self):
+        sqlite3.connect(self.catalog_path).close()  # the file exists before its schema
+        seen.append([p.name for p in store.list()])
+        real(self)
+
+    monkeypatch.setattr(st.Project, "init_catalog", init_catalog)
+    made = store.create("Being made")
+    assert seen == [["Already here"]]
+    assert sorted(p.name for p in store.list()) == ["Already here", "Being made"]
+    assert store.get(made.id).path == made.path
