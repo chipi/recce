@@ -55,7 +55,8 @@ export type Vec3 = [number, number, number];
 
 // A camera on the wire (Amendment 1, item 5): camera-to-world, OpenCV camera axes, world z up.
 // With device poses every photograph stands at the device's pose (ADR-0001); `confirmed` says
-// the images joined it, `agreement_m` how far they put it from the device.
+// the tracks triangulated at the device poses confirm it (ADR-0002), `reprojection_px` their
+// median error. `agreement_m` is an offset from the device, set only where the images place it.
 export interface Camera {
   photo_id: string;
   run_id: string;
@@ -63,6 +64,7 @@ export interface Camera {
   confirmed?: boolean;
   placed_by?: 'device' | 'images' | null;
   agreement_m?: number | null;
+  reprojection_px?: number | null;
   depth_m?: number | null;
   component?: number | null;
   position: { x: number; y: number; z: number } | null;
@@ -89,6 +91,8 @@ export interface Snapshot {
   floor_z?: number | null;
   /** Photographs stored but never placed, from the catalog: they outlive a reload. */
   held?: { photo_id: string; run_id?: string; reason: string }[];
+  /** Photographs without a device pose have a model of their own, in its own frame: not drawn. */
+  unaligned?: { component: number; reason: string; photos: { run_id: string; photo_id: string }[] }[];
   latency?: {
     received_to_placed?: EngineStat | null;
     received_to_gaps_updated?: EngineStat | null;

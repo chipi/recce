@@ -48,3 +48,10 @@ test('every stamp states its requirement and its reason', () => {
     assert.ok(s.because.length > 5, s.id);
   }
 });
+
+test('a preview with device poses says how many were confirmed, flagged and not judged', () => {
+  const sheet: Datasheet = { ...full, kind: 'preview', products: [], registration: { photos: 300, registered: 210, components: 1, flagged: 34, unjudgeable: 56 } };
+  const localise = stamps(sheet).find((s) => s.id === 'localise');
+  assert.equal(localise?.verdict, 'fail');
+  assert.match(localise?.because ?? '', /210 of 300 photographs confirmed \(70%\), 34 flagged, 56 not judged/);
+});

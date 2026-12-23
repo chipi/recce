@@ -27,6 +27,8 @@ export interface ProjectState {
   /** The photograph placed last: the one hung as its photo while the capture runs. */
   latest: string | null;
   held: Held[];
+  /** Photographs whose model is in a frame of its own, so it is not drawn with the phone's. */
+  unaligned: number;
   gaps: Gap[];
   leftOut: Record<string, number>;
   /** Runs in order of first appearance; the index picks the run's colour. */
@@ -68,6 +70,7 @@ export function emptyState(): ProjectState {
     order: [],
     latest: null,
     held: [],
+    unaligned: 0,
     gaps: [],
     leftOut: {},
     runs: [],
@@ -134,6 +137,7 @@ export function applySnapshot(s: ProjectState, p: PointBuffer, snap: Snapshot) {
   // The snapshot's held list is the engine's record; events add to it between snapshots.
   for (const h of snap.held ?? []) if (!s.held.some((x) => heldKey(x) === heldKey(h))) s.held.push(h);
   s.held = s.held.filter((h) => !s.cams[heldKey(h)]?.position);
+  s.unaligned = (snap.unaligned ?? []).reduce((n, u) => n + u.photos.length, 0);
   if (snap.surface) s.surface = { ...s.surface, ...snap.surface };
   if (typeof snap.floor_z === 'number') s.floorZ = snap.floor_z;
   replacePoints(p, snap.points.xyz, snap.points.rgb);

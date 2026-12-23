@@ -23,9 +23,11 @@ With a depth surface (ADR-0001) the region rules read the surface's coverage
 - `grazing` (scope region): surface whose most head-on view is steeper than `GRAZING_DEG` from
   its normal. Severity minor.
 - `far` (scope region): surface seen from no nearer than `FAR_M`. Severity minor.
-- `pose_disagreement` (scope region): a component the images built that disagrees with the
-  device's tracking, while another agrees; its photographs stay at the device's poses.
-  Severity minor.
+- `pose_disagreement` (scope region): device-posed photographs whose pose the tracks
+  triangulated at the device poses contradict (`disagrees_with_device`, ADR-0002), grouped where
+  they stand within `DISAGREEMENT_LINK_M` of one another, while other photographs are confirmed;
+  they stay at the device's poses. Evidence names each photograph, its reason and its
+  reprojection error. Severity minor.
 
 Without a surface the region rules read the sparse points:
 
@@ -52,6 +54,9 @@ from datetime import UTC, datetime
 
 import numpy as np
 from scipy import ndimage
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial.distance import pdist, squareform
 
 from recon import model as mv
 from recon import surface as surf
@@ -81,6 +86,8 @@ KEEP_SHARE = 0.5
 NOT_SEEN_MIN_EXTENT_M = 1.0
 GRAZING_DEG = 75.0
 FAR_M = 3.0
+# Flagged photographs this close to one another (device centres) are one stretch of the walk.
+DISAGREEMENT_LINK_M = 1.0
 
 
 class GapTracker:
@@ -207,24 +214,33 @@ def _cells(table: mv.PointTable) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _clusters(table: mv.PointTable, flag_of_cell) -> list[np.ndarray]:
-    """Point-index arrays, one per connected group of cells that `flag_of_cell` marks."""
+    """Point-index arrays, one per connected group of cells that `flag_of_cell` marks.
+
+    Groups come in the order their first cell is met, and a group's points in that cell order.
+    """
     if len(table.xyz) == 0:
         return []
     idx, _ = _cells(table)
     shape = tuple(idx.max(axis=0) + 1)
-    cell_points: dict[tuple, list[int]] = {}
-    for i, c in enumerate(map(tuple, idx)):
-        cell_points.setdefault(c, []).append(i)
+    cells, first, inverse = np.unique(idx, axis=0, return_index=True, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    rank = np.empty(len(cells), int)
+    rank[np.argsort(first, kind="stable")] = np.arange(len(cells))
+    order = np.lexsort((np.arange(len(inverse)), rank[inverse]))
+    sizes = np.bincount(rank[inverse], minlength=len(cells))
+    bounds = np.concatenate([[0], np.cumsum(sizes)])
+    by_rank = np.argsort(rank)
     marked = np.zeros(shape, dtype=bool)
-    for c, pts in cell_points.items():
-        if len(pts) >= CELL_MIN_POINTS and flag_of_cell(np.array(pts)):
-            marked[c] = True
+    for r in range(len(cells)):
+        if sizes[r] >= CELL_MIN_POINTS and flag_of_cell(order[bounds[r] : bounds[r + 1]]):
+            marked[tuple(cells[by_rank[r]])] = True
     labels, _n = ndimage.label(marked, structure=np.ones((3, 3, 3)))
-    groups: dict[int, list[int]] = {}
-    for c, pts in cell_points.items():
-        if labels[c]:
-            groups.setdefault(int(labels[c]), []).extend(pts)
-    return [np.array(v) for v in groups.values()]
+    groups: dict[int, list[np.ndarray]] = {}
+    for r in range(len(cells)):
+        label = int(labels[tuple(cells[by_rank[r]])])
+        if label:
+            groups.setdefault(label, []).append(order[bounds[r] : bounds[r + 1]])
+    return [np.concatenate(v) for v in groups.values()]
 
 
 def _sphere(table: mv.PointTable, pts: np.ndarray, units: str) -> tuple[dict, np.ndarray, float]:
@@ -243,7 +259,7 @@ def _sphere(table: mv.PointTable, pts: np.ndarray, units: str) -> tuple[dict, np
 def _photos_of(table: mv.PointTable, pts: np.ndarray, inp: mv.Inputs) -> dict:
     """Photo ids and run ids of the photographs that see these points."""
     by_image = {inp.image_ids[p.uid]: p for p in inp.photos if p.uid in inp.image_ids}
-    seen = {by_image[i] for q in pts for i in table.images[q] if i in by_image}
+    seen = {by_image[int(i)] for i in np.unique(table.image_matrix[pts]) if int(i) in by_image}
     return {
         "photos": sorted(p.photo_id for p in seen),
         "runs": sorted({p.run_id for p in seen}),
@@ -716,48 +732,72 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
 
 
 def _disagreement_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
-    """A disagreeing component, when another one agrees: with none confirmed anywhere the images
-    failed, not the device, and the quality report's agreement says so instead."""
-    out = []
-    if not inp.registered_uids():
-        return out
+    """Photographs whose device pose the tracks contradict, grouped where they stand close.
+
+    Photographs flagged for too few tracks are not here: nothing contradicts their pose. With no
+    photograph confirmed anywhere the images failed, not the device, and the quality report's
+    counts say so instead.
+    """
+    if not inp.registered_uids() or not inp.disagreements:
+        return []
     by_uid = {p.uid: p for p in inp.photos}
-    for d in inp.disagreements:
-        photos = [by_uid[u] for u in d["uids"] if u in by_uid and by_uid[u].pose is not None]
-        if not photos:
-            continue
+    rows = [
+        d for d in inp.disagreements if d["uid"] in by_uid and by_uid[d["uid"]].pose is not None
+    ]
+    if not rows:
+        return []
+    centres = np.array([by_uid[d["uid"]].pose.centre for d in rows])
+    near = squareform(pdist(centres)) <= DISAGREEMENT_LINK_M
+    _, label = connected_components(csr_matrix(near), directed=False)
+    out = []
+    for group in sorted(set(label), key=lambda g: int(np.flatnonzero(label == g)[0])):
+        members = [rows[i] for i in np.flatnonzero(label == group)]
+        photos = [by_uid[d["uid"]] for d in members]
         region, centre, radius = _region(np.array([p.pose.centre for p in photos]))
+        px = [d["reprojection_px"] for d in members if d["reprojection_px"] is not None]
+        median = float(np.median(px)) if px else None
+        limit = members[0]["limit_px"]
         gid = tracker.assign("pose_disagreement", centre, radius, None)
+        basis = f"{len(photos)} photographs, median reprojection error " + (
+            f"{median:.1f} px over {limit:g} px" if median is not None else "not measured"
+        )
         out.append(
             {
                 "id": gid,
                 "kind": "pose_disagreement",
                 "scope": "region",
                 "status": _status(tracker, gid),
-                "severity": _severity(
-                    "minor",
-                    0.4,
-                    f"median_offset_m {d['median_offset_m']:.2f}, "
-                    f"max_offset_m {d['max_offset_m']:.2f}",
-                ),
+                "severity": _severity("minor", 0.4, basis),
                 "region": region,
                 "evidence": {
-                    "component": d["component"],
-                    "median_offset_m": round(d["median_offset_m"], 3),
-                    "max_offset_m": round(d["max_offset_m"], 3),
+                    "median_reprojection_px": None if median is None else round(median, 2),
+                    "limit_px": limit,
                     "photos": sorted(p.photo_id for p in photos),
                     "runs": sorted({p.run_id for p in photos}),
+                    "judgements": [
+                        {
+                            "photo": by_uid[d["uid"]].photo_id,
+                            "run": by_uid[d["uid"]].run_id,
+                            "reason": d["reason"],
+                            "reprojection_px": None
+                            if d["reprojection_px"] is None
+                            else round(d["reprojection_px"], 2),
+                            "tracks_within_limit": d["tracks"],
+                        }
+                        for d in members
+                    ],
                 },
-                "close_when": {"agreement": "median and max within the preview's limits"},
+                "close_when": {"reprojection_px_median_max": limit},
                 "viewpoints": [],
                 "landmark": None,
                 "text": {
                     "title": "The photographs and the phone's tracking disagree here",
                     "instruction": "Walk this stretch again slowly, pointing the phone at "
                     "textured surfaces.",
-                    "why": f"The images put these {len(photos)} photographs "
-                    f"{d['median_offset_m']:.2f} m (median) from where the phone's tracking "
-                    "did; one of the two is wrong here.",
+                    "why": f"Points triangulated at the phone's poses do not land on these "
+                    f"{len(photos)} photographs"
+                    + (f" (median {median:.1f} px off)" if median is not None else "")
+                    + "; one of the two is wrong here.",
                 },
                 "hints": {"photos": {"min": 3, "target": 6}},
             }
@@ -782,7 +822,7 @@ def build_gaps(
     if inp.coverage is not None:
         gaps += _surface_gaps(inp, tracker, left_out)
     elif registered >= MIN_PHOTOS:
-        table = mv.point_table(comps)
+        table = inp.table if inp.table is not None else mv.point_table(comps)
         gaps += _thin_gaps(inp, table, tracker) + _few_gaps(inp, table, tracker)
     gaps += _few_total_gap(inp, tracker, max(registered, placed))
     gaps += _unjoined_gaps(inp, tracker)

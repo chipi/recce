@@ -359,7 +359,11 @@ datasheet and the gap list. RC-P3 proved its version 0 (measured): an agent with
 tools over it named a held-out region. Its fields, from RC-P3: `scale` (state, reason),
 `registration` (images, registered, rate, components, component sizes), per-image verdicts and
 reasons, `reprojection` (mean, p95, p99 and max in pixels, mean track length), `frame` (id, how it
-was aligned, residual, up) and `regions` (coverage per region).
+was aligned, residual, up) and `regions` (coverage per region). With device poses the preview
+has no fit to leave a residual: `registration` carries `placed_by_device`, `confirmed`, `flagged`
+and `unjudgeable` photograph counts and `reprojection_px` (`median` and `p95` over the confirmed
+photographs, each one's median error over its counted tracks), and `frame` carries no
+`residual_rms_m` (ADR-0002).
 
 ### 5.2 The datasheet
 
@@ -400,6 +404,11 @@ side, generated from it, never the other way round.
 *(proposed: the field set; the example's numbers are illustrative.)* Rules:
 
 - The scale statement is a sentence a person reads; with no reference it reads "Size unknown."
+- A preview with device poses states its check in the scale statement and `registration`: the
+  confirmed, flagged and unjudgeable counts and the median and 95th-percentile reprojection
+  error in pixels. Its `frame.placement` carries `status: estimated` and a `basis`, and no
+  `residual_rms_m`: the poses are used as given, not fitted (ADR-0002). A full pass that fits
+  the model to priors still reports the residual.
 - `coverage` uses a named rule (`support-1`) so two datasheets compare like with like. RC-M2's
   mock-up rule (frames on a log scale up to 32, discounted by up to 40% when every view came from
   one side; weak below 0.55) is the starting point, checked against references in the build.

@@ -148,3 +148,13 @@ test('after the engine restarts its numbers start again, and the new snapshot le
   assert.equal(s.gaps.length, 1, 'the gap list numbered from the restart is not taken as older');
   assert.equal(s.seq, 4);
 });
+
+test('photographs whose model is in a frame of its own are counted, not drawn', () => {
+  const s = emptyState();
+  const p = emptyPoints();
+  const unaligned = [{ component: 1, reason: 'component_not_aligned', photos: [{ run_id: 'run-a', photo_id: '10.png' }, { run_id: 'run-a', photo_id: '11.png' }] }];
+  applySnapshot(s, p, { ...snapshot([cam('1.png', { confirmed: true })], 1, 0), unaligned });
+  assert.equal(s.unaligned, 2);
+  applySnapshot(s, p, snapshot([cam('1.png', { confirmed: true })], 2, 0));
+  assert.equal(s.unaligned, 0);
+});

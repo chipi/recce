@@ -112,7 +112,7 @@ def test_no_photo_is_pending_and_confirmation_is_reported(one_run):
     assert reg["placed_by_device"] == len(AZ)
     assert reg["confirmed"] == sum(v["verdict"] == "registered" for v in q["images"])
     if reg["confirmed"]:
-        assert reg["confirmed_offset_m"]["median"] < 0.05
+        assert reg["reprojection_px"]["median"] <= 4.0
 
 
 def test_a_placed_photo_is_never_a_not_joined_gap(one_run):

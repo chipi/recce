@@ -98,8 +98,13 @@ class Inputs:
     boundary: np.ndarray | None = None
     boundary_kind: np.ndarray | None = None
     floor_z: float | None = None
-    # Components hidden because they disagree with the device, with their photographs.
+    # Device-posed photographs whose tracks the device pose contradicts: uid, reason,
+    # reprojection_px, tracks, limit_px.
     disagreements: list[dict] = field(default_factory=list)
+    # The device-frame judgement in numbers (counts and reprojection error); None without poses.
+    device: dict | None = None
+    # The point table of `comps` when the session keeps it up to date; None to build it.
+    table: PointTable | None = None
 
     def registered_uids(self) -> list[str]:
         regs = {int(i) for r in self.comps.values() for i in r.reg_image_ids()}
@@ -119,45 +124,124 @@ class Inputs:
 
 @dataclass
 class PointTable:
-    """Per sparse point: position, observations, widest ray angle (degrees), reprojection error."""
+    """Per sparse point: position, observations, widest ray angle (degrees), reprojection error.
+
+    `image_matrix` holds each point's observing images (the first `MAX_TRACK_FOR_ANGLE` of its
+    track that are registered), sorted and distinct, padded with -1; `images` is the same as lists.
+    """
 
     xyz: np.ndarray
     n_obs: np.ndarray
     angle_deg: np.ndarray
     error_px: np.ndarray
-    images: list[list[int]]
+    image_matrix: np.ndarray
+
+    @property
+    def images(self) -> list[list[int]]:
+        return [[int(i) for i in row if i >= 0] for row in self.image_matrix]
 
 
 def point_table(comps: dict[int, pycolmap.Reconstruction]) -> PointTable:
     """Points of every component together; a point's rays use only its own component's cameras."""
-    empty = PointTable(np.zeros((0, 3)), np.zeros(0, int), np.zeros(0), np.zeros(0), [])
-    xyz, n_obs, ang, err, imgs = [], [], [], [], []
-    for recon in comps.values():
-        _collect_points(recon, xyz, n_obs, ang, err, imgs)
-    if not xyz:
-        return empty
-    return PointTable(np.array(xyz), np.array(n_obs), np.array(ang), np.array(err), imgs)
+    parts = [
+        built[0]
+        for recon in comps.values()
+        if recon.num_points3D() and (built := _component_table(recon, sorted(recon.point3D_ids())))
+    ]
+    if not parts:
+        return PointTable(
+            np.zeros((0, 3)),
+            np.zeros(0, int),
+            np.zeros(0),
+            np.zeros(0),
+            np.zeros((0, MAX_TRACK_FOR_ANGLE), int),
+        )
+    return PointTable(*(np.concatenate([getattr(t, f) for t in parts]) for f in _TABLE_FIELDS))
 
 
-def _collect_points(recon, xyz, n_obs, ang, err, imgs) -> None:
-    if recon.num_points3D() == 0:
-        return
-    centres = {
-        int(i): np.asarray(recon.image(i).projection_center()) for i in recon.reg_image_ids()
-    }
-    for p in recon.points3D.values():
-        ids = [int(e.image_id) for e in p.track.elements][:MAX_TRACK_FOR_ANGLE]
-        ids = [i for i in ids if i in centres]
-        if len(ids) < 2:
-            continue
-        rays = np.array([centres[i] - p.xyz for i in ids])
-        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
-        cos = np.clip(rays @ rays.T, -1.0, 1.0).min()
-        xyz.append(p.xyz)
-        n_obs.append(p.track.length())
-        ang.append(np.degrees(np.arccos(cos)))
-        err.append(p.error)
-        imgs.append(sorted(set(ids)))
+_TABLE_FIELDS = ("xyz", "n_obs", "angle_deg", "error_px", "image_matrix")
+_CHUNK = 20000
+
+
+class PointTableCache:
+    """The table of one reconstruction whose cameras do not move, kept from the points that changed.
+
+    `update` takes the ids of the points the triangulator changed since the last call (None to
+    build afresh) and reads only those; the rest keep their rows, which stay ordered by point id.
+    """
+
+    def __init__(self) -> None:
+        self._pids = np.zeros(0, int)
+        self._table: PointTable | None = None
+
+    def update(self, recon, changed: set[int] | None) -> PointTable:
+        if self._table is None or changed is None:
+            ids = sorted(recon.point3D_ids())
+            old = None
+        else:
+            ids = sorted(i for i in changed if recon.exists_point3D(i))
+            old = np.isin(self._pids, np.fromiter(changed, int, len(changed)), invert=True)
+        built = _component_table(recon, ids) if ids else None
+        if old is None:
+            self._table, self._pids = built if built else (point_table({}), np.zeros(0, int))
+            return self._table
+        if built:
+            pids = np.concatenate([self._pids[old], built[1]])
+            order = np.argsort(pids, kind="stable")
+            self._table = PointTable(
+                *(
+                    np.concatenate([getattr(self._table, f)[old], getattr(built[0], f)])[order]
+                    for f in _TABLE_FIELDS
+                )
+            )
+            self._pids = pids[order]
+        else:
+            self._table = PointTable(*(getattr(self._table, f)[old] for f in _TABLE_FIELDS))
+            self._pids = self._pids[old]
+        return self._table
+
+
+def _component_table(recon, pids: list[int]) -> tuple[PointTable, np.ndarray] | None:
+    """The table rows of points `pids` (ascending) of one reconstruction, and the ids they keep."""
+    reg = [int(i) for i in recon.reg_image_ids()]
+    centres = np.zeros((max(reg) + 1, 3))
+    known = np.zeros(len(centres), bool)
+    for i in reg:
+        centres[i] = recon.image(i).projection_center()
+        known[i] = True
+    points = [recon.points3D[i] for i in pids]
+    n = len(points)
+    xyz = np.empty((n, 3))
+    error = np.empty(n)
+    n_obs = np.empty(n, dtype=int)
+    ids = np.full((n, MAX_TRACK_FOR_ANGLE), -1, dtype=int)
+    # `Point3D.track` copies the track on every access: read it once per point.
+    for k, p in enumerate(points):
+        xyz[k], error[k] = p.xyz, p.error
+        elements = p.track.elements
+        n_obs[k] = len(elements)
+        row = [e.image_id for e in elements[:MAX_TRACK_FOR_ANGLE]]
+        ids[k, : len(row)] = row
+    inside = (ids >= 0) & (ids < len(known))
+    valid = inside & known[np.where(inside, ids, 0)]
+    keep = valid.sum(axis=1) >= 2
+    kept = np.asarray(pids)[keep]
+    xyz, error, n_obs, ids, valid = xyz[keep], error[keep], n_obs[keep], ids[keep], valid[keep]
+    angle = np.zeros(len(xyz))
+    for lo in range(0, len(xyz), _CHUNK):
+        sl = slice(lo, lo + _CHUNK)
+        v = valid[sl]
+        rays = centres[np.where(v, ids[sl], 0)] - xyz[sl][:, None, :]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rays /= np.linalg.norm(rays, axis=2, keepdims=True)
+        cos = np.clip(np.einsum("pkd,pld->pkl", rays, rays), -1.0, 1.0)
+        cos = np.where(v[:, :, None] & v[:, None, :], cos, 1.0)
+        angle[sl] = np.degrees(np.arccos(cos.min(axis=(1, 2))))
+    big = np.iinfo(int).max
+    rows = np.sort(np.where(valid, ids, big), axis=1)
+    rows[:, 1:] = np.where(rows[:, 1:] == rows[:, :-1], big, rows[:, 1:])
+    rows = np.sort(rows, axis=1)
+    return PointTable(xyz, n_obs, angle, error, np.where(rows == big, -1, rows)), kept
 
 
 def short_id(text: str, n: int = 6) -> str:

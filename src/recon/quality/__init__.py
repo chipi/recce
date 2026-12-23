@@ -1,12 +1,12 @@
 """The preview's quality state (`quality.json`) and datasheet (`datasheet.json`), RC-03 §5.1-5.2.
 
-Version 0 of the quality state: registration, per-photo verdicts, reprojection error, the frame and
-its residual against the priors. Per-region coverage (`regions`) is empty until the coverage rule
-is settled (RC-03 §5.2, open); the datasheet therefore carries no `coverage` and no `accuracy`.
+Version 0 of the quality state: registration, per-photo verdicts, reprojection error, the frame
+and the counts the tracks confirm and flag (ADR-0002). Per-region coverage (`regions`) is empty
+until the coverage rule is settled (RC-03 §5.2, open); the datasheet therefore carries no
+`coverage` and no `accuracy`.
 """
 
 import hashlib
-import math
 from datetime import UTC, datetime
 
 import numpy as np
@@ -23,39 +23,21 @@ def frame_id(inp: mv.Inputs) -> str:
     return "frm-" + hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
-def _offsets(inp: mv.Inputs) -> list[float]:
-    """Per confirmed photograph with a usable prior: matched centre to prior centre, metres."""
-    errs = []
-    for p in inp.photos:
-        iid = inp.image_ids.get(p.uid)
-        if not p.prior_usable or iid is None:
-            continue
-        for recon in inp.comps.values():
-            if recon.exists_image(iid) and recon.image(iid).has_pose:
-                errs.append(math.dist(recon.image(iid).projection_center(), p.pose.centre))
-    return errs
-
-
-def residual_rms_m(inp: mv.Inputs) -> float | None:
-    """RMS distance between registered camera centres and their prior positions, in metres."""
-    errs = _offsets(inp) if inp.aligned else []
-    if not errs:
-        return None
-    return float(np.sqrt(np.mean(np.square(errs))))
-
-
 def _placement(inp: mv.Inputs) -> dict:
-    """How many photographs the device placed and how many the images confirmed (ADR-0001)."""
-    errs = _offsets(inp)
+    """How many photographs the device placed and what the tracks made of them (ADR-0002).
+
+    `confirmed` and `flagged` are device-posed photographs the tracks confirm or hold back;
+    `unjudgeable` have no verdict: no verified pair, or left unchecked. `reprojection_px` is the
+    median and 95th percentile, over the confirmed photographs, of each one's median reprojection
+    error; None when none is confirmed.
+    """
+    dev = inp.device or {}
     return {
         "placed_by_device": sum(p.prior_usable for p in inp.photos),
         "confirmed": len(inp.registered_uids()),
-        "confirmed_offset_m": {
-            "median": round(float(np.median(errs)), 4),
-            "max": round(float(max(errs)), 4),
-        }
-        if errs
-        else None,
+        "flagged": dev.get("flagged", 0),
+        "unjudgeable": dev.get("unjudgeable", 0),
+        "reprojection_px": dev.get("reprojection_px"),
     }
 
 
@@ -154,11 +136,12 @@ def build_quality(inp: mv.Inputs) -> dict:
             **_placement(inp),
         },
         "images": _verdicts(inp),
-        "reprojection": _reprojection(mv.point_table(inp.comps)),
+        "reprojection": _reprojection(
+            inp.table if inp.table is not None else mv.point_table(inp.comps)
+        ),
         "frame": {
             "id": frame_id(inp),
             "aligned": _frame_source(inp),
-            "residual_rms_m": residual_rms_m(inp),
             "up": "+z" if inp.aligned else None,
         },
         "regions": [],
@@ -168,7 +151,7 @@ def build_quality(inp: mv.Inputs) -> dict:
     }
 
 
-def _scale_block(inp: mv.Inputs, residual: float | None) -> dict:
+def _scale_block(inp: mv.Inputs) -> dict:
     if not inp.aligned:
         return {
             "state": "arbitrary",
@@ -178,13 +161,15 @@ def _scale_block(inp: mv.Inputs, residual: float | None) -> dict:
             "statement": "Size unknown.",
         }
     sources = sorted({p.pose_source for p in inp.photos if p.prior_usable and p.pose_source})
-    if residual is None:
-        statement = "Metres from the capture device's poses; the fit residual is not known."
-    else:
-        statement = (
-            "Metres, from the capture device's own pose estimates "
-            f"({'/'.join(sources) or 'device'}); fit residual {residual * 100:.1f} cm RMS."
-        )
+    px = _placement(inp)["reprojection_px"]
+    statement = (
+        f"Metres, from the capture device's own pose estimates ({'/'.join(sources) or 'device'})"
+    )
+    statement += (
+        f"; the images confirm them to a median {px['median']:.1f} px reprojection error."
+        if px
+        else "; the images have not confirmed them."
+    )
     return {
         "state": "metric-from-priors",
         "method": "pose_priors",
@@ -196,7 +181,6 @@ def _scale_block(inp: mv.Inputs, residual: float | None) -> dict:
 
 def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
     registered = len(inp.registered_uids())
-    residual = residual_rms_m(inp)
     reasons: dict[str, int] = {}
     for v in _verdicts(inp):
         if v["verdict"] != "registered":
@@ -212,11 +196,16 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
             "A sparse preview: it has points and cameras, no surface; coverage is not measured.",
         ]
     if inp.has_priors:
-        off = placement["confirmed_offset_m"]
-        agree = f", {off['median'] * 100:.1f} cm from the device (median)" if off else ""
+        px = placement["reprojection_px"]
+        err = (
+            f", median reprojection error {px['median']:.1f} px (95th percentile {px['p95']:.1f})"
+            if px
+            else ""
+        )
         limits.append(
             f"The images confirmed {placement['confirmed']} of {len(inp.photos)} photographs"
-            f"{agree}; the rest stand at the device's poses unchecked."
+            f"{err}; {placement['flagged']} are flagged and {placement['unjudgeable']} could not "
+            "be judged. Every photograph stands at the device's pose."
         )
     joined = set(inp.registered_uids())
     for p in inp.photos:
@@ -228,7 +217,7 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
         "reconstruction": reconstruction_id,
         "kind": "preview",
         "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "scale": _scale_block(inp, residual),
+        "scale": _scale_block(inp),
         "frame": {
             "name": inp.frame_name if inp.aligned else "model",
             "id": frame_id(inp),
@@ -239,7 +228,9 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
             },
             "placement": {
                 "status": "estimated" if inp.aligned else "none",
-                "residual_rms_m": residual,
+                "basis": "device poses, checked per photograph by triangulation"
+                if inp.has_priors
+                else None,
             },
         },
         "registration": {

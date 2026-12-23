@@ -20,6 +20,9 @@ interface Registration {
   photos?: number;
   registered?: number;
   components?: number;
+  /** Preview with device poses (ADR-0002): the tracks confirm or flag each photograph. */
+  flagged?: number;
+  unjudgeable?: number;
 }
 
 export function stamps(sheet: Datasheet | null): Stamp[] {
@@ -57,7 +60,11 @@ export function stamps(sheet: Datasheet | null): Stamp[] {
     localise = { ...lbase, verdict: 'unknown', because: 'No registration counts yet.' };
   } else {
     const share = (reg.registered ?? 0) / reg.photos;
-    const pct = `${reg.registered ?? 0} of ${reg.photos} photographs joined (${Math.round(share * 100)}%)`;
+    const judged =
+      typeof reg.flagged === 'number' && typeof reg.unjudgeable === 'number'
+        ? `${reg.registered ?? 0} of ${reg.photos} photographs confirmed (${Math.round(share * 100)}%), ${reg.flagged} flagged, ${reg.unjudgeable} not judged`
+        : null;
+    const pct = judged ?? `${reg.registered ?? 0} of ${reg.photos} photographs joined (${Math.round(share * 100)}%)`;
     if (share < LOCALISE_MIN_REGISTERED) localise = { ...lbase, verdict: 'fail', because: `${pct}.` };
     else if (typeof reg.components === 'number' && reg.components > 1)
       localise = { ...lbase, verdict: 'fail', because: `${pct}, but in ${reg.components} separate pieces.` };

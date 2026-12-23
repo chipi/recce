@@ -20,10 +20,13 @@
     <dt>Placed by</dt><dd>{placedBy}</dd>
     <dt>Confirmed</dt><dd>{isConfirmed(cam) ? 'yes' : 'no'}</dd>
     {#if typeof cam.agreement_m === 'number'}<dt>Off the phone's position</dt><dd>{(cam.agreement_m * 100).toFixed(1)} <span class="unit">cm</span></dd>{/if}
+    {#if typeof cam.reprojection_px === 'number'}<dt>Reprojection error</dt><dd>{cam.reprojection_px.toFixed(1)} <span class="unit">px, median over its tracks</span></dd>{/if}
     {#if typeof cam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{cam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
   </dl>
   <p class="note">
-    {isConfirmed(cam) ? 'The images joined this photograph to the others.' : "The phone placed this photograph; the images have not joined it to the others."}
+    {isConfirmed(cam)
+      ? "Confirmed by the images: points triangulated at the phone's poses land on this photograph."
+      : 'The phone placed this photograph; the images have not confirmed it. The held list says why.'}
   </p>
 </Panel>
 

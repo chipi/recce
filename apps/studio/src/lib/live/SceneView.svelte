@@ -151,7 +151,7 @@
       cursor === null ? `${store.placed.length} of ${s.received} photographs placed` : `The walk at photograph ${cursor} of ${s.received}`;
     const parts = [
       store.byDevice ? `${store.byDevice} by the phone` : '',
-      `${store.confirmed.length} confirmed by the images${store.agreement !== null ? `, ${(store.agreement * 100).toFixed(1)} cm apart (median)` : ''}`,
+      `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median)` : ''}`,
       meshShown ? 'the full pass mesh' : s.surface ? `surface from ${s.surface.views} depth maps` : ''
     ].filter(Boolean);
     return { big, small: parts.join(' · ') };

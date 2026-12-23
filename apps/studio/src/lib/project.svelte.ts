@@ -23,6 +23,7 @@ export class ProjectStore {
   readonly byDevice = $derived(this.camList.filter((c) => c.placed_by === 'device').length);
   readonly confirmed = $derived(this.camList.filter(isConfirmed));
   readonly agreement = $derived(median(this.confirmed.map((c) => c.agreement_m).filter((x): x is number => typeof x === 'number')));
+  readonly reprojection = $derived(median(this.confirmed.map((c) => c.reprojection_px).filter((x): x is number => typeof x === 'number')));
   readonly perRun = $derived(
     this.s.runs.map((r) => ({
       id: r,

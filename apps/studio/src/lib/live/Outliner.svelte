@@ -75,7 +75,8 @@
     <dt>Received</dt><dd>{s.received}</dd>
     <dt>Placed by the phone</dt><dd>{store.byDevice}</dd>
     <dt>Confirmed by the images</dt><dd>{store.confirmed.length}</dd>
-    <dt>Agreement, median</dt><dd>{#if store.agreement === null}<span class="unit">none yet</span>{:else}{(store.agreement * 100).toFixed(1)} <span class="unit">cm</span>{/if}</dd>
+    <dt>Reprojection error, median</dt><dd>{#if store.reprojection === null}<span class="unit">none yet</span>{:else}{store.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+    {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}
     <dt>Surface</dt><dd>{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
     {#if s.surface?.triangles}<dt>Triangles</dt><dd>{s.surface.triangles.toLocaleString()}</dd>{/if}
   </dl>

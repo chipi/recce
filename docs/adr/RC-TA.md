@@ -24,7 +24,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 |---|---|---|---|---|
 | §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken | `apps/ios/` | Built. Pairs with a typed address and a six-digit code over plain HTTP; no QR, no TLS |
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
-| §components/preview-engine | Preview engine | Places each photograph, confirms it by matching, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places, matching confirms) |
+| §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and backend only, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
@@ -130,13 +130,17 @@ before their snapshot, so a client drops the buffered events at or below it.
 
 With device poses ([ADR-0001](ADR-0001-preview-poses-from-the-device.md), 2026-12-23) a
 photograph is placed when it lands and never moves: `photo_placed {camera}`, then
-`photo_confirmed {camera}` when the images join it (`confirmed`, `agreement_m`), `points_added
-{count, xyz, rgb}`, `points_reset {points, cameras}` after the end-of-run adjustment, and
+`photo_confirmed {camera}` when its tracks confirm it ([ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md);
+`confirmed`, `reprojection_px`), `photo_held {photo_id, reason}` with `too_few_tracks` or
+`disagrees_with_device` when they do not, `points_added {count, xyz, rgb}`, `points_reset
+{points, cameras}` when a photograph is found to contradict its pose and the points it helped
+make are taken back, and
 `surface_updated {version, file, floor_z, triangles, views}` for the TSDF surface the preview
 grows from the depth. `gaps_updated` also carries `left_out`, the count per kind of the smaller
 gaps it does not list. `photo_registered` and its `reset` remain for photographs without device
-poses. Cameras carry `placed_by` (`device` or `images`) and `depth_m`; the snapshot carries
-`surface`, `floor_z` and `latency`.
+poses. Cameras carry `placed_by` (`device` or `images`), `depth_m` and `reprojection_px`; the
+snapshot carries `surface`, `floor_z`, `latency` and `unaligned`, the photographs without a device
+pose whose model is in a frame of its own and is not drawn.
 
 The phone talks only to this API (pair, start a run, send photos, end the run).
 
@@ -292,7 +296,8 @@ test, **owner captures** are the first real captures after Step 0.
 
 | ADR | Title | Status |
 |---|---|---|
-| [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted |
+| [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted; confirmation rule superseded in part by ADR-0002 |
+| [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md) | Confirm each photograph by triangulation at its device pose | Accepted |
 
 ### Decisions awaiting an ADR
 

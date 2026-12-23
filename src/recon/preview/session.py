@@ -134,6 +134,9 @@ class PreviewSession:
         self._held: dict[str, dict] = {}
         self._skipped: set[str] = set()
         self._emitted_points: set[tuple[int, int]] = set()
+        # The device reconstruction's point table, and the point ids changed since it was read.
+        self._table_cache = model_view.PointTableCache()
+        self._changed: set[int] = set()
         self._ended = False
         self._received: dict[str, float] = {}
         self._latency: dict[str, dict] = {}
@@ -309,6 +312,11 @@ class PreviewSession:
                 frame=self._frame_brief(),
                 place_by_prior=self._aligned,
             )
+            visible = self._visible()
+            snap["points"] = model_view.points_payload(
+                visible, self._kept_points(model_view.point_ids(visible))
+            )
+            snap["unaligned"] = self._unaligned()
         snap["surface"] = surface
         snap["floor_z"] = floor_z
         snap["latency"] = quality_state.latency_summary(latencies)
@@ -570,6 +578,8 @@ class PreviewSession:
             mapper.triangulate_image(tri, iid)
             recon.extract_colors_for_image(iid, self._images_dir)
         recon.update_point_3d_errors()
+        self._changed |= mapper.get_modified_points3D()
+        mapper.clear_modified_points3D()
         mapper.end_reconstruction(False)
         index = next(i for i, p in enumerate(self._photos) if p.uid == trigger)
         partners = choose_pairs(index, self._photos, eligible=self._eligible())
@@ -641,6 +651,10 @@ class PreviewSession:
             recon = pycolmap.Reconstruction()
             mapper.begin_reconstruction(recon)
             pair = mapper.find_initial_image_pair(opts, a, b)
+            # Given a pair it cannot use, COLMAP may return another from the whole database,
+            # which here could be device-posed photographs: those are not this model's.
+            if pair is not None and not set(pair[0]) <= mine:
+                pair = None
             if pair is not None:
                 (id1, id2), cam2_from_cam1 = pair
                 mapper.register_initial_image_pair(opts, id1, id2, cam2_from_cam1)
@@ -813,12 +827,53 @@ class PreviewSession:
                 cam = self._camera(uid, visible)
                 events.append({"type": "photo_confirmed", "camera": cam})
                 self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
-        ids = model_view.point_ids(visible) - self._emitted_points
+        ids = self._kept_points(model_view.point_ids(visible) - self._emitted_points)
         if ids:
             self._emitted_points |= ids
             pts = model_view.points_payload(visible, ids)
             events.append({"type": "points_added", **pts})
         return events
+
+    def _kept_points(self, ids: set[tuple[int, int]]) -> set[tuple[int, int]]:
+        """Points, less those that fewer than two unflagged photographs see.
+
+        A point seen by two photographs the tracks do not flag stands without the flagged ones. One
+        that rests on a flagged photograph waits, and shows if that photograph is confirmed. The
+        count only grows (a confirmed photograph stays confirmed), so a point shown is never taken
+        back. The model keeps the others, so the gap rules and the quality state still read them.
+        """
+        bad = {self._image_ids[u] for u in self._flagged()}
+        if not bad or self._device_ci is None:
+            return ids
+        recon = self._comps[self._device_ci]
+        return {
+            (c, i)
+            for c, i in ids
+            if c != self._device_ci
+            or sum(int(e.image_id) not in bad for e in recon.points3D[i].track.elements) >= 2
+        }
+
+    def _unaligned(self) -> list[dict]:
+        """Image-made components that are in no frame the scene draws: with device poses present,
+        the photographs without one have a model of their own, in its own arbitrary frame."""
+        visible = self._visible()
+        by_id = {v: k for k, v in self._image_ids.items()}
+        out = []
+        for ci, recon in enumerate(self._comps):
+            if ci in visible:
+                continue
+            photos = [by_id[int(i)] for i in recon.reg_image_ids()]
+            out.append(
+                {
+                    "component": ci,
+                    "reason": "component_not_aligned",
+                    "photos": [
+                        {"run_id": u.split("/", 1)[0], "photo_id": u.split("/", 1)[1]}
+                        for u in photos
+                    ],
+                }
+            )
+        return out
 
     def _fuse(self, meta: PhotoMeta, name: str) -> None:
         """Fuse the photograph's depth into the surface; `refresh_surface` extracts it."""
@@ -982,4 +1037,51 @@ class PreviewSession:
             boundary=self._boundary,
             boundary_kind=self._boundary_kind,
             floor_z=self._floor_z,
+            disagreements=self._disagreements(),
+            device=self._device_summary(),
+            table=self._point_table(),
         )
+
+    def _point_table(self) -> model_view.PointTable | None:
+        """The table of the device reconstruction when it is all that is drawn; only the points
+        that changed since the last read are read again."""
+        if self._device_ci is None or set(self._visible()) != {self._device_ci}:
+            return None
+        changed, self._changed = self._changed, set()
+        return self._table_cache.update(self._comps[self._device_ci], changed)
+
+    def _disagreements(self) -> list[dict]:
+        """Per photograph the tracks contradict: what the pose_disagreement gap reports."""
+        return [
+            {
+                "uid": u,
+                "reason": v.reason,
+                "reprojection_px": v.median_px,
+                "tracks": v.tracks,
+                "limit_px": device_model.CONFIRM_MAX_REPROJ_PX,
+            }
+            for u, v in self._verdicts.items()
+            if v.reason == device_model.DISAGREES
+        ]
+
+    def _device_summary(self) -> dict | None:
+        """The device-frame judgement in numbers, for the quality state and the datasheet."""
+        mine = [p for p in self._photos if p.prior_usable]
+        if not mine:
+            return None
+        confirmed = [v for v in self._verdicts.values() if v.confirmed]
+        medians = [v.median_px for v in confirmed if v.median_px is not None]
+        return {
+            "placed": len(mine),
+            "confirmed": len(confirmed),
+            "flagged": len(self._verdicts) - len(confirmed),
+            "unjudgeable": sum(1 for p in mine if p.uid not in self._verdicts),
+            "reprojection_px": {
+                "median": float(np.median(medians)),
+                "p95": float(np.percentile(medians, 95)),
+                "of": "each confirmed photograph's median over its counted tracks",
+            }
+            if medians
+            else None,
+            "limit_px": device_model.CONFIRM_MAX_REPROJ_PX,
+        }

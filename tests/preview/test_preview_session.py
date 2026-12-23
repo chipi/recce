@@ -157,7 +157,8 @@ def test_quality_state_fields(no_priors):
     assert len(q["images"]) == 6
     assert q["reprojection"]["mean_px"] < 2.0
     assert q["reprojection"]["p95_px"] >= q["reprojection"]["mean_px"]
-    assert q["frame"]["residual_rms_m"] is None
+    assert "residual_rms_m" not in q["frame"]
+    assert q["registration"]["reprojection_px"] is None
 
 
 def test_datasheet_without_priors_says_size_unknown(no_priors):
@@ -202,7 +203,10 @@ def test_priors_put_the_model_in_their_frame_at_metric_scale(with_priors):
         errs.append(np.linalg.norm(got - truth))
     assert max(errs) < 0.3
     q = session.quality()
-    assert q["frame"]["residual_rms_m"] < 0.2
+    reg = q["registration"]
+    assert reg["confirmed"] + reg["flagged"] + reg["unjudgeable"] == len(AZ)
+    assert reg["reprojection_px"]["median"] <= 2.0
+    assert reg["reprojection_px"]["p95"] >= reg["reprojection_px"]["median"]
     assert q["frame"]["up"] == "+z"
 
 
