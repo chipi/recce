@@ -16,6 +16,7 @@ class EventBus:
         self._subs: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = defaultdict(
             set
         )
+        self._seq: dict[str, int] = defaultdict(int)
 
     def subscribe(self, project_id: str) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
@@ -27,15 +28,24 @@ class EventBus:
         with self._lock:
             self._subs[project_id] = {s for s in self._subs[project_id] if s[1] is not queue}
 
-    def publish(self, project_id: str, event_type: str, data: dict) -> None:
-        frame = f"event: {event_type}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+    def last_seq(self, project_id: str) -> int:
         with self._lock:
-            subs = list(self._subs[project_id])
-        for loop, queue in subs:
-            try:
-                loop.call_soon_threadsafe(self._put, queue, frame)
-            except RuntimeError:  # that connection's loop is already closed
-                self.unsubscribe(project_id, queue)
+            return self._seq[project_id]
+
+    def publish(self, project_id: str, event_type: str, data: dict) -> None:
+        body = json.dumps(data, separators=(",", ":"))
+        dead = []
+        with self._lock:
+            # Numbered and queued under one lock, so every queue sees ids in order.
+            self._seq[project_id] += 1
+            frame = f"id: {self._seq[project_id]}\nevent: {event_type}\ndata: {body}\n\n"
+            for loop, queue in self._subs[project_id]:
+                try:
+                    loop.call_soon_threadsafe(self._put, queue, frame)
+                except RuntimeError:  # that connection's loop is already closed
+                    dead.append(queue)
+        for queue in dead:
+            self.unsubscribe(project_id, queue)
 
     @staticmethod
     def _put(queue: asyncio.Queue, frame: str) -> None:

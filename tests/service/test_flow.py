@@ -18,7 +18,13 @@ def test_project_folder_follows_rc03(client, tmp_path):
     assert (folder / "recce" / "catalog.sqlite3").is_file()
     listed = client.get(f"{API}/projects").json()
     assert listed == [
-        {"id": pid, "name": "Wreck 2027", "created_at": meta["created_at"], "photo_count": 0}
+        {
+            "id": pid,
+            "name": "Wreck 2027",
+            "created_at": meta["created_at"],
+            "photo_count": 0,
+            "latest_photo": None,
+        }
     ]
     assert client.post(f"{API}/projects", json={"name": "   "}).status_code == 422
 
@@ -140,7 +146,7 @@ def test_end_run_refuses_a_manifest_that_lists_an_unsent_photograph(client, proj
 def test_reads_before_and_after_a_preview(client, app):
     project = client.post(f"{API}/projects", json={"name": "Reads"}).json()["id"]
     assert client.get(f"{API}/projects/{project}/preview").json()["cameras"] == []
-    assert client.get(f"{API}/projects/{project}/gaps").json() == {"gaps": []}
+    assert client.get(f"{API}/projects/{project}/gaps").json() == {"gaps": [], "seq": 0}
     assert client.get(f"{API}/projects/{project}/datasheet").status_code == 404
     run = client.post(f"{API}/projects/{project}/runs", json={"manifest": HEADER}).json()["run_id"]
     for i in (1, 2, 3):

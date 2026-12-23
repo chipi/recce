@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tokens (
 """
 
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "datasheet/full")
+_STAGE_STATE = {"queued": "queued", "leased": "running", "done": "done", "failed": "failed"}
 
 
 class JobError(ValueError):
@@ -141,15 +142,35 @@ class Coordinator:
             done, total = self._db.execute(
                 "SELECT SUM(state='done'), COUNT(*) FROM tasks WHERE job_id=?", (job_id,)
             ).fetchone()
+            tasks = self._db.execute(
+                "SELECT stage, state, attempts FROM tasks WHERE job_id=? ORDER BY seq", (job_id,)
+            ).fetchall()
         total_tasks = len(RECIPE_E2E1_STAGES) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
             "state": row["state"],
             "progress": min(1.0, (done or 0) / max(total_tasks, 1)),
             "outputs": json.loads(row["outputs"]),
+            "stages": self._stages(row["recipe"], tasks),
         }
         if row["error"]:
             out["error"] = row["error"]
         return out
+
+    @staticmethod
+    def _stages(recipe: str, tasks: list[sqlite3.Row]) -> list[dict[str, Any]]:
+        """Every stage of the recipe in order; one with no task yet is still waiting."""
+        by_stage = {t["stage"]: t for t in tasks}
+        names = RECIPE_E2E1_STAGES if recipe == "e2e-1" else tuple(by_stage)
+        return [
+            {
+                "stage": name,
+                "state": _STAGE_STATE.get(by_stage[name]["state"], by_stage[name]["state"])
+                if name in by_stage
+                else "waiting",
+                "attempts": by_stage[name]["attempts"] if name in by_stage else 0,
+            }
+            for name in names
+        ]
 
     # leases
 

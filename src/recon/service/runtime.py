@@ -38,6 +38,7 @@ class ProjectRuntime:
         self._bus = bus
         self.lock = threading.Lock()
         self.upload_lock = threading.Lock()
+        self.import_lock = threading.Lock()
         self._session_lock = threading.Lock()
         self.executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"preview-{project.id}"
@@ -47,6 +48,8 @@ class ProjectRuntime:
             max_workers=1, thread_name_prefix=f"surface-{project.id}"
         )
         self._surface_waiting = threading.Event()
+        self._surface_timer: threading.Timer | None = None
+        self._closed = False
         self._matches_waiting = 0
         self._count_lock = threading.Lock()
         self._session: PreviewLike | None = None
@@ -117,8 +120,7 @@ class ProjectRuntime:
             except Exception as exc:  # the preview must not kill the worker thread
                 held(exc)
                 return
-            if session.surface_due():
-                self._queue_surface(session)
+            self._schedule_surface(session)
             with self._count_lock:
                 self._matches_waiting += 1
             self.executor.submit(match, session, meta.uid)
@@ -141,6 +143,32 @@ class ProjectRuntime:
                 held(exc)
 
         return self.placer.submit(place)
+
+    def _schedule_surface(self, session) -> None:
+        """Refresh now if due, else when the clock makes it due: a pause in the capture must not
+        hold the last photographs out of the surface until the next one arrives."""
+        if session.surface_due():
+            self._queue_surface(session)
+            return
+        due_in = session.surface_due_in() if hasattr(session, "surface_due_in") else None
+        if due_in is None:
+            return
+        with self._count_lock:
+            if self._closed or (self._surface_timer is not None and self._surface_timer.is_alive()):
+                return
+            timer = threading.Timer(due_in + 0.05, self._on_surface_timer, args=(session,))
+            timer.daemon = True
+            self._surface_timer = timer
+        timer.start()
+
+    def _on_surface_timer(self, session) -> None:
+        # The timer still counts as alive while it runs: let go of it first, or a photograph fused
+        # meanwhile and not yet due would find it armed and never get a timer of its own.
+        with self._count_lock:
+            self._surface_timer = None
+            if self._closed:
+                return
+        self._schedule_surface(session)
 
     def _queue_surface(self, session) -> None:
         """One extraction runs and at most one waits; the waiting one takes everything fused."""
@@ -265,5 +293,9 @@ class ProjectRuntime:
         return None
 
     def shutdown(self) -> None:
+        with self._count_lock:
+            self._closed = True
+            if self._surface_timer is not None:
+                self._surface_timer.cancel()
         for pool in (self.placer, self.executor, self.surfacer):
             pool.shutdown(wait=False, cancel_futures=True)

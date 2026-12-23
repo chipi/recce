@@ -17,6 +17,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 PROJECT_SCHEMA = 1
+# How long a connection waits for another one's write before it gives up.
+BUSY_TIMEOUT_S = 30.0
+HISTORY_LIMIT = 50
 _ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
 _SCHEMA = """
@@ -41,16 +44,21 @@ create table if not exists reconstructions (
 );
 create table if not exists jobs (
   id text primary key, kind text not null, state text not null, progress real not null,
-  result text, error text, created_at text not null, server text
+  result text, error text, created_at text not null, server text, stages text
 );
 create table if not exists shares (
   id text primary key, url text not null, kind text not null, created_at text not null,
-  reconstruction text
+  reconstruction text, revoked_at text, server text
 );
 create table if not exists history (
   id integer primary key autoincrement, at text not null, who text, client text, what text
 );
 """
+
+# Columns added after the first catalogs were made: table -> column -> declaration.
+_ADDED_COLUMNS = {"jobs": {"stages": "text"}, "shares": {"revoked_at": "text", "server": "text"}}
+_migrated: set[tuple[str, int]] = set()
+_migrated_lock = threading.Lock()
 
 
 class ProjectError(Exception):
@@ -84,6 +92,7 @@ class Project:
         self.name: str = meta["name"]
         self.created_at: str = meta["created_at"]
         self._lock = threading.Lock()
+        self._migrate()
 
     @property
     def runs_dir(self) -> Path:
@@ -100,14 +109,43 @@ class Project:
     @contextmanager
     def db(self) -> Iterator[sqlite3.Connection]:
         # One short-lived connection per use: workers and request threads never share one.
-        with closing(sqlite3.connect(self.catalog_path, timeout=30)) as conn:
+        with closing(sqlite3.connect(self.catalog_path, timeout=BUSY_TIMEOUT_S)) as conn:
             conn.row_factory = sqlite3.Row
+            # Write-ahead logging: a reader never waits on a writer (the project list failed with
+            # "database is locked" during a capture). It persists in the file; catalogs made
+            # before it switch on first use. NORMAL syncs at checkpoints, which WAL makes safe.
+            conn.execute("pragma journal_mode=wal")
+            conn.execute("pragma synchronous=normal")
             with conn:
                 yield conn
 
     def init_catalog(self) -> None:
         with self.db() as conn:
             conn.executescript(_SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the columns an older catalog lacks; once per catalog file and process."""
+        try:
+            key = (str(self.catalog_path), self.catalog_path.stat().st_ino)
+        except OSError:  # no catalog yet: init_catalog makes it whole
+            return
+        with _migrated_lock:
+            if key in _migrated:
+                return
+            with self.db() as conn:
+                for table, columns in _ADDED_COLUMNS.items():
+                    have = {r["name"] for r in conn.execute(f"pragma table_info({table})")}
+                    for name, decl in columns.items():
+                        if name in have:
+                            continue
+                        try:
+                            conn.execute(f"alter table {table} add column {name} {decl}")
+                        except sqlite3.OperationalError as exc:
+                            # Another process opened the same catalog and added it first.
+                            if "duplicate column" not in str(exc):
+                                raise
+            _migrated.add(key)
 
     def summary(self) -> dict:
         return {
@@ -115,6 +153,38 @@ class Project:
             "name": self.name,
             "created_at": self.created_at,
             "photo_count": self.photo_count(),
+            "latest_photo": self.latest_photo(),
+        }
+
+    def latest_photo(self) -> dict | None:
+        with self.db() as conn:
+            row = conn.execute("select run, id from photos order by rowid desc limit 1").fetchone()
+        return {"run_id": row["run"], "photo_id": row["id"]} if row else None
+
+    def detail(self) -> dict:
+        with self.db() as conn:
+            runs = conn.execute(
+                "select r.id, r.kind, r.device, r.started_at, r.ended_at,"
+                " (select count(*) from photos p where p.run = r.id) as photos"
+                " from runs r order by r.rowid"
+            ).fetchall()
+            history = conn.execute(
+                "select at, who, what from history order by id desc limit ?", (HISTORY_LIMIT,)
+            ).fetchall()
+        return {
+            **self.summary(),
+            "runs": [
+                {
+                    "run_id": r["id"],
+                    "kind": r["kind"],
+                    "device": r["device"],
+                    "started_at": r["started_at"],
+                    "ended_at": r["ended_at"],
+                    "photos": r["photos"],
+                }
+                for r in runs
+            ],
+            "history": [dict(h) for h in history],
         }
 
     def photo_count(self) -> int:
@@ -177,6 +247,18 @@ class Project:
             d["record"] = json.loads(d["record"])
             out.append(d)
         return out
+
+    def photo_keys(self, run_id: str) -> list[tuple[int, str, str]]:
+        """(idx, sha256, id) of a run's photographs: the duplicate and index checks of an upload."""
+        with self.db() as conn:
+            rows = conn.execute(
+                "select idx, sha256, id from photos where run = ?", (run_id,)
+            ).fetchall()
+        return [(r["idx"], r["sha256"], r["id"]) for r in rows]
+
+    def known_hashes(self) -> set[str]:
+        with self.db() as conn:
+            return {r[0] for r in conn.execute("select sha256 from photos")}
 
     def store_photo(
         self,
@@ -310,25 +392,49 @@ class Project:
         progress: float,
         result: dict | None = None,
         error: str | None = None,
+        stages: list[dict] | None = None,
     ) -> None:
+        """`stages` None leaves the stored list as it is."""
         with self.db() as conn:
             conn.execute(
-                "update jobs set state = ?, progress = ?, result = ?, error = ? where id = ?",
-                (state, progress, json.dumps(result) if result else None, error, job_id),
+                "update jobs set state = ?, progress = ?, result = ?, error = ?,"
+                " stages = coalesce(?, stages) where id = ?",
+                (
+                    state,
+                    progress,
+                    json.dumps(result) if result else None,
+                    error,
+                    None if stages is None else json.dumps(stages),
+                    job_id,
+                ),
             )
+
+    @staticmethod
+    def _job_row(row: sqlite3.Row) -> dict:
+        return {
+            "job_id": row["id"],
+            "kind": row["kind"],
+            "state": row["state"],
+            "progress": row["progress"],
+            "created_at": row["created_at"],
+            "server": row["server"],
+            "error": row["error"],
+            "stages": json.loads(row["stages"]) if row["stages"] else [],
+        }
 
     def job(self, job_id: str) -> dict:
         with self.db() as conn:
             row = conn.execute("select * from jobs where id = ?", (job_id,)).fetchone()
         if row is None:
             raise ProjectError(f"no job {job_id}")
-        return {
-            "job_id": row["id"],
-            "state": row["state"],
-            "progress": row["progress"],
-            "result": json.loads(row["result"]) if row["result"] else {},
-            "error": row["error"],
-        }
+        out = self._job_row(row)
+        out["result"] = json.loads(row["result"]) if row["result"] else {}
+        return out
+
+    def jobs(self) -> list[dict]:
+        with self.db() as conn:
+            rows = conn.execute("select * from jobs order by rowid desc").fetchall()
+        return [self._job_row(r) for r in rows]
 
     def running_job(self) -> str | None:
         with self.db() as conn:
@@ -337,13 +443,45 @@ class Project:
             ).fetchone()
         return row["id"] if row else None
 
-    def add_share(self, share_id: str, url: str, kind: str, rec_id: str | None) -> None:
+    def add_share(
+        self, share_id: str, url: str, kind: str, rec_id: str | None, server: str | None = None
+    ) -> None:
         with self.db() as conn:
             conn.execute(
-                "insert into shares (id, url, kind, created_at, reconstruction)"
-                " values (?, ?, ?, ?, ?)",
-                (share_id, url, kind, now_iso(), rec_id),
+                "insert into shares (id, url, kind, created_at, reconstruction, server)"
+                " values (?, ?, ?, ?, ?, ?)",
+                (share_id, url, kind, now_iso(), rec_id, server),
             )
+
+    def shares(self) -> list[dict]:
+        with self.db() as conn:
+            rows = conn.execute("select * from shares order by rowid desc").fetchall()
+        return [
+            {
+                "share_id": r["id"],
+                "url": r["url"],
+                "kind": r["kind"],
+                "created_at": r["created_at"],
+                "reconstruction": r["reconstruction"],
+                "revoked_at": r["revoked_at"],
+                "server": r["server"],
+            }
+            for r in rows
+        ]
+
+    def revoke_share(self, share_id: str) -> str | None:
+        """Mark a share removed; returns the time, or None for an unknown share."""
+        at = now_iso()
+        with self.db() as conn:
+            done = conn.execute(
+                "update shares set revoked_at = coalesce(revoked_at, ?) where id = ?",
+                (at, share_id),
+            )
+            if done.rowcount == 0:
+                return None
+            return conn.execute(
+                "select revoked_at from shares where id = ?", (share_id,)
+            ).fetchone()[0]
 
 
 class ProjectStore:

@@ -159,23 +159,30 @@ carries `Authorization: Bearer <token>`. JSON unless stated.
 | `GET /health` | | `{"ok": true, "version": "..."}` |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["http://..."]}`; the Studio UI shows it |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "..."}`; single use |
-| `GET /projects` | | `[{"id", "name", "created_at", "photo_count"}]` |
+| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null}]` |
+| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
 | `POST /projects` | `{"name"}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`) |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id"}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `GET /projects/{id}/preview` | | `snapshot()` |
-| `GET /projects/{id}/gaps` | | `gaps.json` |
+| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found"}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer into one run, skips bytes the project holds, and ends the run; `409` while another import runs, `422` for a folder it cannot use |
+| `GET /projects/{id}/preview` | | `snapshot()` with `seq` |
+| `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
 | `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
-| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued|running|done|failed", "progress": 0..1, "result": {...}}` |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous"}` | `{"url"}` |
+| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
+| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued|running|done|failed", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous"}` | `{"url", "share_id"}` |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server"}]`, newest first |
+| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 
 Events (`event: <type>`, `data: <json>`): `photo_received {photo_id}`, `photo_registered
 {camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, reason}`,
-`gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress}`.
+`gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress, stages}`.
+Each event carries `id: <seq>`, numbered per project; `preview` and `gaps` return the `seq` read
+before their snapshot, so a client drops the buffered events at or below it.
 
 With device poses ([ADR-0001](../adr/ADR-0001-preview-poses-from-the-device.md), 2026-12-23) a
 photograph is placed when it lands and never moves: `photo_placed {camera}`, then
@@ -200,13 +207,14 @@ E2E-1 issues them from a pairing code as in contract 2).
 | `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing |
 | `GET /blobs/{sha256}` | | raw bytes |
 | `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1"}` | `{"job_id"}` |
-| `GET /jobs/{job_id}` | | `{"state", "progress", "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}` |
+| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
 | `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204` |
 | `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
 | `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
 | `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous"}` | `{"share_id", "url"}` |
+| `DELETE /shares/{share_id}` | | `{"ok": true}`; the id is 32 lowercase hex characters, anything else is `404` |
 
 The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
 (a three.js viewer of the mesh and the About card); it reads only its own bundle directory.

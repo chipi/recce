@@ -102,6 +102,8 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
     for p in photos:
         run = runs.setdefault(p["run"], project.run(p["run"]))
         rec = p["record"]
+        if "intrinsics" not in rec:  # an imported photograph: no depth either, nothing to fuse
+            continue
         key = {"photo_id": p["id"], "run_id": p["run"]}
         # The photograph's hash is an identity here; the photograph itself never leaves.
         intrinsics.append(
@@ -150,7 +152,7 @@ def run_full_pass(
     project: Project,
     client: httpx.Client,
     snapshot: dict,
-    publish: Callable[[str, float], None],
+    publish: Callable[..., None],
     poll_interval_s: float = 1.0,
     timeout_s: float = 6 * 3600,
 ) -> dict:
@@ -162,7 +164,7 @@ def run_full_pass(
     server_job = resp.json()["job_id"]
 
     deadline = time.monotonic() + timeout_s
-    last: tuple[str | None, float] = (None, -1.0)
+    last: tuple[str | None, float, list | None] = (None, -1.0, None)
     while True:
         resp = client.get(f"jobs/{server_job}")
         if resp.status_code != 200:
@@ -170,13 +172,15 @@ def run_full_pass(
         job = resp.json()
         state = job.get("state", "running")
         progress = UPLOAD_SHARE + (1 - UPLOAD_SHARE) * float(job.get("progress") or 0.0)
+        stages = job.get("stages")
+        # Told before the verdict, so the last stage states reach the Studio on done and failed.
+        if (state, progress, stages) != last:
+            publish("running", progress, stages)
+            last = (state, progress, stages)
         if state == "failed":
             raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
         if state == "done":
             return _store_outputs(project, client, job)
-        if (state, progress) != last:
-            publish("running", progress)
-            last = (state, progress)
         if time.monotonic() > deadline:
             raise ServerError("the server's job did not finish in time")
         time.sleep(poll_interval_s)

@@ -1,0 +1,78 @@
+import sqlite3
+
+from recon.project import store as st
+from recon.project.store import ProjectStore
+
+# The catalog as it was before jobs gained `stages` and shares gained `revoked_at`.
+OLD = """
+drop table jobs; drop table shares;
+create table jobs (
+  id text primary key, kind text not null, state text not null, progress real not null,
+  result text, error text, created_at text not null, server text
+);
+create table shares (
+  id text primary key, url text not null, kind text not null, created_at text not null,
+  reconstruction text
+);
+insert into jobs values
+  ('job-old', 'full_pass', 'done', 1, null, null, '2026-12-01T00:00:00Z', 'http://s');
+insert into shares values
+  ('shr-old', 'http://s/s/x/', 'anonymous', '2026-12-01T00:00:00Z', 'rec-1');
+"""
+
+
+def old_catalog(tmp_path):
+    project = ProjectStore(tmp_path).create("Old")
+    project.catalog_path.unlink()
+    for suffix in ("-wal", "-shm"):
+        project.catalog_path.with_name(project.catalog_path.name + suffix).unlink(missing_ok=True)
+    project.init_catalog()
+    conn = sqlite3.connect(project.catalog_path)
+    conn.executescript(OLD)
+    conn.close()
+    st._migrated.clear()  # a fresh process opening the old file
+    return project.id
+
+
+def test_an_old_catalog_gains_the_new_columns_on_open(tmp_path):
+    pid = old_catalog(tmp_path)
+    project = ProjectStore(tmp_path).get(pid)
+    old = project.job("job-old")
+    assert old["stages"] == [] and old["server"] == "http://s"
+    assert project.shares()[0]["revoked_at"] is None
+    project.update_job("job-old", "running", 0.5, stages=[{"stage": "a", "state": "done"}])
+    assert project.job("job-old")["stages"] == [{"stage": "a", "state": "done"}]
+    assert project.revoke_share("shr-old")
+    assert project.shares()[0]["revoked_at"]
+
+
+def test_migrating_twice_is_harmless(tmp_path):
+    pid = old_catalog(tmp_path)
+    store = ProjectStore(tmp_path)
+    store.get(pid)
+    store.get(pid).init_catalog()
+    with store.get(pid).db() as conn:
+        cols = [r["name"] for r in conn.execute("pragma table_info(jobs)")]
+    assert cols.count("stages") == 1
+
+
+def test_detail_lists_runs_oldest_first_and_history_newest_first(tmp_path):
+    project = ProjectStore(tmp_path).create("Detail")
+    assert project.detail()["latest_photo"] is None
+    first = project.create_run("capture_set", "phone", {})
+    second = project.create_run("capture_set", "import", {})
+    rec = {"intrinsics": {"fx": 1, "fy": 1, "cx": 1, "cy": 1}}
+    project.store_photo(first, 1, "png", b"a", "a" * 64, rec, 4, 3)
+    project.store_photo(second, 1, "png", b"b", "b" * 64, rec, 4, 3)
+    project.store_photo(first, 2, "png", b"c", "c" * 64, rec, 4, 3)
+    for i in range(60):
+        project.log(f"event {i}")
+    d = project.detail()
+    assert [r["run_id"] for r in d["runs"]] == [first, second]
+    assert [r["photos"] for r in d["runs"]] == [2, 1]
+    assert set(d["runs"][0]) == {"run_id", "kind", "device", "started_at", "ended_at", "photos"}
+    assert d["photo_count"] == 3
+    assert d["latest_photo"] == {"run_id": first, "photo_id": "000002.png"}
+    assert len(d["history"]) == 50 and d["history"][0]["what"] == "event 59"
+    assert set(d["history"][0]) == {"at", "who", "what"}
+    assert project.summary()["latest_photo"] == d["latest_photo"]

@@ -115,3 +115,92 @@ def test_photos_are_placed_while_matching_lags(tmp_path):
     assert [e[1] for e in bus.events].count("run_ended") == 1
     assert bus.events[-1][1] == "run_ended"
     rt.shutdown()
+
+
+class ClockSurface(SlowMatch):
+    """Fuses on placement; the clock alone makes a refresh due, DUE_S after the photograph."""
+
+    DUE_S = 0.3
+
+    def __init__(self, workdir: Path) -> None:
+        super().__init__(workdir)
+        self.fused_at: float | None = None
+        self.refreshed = 0
+
+    def place(self, image_path: Path, meta, received: float | None = None) -> list[dict]:
+        self.fused_at = time.monotonic()
+        return super().place(image_path, meta, received)
+
+    def match(self, uid: str, behind: int = 0) -> list[dict]:
+        return []
+
+    def surface_due_in(self) -> float | None:
+        if self.fused_at is None:
+            return None
+        return max(0.0, self.DUE_S - (time.monotonic() - self.fused_at))
+
+    def surface_due(self) -> bool:
+        return self.surface_due_in() == 0.0
+
+    def refresh_surface(self) -> list[dict]:
+        self.fused_at = None
+        self.refreshed += 1
+        return [{"type": "surface_updated", "file": "products/surface.glb", "version": 1}]
+
+    def gaps_event(self) -> dict:
+        return {"type": "gaps_updated", "gaps": []}
+
+
+def test_the_surface_refreshes_when_due_with_no_photograph_after(tmp_path):
+    # The last photographs of a pause used to wait for the next one before the surface showed
+    # them: the refresh was only checked on arrival.
+    project = ProjectStore(tmp_path / "projects").create("Pause")
+    bus = Bus()
+    rt = ProjectRuntime(project, ClockSurface, bus)
+    run_id = project.create_run("capture_set", None, {})
+    stored = project.store_photo(
+        run_id, 1, "png", png_bytes(), "sha1", {**record(1), "width": 64, "height": 48}, 64, 48
+    )
+    rt.submit_photo(stored["path"], stored["record"], run_id, {"direction": "camera_to_world"})
+    kinds = wait_for(bus, "surface_updated", "gaps_updated")
+    assert kinds.index("surface_updated") < kinds.index("gaps_updated")
+    assert rt._session.refreshed == 1
+    rt.shutdown()
+
+
+def wait_for(bus: Bus, *kinds: str, timeout_s: float = 3.0) -> list[str]:
+    """The event kinds so far, once every one asked for has arrived or the time is up."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with bus.lock:
+            seen = [e[1] for e in bus.events]
+        if all(k in seen for k in kinds) or time.monotonic() > deadline:
+            return seen
+        time.sleep(0.02)
+
+
+def test_a_photograph_fused_while_the_timer_waits_is_refreshed_too(tmp_path):
+    # The timer fired before the later photograph was due, found an armed timer (itself) and
+    # set none: the photograph waited for the next arrival.
+    project = ProjectStore(tmp_path / "projects").create("Pause twice")
+    bus = Bus()
+    rt = ProjectRuntime(project, ClockSurface, bus)
+    run_id = project.create_run("capture_set", None, {})
+    for i in (1, 2):
+        stored = project.store_photo(
+            run_id,
+            i,
+            "png",
+            png_bytes((i, 2, 3)),
+            f"sha{i}",
+            {**record(i), "width": 64, "height": 48},
+            64,
+            48,
+        )
+        rt.submit_photo(stored["path"], stored["record"], run_id, {"direction": "camera_to_world"})
+        if i == 1:
+            time.sleep(ClockSurface.DUE_S * 0.6)
+    kinds = wait_for(bus, "surface_updated")
+    assert "surface_updated" in kinds
+    assert rt._session.refreshed == 1
+    rt.shutdown()

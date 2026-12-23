@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
+import shutil
 import time
 from collections.abc import Callable
 from typing import Any
@@ -12,13 +14,14 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from ..share.bundle import BundleError, unpack_bundle
+from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from .config import ServerConfig
 from .coordinator import Coordinator, LeaseError
 from .store import BlobStore, HashMismatchError, is_sha256
 
 _LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
 _MAX_PAIR_FAILURES = 5
+_SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
 
 
 class PairBody(BaseModel):
@@ -286,5 +289,16 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         except BundleError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"share_id": share_id, "url": f"{cfg.share_base_url.rstrip('/')}/s/{share_id}/"}
+
+    @app.delete(f"{base}/shares/{{share_id}}", dependencies=auth)
+    def delete_share(share_id: str) -> dict:
+        # Only the shape unpack_bundle makes: nothing else ever names a directory here.
+        if not _SHARE_ID.fullmatch(share_id):
+            raise HTTPException(404, "no such share")
+        target = bundles_dir / share_id
+        if not target.is_dir():
+            raise HTTPException(404, "no such share")
+        shutil.rmtree(target)
+        return {"ok": True}
 
     return app

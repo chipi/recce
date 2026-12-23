@@ -250,6 +250,15 @@ class PreviewSession:
                 time.monotonic() - self._extracted_at >= SURFACE_EVERY_S
             )
 
+    def surface_due_in(self) -> float | None:
+        """Seconds until the clock makes a refresh due; None when nothing new is fused."""
+        with self._surface_lock:
+            if not self._fused_since:
+                return None
+            if self._fused_since >= SURFACE_EVERY_PHOTOS:
+                return 0.0
+            return max(0.0, SURFACE_EVERY_S - (time.monotonic() - self._extracted_at))
+
     def gaps_event(self) -> Event:
         """The current gap list as an event, for a caller that refreshed the surface."""
         return self._gaps_event()

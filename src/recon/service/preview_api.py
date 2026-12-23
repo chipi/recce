@@ -131,7 +131,9 @@ def wire_pose(record_pose: dict, convention: dict) -> dict:
 
 def make_meta(record: dict, photo_id: str, run_id: str, run_dir: Path, convention: dict) -> Any:
     """Build a PhotoMeta from an images.json record, converting the prior on arrival."""
-    k = record["intrinsics"]
+    k = record.get("intrinsics")
+    if not k:
+        raise ValueError("the photograph has no intrinsics")
     pose = None
     rec_pose = record.get("pose")
     if rec_pose:

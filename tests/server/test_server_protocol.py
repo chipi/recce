@@ -201,3 +201,33 @@ def test_job_inputs_are_validated(server):
     assert post(preview="nothex") == 400
     assert server.post(f"{B}/jobs", json={**ok, "params": {"poses": "magic"}}).status_code == 400
     assert server.post(f"{B}/jobs", json={**ok, "recipe": "other"}).status_code == 400
+
+
+def _stages(server, job):
+    return server.get(f"{B}/jobs/{job}").json()["stages"]
+
+
+def test_a_job_lists_the_recipe_stages_in_order(server, tmp_path):
+    job = _job(server)
+    waiting = {"state": "waiting", "attempts": 0}
+    assert _stages(server, job) == [
+        {"stage": "mesh/tsdf", "state": "queued", "attempts": 0},
+        {"stage": "datasheet/full", **waiting},
+    ]
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    assert agent.run_once()
+    assert [(s["stage"], s["state"], s["attempts"]) for s in _stages(server, job)] == [
+        ("mesh/tsdf", "done", 1),
+        ("datasheet/full", "queued", 0),
+    ]
+    assert agent.run_once()
+    assert {s["state"] for s in _stages(server, job)} == {"done"}
+
+
+def test_a_leased_stage_shows_as_running_and_a_failed_one_as_failed(server, clock):
+    job = _job(server)
+    agent_id = _register(server)
+    task = server.post(f"{B}/tasks/lease", json={"agent_id": agent_id}).json()
+    assert _stages(server, job)[0] == {"stage": "mesh/tsdf", "state": "running", "attempts": 1}
+    server.post(f"{B}/tasks/{task['task_id']}/fail", json={"agent_id": agent_id, "error": "x"})
+    assert _stages(server, job)[0]["state"] == "failed"

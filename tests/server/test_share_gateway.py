@@ -106,3 +106,34 @@ def test_server_rejects_bad_bundle_over_http(server):
     bad = _zip({"nope.txt": b"x"})
     server.put(f"{B}/blobs/{scene.sha(bad)}", content=bad)
     assert server.post(f"{B}/shares", json={"bundle": scene.sha(bad)}).status_code == 400
+
+
+def _publish(server, tmp_path):
+    bundle = build_bundle(b"glTF-fake", {})
+    server.put(f"{B}/blobs/{scene.sha(bundle)}", content=bundle)
+    return server.post(f"{B}/shares", json={"bundle": scene.sha(bundle)}).json()["share_id"]
+
+
+def test_a_share_can_be_removed(server, tmp_path):
+    share = _publish(server, tmp_path)
+    assert (tmp_path / "bundles" / share).is_dir()
+    assert server.delete(f"{B}/shares/{share}").status_code == 200
+    assert not (tmp_path / "bundles" / share).exists()
+    gw = TestClient(create_gateway(tmp_path / "bundles"))
+    assert gw.get(f"/s/{share}/").status_code == 404
+    assert server.delete(f"{B}/shares/{share}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name", ["..", "%2e%2e", "..%2fserver", "a" * 31, "A" * 32, ".incoming-" + "a" * 32, "x/y"]
+)
+def test_removing_a_share_refuses_anything_but_an_id(server, tmp_path, name):
+    keep = tmp_path / "bundles" / "keep"
+    keep.mkdir(parents=True)
+    assert server.delete(f"{B}/shares/{name}").status_code in (400, 404)
+    assert keep.is_dir()
+
+
+def test_removing_a_share_needs_a_token(server):
+    server.headers.pop("Authorization")
+    assert server.delete(f"{B}/shares/{'a' * 32}").status_code == 401
