@@ -248,6 +248,13 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     static let keepAfterMetres: Float = 0.15
     static let keepAfterDegrees: Float = 10
     static let maxWaiting = 5
+    static let switchToLaterAfter = 15
+    static let warnBelowBytes: Int64 = 1_000_000_000
+    static let stopBelowBytes: Int64 = 300_000_000
+    @Published private(set) var freeBytes: Int64 = .max
+    /// A one-off message for the person, shown once.
+    @Published var note: String?
+    private var storageCheckedAt: TimeInterval = 0
 
     /// Record keeps a video frame (silent, no still capture) when the phone has moved 15 cm or turned
     /// 10 degrees since the last kept one, tracking is normal, the rate's interval has passed, and the upload
@@ -264,7 +271,16 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         #endif
         guard let app, !capturing, let frame = session.currentFrame else { return }
         guard case .normal = frame.camera.trackingState else { pacing = "waiting for tracking"; return }
-        guard app.queue.waiting <= Self.maxWaiting else { pacing = "waiting for upload"; return }
+        if frame.timestamp - storageCheckedAt > 5 {
+            storageCheckedAt = frame.timestamp
+            freeBytes = Prefs.freeBytes()
+        }
+        guard freeBytes > Self.stopBelowBytes else { pacing = "phone storage full"; return }
+        if !Prefs.uploadLater, app.queue.waiting > Self.switchToLaterAfter {
+            Prefs.uploadLater = true
+            note = "The upload fell behind: frames are stored on the phone and sent when they can be."
+        }
+        guard Prefs.uploadLater || app.queue.waiting <= Self.maxWaiting else { pacing = "waiting for upload"; return }
         guard frame.timestamp - lastKeptAt >= 1 / Prefs.autoRate else { return }
         if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }
         pacing = nil

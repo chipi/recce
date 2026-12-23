@@ -22,6 +22,19 @@ enum Prefs {
     static let schemeKey = "studioScheme"
     static let runKey = "activeRun"
     static let projectKey = "lastProject"
+    static let uploadLaterKey = "uploadLater"
+
+    /// Upload later: Video keeps frames whatever the queue holds; the phone stores them until they are sent.
+    static var uploadLater: Bool {
+        get { UserDefaults.standard.bool(forKey: uploadLaterKey) }
+        set { UserDefaults.standard.set(newValue, forKey: uploadLaterKey) }
+    }
+
+    /// Free space on the phone for app data, in bytes.
+    static func freeBytes() -> Int64 {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? .max
+    }
 
     static var format: ImageFormat {
         ImageFormat(rawValue: UserDefaults.standard.string(forKey: formatKey) ?? "") ?? .heic

@@ -51,12 +51,19 @@ Per photograph the app sends `POST /projects/{id}/runs/{run_id}/photos` as multi
 `timestamp_ns`, `exposure_duration_s`, `exposure_offset` and `depth_source`). Intrinsics are ARKit's values as
 given; the Studio converts the principal point.
 
-The upload queue keeps each photograph as a folder under Application Support, so a lost connection or a
-relaunch loses nothing. It sends in order and retries with a growing delay (1 s up to 30 s) while the Studio
-is unreachable. A photograph the Studio rejects (a 4xx other than 401, 408 and 429) is parked as `.rejected`
-and not retried. End run waits for the queue, then posts the manifest with the sha256 list of the photographs
-the Studio acknowledged and the camera from the first photograph. If photographs are still waiting, End run
-offers to drop them.
+**Storage and upload.** Every photograph is written to the phone first, as a folder under Application
+Support (`Recce/queue/<run>/<index>/`), with the run's record beside it (`run.json`: project, acknowledged
+sha256 list, first intrinsics, ended). The queue sends the photographs one at a time, oldest run first, and
+retries with a growing delay (1 s up to 30 s) while the Studio is unreachable; nothing is lost to a dropped
+connection or a relaunch. A photograph's folder is deleted as soon as the Studio acknowledges it. End never
+waits: the run is marked ended on the phone, and the queue ends it at the Studio once its last photograph is
+there, then deletes the run's folder. A photograph the Studio rejects (a 4xx other than 401, 408 and 429) is
+parked as `.rejected`. Settings, "On this phone", lists every run still on the phone with what it has left to
+send, its rejected photographs and its size; a run's unsent photographs can be dropped there, and rejected
+ones deleted. Upload **Live** (the default) makes Video wait while more than five frames wait, so the
+Studio's feedback keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames
+whatever the connection. Video stops keeping frames below 300 MB free and the bar warns below 1 GB. Uploads
+run while the app is open; iOS background transfers are later work.
 
 ## Build
 

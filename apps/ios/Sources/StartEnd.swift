@@ -50,7 +50,7 @@ struct StartView: View {
         .foregroundStyle(.white)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Settings") { settings = true } } }
         .sheet(isPresented: $picking) { ProjectPicker() }
-        .sheet(isPresented: $settings) { SettingsView() }
+        .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
         .confirmationDialog(app.studioName ?? "Studio", isPresented: $studio, titleVisibility: .visible) {
             Button("Pair another Studio", role: .destructive) { app.unpair() }
         } message: {
@@ -90,8 +90,9 @@ struct EndRunView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("RUN ENDED · \(s?.runID ?? "")").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
-                Text(s.map { $0.reached == $0.taken ? "All photographs reached the Studio" : "\($0.reached) of \($0.taken) reached the Studio" } ?? "")
+                Text(s.map { $0.sending > 0 ? "Sending to the Studio" : $0.reached == $0.taken ? "All photographs reached the Studio" : "\($0.reached) of \($0.taken) reached the Studio" } ?? "")
                     .font(.title.weight(.heavy))
+                SendingLine(queue: app.queue)
                 HStack(spacing: 10) {
                     stat("\(s?.taken ?? 0)", "taken")
                     stat("\(s?.reached ?? 0)", "at the Studio")
@@ -164,5 +165,20 @@ struct EndRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+/// While the queue still holds photographs of ended runs: how many, and what happens next.
+struct SendingLine: View {
+    @ObservedObject var queue: UploadQueue
+
+    var body: some View {
+        if queue.waitingElsewhere > 0 {
+            HStack(spacing: 8) {
+                ProgressView().tint(.white)
+                Text("\(queue.waitingElsewhere) still on the phone · the run ends at the Studio when they arrive")
+                    .font(.footnote).foregroundStyle(Ink.dim)
+            }
+        }
     }
 }

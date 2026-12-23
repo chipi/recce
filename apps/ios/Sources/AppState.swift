@@ -7,7 +7,7 @@ struct RunState: Codable, Equatable {
     var projectName: String
     var runID: String
     var nextIndex = 1
-    var acknowledged: [String] = []  // sha256 of each photograph the Studio confirmed, in order
+    var acknowledged: [String] = []  // read only from saves before RunRecord, which now keeps the list
     var firstIntrinsics: IntrinsicsRecord?
     var withDepth: Bool
 }
@@ -26,6 +26,8 @@ final class AppState: ObservableObject {
         let confirmed: Int
         let placed: Int
         let held: [String: Int]
+        /// Photographs still on the phone when the run ended; the queue sends them and then ends the run.
+        let sending: Int
         let gaps: [GapItem]
     }
 
@@ -62,19 +64,19 @@ final class AppState: ObservableObject {
         pinning = PinningDelegate(pin: Keychain.load(Keychain.pinAccount))
         session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
         queue.onAck = { [weak self] photo, ack in
-            self?.acknowledged(photo, ack)
             self?.live.acknowledged(index: photo.index, photoID: ack.photoId)
         }
         if let data = UserDefaults.standard.data(forKey: Prefs.projectKey),
            let saved = try? JSONDecoder().decode(ProjectSummary.self, from: data) { project = saved }
+        let saved = UserDefaults.standard.data(forKey: Prefs.runKey).flatMap { try? JSONDecoder().decode(RunState.self, from: $0) }
+        Self.migrate(saved)
+        queue.load(client: token == nil ? nil : client)
         guard token != nil else { return }
         afterSplash = .start
-        if let data = UserDefaults.standard.data(forKey: Prefs.runKey),
-           let saved = try? JSONDecoder().decode(RunState.self, from: data),
-           let client = client {
+        if let saved, let client {
             run = saved
             afterSplash = .capture
-            queue.attach(client: client, projectID: saved.projectID, runID: saved.runID, sent: saved.acknowledged.count)
+            queue.resume(runID: saved.runID)
             live.start(client: client, projectID: saved.projectID, runID: saved.runID)
         }
     }
@@ -229,10 +231,24 @@ final class AppState: ObservableObject {
                 projectID: project.id, device: UIDevice.current.name, header: RunHeader(withDepth: withDepth))
             run = RunState(projectID: project.id, projectName: project.name, runID: id, withDepth: withDepth)
             persist()
-            queue.attach(client: client, projectID: project.id, runID: id)
+            queue.begin(RunRecord(projectID: project.id, projectName: project.name, runID: id, startedAt: Date()))
             capture.newRun(keepCoverage: guided)
             live.start(client: client, projectID: project.id, runID: id)
             stage = .capture
+        }
+    }
+
+    /// Builds before RunRecord kept the run in UserDefaults and left one folder per run: give the active run a
+    /// record, and remove every other folder without one. Its photographs cannot be sent (nothing says which
+    /// project they belong to), and they would fill the phone unseen.
+    private static func migrate(_ saved: RunState?) {
+        if let saved, RunRecord.load(runID: saved.runID) == nil {
+            RunRecord(projectID: saved.projectID, projectName: saved.projectName, runID: saved.runID, startedAt: Date(),
+                      acknowledged: saved.acknowledged, firstIntrinsics: saved.firstIntrinsics).save()
+        }
+        let fm = FileManager.default
+        for run in (try? fm.contentsOfDirectory(atPath: QueuedPhoto.base.path)) ?? [] where RunRecord.load(runID: run) == nil {
+            try? fm.removeItem(at: QueuedPhoto.root(runID: run))
         }
     }
 
@@ -248,8 +264,8 @@ final class AppState: ObservableObject {
             }
         }
         return RunSummary(projectID: r.projectID, projectName: r.projectName, runID: r.runID,
-                          taken: r.nextIndex - 1, reached: r.acknowledged.count, confirmed: confirmed,
-                          placed: placed, held: held, gaps: live.gaps)
+                          taken: r.nextIndex - 1, reached: queue.record(r.runID)?.acknowledged.count ?? queue.sent,
+                          confirmed: confirmed, placed: placed, held: held, sending: queue.waiting, gaps: live.gaps)
     }
 
     func doneWithSummary() {
@@ -268,43 +284,21 @@ final class AppState: ObservableObject {
     }
 
     func noteIntrinsics(_ k: IntrinsicsRecord) {
-        guard var current = run, current.firstIntrinsics == nil else { return }
-        current.firstIntrinsics = k
-        run = current
-        persist()
+        guard let current = run else { return }
+        queue.noteIntrinsics(k, runID: current.runID)
     }
 
-    private func acknowledged(_ photo: QueuedPhoto, _ ack: PhotoAck) {
-        guard var current = run else { return }
-        if !current.acknowledged.contains(ack.sha256) { current.acknowledged.append(ack.sha256) }
-        run = current
-        persist()
-    }
-
-    /// Ends the run with the sha256 list of what the Studio confirmed. Unsent photographs are
-    /// dropped only when `dropUnsent` is true.
+    /// Ends the run on the phone at once: the queue sends what is left and then ends it at the Studio, with
+    /// the sha256 list of what the Studio acknowledged. Unsent photographs are dropped only when the person
+    /// says so.
     func endRun(dropUnsent: Bool) async {
-        guard let client, let current = run else { return }
-        if dropUnsent { queue.discardWaiting() }
-        guard queue.waiting == 0 else {
-            message = "Photographs are still waiting to be sent."
-            return
-        }
-        await attempt {
-            var cameras: [String: Any] = [:]
-            if let k = current.firstIntrinsics {
-                cameras["cam0"] = ["model": "pinhole", "width": k.width, "height": k.height,
-                                   "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy] as [String: Any]
-            }
-            try await client.endRun(projectID: current.projectID, runID: current.runID,
-                                    sha256: current.acknowledged, cameras: cameras)
-            queue.stop()
-            live.stop()
-            summary = makeSummary(current)
-            run = nil
-            persist()
-            guided = false
-            stage = .end
-        }
+        guard let current = run else { return }
+        if dropUnsent { queue.dropWaiting(runID: current.runID) }
+        summary = makeSummary(current)
+        queue.end(runID: current.runID)
+        run = nil
+        persist()
+        guided = false
+        stage = .end
     }
 }

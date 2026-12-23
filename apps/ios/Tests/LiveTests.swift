@@ -197,3 +197,26 @@ final class VideoPacingTests: XCTestCase {
         XCTAssertTrue(CaptureController.moved(from: pose(), to: pose(yawDegrees: 11)))
     }
 }
+
+@MainActor
+final class QueueStorageTests: XCTestCase {
+    func testARunRecordRoundTripsAndStoredReportsIt() throws {
+        let id = "run-test-\(UUID().uuidString.prefix(6))"
+        defer { try? FileManager.default.removeItem(at: QueuedPhoto.root(runID: id)) }
+        var r = RunRecord(projectID: "prj-t", projectName: "Test", runID: id, startedAt: Date())
+        r.acknowledged = ["a", "b"]
+        r.save()
+        XCTAssertEqual(RunRecord.load(runID: id)?.acknowledged, ["a", "b"])
+        let dir = QueuedPhoto.dir(runID: id, index: 1)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 1000).write(to: dir.appendingPathComponent("image.jpg"))
+        let q = UploadQueue()
+        q.load(client: nil)
+        let mine = try XCTUnwrap(q.stored().first { $0.id == id })
+        XCTAssertEqual(mine.waiting, 1)
+        XCTAssertGreaterThanOrEqual(mine.bytes, 1000)
+        q.dropWaiting(runID: id)
+        XCTAssertEqual(q.stored().first { $0.id == id }?.waiting, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+    }
+}

@@ -81,7 +81,6 @@ struct CaptureView: View {
             .padding(.horizontal, 12)
             .foregroundStyle(.white)
             if showDebug { debugPanel }
-            if ending { sendingPanel }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
@@ -93,8 +92,8 @@ struct CaptureView: View {
         .onDisappear { capture.pause() }
         .onChange(of: live.newlyHeld) { _, _ in capture.heldByStudio(live.takeHeld()) }
         .onChange(of: live.gaps) { _, gaps in if app.guided { guide.update(gaps) } }
-        .onChange(of: app.queue.waiting) { _, waiting in
-            if ending, waiting == 0 { Task { await app.endRun(dropUnsent: false); ending = false } }
+        .alert(capture.note ?? "", isPresented: Binding(get: { capture.note != nil }, set: { if !$0 { capture.note = nil } })) {
+            Button("OK") { capture.note = nil }
         }
     }
 
@@ -218,7 +217,13 @@ struct CaptureView: View {
                     Text("\(capture.taken) photos")
                     HStack(spacing: 4) { Circle().fill(Ink.truth).frame(width: 7, height: 7); Text("\(confirmed)") }
                     HStack(spacing: 4) { Circle().fill(Ink.warn).frame(width: 7, height: 7); Text("\(held)") }
-                    if app.queue.waiting > 0 { Text("\(app.queue.waiting) waiting").foregroundStyle(Ink.warn) }
+                    if app.queue.waiting > 0 {
+                        Text(Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
+                            .foregroundStyle(Prefs.uploadLater ? .white.opacity(0.8) : Ink.warn)
+                    }
+                    if capture.freeBytes < CaptureController.warnBelowBytes {
+                        Text(ByteCountFormatter.string(fromByteCount: capture.freeBytes, countStyle: .file) + " free").foregroundStyle(Ink.error)
+                    }
                 }
             }
         }
@@ -349,35 +354,11 @@ struct CaptureView: View {
         .onTapGesture { showDebug = false }
     }
 
-    /// End waits for the queue: the run ends by itself once the last photograph is at the Studio.
+    /// End never waits: the queue sends what is left and ends the run at the Studio by itself.
     private func endRun() {
         recording = false
         capture.auto = false
-        if app.queue.waiting > 0 { ending = true } else { Task { await app.endRun(dropUnsent: false) } }
-    }
-
-    private var sendingPanel: some View {
-        VStack(spacing: 14) {
-            ProgressView().tint(.white)
-            Text(app.queue.waiting == 1 ? "Sending the last photograph" : "Sending \(app.queue.waiting) photographs")
-                .font(.headline.monospacedDigit())
-            Text("The run ends when they are all at the Studio.").font(.footnote).foregroundStyle(Ink.dim)
-            HStack(spacing: 10) {
-                Button("Keep capturing") { ending = false }
-                    .padding(.horizontal, 16).frame(height: 40).background(.white.opacity(0.12), in: Capsule())
-                Button("Drop them and end", role: .destructive) {
-                    ending = false
-                    Task { await app.endRun(dropUnsent: true) }
-                }
-                .padding(.horizontal, 16).frame(height: 40).background(Ink.error.opacity(0.2), in: Capsule())
-                .foregroundStyle(Ink.error)
-            }
-            .font(.footnote.weight(.semibold))
-        }
-        .padding(22)
-        .background(Color(red: 0.055, green: 0.067, blue: 0.086).opacity(0.94), in: RoundedRectangle(cornerRadius: 22))
-        .padding(24)
-        .foregroundStyle(.white)
+        Task { await app.endRun(dropUnsent: false) }
     }
 }
 
