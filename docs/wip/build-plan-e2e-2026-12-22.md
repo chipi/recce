@@ -166,8 +166,9 @@ carries `Authorization: Bearer <token>`. JSON unless stated.
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found"}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer into one run, skips bytes the project holds, and ends the run; `409` while another import runs, `422` for a folder it cannot use |
-| `GET /projects/{id}/preview` | | `snapshot()` with `seq` |
+| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use |
+| `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
+| `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
 | `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |

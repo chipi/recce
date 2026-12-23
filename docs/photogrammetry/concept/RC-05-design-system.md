@@ -365,12 +365,16 @@ connected. Learn is a feature inside the product (brief §4): a term in any view
 and empty states.
 
 - **Library:** cards carry the latest photograph.
-- **Import:** reads a folder on the Studio's computer into one run, skipping photographs the
-  project already holds, and follows the count as they are stored. A plugged-in camera, a card
-  and grouping by run are not built. Each photograph's camera calibration is guessed from its
-  EXIF focal length (square pixels, centred, no distortion), and the images place it, without a
-  pose, at a size the page calls unknown; one whose EXIF gives no focal length is held, and the
-  page says so.
+- **Import:** reads a folder on the Studio's computer, skipping photographs the project already
+  holds, and splits it into runs by capture time (EXIF `DateTimeOriginal`, with sub-seconds; a
+  gap over 30 minutes starts a run; photographs without a date follow as a run of their own). The
+  page offers the camera cards (`DCIM` folders) and removable volumes the engine finds under the
+  OS mount points, beside the typed folder, and shows each run made with its photographs,
+  the duplicates left out and the unreadable files, as the engine counts them. A phone over USB
+  is not built. Each photograph's camera calibration is guessed from its EXIF focal length
+  (square pixels, centred, no distortion), and the images place it, without a pose, at a size the
+  page calls unknown; one whose EXIF gives no focal length is held, and the live view's "Not
+  placed" list shows it again after a reload.
 - **Empty project:** offers pairing and import.
 - **Full pass:** the Jobs page lists every job with the server's stages, its error in words and a
   new pass; render agents and cost are not shown.

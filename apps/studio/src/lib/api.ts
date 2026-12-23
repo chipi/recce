@@ -87,6 +87,8 @@ export interface Snapshot {
   points: { count: number; xyz: number[]; rgb: number[] };
   surface?: { version: number; file: string; views: number } | null;
   floor_z?: number | null;
+  /** Photographs stored but never placed, from the catalog: they outlive a reload. */
+  held?: { photo_id: string; run_id?: string; reason: string }[];
   latency?: {
     received_to_placed?: EngineStat | null;
     received_to_gaps_updated?: EngineStat | null;
@@ -161,6 +163,32 @@ export interface RunRow {
   started_at: string;
   ended_at: string | null;
   photos: number;
+  /** What an import found in its folder; only on a run an import made. */
+  import?: ImportCounts;
+}
+
+export interface ImportCounts {
+  found: number;
+  stored?: number;
+  duplicates?: number;
+  unreadable?: number;
+  failed?: number;
+}
+
+export interface ImportRun {
+  run_id: string;
+  found: number;
+  /** Capture times on the camera's own clock, without a zone. */
+  captured?: { from: string; to: string };
+  /** The run of photographs that carry no capture time. */
+  undated?: boolean;
+}
+
+export interface ImportSource {
+  path: string;
+  label: string;
+  kind: 'card' | 'volume';
+  photographs: number;
 }
 
 export interface ProjectDetail extends ProjectRow {
@@ -243,7 +271,8 @@ export const api = {
     request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
-  importFolder: (id: string, folder: string) => request<{ run_id: string; found: number }>(`/projects/${id}/import`, json({ folder })),
+  importFolder: (id: string, folder: string) => request<{ run_id: string; found: number; runs: ImportRun[] }>(`/projects/${id}/import`, json({ folder })),
+  importSources: () => request<ImportSource[]>('/import/sources'),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */
   async thumb(id: string, runId: string, photoId: string): Promise<string | null> {
     const res = await fetch(`${API_BASE}/projects/${id}/thumbs/${enc(runId)}/${enc(photoId)}`, { headers: authHeaders() });

@@ -87,6 +87,12 @@ def atomic_write(path: Path, data: bytes) -> None:
     tmp.replace(path)
 
 
+def _import_summary(header: str | None) -> dict:
+    """What an import recorded in its run's header; empty for any other run."""
+    found = json.loads(header or "{}").get("import")
+    return {"import": found} if isinstance(found, dict) else {}
+
+
 class Project:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -168,7 +174,7 @@ class Project:
         with self.db() as conn:
             runs = conn.execute(
                 "select r.id, r.kind, r.device, r.started_at, r.ended_at,"
-                " (select count(*) from photos p where p.run = r.id) as photos"
+                " (select count(*) from photos p where p.run = r.id) as photos, r.header"
                 " from runs r order by r.rowid"
             ).fetchall()
             history = conn.execute(
@@ -184,6 +190,7 @@ class Project:
                     "started_at": r["started_at"],
                     "ended_at": r["ended_at"],
                     "photos": r["photos"],
+                    **_import_summary(r["header"]),
                 }
                 for r in runs
             ],
@@ -232,6 +239,25 @@ class Project:
         out["pose_convention"] = json.loads(out["pose_convention"] or "null")
         out["header"] = json.loads(out["header"] or "{}")
         return out
+
+    def update_run_header(self, run_id: str, fields: dict) -> None:
+        """Add fields to a run's header, such as what an import found."""
+        with self._lock, self.db() as conn:
+            row = conn.execute("select header from runs where id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise ProjectError(f"no run {run_id}")
+            header = {**json.loads(row["header"] or "{}"), **fields}
+            conn.execute("update runs set header = ? where id = ?", (json.dumps(header), run_id))
+
+    def held_photos(self) -> list[dict]:
+        """Photographs stored with a reason they were never sent to the preview, as the live
+        view's held list takes them: {"photo_id", "run_id", "reason"}."""
+        with self.db() as conn:
+            rows = conn.execute(
+                "select run, id, json_extract(record, '$.held') as reason from photos"
+                " where json_extract(record, '$.held') is not null order by run, idx"
+            ).fetchall()
+        return [{"photo_id": r["id"], "run_id": r["run"], "reason": r["reason"]} for r in rows]
 
     def run_dir(self, run_id: str) -> Path:
         return self.runs_dir / run_id

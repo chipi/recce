@@ -44,9 +44,12 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   with no end. The live and removed links show who can open each, when it expires and how often the
   gateway served its page (views; "Unknown" when the Recce server does not say). Copy, or remove after
   a second click. The Live page's quick share stays open to anyone with the link.
-- **Import** (`/projects/{id}/import`): a folder on the engine's computer becomes one run. Each
-  photograph is calibrated from its EXIF focal length and placed by the images; one without a
-  focal length is held.
+- **Import** (`/projects/{id}/import`): a folder on the engine's computer, typed or picked from the
+  camera cards and volumes the engine finds, becomes one run for each capture session (a gap over
+  30 minutes in EXIF time starts a run; undated photographs form their own). The page shows each
+  run, the duplicates left out and the unreadable files. Each photograph is calibrated from its
+  EXIF focal length and placed by the images; one without a focal length is held, and stays in
+  "Not placed" after a reload.
 - **Settings** (`/settings`): theme, reduced motion (`data-motion`), the Studio token and the Recce server
   address. Everything stays in this browser.
 

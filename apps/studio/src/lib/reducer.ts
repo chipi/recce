@@ -131,6 +131,8 @@ export function applySnapshot(s: ProjectState, p: PointBuffer, snap: Snapshot) {
   for (const c of snap.cameras) putCam(s, c, true);
   // Every photograph the engine holds is in the snapshot, placed or not.
   s.received = Math.max(s.received, snap.cameras.length);
+  // The snapshot's held list is the engine's record; events add to it between snapshots.
+  for (const h of snap.held ?? []) if (!s.held.some((x) => heldKey(x) === heldKey(h))) s.held.push(h);
   s.held = s.held.filter((h) => !s.cams[heldKey(h)]?.position);
   if (snap.surface) s.surface = { ...s.surface, ...snap.surface };
   if (typeof snap.floor_z === 'number') s.floorZ = snap.floor_z;

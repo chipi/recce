@@ -256,6 +256,9 @@ class ProjectRuntime:
 
     def snapshot(self) -> dict:
         snap = self._read(lambda s: s.snapshot(), "preview.json") or empty_snapshot()
+        # From the catalog, not the session: photographs held for a calibration never reach the
+        # session, and the catalog is what a restarted engine still has.
+        snap["held"] = self.project.held_photos()
         if snap.get("surface"):
             snap["surface"] = {
                 **snap["surface"],

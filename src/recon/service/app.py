@@ -42,6 +42,15 @@ from recon.service.fullpass import (
     put_blob,
     run_full_pass,
 )
+from recon.service.importing import (
+    IMPORT_SUFFIXES,
+    NO_CALIBRATION,
+    capture_time,
+    default_source_roots,
+    group_runs,
+    iso,
+    list_sources,
+)
 from recon.service.preview_api import (
     PreviewFactory,
     default_preview_factory,
@@ -62,7 +71,6 @@ log = logging.getLogger("recon.service")
 THUMB_PX = 192
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-IMPORT_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic"}
 MAX_IMPORT_PHOTOS = 5000
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
@@ -351,7 +359,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     bind_host: str = "127.0.0.1",
     port: int | None = None,
     ui_dir: Path | None = None,
+    source_roots: list[Path] | None = None,
 ) -> FastAPI:
+    roots = default_source_roots() if source_roots is None else source_roots
     store = ProjectStore(projects_dir)
     auth = Auth(store.root / ".studio" / "tokens.json", launch_token, clock)
     bus = EventBus()
@@ -517,37 +527,42 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         finish_run(project, runtime(project), run, body.manifest, body.cameras)
         return {"ok": True}
 
-    def _import_thread(project: Project, rt: ProjectRuntime, run: dict, files: list[Path]) -> None:
-        run_id = run["id"]
-        known = project.known_hashes()
-        imported = already = unreadable = failed = calibrated = 0
+    def _import_run(
+        project: Project, rt: ProjectRuntime, run_id: str, files: list[Path], known: set[str]
+    ) -> None:
+        """Store one run's photographs and record what became of each file in its header."""
+        counts = {"found": len(files), "stored": 0, "duplicates": 0, "unreadable": 0, "failed": 0}
+        calibrated = held = 0
         try:
             for path in files:
                 read = read_photograph(path)
                 if read is None:
-                    unreadable += 1
+                    counts["unreadable"] += 1
                     continue
                 data, fmt, size = read
                 sha = hashlib.sha256(data).hexdigest()
                 if sha in known:
-                    already += 1
+                    counts["duplicates"] += 1
                     continue
                 up = ({}, data, fmt, sha, size, {})
                 record: dict = {"source_name": path.name}
                 k = intrinsics_from_exif(data, size[0], size[1])
                 if k is not None:
                     record["intrinsics"] = k
+                else:
+                    # Kept in the catalog so a reload still lists it as not placed.
+                    record["held"] = NO_CALIBRATION
                 try:
                     photo, new = store_upload(project, rt, run_id, record, up)
                 except Exception:
                     # One photograph that cannot be stored does not end the import.
                     log.exception("importing %s into %s failed", path, run_id)
-                    failed += 1
+                    counts["failed"] += 1
                     continue
                 known.add(sha)
                 if not new:
                     continue
-                imported += 1
+                counts["stored"] += 1
                 rt.publish("photo_received", {"photo_id": photo["photo_id"]})
                 if k is not None:
                     calibrated += 1
@@ -555,33 +570,51 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 else:
                     # No focal length in its EXIF: nothing the preview could place, so held
                     # here rather than failed there.
+                    held += 1
                     rt.publish(
                         "photo_held",
-                        {
-                            "photo_id": photo["photo_id"],
-                            "run_id": run_id,
-                            "reason": "no_camera_calibration",
-                        },
+                        {"photo_id": photo["photo_id"], "run_id": run_id, "reason": NO_CALIBRATION},
                     )
-            note = (
-                f"imported {imported} photographs from {run['header']['folder']}"
-                f" ({already} already in the project)"
-                + (f"; {calibrated} calibrated from EXIF" if calibrated else "")
-                + (f"; {unreadable} unreadable" if unreadable else "")
-                + (f"; {failed} failed to store" if failed else "")
-            )
-            try:
-                project.log(note)
-            except Exception:
-                log.exception("logging the import into %s failed", run_id)
         finally:
-            # Freed before the run is marked ended, so a client that sees it end may import again;
-            # the run ends whatever happened above, or a client waiting for it waits forever.
-            rt.import_lock.release()
+            try:
+                project.update_run_header(run_id, {"import": counts})
+                project.log(
+                    f"imported {counts['stored']} photographs into {run_id}"
+                    f" ({counts['duplicates']} already in the project)"
+                    + (f"; {calibrated} calibrated from EXIF" if calibrated else "")
+                    + (f"; {held} held for want of a focal length" if held else "")
+                    + (f"; {counts['unreadable']} unreadable" if counts["unreadable"] else "")
+                    + (f"; {counts['failed']} failed to store" if counts["failed"] else "")
+                )
+            except Exception:
+                log.exception("recording the import into %s failed", run_id)
+
+    def _import_thread(
+        project: Project, rt: ProjectRuntime, runs: list[tuple[str, list[Path]]]
+    ) -> None:
+        known = project.known_hashes()
+        ended: set[str] = set()
+
+        def end(run_id: str) -> None:
+            ended.add(run_id)
             try:
                 finish_run(project, rt, project.run(run_id))
             except Exception:
                 log.exception("ending the import run %s failed", run_id)
+
+        try:
+            for i, (run_id, files) in enumerate(runs):
+                _import_run(project, rt, run_id, files, known)
+                if i < len(runs) - 1:
+                    end(run_id)
+        finally:
+            # Freed before the last run is marked ended, so a client that sees it end may import
+            # again; every run ends whatever happened above, or a client waiting for it waits
+            # forever.
+            rt.import_lock.release()
+            for run_id, _ in runs:
+                if run_id not in ended:
+                    end(run_id)
 
     @protected.post("/projects/{project_id}/import")
     def import_folder(project_id: str, body: ImportBody) -> dict:
@@ -590,36 +623,51 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if not folder.is_dir():
             raise HTTPException(422, f"{body.folder} is not a folder")
         try:
-            files = sorted(
-                (
-                    p
-                    for p in folder.iterdir()
-                    if p.is_file() and p.suffix.lower() in IMPORT_SUFFIXES
-                ),
-                key=lambda p: p.name,
-            )[:MAX_IMPORT_PHOTOS]
+            found = [
+                p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMPORT_SUFFIXES
+            ]
         except OSError as exc:
             raise HTTPException(422, f"{body.folder} cannot be read: {exc.strerror}") from exc
+        files = sorted(found, key=lambda p: p.name)[:MAX_IMPORT_PHOTOS]
         if not files:
             raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG or HEIC)")
+        groups = group_runs(files, {p: capture_time(p) for p in files})
         rt = runtime(project)
         if not rt.import_lock.acquire(blocking=False):
             raise HTTPException(409, "an import is already running for this project")
         try:
-            header = {"source": "folder", "folder": str(folder)}
-            run_id = project.create_run("capture_set", "import", header)
-            project.log(f"started run {run_id}; importing from {folder}, no pose convention")
-            rt.submit_start(run_id, header)
+            made: list[tuple[str, list[Path]]] = []
+            answer = []
+            for group in groups:
+                header: dict = {
+                    "source": "folder",
+                    "folder": str(folder),
+                    "import": {"found": len(group["files"])},
+                }
+                if group["from"] is None:
+                    header["undated"] = True
+                else:
+                    header["captured"] = {"from": iso(group["from"]), "to": iso(group["to"])}
+                run_id = project.create_run("capture_set", "import", header)
+                project.log(f"started run {run_id}; importing from {folder}, no pose convention")
+                rt.submit_start(run_id, header)
+                made.append((run_id, group["files"]))
+                extra = {k: header[k] for k in ("captured", "undated") if k in header}
+                answer.append({"run_id": run_id, "found": len(group["files"]), **extra})
             threading.Thread(
                 target=_import_thread,
-                args=(project, rt, {"id": run_id, "header": header}, files),
-                name=f"import-{run_id}",
+                args=(project, rt, made),
+                name=f"import-{made[0][0]}",
                 daemon=True,
             ).start()
         except BaseException:
             rt.import_lock.release()
             raise
-        return {"run_id": run_id, "found": len(files)}
+        return {"run_id": made[0][0], "found": len(files), "runs": answer}
+
+    @protected.get("/import/sources")
+    def import_sources() -> list[dict]:
+        return list_sources(roots)
 
     @protected.get("/projects/{project_id}/preview")
     def preview(project_id: str) -> dict:

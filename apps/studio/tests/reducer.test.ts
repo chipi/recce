@@ -84,6 +84,15 @@ test('a held photograph leaves the list when the images register it', () => {
   assert.equal(p.xyz.length, 3);
 });
 
+test('a snapshot brings back the photographs the engine holds, once', () => {
+  const s = emptyState();
+  const p = emptyPoints();
+  const held = { photo_id: '000001.png', run_id: 'run-a', reason: 'no_camera_calibration' };
+  applySnapshot(s, p, { ...snapshot([], 1), held: [held] });
+  applySnapshot(s, p, { ...snapshot([], 2), held: [held] });
+  assert.deepEqual(s.held, [held]);
+});
+
 test('points_reset replaces the points and bumps their generation', () => {
   const s = emptyState();
   const p = emptyPoints();

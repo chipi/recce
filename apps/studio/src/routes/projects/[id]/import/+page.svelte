@@ -1,8 +1,9 @@
 <script lang="ts">
-  // Import (RC-05 section 9): photographs already on this computer join the project as one run.
+  // Import (RC-05 sections 8 and 9): photographs already on this computer join the project, one run
+  // for each capture session.
   // The engine reads the folder itself; nothing is uploaded through the browser.
   import { onMount } from 'svelte';
-  import { api } from '#lib/api.ts';
+  import { api, type ImportRun, type ImportSource } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
@@ -15,15 +16,27 @@
   const info = projectInfo();
   let folder = $state('');
   let error = $state('');
-  let started = $state<{ run_id: string; found: number } | null>(null);
+  let started = $state<{ run_id: string; found: number; runs: ImportRun[] } | null>(null);
+  let sources = $state<ImportSource[]>([]);
 
-  onMount(() => clearFrame);
+  onMount(() => {
+    api.importSources().then((l) => (sources = l), () => (sources = []));
+    return clearFrame;
+  });
   $effect(() => {
     frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Import' }];
   });
 
-  const run = $derived(started ? info.detail?.runs.find((r) => r.run_id === started!.run_id) : undefined);
-  const running = $derived(!!started && !run?.ended_at);
+  // Each run this import made, as the engine's catalog now holds it.
+  const made = $derived(
+    (started?.runs ?? []).map((r) => ({ ...r, row: info.detail?.runs.find((x) => x.run_id === r.run_id) }))
+  );
+  const running = $derived(!!started && made.some((r) => !r.row?.ended_at));
+  const stored = $derived(made.reduce((n, r) => n + (r.row?.photos ?? 0), 0));
+  const sum = (k: 'duplicates' | 'unreadable') => made.reduce((n, r) => n + (r.row?.import?.[k] ?? 0), 0);
+  const stamp = (t: string) => t.replace('T', ' ').slice(0, 16);
+  const span = (r: ImportRun) =>
+    r.undated ? 'No capture time' : r.captured ? `${stamp(r.captured.from)} to ${stamp(r.captured.to)}` : '';
   // The catalog counts the photographs as the engine stores them: follow it until the run ends.
   $effect(() => {
     if (!running) return;
@@ -44,14 +57,28 @@
   const runs = $derived([...(info.detail?.runs ?? [])].reverse());
 </script>
 
-<Page title="Import photographs" lede="Bring photographs already on this computer into the project. They become one run, beside the phone's captures.">
+<Page title="Import photographs" lede="Bring photographs already on this computer into the project. A gap of half an hour between shots starts a new run, beside the phone's captures.">
+  {#if sources.length}
+    <section>
+      <h3 class="subhead">Cards and drives found</h3>
+      <div class="sources">
+        {#each sources as src (src.path)}
+          <button class="source" type="button" onclick={() => (folder = src.path)} disabled={running}>
+            <span>{src.label}</span>
+            <span class="mono">{src.photographs} <span class="unit">photographs</span></span>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   <form class="form" onsubmit={submit}>
     <label class="field grow">Folder on this computer
       <input class="input mono" required placeholder="/home/you/Pictures/site-visit" bind:value={folder} disabled={running} />
     </label>
     <button class="btn primary" type="submit" disabled={running || !folder.trim()}><Icon of={FolderOpen} />Import</button>
   </form>
-  <p class="note hint">JPEG, PNG and HEIC, up to 5,000 a folder, in name order. A photograph the project already holds is skipped.</p>
+  <p class="note hint">JPEG, PNG and HEIC, up to 5,000 a folder, in name order. A photograph the project already holds is skipped. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
     <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
@@ -60,14 +87,25 @@
   {#if error}<Banner ondismiss={() => (error = '')}>The import did not start: {error}</Banner>{/if}
 
   {#if started}
-    <Panel title="This import" meta={started.run_id}>
+    <Panel title="This import" meta={started.found + ' found'}>
       <dl class="kv">
-        <dt>Found in the folder</dt><dd>{started.found}</dd>
-        <dt>Stored so far</dt><dd>{run?.photos ?? 0}</dd>
+        <dt>Runs made</dt><dd>{made.length}</dd>
+        <dt>Stored so far</dt><dd>{stored}</dd>
+        <dt>Left out as duplicates</dt><dd>{sum('duplicates')}</dd>
+        <dt>Unreadable files</dt><dd>{sum('unreadable')}</dd>
         <dt>State</dt><dd>{running ? 'importing' : 'done'}</dd>
       </dl>
-      <div class="bar" aria-hidden="true"><i style:width="{Math.min(100, ((run?.photos ?? 0) / Math.max(1, started.found)) * 100)}%"></i></div>
-      {#if !running}<p class="note">Fewer stored than found means some were already in the project or could not be read; the project history says how many of each.</p>{/if}
+      <div class="bar" aria-hidden="true"><i style:width="{Math.min(100, (stored / Math.max(1, started.found)) * 100)}%"></i></div>
+      <div class="runs made">
+        {#each made as r (r.run_id)}
+          <div class="run">
+            <span class="mono">{r.run_id}</span>
+            <span>{span(r)}</span>
+            <span class="mono">{r.row?.photos ?? 0} <span class="unit">of {r.found}</span></span>
+            <span class="faint">{r.row?.ended_at ? 'done' : 'importing'}</span>
+          </div>
+        {/each}
+      </div>
     </Panel>
   {/if}
 
@@ -97,6 +135,10 @@
   .hint { margin-top: calc(var(--sp-3) * -1); }
   .bar + .note { margin-top: var(--sp-3); }
   .subhead { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: var(--sp-2); }
+  .made { margin-top: var(--sp-3); }
+  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--sp-2); }
+  .source { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .source:hover:not(:disabled) { border-color: var(--accent); }
   .runs { display: grid; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); }
   .run { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); align-items: center; }
   .run:first-child { border-top: 0; }
