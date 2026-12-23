@@ -133,7 +133,6 @@
   .bar i { display: block; height: 100%; background: var(--accent); transition: width var(--dur); }
   :global(.page > .sec) { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); }
   .hint { margin-top: calc(var(--sp-3) * -1); }
-  .bar + .note { margin-top: var(--sp-3); }
   .subhead { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: var(--sp-2); }
   .made { margin-top: var(--sp-3); }
   .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--sp-2); }

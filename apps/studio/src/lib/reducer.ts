@@ -123,6 +123,13 @@ function replacePoints(p: PointBuffer, xyz: number[], rgb: number[]) {
 }
 
 /** The engine's snapshot replaces everything it covers; the gap list arrives on its own. */
+/** Adds a held photograph, or gives one already held its newest reason. */
+function holdOrUpdate(s: ProjectState, h: Held): void {
+  const i = s.held.findIndex((x) => heldKey(x) === heldKey(h));
+  if (i < 0) s.held.push(h);
+  else s.held[i] = h;
+}
+
 export function applySnapshot(s: ProjectState, p: PointBuffer, snap: Snapshot) {
   s.scaleState = snap.scale_state;
   s.frameName = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
@@ -135,8 +142,9 @@ export function applySnapshot(s: ProjectState, p: PointBuffer, snap: Snapshot) {
   // Every photograph the engine holds is in the snapshot, placed or not.
   s.received = Math.max(s.received, snap.cameras.length);
   // The snapshot's held list is the engine's record; events add to it between snapshots.
-  for (const h of snap.held ?? []) if (!s.held.some((x) => heldKey(x) === heldKey(h))) s.held.push(h);
-  s.held = s.held.filter((h) => !s.cams[heldKey(h)]?.position);
+  // A flagged photograph is drawn at its phone pose and still held, with its reason; the live view
+  // filters placed ones out of "Not placed" when it shows the list.
+  for (const h of snap.held ?? []) holdOrUpdate(s, h);
   s.unaligned = (snap.unaligned ?? []).reduce((n, u) => n + u.photos.length, 0);
   if (snap.surface) s.surface = { ...s.surface, ...snap.surface };
   if (typeof snap.floor_z === 'number') s.floorZ = snap.floor_z;
@@ -167,6 +175,7 @@ export function applyEvent(s: ProjectState, p: PointBuffer, e: Sequenced): Effec
       return { placed: true };
     case 'photo_confirmed':
       putCam(s, e.data.camera, false);
+      s.held = s.held.filter((h) => heldKey(h) !== heldKey(e.data.camera));
       return {};
     case 'points_added':
       appendPoints(p, e.data.xyz, e.data.rgb);
@@ -190,7 +199,7 @@ export function applyEvent(s: ProjectState, p: PointBuffer, e: Sequenced): Effec
       return { placed: fresh, points: fresh };
     }
     case 'photo_held':
-      if (!s.held.some((h) => heldKey(h) === heldKey(e.data))) s.held.push(e.data);
+      holdOrUpdate(s, e.data);
       return {};
     case 'gaps_updated':
       s.gaps = e.data.gaps;

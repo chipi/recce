@@ -158,3 +158,24 @@ test('photographs whose model is in a frame of its own are counted, not drawn', 
   applySnapshot(s, p, snapshot([cam('1.png', { confirmed: true })], 2, 0));
   assert.equal(s.unaligned, 0);
 });
+
+test('a held photograph takes the newest reason, and leaves the list once the images confirm it', () => {
+  const s = emptyState();
+  const p = emptyPoints();
+  const at = { photo_id: '1.png', run_id: 'run-a' };
+  applyEvent(s, p, { seq: 1, type: 'photo_held', data: { ...at, reason: 'too_few_tracks' } });
+  applyEvent(s, p, { seq: 2, type: 'photo_held', data: { ...at, reason: 'disagrees_with_device' } });
+  assert.deepEqual(s.held, [{ ...at, reason: 'disagrees_with_device' }]);
+  applyEvent(s, p, { seq: 3, type: 'photo_confirmed', data: { camera: cam('1.png') } });
+  assert.deepEqual(s.held, []);
+});
+
+test('a flagged photograph drawn at its phone pose keeps its reason through a snapshot', () => {
+  // The engine draws a flagged photograph at the device pose and holds it with a reason; the
+  // snapshot and the events must agree, and "Not placed" filters placed ones when it shows them.
+  const s = emptyState();
+  const p = emptyPoints();
+  const held = { photo_id: '1.png', run_id: 'run-a', reason: 'disagrees_with_device' };
+  applySnapshot(s, p, { ...snapshot([cam('1.png')], 5), held: [held] });
+  assert.deepEqual(s.held, [held]);
+});
