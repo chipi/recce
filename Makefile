@@ -1,21 +1,23 @@
 # Run `make` or `make help` to list targets.
-.PHONY: help setup lint format test docs docs-serve docs-check check clean
+.PHONY: help setup lint format test ui docs docs-serve docs-check check clean
 
 help:
 	@echo "Recce development targets:"
 	@echo ""
-	@echo "  make setup        uv sync --all-groups (creates .venv)"
+	@echo "  make setup        uv sync --all-groups (creates .venv); npm ci for the Studio UI"
 	@echo "  make lint         ruff check + ruff format --check"
 	@echo "  make format       ruff format + ruff check --fix"
 	@echo "  make test         pytest"
+	@echo "  make ui           Studio UI: svelte-check + node --test"
 	@echo "  make docs         mkdocs build --strict into site/"
 	@echo "  make docs-serve   live-reload docs at http://127.0.0.1:8000"
 	@echo "  make docs-check   scripts/check_docs.sh (links, voice, artifact rules, data leaks)"
-	@echo "  make check        lint + test + docs + docs-check (the full local gate)"
+	@echo "  make check        lint + test + ui + docs + docs-check (the full local gate)"
 	@echo "  make clean        remove caches and build output"
 
 setup:
 	uv sync --all-groups
+	npm --prefix apps/studio ci --no-audit --no-fund
 	@echo "setup: PASS"
 
 lint:
@@ -32,6 +34,11 @@ test:
 	uv run pytest
 	@echo "test: PASS"
 
+ui:
+	npm --prefix apps/studio run check
+	npm --prefix apps/studio test
+	@echo "ui: PASS"
+
 docs:
 	uv run mkdocs build --strict
 	@echo "docs: PASS"
@@ -46,7 +53,7 @@ docs-check:
 # Each step runs even if an earlier one failed, so one run shows every red gate.
 check:
 	@fail=0; \
-	for t in lint test docs docs-check; do \
+	for t in lint test ui docs docs-check; do \
 	  echo "==> make $$t"; \
 	  $(MAKE) --no-print-directory $$t || { echo "==> $$t: FAIL"; fail=1; }; \
 	done; \

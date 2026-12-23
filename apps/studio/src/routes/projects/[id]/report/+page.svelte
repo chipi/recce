@@ -1,0 +1,176 @@
+<script lang="ts">
+  // The quality report (RC-05 section 7, RC-M3 without AI): what the reconstruction is, what it is
+  // fit for, what it does not know, and what to shoot next. The datasheet's readable side; the
+  // datasheet itself stays one click away.
+  import { onMount } from 'svelte';
+  import { api, ApiError, type Datasheet, type GapsDoc } from '#lib/api.ts';
+  import { projectInfo } from '#lib/projectContext.svelte.ts';
+  import { clearFrame, frame } from '#lib/frame.svelte.ts';
+  import { stamps } from '#lib/readiness.ts';
+  import { flat, scaleShort, when } from '#lib/stats.ts';
+  import { gapLabel, gapVar } from '#lib/model.ts';
+  import Page from '#lib/ui/Page.svelte';
+  import Banner from '#lib/ui/Banner.svelte';
+  import EmptyState from '#lib/ui/EmptyState.svelte';
+  import StampCard from '#lib/ui/Stamp.svelte';
+  import FileText from 'phosphor-svelte/lib/FileTextIcon';
+
+  const info = projectInfo();
+  let sheet = $state<Datasheet | null>(null);
+  let gaps = $state<GapsDoc | null>(null);
+  let loaded = $state(false);
+  let error = $state('');
+  let raw = $state(false);
+
+  async function load(signal?: AbortSignal) {
+    error = '';
+    try {
+      const [s, g] = await Promise.all([
+        api.datasheet(info.id, signal).catch((e) => (e instanceof ApiError && e.status === 404 ? null : Promise.reject(e))),
+        api.gaps(info.id, signal).catch(() => null)
+      ]);
+      sheet = s;
+      gaps = g;
+    } catch (e) {
+      if (!signal?.aborted) error = (e as Error).message;
+    } finally {
+      loaded = true;
+    }
+  }
+  onMount(() => {
+    const ctrl = new AbortController();
+    void load(ctrl.signal);
+    return () => {
+      ctrl.abort();
+      clearFrame();
+    };
+  });
+  $effect(() => {
+    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Report' }];
+  });
+
+  const list = $derived(stamps(sheet));
+  const reg = $derived(sheet?.registration as { photos?: number; registered?: number; components?: number; component_sizes?: number[] } | undefined);
+  const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
+  const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
+  const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
+  const open = $derived((gaps?.gaps ?? []).filter((g) => g.status?.state !== 'closed'));
+  const size = $derived.by(() => {
+    const a = mesh?.bbox_min;
+    const b = mesh?.bbox_max;
+    if (!a || !b || a.length < 3 || b.length < 3) return null;
+    return [0, 1, 2].map((i) => (b[i] - a[i]).toFixed(2));
+  });
+</script>
+
+<Page title="Quality report" lede="What this reconstruction is, what it is fit for and what it does not know. Every line comes from the engine's datasheet.">
+  {#snippet actions()}
+    {#if sheet}<button class="btn" onclick={() => (raw = !raw)} aria-pressed={raw}><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>{/if}
+  {/snippet}
+
+  {#if error}
+    <Banner>
+      The report did not load: {error}
+      {#snippet action()}<button class="btn small" onclick={() => load()}>Try again</button>{/snippet}
+    </Banner>
+  {/if}
+
+  {#if loaded && !sheet && !error}
+    <EmptyState icon={FileText} title="No report yet">
+      <p>The preview writes a datasheet when a run ends; the full pass writes a fuller one. Finish a capture, or start a full pass from the live view.</p>
+      {#snippet actions()}<a class="btn primary" href={`/projects/${info.id}`}>Open the live view</a>{/snippet}
+    </EmptyState>
+  {:else if sheet}
+    <div class="cols">
+      <article class="doc">
+        <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
+        <h2>{scaleShort(sheet.scale?.state ?? 'unknown')}</h2>
+        {#if sheet.scale?.statement}<p class="lead">{sheet.scale.statement}</p>{/if}
+
+        <h3>What it holds</h3>
+        <dl class="kv">
+          {#if reg}
+            <dt>Photographs joined</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>
+            {#if typeof reg.components === 'number'}<dt>Pieces</dt><dd>{reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
+          {/if}
+          {#if mesh?.triangles}<dt>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
+          {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}
+          {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{mesh?.unit ?? 'units'}</span></dd>{/if}
+          {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
+        </dl>
+
+        <h3>What it does not know</h3>
+        {#if limits.length}
+          <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
+        {:else}
+          <p class="note">The datasheet lists no limits.</p>
+        {/if}
+
+        <h3>What to shoot next</h3>
+        {#if open.length}
+          <ol class="gaps">
+            {#each open as g (g.id)}
+              <li style:--kind={gapVar(g.kind)}>
+                <b>{g.text?.title ?? gapLabel(g.kind)}</b>
+                {#if g.text?.instruction}<span>{g.text.instruction}</span>{/if}
+                {#if g.text?.where}<span class="faint">{g.text.where}</span>{/if}
+              </li>
+            {/each}
+          </ol>
+        {:else}
+          <p class="note">{gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
+        {/if}
+      </article>
+
+      <aside class="stamps" aria-label="Readiness">
+        <h3 class="side">Fit for</h3>
+        {#each list as s (s.id)}<StampCard stamp={s} />{/each}
+        <p class="note">Each stamp is a rule over the datasheet, stated beside it; none is a judgement.</p>
+      </aside>
+    </div>
+
+    {#if raw}
+      <section class="raw" aria-label="The datasheet">
+        <dl class="kv">{#each flat(sheet) as [k, v] (k)}<dt class="mono">{k}</dt><dd>{v}</dd>{/each}</dl>
+      </section>
+    {/if}
+  {/if}
+
+  {#if info.detail?.history?.length}
+    <section class="hist" aria-label="History">
+      <h3>History</h3>
+      <ul>
+        {#each info.detail.history as h, i (i)}<li><span class="mono faint">{when(h.at)}</span><span>{h.what}</span></li>{/each}
+      </ul>
+    </section>
+  {/if}
+</Page>
+
+<style>
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }
+  .doc { font-family: var(--serif); font-size: var(--fs-lg); line-height: 1.6; display: grid; gap: var(--sp-3); min-width: 0; }
+  .doc .kv { font-family: var(--ui); font-size: var(--fs-md); }
+  .kicker { color: var(--text-faint); font-family: var(--mono); }
+  .doc h2 { font-family: var(--serif); font-size: 26px; font-weight: 500; }
+  .lead { font-size: var(--fs-xl); color: var(--text); max-width: 62ch; }
+  .doc h3, .side, .hist h3 { font-family: var(--ui); margin-top: var(--sp-4); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+  .side { margin-top: 0; }
+  .limits { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); max-width: 64ch; }
+  .gaps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); counter-reset: g; }
+  .gaps li { display: grid; gap: 2px; padding-left: var(--sp-6); position: relative; counter-increment: g; max-width: 64ch; }
+  .gaps li::before {
+    content: counter(g); position: absolute; left: 0; top: 3px; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--kind); color: var(--pin-text); font: 600 var(--fs-xs)/18px var(--mono); text-align: center;
+  }
+  .gaps b { font-weight: 500; }
+  .stamps { display: grid; gap: var(--sp-3); position: sticky; top: var(--sp-4); }
+  .raw { padding: var(--sp-4); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); overflow-x: auto; }
+  .raw .kv dd { text-align: left; }
+  .hist ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--text-dim); }
+  .hist li { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--sp-3); }
+  @media (max-width: 860px) {
+    .cols { grid-template-columns: minmax(0, 1fr); }
+    .stamps { position: static; }
+    .hist li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
+</style>

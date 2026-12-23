@@ -1,9 +1,9 @@
 <script lang="ts">
   // A gap as a field shot card (RC-05 section 7.4): number, kind and priority, then Stand, Shoot,
   // Why and Seen, then what to do with it.
-  import type { Camera, Gap } from './api';
-  import { GAP_KINDS, gapColour } from './scene';
-  import { lazyThumb, type ThumbCache } from './thumbs';
+  import type { Camera, Gap } from './api.ts';
+  import { gapLabel, gapVar } from './model.ts';
+  import { lazyThumb, type ThumbCache } from './thumbs.ts';
   import Ring from './Ring.svelte';
   import Icon from './Icon.svelte';
   import Crosshair from 'phosphor-svelte/lib/CrosshairIcon';
@@ -35,11 +35,11 @@
   const high = $derived(level === 'major' || level === 'critical');
   const ring = $derived(gap.evidence?.ring);
   const sides = $derived(ring ? ring.seen.filter((s) => s > 0).length : 0);
-  const kindLabel = $derived(GAP_KINDS[gap.kind]?.label ?? gap.kind.replaceAll('_', ' '));
+  const kindLabel = $derived(gapLabel(gap.kind));
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<article class={['card', selected && 'sel']} style:--kind={gapColour(gap.kind)} onclick={onselect} aria-label="Gap {n}: {gap.text?.title ?? kindLabel}">
+<article class={['card', selected && 'sel']} style:--kind={gapVar(gap.kind)} onclick={onselect} aria-label="Gap {n}: {gap.text?.title ?? kindLabel}">
   <header>
     <span class="num">{n}</span>
     <span class="kind">{gap.kind.replaceAll('_', ' ')}</span>

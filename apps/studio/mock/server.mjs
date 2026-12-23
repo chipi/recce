@@ -131,11 +131,13 @@ const projects = new Map();
 function mkProject(id, name) {
   const p = {
     id, name, created_at: new Date().toISOString(), cameras: [], points: { xyz: [], rgb: [] },
-    received: 0, held: [], gaps: [], ended: false, started: false, clients: new Set(), jobs: new Map(), sheet: null
+    received: 0, held: [], gaps: [], ended: false, started: false, clients: new Set(), jobs: new Map(), shares: new Map(), sheet: null
   };
   projects.set(id, p);
   return p;
 }
+// The mock serves no thumbnails, so no card asks for one.
+const summary = (p) => ({ id: p.id, name: p.name, created_at: p.created_at, photo_count: p.received, latest_photo: null });
 mkProject('demo-room', 'Demo room');
 
 function emit(p, type, data) {
@@ -249,7 +251,7 @@ function glb() {
 // ---- http ----------------------------------------------------------------------------------------
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS' };
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(body)); };
 const readBody = (req) => new Promise((ok) => { let s = ''; req.on('data', (c) => (s += c)); req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch { ok({}); } }); });
 
@@ -262,13 +264,24 @@ async function api(req, res, path) {
     return json(res, 200, { code, expires_in_s: 300, addresses: [`http://127.0.0.1:${PORT}`, 'http://192.168.1.20:8765'], fingerprint: null, scheme: 'http' });
   }
   if (path === '/projects' && req.method === 'GET')
-    return json(res, 200, [...projects.values()].map((p) => ({ id: p.id, name: p.name, created_at: p.created_at, photo_count: p.received })));
+    return json(res, 200, [...projects.values()].map(summary));
   if (path === '/projects' && req.method === 'POST') {
     const { name } = await readBody(req);
     if (!name) return json(res, 422, { detail: 'name required' });
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'}-${randomBytes(2).toString('hex')}`;
     mkProject(id, name);
     return json(res, 200, { id });
+  }
+
+  const d = path.match(/^\/projects\/([^/]+)$/);
+  if (d) {
+    const p = projects.get(d[1]);
+    if (!p) return json(res, 404, { detail: 'not found' });
+    const runs = [...new Set(p.cameras.map((c) => c.run_id))].map((r) => ({
+      run_id: r, kind: 'capture_set', device: 'iPhone (mock)', started_at: p.created_at, ended_at: null,
+      photos: p.cameras.filter((c) => c.run_id === r).length
+    }));
+    return json(res, 200, { ...summary(p), runs, history: [{ at: p.created_at, who: null, what: 'created the project' }] });
   }
 
   const m = path.match(/^\/projects\/([^/]+)\/(.*)$/);
@@ -291,29 +304,47 @@ async function api(req, res, path) {
     const b = await readBody(req);
     if (!b.server || !b.server_token) return json(res, 422, { detail: 'server and server_token required' });
     const id = `job-${randomBytes(3).toString('hex')}`;
-    const job = { state: 'queued', progress: 0, result: null };
+    const job = { job_id: id, kind: 'full_pass', created_at: new Date().toISOString(), server: b.server, error: null, state: 'queued', progress: 0, result: null, stages: [] };
     p.jobs.set(id, job);
     const tick = setInterval(() => {
       job.state = 'running';
       job.progress = Math.min(1, job.progress + 0.1);
+      const mesh = job.progress >= 0.7 ? 'done' : job.progress > 0.1 ? 'running' : 'queued';
+      job.stages = [{ stage: 'mesh/tsdf', state: mesh, attempts: 1 }, { stage: 'datasheet/full', state: job.progress >= 1 ? 'done' : mesh === 'done' ? 'running' : 'waiting', attempts: mesh === 'done' ? 1 : 0 }];
       if (job.progress >= 1) {
         clearInterval(tick);
         job.state = 'done';
         job.result = { mesh: 'products/mesh.glb' };
         p.sheet = {
           ...p.sheet, kind: 'full',
-          products: [{ kind: 'mesh', file: 'products/mesh.glb' }],
+          products: [{ kind: 'mesh', file: 'products/mesh.glb', path: 'products/mesh.glb' }],
           coverage: { surface_share: { seen_well: 0.81, seen_weakly: 0.13, not_seen: 0.06 }, rule: 'support-1' }
         };
       }
-      emit(p, 'job_status', { job_id: id, state: job.state, progress: +job.progress.toFixed(2) });
+      emit(p, 'job_status', { job_id: id, state: job.state, progress: +job.progress.toFixed(2), stages: job.stages });
     }, 800);
     return json(res, 200, { job_id: id });
   }
+  if (rest === 'jobs') return json(res, 200, [...p.jobs.values()].reverse());
   const jm = rest.match(/^jobs\/([^/]+)$/);
   if (jm) return p.jobs.has(jm[1]) ? json(res, 200, p.jobs.get(jm[1])) : json(res, 404, { detail: 'no such job' });
-  if (rest === 'shares' && req.method === 'POST')
-    return json(res, 200, { url: `http://127.0.0.1:${PORT}/s/${randomBytes(12).toString('base64url')}/` });
+  if (rest === 'shares' && req.method === 'GET') return json(res, 200, [...p.shares.values()].reverse());
+  if (rest === 'shares' && req.method === 'POST') {
+    if (p.sheet?.kind !== 'full') return json(res, 409, { detail: 'no full pass to share yet' });
+    const share_id = randomBytes(16).toString('hex');
+    const share = { share_id, url: `http://127.0.0.1:${PORT}/s/${share_id}/`, kind: 'anonymous', created_at: new Date().toISOString(), reconstruction: 'rec-mock', revoked_at: null };
+    p.shares.set(share_id, share);
+    return json(res, 200, { url: share.url, share_id });
+  }
+  const sm = rest.match(/^shares\/([^/]+)$/);
+  if (sm && req.method === 'DELETE') {
+    const share = p.shares.get(sm[1]);
+    if (!share) return json(res, 404, { detail: 'no such share' });
+    share.revoked_at ??= new Date().toISOString();
+    return json(res, 200, { ok: true, revoked_at: share.revoked_at });
+  }
+  // The mock reads no disk: an import is refused in words, as the engine refuses a missing folder.
+  if (rest === 'import' && req.method === 'POST') return json(res, 422, { detail: 'the mock cannot read folders; run the Studio engine to import' });
   if (rest.startsWith('files/')) {
     if (decodeURIComponent(rest.slice(6)) !== 'products/mesh.glb' || p.sheet?.kind !== 'full') return json(res, 404, { detail: 'no such file' });
     res.writeHead(200, { 'Content-Type': 'model/gltf-binary', ...cors });

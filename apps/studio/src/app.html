@@ -6,7 +6,10 @@
     <meta name="color-scheme" content="dark light" />
     <title>Recce Studio</title>
     <script>
-      try { if (localStorage.getItem('recce.studio.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}
+      try {
+        if (localStorage.getItem('recce.studio.theme') === 'light') document.documentElement.dataset.theme = 'light';
+        if (localStorage.getItem('recce.studio.motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
+      } catch (e) {}
     </script>
     %sveltekit.head%
   </head>

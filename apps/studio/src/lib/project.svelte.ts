@@ -1,0 +1,141 @@
+// One project's live state: owns the event stream, the snapshot and the catch-up after a lost
+// connection. Pages read it; the scene follows it. Create one per project id and dispose it.
+import { api, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
+import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
+import { fromEngine, isMetric, median, stat } from './stats.ts';
+import { heldKey, isConfirmed } from './model.ts';
+
+export class ProjectStore {
+  readonly id: string;
+  s = $state(emptyState());
+  /** Not reactive: large. `pointsTick` says when it changed. */
+  readonly points: PointBuffer = emptyPoints();
+  pointsTick = $state(0);
+  datasheet = $state<Datasheet | null>(null);
+  name = $state('');
+  connected = $state(false);
+  loaded = $state(false);
+  error = $state('');
+  mockMode = $state(false);
+
+  readonly camList = $derived(this.s.order.map((k) => this.s.cams[k]));
+  readonly placed = $derived(this.camList.filter((c) => c.position));
+  readonly byDevice = $derived(this.camList.filter((c) => c.placed_by === 'device').length);
+  readonly confirmed = $derived(this.camList.filter(isConfirmed));
+  readonly agreement = $derived(median(this.confirmed.map((c) => c.agreement_m).filter((x): x is number => typeof x === 'number')));
+  readonly perRun = $derived(
+    this.s.runs.map((r) => ({
+      id: r,
+      placed: this.camList.filter((c) => c.run_id === r && c.position).length,
+      confirmed: this.camList.filter((c) => c.run_id === r && isConfirmed(c)).length
+    }))
+  );
+  // Held matters only for a photograph nothing placed: with device poses every one stands.
+  readonly unplacedHeld = $derived(this.s.held.filter((h) => !this.s.cams[heldKey(h)]?.position));
+  readonly openGaps = $derived(this.s.gaps.filter((g) => g.status?.state !== 'closed'));
+  readonly closedGaps = $derived(this.s.gaps.filter((g) => g.status?.state === 'closed'));
+  readonly latPlaced = $derived(stat(this.s.latPlaced) ?? fromEngine(this.s.engineLatency?.received_to_placed));
+  readonly latGaps = $derived(stat(this.s.latGaps) ?? fromEngine(this.s.engineLatency?.received_to_gaps_updated));
+  readonly metric = $derived(isMetric(this.s.scaleState));
+  readonly fullMeshPath = $derived.by(() => {
+    if (this.datasheet?.kind !== 'full') return null;
+    const mesh = this.datasheet.products?.find((p) => p.kind === 'mesh');
+    return mesh?.path ?? null;
+  });
+
+  /** Told about each newly placed photograph, for the view's refits. */
+  onPlaced: ((count: number) => void) | null = null;
+
+  private stopStream: (() => void) | null = null;
+  private ctrl = new AbortController();
+  private buffer: Sequenced[] = [];
+  private syncing: Promise<void> | null = null;
+  private syncAgain = false;
+  private everConnected = false;
+
+  constructor(id: string) {
+    this.id = id;
+  }
+
+  /** Subscribes first, so no event falls between the stream and the snapshot. */
+  start() {
+    this.stopStream = subscribe(this.id, {
+      event: (e) => (this.loaded && !this.syncing ? this.apply(e) : this.buffer.push(e)),
+      state: (c) => {
+        this.connected = c;
+        // A reconnect may have missed events: catch up from the snapshot.
+        if (c && this.everConnected) void this.resync();
+        if (c) this.everConnected = true;
+      }
+    });
+    api.health(this.ctrl.signal).then((h) => (this.mockMode = h.version.includes('mock'))).catch(() => {});
+    api
+      .project(this.id, this.ctrl.signal)
+      .then((p) => (this.name = p.name))
+      .catch(() => {});
+    void this.resync().then(() => {
+      this.loaded = true;
+    });
+  }
+
+  dispose() {
+    this.stopStream?.();
+    this.ctrl.abort();
+  }
+
+  /** Snapshot, gaps and datasheet again; runs one at a time, and once more if asked meanwhile. */
+  resync(): Promise<void> {
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
+    this.syncing = (async () => {
+      do {
+        this.syncAgain = false;
+        try {
+          const signal = this.ctrl.signal;
+          const [snap, gaps] = await Promise.all([api.preview(this.id, signal), api.gaps(this.id, signal).catch(() => null)]);
+          applySnapshot(this.s, this.points, snap);
+          if (gaps) applyGaps(this.s, gaps);
+          this.pointsTick += 1;
+          await this.loadDatasheet();
+          this.error = '';
+        } catch (e) {
+          if (this.ctrl.signal.aborted) return;
+          this.error = `The project did not load: ${(e as Error).message}`;
+        }
+      } while (this.syncAgain);
+    })().finally(() => {
+      this.syncing = null;
+      const pending = this.buffer;
+      this.buffer = [];
+      for (const e of pending) this.apply(e);
+    });
+    return this.syncing;
+  }
+
+  async loadDatasheet() {
+    try {
+      this.datasheet = await api.datasheet(this.id, this.ctrl.signal);
+    } catch {
+      this.datasheet = null;
+    }
+  }
+
+  private apply(e: Sequenced) {
+    const fx = applyEvent(this.s, this.points, e);
+    if (fx.points) this.pointsTick += 1;
+    if (fx.resync) void this.resync();
+    if (fx.datasheet) void this.loadDatasheet();
+    if (fx.placed) this.onPlaced?.(this.placed.length);
+  }
+
+  cam(key: string | null): Camera | null {
+    return key ? (this.s.cams[key] ?? null) : null;
+  }
+
+  /** Follows a job this page started; its status also arrives on the stream. */
+  followJob(jobId: string) {
+    this.s.job = { id: jobId, state: 'queued', progress: 0, stages: [] };
+  }
+}

@@ -1,6 +1,6 @@
 // Photograph thumbnails as object URLs, fetched once each and a few at a time: the timeline, the
 // gap cards and the scene all ask for the same ones.
-import { api } from './api';
+import { api } from './api.ts';
 
 export function thumbCache(projectId: string, parallel = 6) {
   const urls = new Map<string, Promise<string | null>>();

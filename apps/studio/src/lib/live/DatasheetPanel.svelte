@@ -1,0 +1,29 @@
+<script lang="ts">
+  // The datasheet in short: the scale statement and the headline numbers; the rest is the Report.
+  import type { ProjectStore } from '../project.svelte.ts';
+  import Panel from '../ui/Panel.svelte';
+
+  let { store }: { store: ProjectStore } = $props();
+  const sheet = $derived(store.datasheet);
+  const reg = $derived(sheet?.registration as { photos?: number; registered?: number } | undefined);
+  const mesh = $derived(sheet?.mesh as { triangles?: number; unit?: string } | undefined);
+</script>
+
+<Panel title="Datasheet" meta={sheet?.kind === 'full' ? 'full pass' : sheet ? 'preview' : ''}>
+  {#if sheet}
+    {#if sheet.scale?.statement}<p class="statement">{sheet.scale.statement}</p>{/if}
+    <dl class="kv">
+      {#if reg}<dt>Photographs registered</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>{/if}
+      {#if mesh?.triangles}<dt>Mesh triangles</dt><dd>{mesh.triangles.toLocaleString()}</dd>{/if}
+      {#if mesh?.unit}<dt>Units</dt><dd>{mesh.unit}</dd>{/if}
+    </dl>
+  {:else}
+    <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{store.s.scaleState}</span>.</p>
+  {/if}
+  <p class="note"><a href={`/projects/${store.id}/report`}>The full quality report</a></p>
+</Panel>
+
+<style>
+  .statement { margin-bottom: var(--sp-3); }
+  .note { margin-top: var(--sp-3); }
+</style>

@@ -1,11 +1,28 @@
 // What the frame's top bar shows for the page underneath (RC-05 section 5): where the person is,
-// the state chips, and the verbs the command palette offers.
-import type { Snippet } from 'svelte';
+// the state chips, the project's pages, and the verbs the command palette offers. All data:
+// a page sets it and the layout draws it.
+import { GAP_KINDS, RUN_TOKENS, gapToken } from './model.ts';
+import type { SceneTheme } from './scene.ts';
 
 export interface Crumb {
   label: string;
   href?: string;
   mono?: boolean;
+}
+
+export interface Chip {
+  label: string;
+  value: string;
+  tone?: 'ok' | 'warn' | 'err';
+  title?: string;
+  /** The value is a sentence, not a number or id: set in the interface face, not mono. */
+  text?: boolean;
+}
+
+export interface Tab {
+  label: string;
+  href: string;
+  on: boolean;
 }
 
 export interface Command {
@@ -15,36 +32,86 @@ export interface Command {
   run: () => void;
 }
 
-export const frame = $state<{ crumbs: Crumb[]; chips: Snippet | null; commands: Command[] }>({
+export const frame = $state<{ crumbs: Crumb[]; chips: Chip[]; tabs: Tab[]; commands: Command[] }>({
   crumbs: [],
-  chips: null,
+  chips: [],
+  tabs: [],
   commands: []
 });
 
-const THEME_KEY = 'recce.studio.theme';
-export type Theme = 'dark' | 'light';
-
-function storedTheme(): Theme {
-  try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
+/** Clears what a page put in the bar; call it when the page goes. */
+export function clearFrame() {
+  frame.crumbs = [];
+  frame.chips = [];
+  frame.tabs = [];
+  frame.commands = [];
 }
 
-export const theme = $state<{ value: Theme }>({ value: storedTheme() });
+const THEME_KEY = 'recce.studio.theme';
+const MOTION_KEY = 'recce.studio.motion';
+const SERVER_KEY = 'recce.studio.server';
+export type Theme = 'dark' | 'light';
+export type Motion = 'system' | 'reduced';
 
-export function setTheme(t: Theme) {
-  theme.value = t;
-  document.documentElement.dataset.theme = t;
+function read(key: string) {
   try {
-    localStorage.setItem(THEME_KEY, t);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function write(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
   } catch {
     /* storage unavailable: the choice lasts for this page */
   }
 }
 
-/** A token's value as the page renders it, for three.js, which cannot read CSS variables. */
+export const prefs = $state<{ theme: Theme; motion: Motion; server: string }>({
+  theme: read(THEME_KEY) === 'light' ? 'light' : 'dark',
+  motion: read(MOTION_KEY) === 'reduced' ? 'reduced' : 'system',
+  // The Recce server the full pass and shares go to. Its token is never stored.
+  server: read(SERVER_KEY) ?? ''
+});
+
+export function setServer(address: string) {
+  prefs.server = address.trim();
+  write(SERVER_KEY, prefs.server);
+}
+
+export function setTheme(t: Theme) {
+  prefs.theme = t;
+  document.documentElement.dataset.theme = t;
+  write(THEME_KEY, t);
+}
+
+export function setMotion(m: Motion) {
+  prefs.motion = m;
+  if (m === 'reduced') document.documentElement.dataset.motion = 'reduced';
+  else delete document.documentElement.dataset.motion;
+  write(MOTION_KEY, m);
+}
+
+/** A token's value as the page renders it. */
 export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** The scene's colours for the theme in force. */
+export function sceneTheme(): SceneTheme {
+  const gaps = Object.fromEntries(Object.keys(GAP_KINDS).map((k) => [k, cssVar(gapToken(k))]));
+  const other = cssVar('--gap-other');
+  return {
+    accent: cssVar('--accent'),
+    fresh: cssVar('--new'),
+    gridMajor: cssVar('--grid-major'),
+    gridMinor: cssVar('--grid-minor'),
+    surface: cssVar('--surface-tint'),
+    unconfirmed: cssVar('--unconfirmed'),
+    pinStroke: cssVar('--pin-stroke'),
+    pinText: cssVar('--pin-text'),
+    runs: RUN_TOKENS.map(cssVar),
+    gap: (kind) => gaps[kind] ?? other
+  };
 }

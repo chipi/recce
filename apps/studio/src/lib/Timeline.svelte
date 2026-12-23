@@ -2,9 +2,9 @@
   // The timeline (RC-05 section 5): one cursor over the photographs in the order they arrived.
   // Live, it follows the capture; moved or played, the scene shows the walk up to the cursor.
   import { tick } from 'svelte';
-  import type { Camera } from './api';
-  import { camKey } from './scene';
-  import { lazyThumb, type ThumbCache } from './thumbs';
+  import type { Camera } from './api.ts';
+  import { camKey } from './model.ts';
+  import { lazyThumb, type ThumbCache } from './thumbs.ts';
   import Icon from './Icon.svelte';
   import Play from 'phosphor-svelte/lib/PlayIcon';
   import Pause from 'phosphor-svelte/lib/PauseIcon';

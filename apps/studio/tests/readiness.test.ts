@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { stamps } from '../src/lib/readiness.ts';
+import type { Datasheet } from '../src/lib/api.ts';
+
+const verdicts = (s: Datasheet | null) => Object.fromEntries(stamps(s).map((x) => [x.id, x.verdict]));
+
+const full: Datasheet = {
+  kind: 'full',
+  scale: { state: 'metric-from-priors' },
+  registration: { photos: 40, registered: 35 },
+  products: [{ kind: 'mesh', file: 'products/mesh.glb', path: 'recce/reconstructions/rec-1/products/mesh.glb' }]
+};
+
+test('nothing passes without a datasheet', () => {
+  assert.deepEqual(verdicts(null), { web: 'fail', measure: 'unknown', localise: 'unknown', print: 'fail' });
+});
+
+test('a full pass with sizes from the phone: viewable, not measurable, not checked for print', () => {
+  const v = verdicts(full);
+  assert.equal(v.web, 'pass');
+  assert.equal(v.measure, 'unknown');
+  assert.equal(v.print, 'unknown');
+  // 35 of 40 is 87.5%, under the 90% rule.
+  assert.equal(v.localise, 'fail');
+});
+
+test('a preview is not viewable on the web, whatever its counts', () => {
+  assert.equal(verdicts({ ...full, kind: 'preview', products: [] }).web, 'fail');
+});
+
+test('a checked scale passes measuring', () => {
+  assert.equal(verdicts({ ...full, scale: { state: 'scaled-by-markers' } }).measure, 'pass');
+  assert.equal(verdicts({ ...full, scale: { state: 'arbitrary' } }).measure, 'fail');
+});
+
+test('placing a robot needs the photographs in one piece, and says unknown when nobody counted the pieces', () => {
+  const joined = { photos: 40, registered: 39 };
+  assert.equal(verdicts({ ...full, registration: { ...joined, components: 1 } }).localise, 'pass');
+  assert.equal(verdicts({ ...full, registration: { ...joined, components: 3 } }).localise, 'fail');
+  assert.equal(verdicts({ ...full, registration: joined }).localise, 'unknown');
+  assert.equal(verdicts({ ...full, registration: { ...joined, components: 1 }, scale: { state: 'arbitrary' } }).localise, 'fail');
+});
+
+test('every stamp states its requirement and its reason', () => {
+  for (const s of stamps(full)) {
+    assert.ok(s.requirement.length > 10, s.id);
+    assert.ok(s.because.length > 5, s.id);
+  }
+});

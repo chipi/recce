@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { api, token, type ProjectRow } from '#lib/api.ts';
+  import { onMount } from 'svelte';
+  import { api, type ProjectRow } from '#lib/api.ts';
+  import { auth } from '#lib/auth.svelte.ts';
+  import { lazyThumb, thumbCache, type ThumbCache } from '#lib/thumbs.ts';
+  import { when } from '#lib/stats.ts';
+  import Page from '#lib/ui/Page.svelte';
+  import Banner from '#lib/ui/Banner.svelte';
   import { goto } from '$app/navigation';
   import Icon from '#lib/Icon.svelte';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
@@ -26,8 +32,18 @@
     }
   }
   $effect(() => {
-    void $token;
+    void auth.token;
     load();
+  });
+  // One cache per project: each card shows that project's latest photograph.
+  const caches = new Map<string, ThumbCache>();
+  const cacheFor = (id: string) => {
+    let c = caches.get(id);
+    if (!c) caches.set(id, (c = thumbCache(id, 2)));
+    return c;
+  };
+  onMount(() => () => {
+    for (const c of caches.values()) c.dispose();
   });
 
   async function create(e: Event) {
@@ -47,42 +63,32 @@
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .filter((p) => !filter.trim() || p.name.toLowerCase().includes(filter.trim().toLowerCase()))
   );
-  const when = (iso: string) => {
-    const d = new Date(iso);
-    const days = Math.floor((Date.now() - d.getTime()) / 86400000);
-    if (days < 1) return `today, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    if (days < 2) return 'yesterday';
-    if (days < 14) return `${days} days ago`;
-    return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
-  };
   // A stable tint per project, so cards tell apart at a glance without a thumbnail.
   const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 </script>
 
-<section class="wrap">
-  <header class="head">
-    <div>
-      <h1>Projects</h1>
-      <p class="note">Each project holds the photographs of one place, every run of them, and what Recce made from them.</p>
-    </div>
+<Page wide title="Projects" lede="Each project holds the photographs of one place, every run of them, and what Recce made from them.">
+  {#snippet actions()}
     {#if rows.length > 6}
       <label class="search">
         <Icon of={MagnifyingGlass} />
         <input class="input" placeholder="Find a project" bind:value={filter} aria-label="Find a project" />
       </label>
     {/if}
-  </header>
+  {/snippet}
 
-  {#if !$token}
-    <div class="callout">
-      <Icon of={Key} size={20} />
-      <div>
-        <b>No Studio token yet.</b>
-        <p class="note">Paste one with the key button at the top right. The Studio window gets its own token from the engine in a later slice.</p>
-      </div>
-    </div>
+  {#if !auth.token}
+    <Banner tone="warn">
+      <b>No Studio token yet.</b> Paste the one the engine printed when it started, with the key button at the top right.
+      {#snippet action()}<button class="btn small" onclick={() => (auth.prompt = true)}><Icon of={Key} />Set the token</button>{/snippet}
+    </Banner>
   {/if}
-  {#if error}<p class="err" role="alert">The projects did not load: {error}</p>{/if}
+  {#if error}
+    <Banner>
+      The projects did not load: {error}
+      {#snippet action()}<button class="btn small" onclick={load}>Try again</button>{/snippet}
+    </Banner>
+  {/if}
 
   <div class="grid">
     <form class="card new" onsubmit={create}>
@@ -95,7 +101,11 @@
 
     {#each sorted as p (p.id)}
       <a class="card" href={`/projects/${p.id}`}>
-        <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
+        {#if p.latest_photo}
+          <span class="tile photo" {@attach lazyThumb(cacheFor(p.id), p.latest_photo.run_id, p.latest_photo.photo_id)}></span>
+        {:else}
+          <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
+        {/if}
         <span class="name">{p.name}</span>
         <span class="meta">
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
@@ -117,20 +127,11 @@
       <a class="btn" href="/pairing"><Icon of={DeviceMobile} />Pair a phone</a>
     </div>
   {/if}
-</section>
+</Page>
 
 <style>
-  .wrap { max-width: 1120px; margin: 0 auto; padding: var(--sp-8) var(--sp-4); display: grid; gap: var(--sp-6); }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--sp-4); flex-wrap: wrap; }
-  .head > div { display: grid; gap: var(--sp-2); }
-  h1 { font-size: var(--fs-2xl); font-weight: 600; }
   .search { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-dim); }
   .search .input { width: 240px; }
-  .callout {
-    display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4); color: var(--warn-ink);
-    background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--r-3);
-  }
-  .callout b { color: var(--text); font-weight: 500; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
   .card {
     display: grid; gap: var(--sp-2); align-content: start; padding: var(--sp-4); min-width: 0; color: var(--text);
@@ -147,6 +148,7 @@
     border: 1px solid var(--border);
   }
   :global(:root[data-theme="light"]) .tile { color: hsl(var(--h) 55% 35%); }
+  .tile.photo { background: var(--bg-field) center/cover no-repeat; }
   .tile.add { color: var(--accent-ink); background: var(--accent-soft); border-style: dashed; border-color: var(--accent); }
   .new { gap: var(--sp-3); }
   .name { font-size: var(--fs-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -158,7 +160,6 @@
   .first ol { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-2); color: var(--text-dim); }
   .first ol b { color: var(--text); font-weight: 500; }
   @media (max-width: 600px) {
-    .wrap { padding: var(--sp-6) var(--sp-4); }
     .search .input { width: 100%; }
     .search { width: 100%; }
   }

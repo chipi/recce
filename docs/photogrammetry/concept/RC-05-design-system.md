@@ -204,7 +204,10 @@ instant and the scene's idle drift stops; a replay steps instead of animating.
   and the inspector open as drawers over the scene; below 760 px they are sheets from the bottom
   and the timeline keeps only its strip. The timeline orders photographs as they arrived; moving
   or playing its cursor draws the walk up to that photograph. The palette lists the view, gap,
-  full-pass and share verbs; the CLI and MCP verbs are not in it yet.
+  full-pass and share verbs; the CLI and MCP verbs are not in it yet. On a project's pages the
+  breadcrumbs are the project alone, followed by its pages as tabs (Live, Report, Jobs, Shares,
+  Import); the run and whether the scene shows the preview or the full pass are chips, so a long
+  project name is not cut short.
 
 ## 6. The 3D scene
 
@@ -285,6 +288,14 @@ The datasheet's readable side (RC-03 §5.2). The engine writes it from rules, wi
   list (RC-03 §3.1) and gets a stamp too *(proposed)*.
 - **Agent-placed annotations** (visual idea 18): labels and ghost cameras an agent places through
   MCP, marked as AI, which the person moves or deletes.
+- **What the Studio builds (2026-12-23).** The Report page sets the datasheet in Plex Serif: the
+  scale statement, what the reconstruction holds, its limits and the open gaps as what to shoot
+  next, with the datasheet itself one click away. Four readiness stamps sit beside it, each a rule
+  over the datasheet with its requirement written on the stamp: web viewing passes on a full-pass
+  mesh; measurement passes only on a scale checked against a reference, and sizes from the phone
+  alone are "not known"; placing a robot needs 90% of the photographs joined in one piece with a
+  real size; print is "not known" while Recce does not check that a mesh is closed. Evidence
+  handles and agent annotations are not built.
 
 ### 7.6 The coach (RC-M1, RC-M2, RC-M5, RC-M7)
 
@@ -349,6 +360,22 @@ connected. Learn is a feature inside the product (brief §4): a term in any view
 | Offline | What works alone (everything but sending a job home or renting), stated in the status bar |
 | Error | What failed, in words, the stage and the photograph if any, and the next action; never only a code |
 | Loading a large scene | Cameras and the sparse model first, then mesh and splat as they stream |
+
+**What the Studio builds (2026-12-23).** Every page uses the same frame, panel sections, banners
+and empty states.
+
+- **Library:** cards carry the latest photograph.
+- **Import:** reads a folder on the Studio's computer into one run, skipping photographs the
+  project already holds, and follows the count as they are stored. A plugged-in camera, a card
+  and grouping by run are not built. Imported photographs carry no camera calibration yet, so
+  the preview does not place them and the full pass leaves them out; the page says so.
+- **Empty project:** offers pairing and import.
+- **Full pass:** the Jobs page lists every job with the server's stages, its error in words and a
+  new pass; render agents and cost are not shown.
+- **Share:** lists the live and removed links, copies one and removes one after a second click;
+  choosing what to publish, protection, expiry and view counts are not built.
+- **Errors:** read as banners with the next action.
+- **Settings:** holds the theme, reduced motion, the Studio token and the Recce server address.
 
 ## 9. The capture app *(proposed)*
 

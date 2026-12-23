@@ -1,0 +1,73 @@
+<script lang="ts">
+  // The gap list as field shot cards, in the engine's priority order, then what was closed.
+  import type { Camera, Gap } from '../api.ts';
+  import type { ProjectStore } from '../project.svelte.ts';
+  import { gapLabel } from '../model.ts';
+  import { standFor } from '../stats.ts';
+  import type { ThumbCache } from '../thumbs.ts';
+  import GapCard from '../GapCard.svelte';
+  import Panel from '../ui/Panel.svelte';
+
+  let {
+    store,
+    selected,
+    thumbs,
+    onselect,
+    onshow,
+    onstand
+  }: {
+    store: ProjectStore;
+    selected: string | null;
+    thumbs: ThumbCache;
+    onselect: (g: Gap) => void;
+    onshow: (g: Gap) => void;
+    onstand: (c: Camera) => void;
+  } = $props();
+  const leftOutTotal = $derived(Object.values(store.s.leftOut).reduce((a, b) => a + b, 0));
+</script>
+
+<Panel title="Gap list" meta="{store.openGaps.length} open">
+  {#if leftOutTotal}
+    <p class="note first">
+      The largest of each kind; {leftOutTotal} smaller {leftOutTotal === 1 ? 'area is' : 'areas are'} left out
+      ({Object.entries(store.s.leftOut).map(([k, n]) => `${n} ${k.replaceAll('_', ' ')}`).join(', ')}).
+    </p>
+  {/if}
+  <div class="cards">
+    {#each store.openGaps as g, i (g.id)}
+      <GapCard
+        gap={g}
+        n={i + 1}
+        selected={selected === g.id}
+        stand={standFor(g, store.placed)}
+        {thumbs}
+        showRun={store.s.runs.length > 1}
+        onselect={() => onselect(g)}
+        onshow={() => onshow(g)}
+        {onstand}
+      />
+    {:else}
+      <p class="note">{store.s.received ? 'No open gaps: every part the photographs reached is covered.' : 'Gaps appear once photographs arrive.'}</p>
+    {/each}
+  </div>
+  {#if store.closedGaps.length}
+    <h3 class="subhead">Closed</h3>
+    <ul class="closed">
+      {#each store.closedGaps as g (g.id)}
+        <li>
+          <s>{g.text?.title ?? gapLabel(g.kind)}</s>
+          <span class="chip small ok">closed by {g.closed_in_run ?? g.status?.closed_by_run ?? 'a later run'}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</Panel>
+
+<style>
+  .note.first { margin-bottom: var(--sp-3); }
+  .cards { display: grid; gap: var(--sp-3); }
+  .subhead { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+  .closed { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .closed li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-dim); }
+  .closed s { text-decoration-color: var(--text-faint); }
+</style>

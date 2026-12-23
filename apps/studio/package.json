@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "mock": "node mock/server.mjs",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test tests/"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.2",

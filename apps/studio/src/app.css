@@ -21,6 +21,14 @@
   --view-glow: #141a24; --view-edge: var(--bg-app); --bg-label: rgba(12, 15, 20, .86); --scrim: rgba(5, 7, 10, .55);
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, .5); --seg-shadow: 0 1px 2px rgba(0, 0, 0, .3);
   --grid-major: #2c3442; --grid-minor: #1b2029; --surface-tint: #9aa3b2;
+  /* The scene's own colours: one per run, one per gap kind (each asks for a different thing on
+     site), the camera placed by the phone only, and the pins' outline and number. */
+  --run-1: #7cc4ff; --run-2: #f0b46b; --run-3: #b58cff; --run-4: #7be0b0;
+  --gap-not-seen: #ff8a3d; --gap-no-depth: #9aa3b2; --gap-few-photos: #ffcf5c; --gap-grazing: #e07be0;
+  --gap-far: #5ce0e6; --gap-pose-disagreement: #ff4d4d; --gap-photo-not-joined: #ff4d4d;
+  --gap-thin-angle: #e07be0; --gap-other: #9aa3b2;
+  --unconfirmed: #8a93a3; --pin-stroke: #0c0f14; --pin-text: #0c0f14;
+  --sw-surface: linear-gradient(135deg, #b9a58a, #6f7f8f); --sw-points: linear-gradient(135deg, #c9a77a, #6f8fa8);
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -34,6 +42,12 @@
   --view-glow: #f4f6f8; --view-edge: #d5dae1; --bg-label: rgba(255, 255, 255, .92); --scrim: rgba(20, 24, 32, .35);
   --shadow-pop: 0 20px 60px rgba(20, 24, 32, .2); --seg-shadow: 0 1px 2px rgba(20, 24, 32, .12);
   --grid-major: #c9cfd8; --grid-minor: #e3e7ed; --surface-tint: #7c8594;
+  --run-1: #1f7ad6; --run-2: #c8741c; --run-3: #7a4fd0; --run-4: #18a865;
+  --gap-not-seen: #e5701f; --gap-no-depth: #7c8594; --gap-few-photos: #d9a400; --gap-grazing: #c050c0;
+  --gap-far: #1fb5bd; --gap-pose-disagreement: #e03535; --gap-photo-not-joined: #e03535;
+  --gap-thin-angle: #c050c0; --gap-other: #7c8594;
+  --unconfirmed: #7c8594; --pin-stroke: #ffffff; --pin-text: #10141a;
+  --sw-surface: linear-gradient(135deg, #a8916f, #5f6f80); --sw-points: linear-gradient(135deg, #b8915e, #5f7f98);
   color-scheme: light;
 }
 

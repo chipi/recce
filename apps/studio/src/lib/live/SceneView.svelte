@@ -1,0 +1,258 @@
+<script lang="ts">
+  // The scene and what sits on it (RC-05 section 6): caption, view buttons, legend, scale bar,
+  // the empty and loading states. It owns the StudioScene and keeps it in step with the store.
+  import { onMount, type Snippet } from 'svelte';
+  import { api } from '../api.ts';
+  import { StudioScene, type Layers } from '../scene.ts';
+  import { prefs, sceneTheme } from '../frame.svelte.ts';
+  import { gapLabel, gapVar, runVar } from '../model.ts';
+  import { scaleBar } from '../stats.ts';
+  import type { ProjectStore } from '../project.svelte.ts';
+  import type { ThumbCache } from '../thumbs.ts';
+  import Icon from '../Icon.svelte';
+  import EmptyState from '../ui/EmptyState.svelte';
+  import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
+  import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
+  import Images from 'phosphor-svelte/lib/ImagesIcon';
+
+  let {
+    store,
+    thumbs,
+    picked,
+    selectedGap,
+    cursor,
+    layers,
+    stored = 0,
+    onpick,
+    tools
+  }: {
+    store: ProjectStore;
+    thumbs: ThumbCache;
+    picked: string | null;
+    selectedGap: string | null;
+    cursor: number | null;
+    layers: Layers;
+    /** Photographs the project holds, placed or not: the catalog's count. */
+    stored?: number;
+    onpick: (key: string | null) => void;
+    tools?: Snippet;
+  } = $props();
+
+  let host: HTMLElement;
+  let scene = $state<StudioScene>();
+  let metresPerPx = $state(0);
+  let meshShown = $state(false);
+  const refitAt = new Set([2, 4, 8, 16, 32, 64]);
+
+  export function fit() {
+    scene?.fit(true);
+  }
+  export function viewFrom(dir: [number, number, number]) {
+    scene?.viewFrom(dir);
+  }
+  export function lookAt(centre: [number, number, number], radius?: number) {
+    scene?.lookAt(centre, radius);
+  }
+
+  onMount(() => {
+    const s = new StudioScene(host);
+    s.thumbLoader = (cam) => thumbs.get(cam.run_id, cam.photo_id);
+    s.onPick = (key) => onpick(key);
+    s.onViewChange = () => (metresPerPx = s.metresPerPixel());
+    // For automated screenshots (scripts/ and the e2e checks): views and picks by key.
+    (window as unknown as { recceScene?: StudioScene }).recceScene = s;
+    store.onPlaced = (n) => {
+      if (refitAt.has(n)) s.fit(true);
+    };
+    scene = s;
+    return () => {
+      store.onPlaced = null;
+      s.dispose();
+    };
+  });
+
+  // Each effect pushes one whole value; the scene works out what changed.
+  $effect(() => {
+    void prefs.theme;
+    scene?.setTheme(sceneTheme());
+  });
+  $effect(() => {
+    if (!scene) return;
+    const s = store.s;
+    // A lookup, not runIndex(): an effect must not write the state it reads.
+    scene.syncCameras(store.camList, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
+    scene.fit();
+  });
+  $effect(() => {
+    void store.pointsTick;
+    scene?.syncPoints(store.points);
+  });
+  $effect(() => {
+    scene?.setLayers(layers);
+  });
+  $effect(() => {
+    scene?.setGaps(store.openGaps, selectedGap);
+  });
+  $effect(() => {
+    scene?.pick(picked);
+  });
+  $effect(() => {
+    scene?.setFloor(store.s.floorZ);
+  });
+  // The timeline's cursor: only the walk up to it. Live, nothing to compute.
+  const cursorKeys = $derived(cursor === null ? null : store.s.order.slice(0, cursor));
+  $effect(() => {
+    scene?.setCursor(cursorKeys);
+  });
+
+  // The newest surface wins; one load at a time.
+  let surfaceBusy = false;
+  let surfaceWanted: string | null = null;
+  async function loadSurface(file: string) {
+    surfaceWanted = file;
+    if (surfaceBusy) return;
+    surfaceBusy = true;
+    try {
+      while (surfaceWanted && scene) {
+        const f = surfaceWanted;
+        surfaceWanted = null;
+        await scene.setSurfaceGlb(await api.file(store.id, f));
+      }
+    } catch (err) {
+      store.error = `The surface did not load: ${(err as Error).message}`;
+    } finally {
+      surfaceBusy = false;
+    }
+  }
+  $effect(() => {
+    const surf = store.s.surface;
+    // The file name stays the same between versions; reading the version makes each one load.
+    if (scene && surf && surf.version >= 0) void loadSurface(surf.file);
+  });
+  $effect(() => {
+    const path = store.fullMeshPath;
+    if (!scene || !path || meshShown) return;
+    meshShown = true;
+    api
+      .file(store.id, path)
+      .then((buf) => scene!.setMeshGlb(buf))
+      .catch((err) => {
+        meshShown = false;
+        store.error = `The full pass mesh did not load: ${(err as Error).message}`;
+      });
+  });
+
+  const bar = $derived(store.metric ? scaleBar(metresPerPx) : null);
+  const s = $derived(store.s);
+  const caption = $derived.by(() => {
+    if (!s.received) return null;
+    const big =
+      cursor === null ? `${store.placed.length} of ${s.received} photographs placed` : `The walk at photograph ${cursor} of ${s.received}`;
+    const parts = [
+      store.byDevice ? `${store.byDevice} by the phone` : '',
+      `${store.confirmed.length} confirmed by the images${store.agreement !== null ? `, ${(store.agreement * 100).toFixed(1)} cm apart (median)` : ''}`,
+      meshShown ? 'the full pass mesh' : s.surface ? `surface from ${s.surface.views} depth maps` : ''
+    ].filter(Boolean);
+    return { big, small: parts.join(' · ') };
+  });
+  const kinds = $derived([...new Set(store.openGaps.map((g) => g.kind))]);
+  // A run with nothing confirmed has no filled marker to explain.
+  const confirmedRuns = $derived(store.perRun.map((r, i) => ({ ...r, i })).filter((r) => r.confirmed > 0));
+</script>
+
+<section class="view" aria-label="3D scene">
+  <div class="canvas" bind:this={host}></div>
+
+  {#if caption}
+    <div class="caption" aria-live="polite">
+      <div class="big">{caption.big}</div>
+      <div class="small">{caption.small}</div>
+    </div>
+  {/if}
+
+  <div class="viewtools">
+    {@render tools?.()}
+    <div class="seg" role="group" aria-label="View">
+      <button onclick={fit} title="Fit (F)"><Icon of={CornersOut} /><span>Fit</span></button>
+      <button onclick={() => viewFrom([0, 0, 1])}>Top</button>
+      <button onclick={() => viewFrom([0, -1, 0.35])}>Front</button>
+      <button onclick={() => viewFrom([1, 0, 0.35])}>Side</button>
+    </div>
+  </div>
+
+  {#if store.loaded && !s.received && stored > 0 && !store.error}
+    <EmptyState overlay icon={Images} title="{stored} photographs, none placed">
+      <p>The project holds photographs the preview cannot place: imported ones carry no camera calibration yet. They are stored and listed on the Import page.</p>
+      <p class="faint">A capture from the phone places each photograph as it arrives.</p>
+      {#snippet actions()}
+        <a class="btn" href={`/projects/${store.id}/import`}>See the import</a>
+        <a class="btn" href="/pairing">Pair a phone</a>
+      {/snippet}
+    </EmptyState>
+  {:else if store.loaded && !s.received && !store.error}
+    <EmptyState overlay icon={DeviceMobile} title="No photographs yet">
+      <p>Pair the phone and start a capture: each photograph appears here as it arrives, placed by the phone at once, and the gap list says what to shoot next.</p>
+      <p class="faint">Or bring photographs you already have from the Import page.</p>
+      {#snippet actions()}
+        <a class="btn primary" href="/pairing">Pair a phone</a>
+        <a class="btn" href={`/projects/${store.id}/import`}>Import photographs</a>
+      {/snippet}
+    </EmptyState>
+  {:else if !store.loaded}
+    <EmptyState overlay title="Loading the project">
+      <p>Cameras and points first, then the surface.</p>
+    </EmptyState>
+  {/if}
+
+  {#if s.received}
+    <ul class="legend" aria-label="What the scene shows">
+      {#each confirmedRuns as r (r.id)}<li><i class="dotk" style:background={runVar(r.i)}></i>Confirmed by the images, {r.id}</li>{/each}
+      <li><i class="dotk hollow"></i>Placed by the phone only</li>
+      {#each kinds as k (k)}<li><i class="dotk" style:background={gapVar(k)}></i>{gapLabel(k)}</li>{/each}
+    </ul>
+    <div class="scalebar" aria-label="Scale">
+      {#if bar}
+        <span class="mono">{bar.label}</span>
+        <div style:width="{bar.px}px"></div>
+      {:else}
+        <span class="mono faint">model units</span>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .view {
+    position: relative; min-width: 0; min-height: 0; overflow: hidden; height: 100%;
+    background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
+  }
+  .canvas { position: absolute; inset: 0; }
+  .caption { position: absolute; left: var(--sp-4); top: var(--sp-4); right: 340px; pointer-events: none; }
+  .caption .big { font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
+  .caption .small { color: var(--text-dim); margin-top: var(--sp-1); }
+  .viewtools { position: absolute; right: var(--sp-4); top: var(--sp-4); display: flex; gap: var(--sp-2); align-items: center; z-index: 2; }
+  .seg { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; }
+  .seg button {
+    height: 24px; border: 0; background: transparent; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim);
+    cursor: pointer; display: inline-flex; align-items: center; gap: var(--sp-1); transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .seg button:hover { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
+  .legend {
+    position: absolute; left: var(--sp-4); bottom: var(--sp-4); right: 160px; margin: 0; list-style: none;
+    display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--text-dim); pointer-events: none; font-size: var(--fs-sm);
+    width: fit-content; padding: var(--sp-2) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); backdrop-filter: blur(4px);
+  }
+  .legend li { display: flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+  .dotk { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .dotk.hollow { background: none; border: 1.5px solid var(--unconfirmed); }
+  .scalebar { position: absolute; right: var(--sp-4); bottom: var(--sp-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); color: var(--text-dim); pointer-events: none; }
+  .scalebar div { height: 6px; border: 1px solid var(--text-dim); border-top: 0; }
+  @media (max-width: 1279px) { .caption { right: 300px; } }
+  @media (max-width: 760px) {
+    .caption { right: var(--sp-4); top: 56px; }
+    .caption .big { font-size: var(--fs-xl); }
+    .viewtools { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); justify-content: space-between; }
+    .seg button span { display: none; }
+    .legend { display: none; }
+  }
+</style>

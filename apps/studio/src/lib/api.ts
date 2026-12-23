@@ -1,56 +1,52 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
-import { writable, get } from 'svelte/store';
+// Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
+// and the types can be tested under node.
+import { parseFrame, splitFrames } from './sse.ts';
 
-export const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1';
+export const API_BASE: string =
+  (typeof import.meta.env !== 'undefined' ? (import.meta.env.VITE_API_BASE as string | undefined) : undefined) ?? '/api/v1';
 
-const TOKEN_KEY = 'recce.studio.token';
-
-function stored(): string {
-  try {
-    return localStorage.getItem(TOKEN_KEY) ?? '';
-  } catch {
-    return '';
-  }
+interface AuthProvider {
+  token: () => string;
+  /** The engine refused the token: the app asks for another. */
+  refused: () => void;
+}
+let auth: AuthProvider = { token: () => '', refused: () => {} };
+export function configureAuth(p: AuthProvider) {
+  auth = p;
 }
 
-export const token = writable<string>(stored());
-token.subscribe((t) => {
-  try {
-    if (t) localStorage.setItem(TOKEN_KEY, t);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* storage unavailable: the token lives for this page only */
-  }
-});
-
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string
-  ) {
+  status: number;
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
 export function authHeaders(): Record<string, string> {
-  const t = get(token);
+  const t = auth.token();
   return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
+async function fail(res: Response): Promise<never> {
+  if (res.status === 401) auth.refused();
+  let detail: unknown = res.statusText;
+  try {
+    const j = await res.json();
+    detail = j.detail ?? j.error ?? detail;
+  } catch {
+    /* no JSON body */
+  }
+  const text = typeof detail === 'string' ? detail : (detail as { message?: string })?.message ?? JSON.stringify(detail);
+  throw new ApiError(res.status, `${res.status} ${text}`);
 }
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
   if (init.body) headers['Content-Type'] = 'application/json';
   const res = await fetch(API_BASE + path, { ...init, headers });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const j = await res.json();
-      detail = j.detail ?? j.error ?? detail;
-    } catch {
-      /* no JSON body */
-    }
-    throw new ApiError(res.status, `${res.status} ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
-  }
+  if (!res.ok) await fail(res);
   return (await res.json()) as T;
 }
 
@@ -74,7 +70,16 @@ export interface Camera {
   intrinsics: { fx: number; fy: number; cx: number; cy: number; width: number; height: number };
 }
 
+export interface EngineStat {
+  n: number;
+  median_s: number;
+  p95_s: number;
+  max_s: number;
+}
+
 export interface Snapshot {
+  /** The last event the engine had published when it took the snapshot. */
+  seq?: number;
   scale_state: string;
   frame: { name: string; up: string | null };
   cameras: Camera[];
@@ -82,8 +87,8 @@ export interface Snapshot {
   surface?: { version: number; file: string; views: number } | null;
   floor_z?: number | null;
   latency?: {
-    received_to_placed?: { n: number; median_s: number; p95_s: number; max_s: number } | null;
-    received_to_gaps_updated?: { n: number; median_s: number; p95_s: number; max_s: number } | null;
+    received_to_placed?: EngineStat | null;
+    received_to_gaps_updated?: EngineStat | null;
   };
 }
 
@@ -109,15 +114,35 @@ export interface Gap {
 }
 
 export interface GapsDoc {
+  seq?: number;
   gaps: Gap[];
   left_out?: Record<string, number>;
   frame?: { scale_state?: string };
 }
 
+export type JobState = 'queued' | 'running' | 'done' | 'failed';
+
+export interface JobStage {
+  stage: string;
+  state: 'waiting' | JobState;
+  attempts: number;
+}
+
 export interface Job {
-  state: 'queued' | 'running' | 'done' | 'failed';
+  job_id?: string;
+  kind?: string;
+  state: JobState;
   progress: number;
+  created_at?: string;
+  server?: string;
+  error?: string | null;
+  stages?: JobStage[];
   result?: Record<string, unknown> | null;
+}
+
+export interface PhotoRef {
+  run_id: string;
+  photo_id: string;
 }
 
 export interface ProjectRow {
@@ -125,6 +150,32 @@ export interface ProjectRow {
   name: string;
   created_at: string;
   photo_count: number;
+  latest_photo?: PhotoRef | null;
+}
+
+export interface RunRow {
+  run_id: string;
+  kind: string;
+  device: string | null;
+  started_at: string;
+  ended_at: string | null;
+  photos: number;
+}
+
+export interface ProjectDetail extends ProjectRow {
+  runs: RunRow[];
+  history: { at: string; who: string | null; what: string }[];
+}
+
+export interface Share {
+  share_id: string;
+  url: string;
+  kind: string;
+  created_at: string;
+  reconstruction: string | null;
+  revoked_at: string | null;
+  /** The Recce server the share lives on; null for a share made before it was recorded. */
+  server?: string | null;
 }
 
 export interface PairingStart {
@@ -133,6 +184,13 @@ export interface PairingStart {
   addresses: string[];
   fingerprint?: string | null;
   scheme?: string;
+}
+
+export interface Datasheet {
+  kind?: string;
+  scale?: { state?: string; statement?: string; reason?: string };
+  products?: { kind: string; file?: string; path?: string }[];
+  [key: string]: unknown;
 }
 
 export type StudioEvent =
@@ -147,89 +205,108 @@ export type StudioEvent =
     }
   | {
       type: 'photo_registered';
-      // reset: aligning to the priors moved the whole model; the scene reloads the snapshot.
+      // reset: aligning to the priors moved the whole model; the page reloads the snapshot.
       data: { camera?: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number; reset?: boolean };
     }
   | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string } }
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; left_out?: Record<string, number>; photo_id?: string; latency_ms?: number } }
-  | { type: 'run_ended'; data: Record<string, never> }
-  | { type: 'job_status'; data: { job_id: string; state: Job['state']; progress: number } };
+  | { type: 'run_ended'; data: { run_id?: string } }
+  | { type: 'job_status'; data: { job_id: string; state: JobState; progress: number; stages?: JobStage[] } };
+
+/** An event as it came off the stream, with the engine's sequence number when it sent one. */
+export type Sequenced = StudioEvent & { seq?: number };
+
+const enc = encodeURIComponent;
+const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
-  health: () => request<{ ok: boolean; version: string }>('/health'),
+  health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),
   pairingStart: () => request<PairingStart>('/pairing/start', { method: 'POST' }),
-  projects: () => request<ProjectRow[]>('/projects'),
-  createProject: (name: string) =>
-    request<{ id: string }>('/projects', { method: 'POST', body: JSON.stringify({ name }) }),
-  preview: (id: string) => request<Snapshot>(`/projects/${id}/preview`),
-  gaps: (id: string) => request<GapsDoc>(`/projects/${id}/gaps`),
-  datasheet: (id: string) => request<Record<string, unknown>>(`/projects/${id}/datasheet`),
+  projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
+  project: (id: string, signal?: AbortSignal) => request<ProjectDetail>(`/projects/${id}`, { signal }),
+  createProject: (name: string) => request<{ id: string }>('/projects', json({ name })),
+  preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
+  gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
+  datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
   fullPass: (id: string, server: string, server_token: string) =>
-    request<{ job_id: string }>(`/projects/${id}/full-pass`, {
-      method: 'POST',
-      body: JSON.stringify({ server, server_token })
-    }),
-  job: (id: string, jobId: string) => request<Job>(`/projects/${id}/jobs/${jobId}`),
-  share: (id: string) =>
-    request<{ url: string }>(`/projects/${id}/shares`, { method: 'POST', body: JSON.stringify({ kind: 'anonymous' }) }),
+    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token })),
+  jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
+  job: (id: string, jobId: string, signal?: AbortSignal) => request<Job>(`/projects/${id}/jobs/${jobId}`, { signal }),
+  shares: (id: string, signal?: AbortSignal) => request<Share[]>(`/projects/${id}/shares`, { signal }),
+  share: (id: string) => request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json({ kind: 'anonymous' })),
+  revokeShare: (id: string, shareId: string) =>
+    request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
+  importFolder: (id: string, folder: string) => request<{ run_id: string; found: number }>(`/projects/${id}/import`, json({ folder })),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */
   async thumb(id: string, runId: string, photoId: string): Promise<string | null> {
-    const res = await fetch(
-      `${API_BASE}/projects/${id}/thumbs/${encodeURIComponent(runId)}/${encodeURIComponent(photoId)}`,
-      { headers: authHeaders() }
-    );
+    const res = await fetch(`${API_BASE}/projects/${id}/thumbs/${enc(runId)}/${enc(photoId)}`, { headers: authHeaders() });
+    if (res.status === 401) auth.refused();
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
-  async file(id: string, path: string): Promise<ArrayBuffer> {
-    const res = await fetch(`${API_BASE}/projects/${id}/files/${path.split('/').map(encodeURIComponent).join('/')}`, {
-      headers: authHeaders()
+  async file(id: string, path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const res = await fetch(`${API_BASE}/projects/${id}/files/${path.split('/').map(enc).join('/')}`, {
+      headers: authHeaders(),
+      signal
     });
-    if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`);
+    if (!res.ok) await fail(res);
     return res.arrayBuffer();
   }
 };
 
+/** The engine sends a keepalive every 15 s; a stream silent for longer than this is dead. */
+export const STREAM_SILENCE_MS = 45_000;
+
 /**
- * Server-sent events over fetch, because EventSource cannot send the bearer header.
- * Reconnects with a short back-off; returns a stop function.
+ * Server-sent events over fetch, because EventSource cannot send the bearer header. Reconnects
+ * with a back-off, drops a connection that goes silent, and says when it is connected again so
+ * the caller can catch up on what it missed. Returns a stop function.
  */
 export function subscribe(
   projectId: string,
-  onEvent: (e: StudioEvent) => void,
-  onState: (connected: boolean) => void
+  handlers: { event: (e: Sequenced) => void; state: (connected: boolean) => void }
 ): () => void {
-  const ctrl = new AbortController();
   let stopped = false;
+  let conn: AbortController | null = null;
 
   async function run() {
     let delay = 500;
     while (!stopped) {
+      conn = new AbortController();
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      const feed = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => conn?.abort(), STREAM_SILENCE_MS);
+      };
       try {
+        feed();
         const res = await fetch(`${API_BASE}/projects/${projectId}/events`, {
           headers: { ...authHeaders(), Accept: 'text/event-stream' },
-          signal: ctrl.signal
+          signal: conn.signal
         });
+        if (res.status === 401) auth.refused();
         if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
-        onState(true);
+        handlers.state(true);
         delay = 500;
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buf = '';
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
-          buf += value.replace(/\r\n/g, '\n');
-          let i: number;
-          while ((i = buf.indexOf('\n\n')) >= 0) {
-            const frame = buf.slice(0, i);
-            buf = buf.slice(i + 2);
-            const parsed = parseFrame(frame);
-            if (parsed) onEvent(parsed);
+          feed();
+          const { frames, rest } = splitFrames(buf + value);
+          buf = rest;
+          for (const f of frames) {
+            const parsed = parseFrame(f);
+            if (parsed) handlers.event(parsed as Sequenced);
           }
         }
       } catch {
-        if (stopped) return;
+        /* aborted, refused or dropped: retried below */
+      } finally {
+        clearTimeout(watchdog);
       }
-      onState(false);
+      if (stopped) return;
+      handlers.state(false);
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 5000);
     }
@@ -237,22 +314,6 @@ export function subscribe(
   void run();
   return () => {
     stopped = true;
-    ctrl.abort();
+    conn?.abort();
   };
-}
-
-function parseFrame(frame: string): StudioEvent | null {
-  let type = 'message';
-  const data: string[] = [];
-  for (const line of frame.split('\n')) {
-    if (line.startsWith(':')) continue;
-    if (line.startsWith('event:')) type = line.slice(6).trim();
-    else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-  }
-  if (!data.length) return null;
-  try {
-    return { type, data: JSON.parse(data.join('\n')) } as StudioEvent;
-  } catch {
-    return null;
-  }
 }

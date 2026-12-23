@@ -77,14 +77,15 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | Target | Does |
 |---|---|
 | `make help` | Lists targets (default) |
-| `make setup` | `uv sync --all-groups` |
+| `make setup` | `uv sync --all-groups`, and `npm ci` for the Studio UI |
 | `make lint` | `ruff check` and `ruff format --check` |
 | `make format` | Applies ruff formatting and safe fixes |
 | `make test` | `pytest` |
+| `make ui` | The Studio UI: `svelte-check`, then `node --test` on `apps/studio/tests` |
 | `make docs` | `mkdocs build --strict` into `site/` |
 | `make docs-serve` | Live-reload docs at `http://127.0.0.1:8000` |
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |
-| `make check` | lint + test + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
+| `make check` | lint + test + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
 | `make clean` | Removes caches and build output |
 
 Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`, job `ci`) runs the same steps. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.

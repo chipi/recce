@@ -15,13 +15,15 @@ tokens in a dark and a light theme (the sun or moon button; the choice stays in 
 `recce.studio.theme`), IBM Plex bundled from `@fontsource`, Phosphor icons at the light weight with the fill
 weight for a selected state. The licences ship in the build at `/licenses/`.
 
-- **Top bar**: where you are (project, run, preview or full pass), the scale, frame and confirmation chips,
-  the command palette (Ctrl K or Cmd K), the theme and the Studio token.
-- **Projects** (`/`): the library as cards, newest first, and a card to create a project.
+- **Top bar**: where you are, a project's pages as tabs (Live, Report, Jobs, Shares, Import), the state
+  chips, the command palette (Ctrl K or Cmd K), the theme and the Studio token. A 401 from the engine
+  opens the token prompt.
+- **Projects** (`/`): the library as cards with each project's latest photograph, newest first, and a card
+  to create a project.
 - **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows the six-digit code large with the time
   left and the Studio's addresses, each with a copy button.
-- **Project view** (`/projects/{id}`): loads `GET /projects/{id}/preview`, then applies the event stream
-  live, in the RC-05 frame:
+- **Live** (`/projects/{id}`): subscribes to the event stream, then loads `GET /projects/{id}/preview`
+  and the gaps, and applies the stream from there, in the RC-05 frame:
   - the outliner: layers to show or hide (surface or full-pass mesh, photographs, gap pins, matched points),
     runs, counts and the two latencies per photograph;
   - the scene: the surface, the walk as photo markers, the latest and the picked camera hung as their
@@ -34,6 +36,30 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   - the status bar: the connection to the engine and the latest numbers.
   Below 1,280 px wide the outliner and inspector are drawers; below 760 px they are sheets from the bottom.
   Keys: F fits the view, G goes to the next gap, Esc clears.
+- **Report** (`/projects/{id}/report`): the datasheet's readable side, the readiness stamps
+  (`src/lib/readiness.ts`, each a rule with its requirement), the gaps as what to shoot next, the history.
+- **Jobs** (`/projects/{id}/jobs`): every full pass with the Recce server's stages, and a new one.
+- **Shares** (`/projects/{id}/shares`): the live and removed links; copy, or remove after a second click.
+- **Import** (`/projects/{id}/import`): a folder on the engine's computer becomes one run. Imported
+  photographs carry no camera calibration yet, so the preview does not place them.
+- **Settings** (`/settings`): theme, reduced motion (`data-motion`), the Studio token and the Recce server
+  address. Everything stays in this browser.
+
+## How the code is laid out
+
+- `src/lib/api.ts`: the engine's API and types, the event stream over `fetch` with a silence watchdog;
+  `sse.ts` parses its frames.
+- `src/lib/reducer.ts`: the project state as pure functions of the snapshot and the events. An event at or
+  below the snapshot's `seq` is skipped, so a reconnect never applies one twice.
+- `src/lib/project.svelte.ts`: `ProjectStore`, one per open project: it owns the stream, buffers events
+  while it loads, and catches up from the snapshot after every reconnect.
+- `src/lib/scene.ts`: the three.js scene. Each setter takes the whole current value and works out what
+  changed; what it removes it disposes. Its colours come from the theme's tokens (`frame.svelte.ts`,
+  `sceneTheme()`).
+- `src/lib/live/`: the live page's panels; `src/lib/ui/`: the parts every page shares (page, panel,
+  banner, empty state, stamp).
+- `src/routes/projects/[id]/+layout.svelte` keys the project's pages on its id, so opening another
+  project starts afresh.
 
 ## Run against the mock
 
@@ -72,11 +98,14 @@ app keeps in `localStorage` under `recce.studio.token`. Pair a phone, or ask the
 
 ```bash
 npm run check   # svelte-kit sync and svelte-check
+npm test        # node --test on tests/: the stream parser, the reducer, the numbers, the readiness rules
 npm run build   # adapter-static into build/
 ```
 
-There are no unit tests yet: the SvelteKit template brings none, and Playwright (approved in RC-04 section 8)
-is not added.
+`make check` at the repository root runs the first two as `make ui`, and CI runs it too. The tests are
+plain `.ts` files that Node runs directly (Node strips the types), so they need no test package; write
+no TypeScript-only syntax in `src/lib` modules they import (enums, parameter properties), and import with
+the `.ts` extension. Playwright (approved in RC-04 section 8) is not added, so no test drives a browser.
 
 ## Notes
 
