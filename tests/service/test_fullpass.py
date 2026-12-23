@@ -143,8 +143,19 @@ def test_full_pass_sends_depth_and_poses_never_the_photographs(fclient, filled, 
     body = fake.jobs[0]
     assert body["kind"] == "full_pass" and body["recipe"] == "e2e-1"
     inputs = body["inputs"]
-    assert set(inputs) == {"intrinsics", "poses", "depth", "confidence", "preview"}
+    assert set(inputs) == {
+        "intrinsics",
+        "poses",
+        "depth",
+        "confidence",
+        "preview",
+        "working_images",
+    }
     assert len(inputs["depth"]) == 3 and len(inputs["confidence"]) == 3
+    # The mesh is coloured from working copies (amendment 3): JPEGs, never the bytes as taken.
+    assert len(inputs["working_images"]) == 3
+    for w in inputs["working_images"]:
+        assert fake.blobs[w["sha256"]][:3] == b"\xff\xd8\xff"
     intrinsics = json.loads(fake.blobs[inputs["intrinsics"]])
     assert intrinsics[0]["fx"] == 50.0 and intrinsics[0]["width"] == 64
     poses = json.loads(fake.blobs[inputs["poses"]])
@@ -169,6 +180,10 @@ def test_outputs_are_stored_in_the_project_and_served(fclient, filled, tmp_path)
     assert served.status_code == 200 and served.content == PLY
     sheet = fclient.get(f"{API}/projects/{filled}/datasheet").json()
     assert sheet["kind"] == "full" and sheet["scale"]["state"] == "metric-from-priors"
+    # A page opened later finds the mesh by the product's path.
+    product = next(p for p in sheet["products"] if p["kind"] == "mesh")
+    again = fclient.get(f"{API}/projects/{filled}/files/{product['path']}")
+    assert again.status_code == 200 and again.content == PLY
 
 
 def test_files_route_serves_only_products(fclient, filled):

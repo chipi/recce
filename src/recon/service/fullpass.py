@@ -2,12 +2,15 @@
 
 Contract 3 as amended: originals never travel. The job's inputs are hashes of what the server
 needs to fuse a mesh: a JSON of intrinsics, a JSON of poses (already in the engine's convention),
-the depth and confidence PNGs, and the preview snapshot. The Studio uploads only blobs the server
+the depth and confidence PNGs, working copies of the photographs (reduced to the preview's
+working size and re-encoded, so the mesh is coloured; amendment 3) and the preview snapshot. The
+Studio uploads only blobs the server
 lacks (HEAD, then PUT), posts one job, polls it, and stores the outputs under a new reconstruction
 folder. Upload takes the first fifth of the progress bar; the server's own progress takes the rest.
 """
 
 import hashlib
+import io
 import json
 import logging
 import time
@@ -15,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+from PIL import Image
 
 from recon.project import Project
 from recon.service.preview_api import wire_pose
@@ -23,6 +27,7 @@ from recon.service.share import mesh_extension
 log = logging.getLogger("recon.service")
 
 UPLOAD_SHARE = 0.2
+WORKING_LONG_SIDE = 1600  # the preview's working size (recon.preview.session)
 RECIPE = "e2e-1"
 
 ClientFactory = Callable[[str, str], httpx.Client]
@@ -71,6 +76,22 @@ def get_blob(client: httpx.Client, sha: str) -> bytes:
     return resp.content
 
 
+def working_copy(path: Path, long_side: int = WORKING_LONG_SIDE) -> bytes | None:
+    """The photograph reduced to the working size and re-encoded as JPEG; None if unreadable."""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            scale = min(1.0, long_side / max(im.size))
+            if scale < 1.0:
+                im = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=90)
+            return buf.getvalue()
+    except OSError:
+        log.warning("no working copy of %s", path)
+        return None
+
+
 def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) -> dict:
     """Upload what the job needs; returns the `inputs` of the job."""
     photos = project.photos()
@@ -106,6 +127,7 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
         "poses": put_blob(client, _json_bytes(poses)),
         "depth": [],
         "confidence": [],
+        "working_images": [],
     }
     with_depth = [p for p in photos if p["depth_file"]]
     for i, p in enumerate(with_depth):
@@ -116,6 +138,9 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
         if p["confidence_file"]:
             sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
             inputs["confidence"].append({**key, "sha256": sha})
+        working = working_copy(rdir / p["record"]["file"])
+        if working is not None:
+            inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
         publish("running", UPLOAD_SHARE * (i + 1) / len(with_depth))
     inputs["preview"] = put_blob(client, _json_bytes(snapshot))
     return inputs

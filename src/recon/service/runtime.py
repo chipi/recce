@@ -166,7 +166,21 @@ class ProjectRuntime:
     def full_datasheet(self) -> dict | None:
         rec = self.project.latest_reconstruction("full", status="done")
         if rec is not None and (rec / "datasheet.json").is_file():
-            return json.loads((rec / "datasheet.json").read_text())
+            sheet = json.loads((rec / "datasheet.json").read_text())
+            products = [p for p in sheet.get("products") or [] if isinstance(p, dict)]
+            # Products name files inside their reconstruction; `path` is what the files route
+            # takes, given only for a file the Studio holds.
+            for product in products:
+                target = rec / str(product.get("file", ""))
+                if product.get("file") and target.is_file():
+                    product["path"] = target.relative_to(self.project.path).as_posix()
+            if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
+                for mesh in sorted((rec / "products").glob("mesh.*")):
+                    rel = mesh.relative_to(self.project.path).as_posix()
+                    products.append({"kind": "mesh", "file": f"products/{mesh.name}", "path": rel})
+                    break
+            sheet["products"] = products
+            return sheet
         return None
 
     def shutdown(self) -> None:

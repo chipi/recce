@@ -219,6 +219,14 @@
         leftOut = doc.left_out ?? {};
         scene!.setGaps(gaps, null);
         await loadDatasheet();
+        // A full pass done before this page opened: show its mesh, as a finished job would.
+        const mesh = (datasheet?.products as { kind: string; path?: string }[] | undefined)?.find((p) => p.kind === 'mesh');
+        if (datasheet?.kind === 'full' && mesh?.path) {
+          await scene!.setMeshGlb(await api.file(id, mesh.path));
+          meshLoaded = true;
+          fullMesh = true;
+          meshNote = 'Showing the full pass mesh.';
+        }
       } catch (e) {
         error = (e as Error).message;
       }
@@ -267,6 +275,7 @@
   }
 
   let meshLoaded = false;
+  let fullMesh = $state(false);
   async function onJob(state: Job['state'], progress: number, full?: Job) {
     if (!job) return;
     job = { ...job, state, progress };
@@ -277,13 +286,15 @@
     await loadDatasheet();
     const result = full?.result ?? (await api.job(id, job.id).catch(() => null))?.result ?? {};
     const products = (datasheet?.products as { kind: string; file: string }[] | undefined) ?? [];
+    const products2 = products as { kind: string; file: string; path?: string }[];
     const path =
       (typeof result?.mesh === 'string' && result.mesh) ||
-      products.find((p) => p.kind === 'mesh')?.file ||
+      products2.find((p) => p.kind === 'mesh')?.path ||
       'products/mesh.glb';
     try {
       await scene!.setMeshGlb(await api.file(id, path));
       meshNote = `Mesh loaded from ${path}`;
+      fullMesh = true;
     } catch (err) {
       meshNote = `Mesh not loaded: ${(err as Error).message}`;
       meshLoaded = false;
@@ -397,7 +408,7 @@
   <details class="legend" open={legendOpen}>
   <summary>Legend</summary>
   <ul aria-label="What the scene shows">
-    {#if surface}<li><i class="surf"></i>Surface from the phone's depth</li>{/if}
+    {#if fullMesh}<li><i class="surf"></i>Full pass mesh</li>{:else if surface}<li><i class="surf"></i>Surface from the phone's depth</li>{/if}
     {#each runs as r, i (r)}<li><i class="mk" style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></i>Photo confirmed by the images, {r}</li>{/each}
     <li><i class="mk hollow" style:border-color={UNCONFIRMED}></i>Photo placed by the phone only</li>
     <li><i class="cam"></i>Latest or picked photo, at the distance it saw</li>
