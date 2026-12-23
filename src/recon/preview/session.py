@@ -64,6 +64,10 @@ COVERAGE_SAMPLE_M = 0.05
 # 2 a second): it fell 51 s behind. With more than this many waiting behind it, a photograph the
 # device placed is left unchecked, so confirmation stays seconds behind the walk.
 MATCH_BACKLOG_MAX = 3
+# A drawn component is judged against the device again after this many more cameras join: on
+# 42444858 one judged on its first cameras ended 0.20 m off (median) at 175, and its cameras had
+# been shown as confirmed all along.
+REJUDGE_EVERY = 10
 
 
 class PreviewError(RuntimeError):
@@ -129,6 +133,7 @@ class PreviewSession:
         self._comp_agreement: dict[int, dict] = {}
         # Per component, the image ids of cameras the images put too far from the device.
         self._comp_outliers: dict[int, dict[int, float]] = {}
+        self._judged_at: dict[int, int] = {}
         self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
         self._skipped: set[str] = set()
@@ -641,6 +646,8 @@ class PreviewSession:
             )
         events: list[Event] = []
         if self._has_priors:
+            if self._rejudge():
+                events.append(self._points_reset_event())
             self._try_align()
             events += self._confirmed_events()
         elif self._try_align():
@@ -838,6 +845,17 @@ class PreviewSession:
                 changed |= self._align_component(ci)
         return changed
 
+    def _rejudge(self) -> bool:
+        """Judge again each drawn component that grew by `REJUDGE_EVERY` cameras; True when one
+        was, since its points moved (and it may no longer be drawn)."""
+        again = False
+        for ci in range(len(self._comps)):
+            grown = self._comps[ci].num_reg_images() - self._judged_at.get(ci, 0)
+            if self._comp_aligned[ci] and grown >= REJUDGE_EVERY:
+                self._align_component(ci)
+                again = True
+        return again
+
     def _align_to_priors(self) -> bool:
         changed = False
         for ci in range(len(self._comps)):
@@ -867,6 +885,7 @@ class PreviewSession:
         if sim is None:
             return False
         recon.transform(sim)
+        self._judged_at[ci] = recon.num_reg_images()
         # A component built mostly from rotation can align with a wrong shape: on ARKitScenes
         # 42444858 one squashed 14 cameras from a 1.5 m walk into one spot (median 0.35 m off).
         # One that disagrees with the device's own tracking (by its median) is not drawn; its

@@ -547,6 +547,9 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
         def transform(self, sim):
             pass
 
+        def num_reg_images(self):
+            return len(self._c)
+
     session = s.PreviewSession.__new__(s.PreviewSession)
     truth = {i: np.array([float(i), 0.0, 0.0]) for i in range(4)}
     squashed = {i: np.array([0.0, 0.0, 0.0]) for i in range(4)}
@@ -560,6 +563,7 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
     session._comp_aligned = [False]
     session._comp_agreement = {}
     session._comp_outliers = {}
+    session._judged_at = {}
     session._state_lock = threading.RLock()
     orig = s.pycolmap.align_reconstruction_to_locations
     s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
@@ -636,3 +640,21 @@ def test_a_listed_gap_stays_while_its_region_keeps_half_the_minimum():
     t.begin("r1")
     assert g._candidates(xyz, [], "far", t, 0.15, weak=[half]) == [], "a new gap needs the minimum"
     assert len(less) < g.KEEP_SHARE * g.REGION_MIN_SAMPLES
+
+
+def test_a_drawn_component_is_judged_again_as_it_grows():
+    from types import SimpleNamespace as Ns
+
+    from recon.preview import session as s
+
+    session = s.PreviewSession.__new__(s.PreviewSession)
+    size = {"n": 5}
+    session._comps = [Ns(num_reg_images=lambda: size["n"])]
+    session._comp_aligned = [True]
+    session._judged_at = {0: 5}
+    judged = []
+    session._align_component = lambda ci: judged.append(ci) or True
+    size["n"] = 5 + s.REJUDGE_EVERY - 1
+    assert session._rejudge() is False and judged == []
+    size["n"] = 5 + s.REJUDGE_EVERY
+    assert session._rejudge() is True and judged == [0]
