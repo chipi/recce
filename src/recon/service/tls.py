@@ -21,7 +21,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 log = logging.getLogger("recon.service")
-VALID_DAYS = 3650
+# iOS refuses a TLS server certificate valid for more than 825 days, pinned or not; 397 stays
+# under the 398 browsers allow. The pin covers the key, so a reissue keeps it.
+VALID_DAYS = 397
 RENEW_BEFORE_DAYS = 30
 
 
@@ -138,6 +140,7 @@ def load_or_create(
         or cert_pin(cert) != spki_pin(key.public_key())
         or cert_sans(cert) != want
         or cert.not_valid_after_utc < renew_at
+        or (cert.not_valid_after_utc - cert.not_valid_before_utc).days > VALID_DAYS + 1
     ):
         cert = _make_cert(key, want, common_name)
         tmp = cert_path.with_suffix(".tmp")

@@ -44,12 +44,24 @@ def test_key_is_private_and_a_p256_key(tmp_path):
     assert stat.S_IMODE(ident.key_path.stat().st_mode) == 0o600
 
 
-def test_certificate_is_valid_ten_years(tmp_path):
+def test_certificate_lives_within_apples_limit(tmp_path):
+    # iOS refuses a TLS server certificate valid for more than 825 days ("ATS failed system
+    # trust", OtherTrustValidityPeriod), pinned or not (the capture app, 2026-12-23).
     cert = x509.load_pem_x509_certificate(
         tls.load_or_create(tmp_path, HOSTS).cert_path.read_bytes()
     )
     days = (cert.not_valid_after_utc - cert.not_valid_before_utc).days
-    assert 3649 <= days <= 3652
+    assert days <= 398
+
+
+def test_a_certificate_that_lives_too_long_is_reissued_with_the_same_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(tls, "VALID_DAYS", 3650)
+    old = tls.load_or_create(tmp_path, HOSTS)
+    monkeypatch.undo()
+    new = tls.load_or_create(tmp_path, HOSTS)
+    cert = x509.load_pem_x509_certificate(new.cert_path.read_bytes())
+    assert (cert.not_valid_after_utc - cert.not_valid_before_utc).days <= 398
+    assert new.pin == old.pin
 
 
 def test_sans_cover_the_addresses_and_localhost(tmp_path):

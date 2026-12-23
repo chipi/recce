@@ -435,7 +435,7 @@ server is a separate process (`recon server`), not yet built into the Studio.
 - **The phone's door.** The engine also listens on the local network or VPN interface, with
   TLS and the pairing token, while a capture session with a paired phone is active; it closes when
   the session ends. Pairing is the moment the token is exchanged. *Built (2026-12-23):* the engine
-  serves HTTPS with a self-signed EC P-256 certificate (ten years; its key is made once and kept, the
+  serves HTTPS with a self-signed EC P-256 certificate (397 days, under the 825 days iOS accepts, reissued before it ends; its key is made once and kept, the
   certificate is reissued when the address set changes) on the non-loopback addresses it gives out,
   and plain HTTP on 127.0.0.1 for the Studio's own browser, which cannot pin. The listener is open
   while the engine runs, not only during a capture session; `--no-tls` restores plain HTTP.
