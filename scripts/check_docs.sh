@@ -147,8 +147,8 @@ if [ -d docs/wip ]; then
   [ -z "$o" ] && pass "no links into docs/wip beyond the allow-list" || bad "links into docs/wip outside the allow-list" "$o"
 else skip "wip link check (no docs/wip)"; fi
 
-# (3e) no personal ssh logins in docs (root on a rented machine is generic)
-out=$(grep -rnIE 'ssh [^ ]*@' docs README.md AGENTS.md apps/studio/README.md apps/ios/README.md 2>/dev/null | grep -vE 'ssh root@')
+# (3e) no real ssh logins in docs: a login names a placeholder host, such as root@<rental-host>
+out=$(grep -rnIE 'ssh [^ ]*@' docs README.md AGENTS.md apps/studio/README.md apps/ios/README.md 2>/dev/null | grep -vE 'ssh [a-z_]+@<[a-z-]+>')
 [ -z "$out" ] && pass "no ssh logins in docs" || bad "ssh logins in docs" "$out"
 
 # (4) no private-guide leak

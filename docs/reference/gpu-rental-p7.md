@@ -136,7 +136,7 @@ Owner actions are marked (owner). No account, key or resource is created by the 
    curl -fsSL https://tailscale.com/install.sh | sh
    sudo tailscale up --auth-key="$TS_AUTHKEY" --hostname=recce-p7-rental --advertise-tags=tag:rental --ssh=false
    ```
-   In a container pod with no TUN device: `tailscaled --tun=userspace-networking --socket=/tmp/tailscaled.sock &` then `tailscale --socket=/tmp/tailscaled.sock up ...` with the same flags. Check from the X3: `tailscale ping recce-p7-rental` and `ssh root@recce-p7-rental nvidia-smi`.
+   In a container pod with no TUN device: `tailscaled --tun=userspace-networking --socket=/tmp/tailscaled.sock &` then `tailscale --socket=/tmp/tailscaled.sock up ...` with the same flags. Check from the X3: `tailscale ping <rental-host>` and `ssh root@<rental-host> nvidia-smi`, where `<rental-host>` is the rental's Tailscale name.
 7. **Environment (on the node).** Install micromamba and create the P1 environment: `micromamba create -p ~/p7env -c conda-forge python=3.12 pycolmap=4.2.1 numpy`. Run `~/p7env/bin/python -c "import pycolmap; print(pycolmap.has_cuda)"`. If it prints `False`, stop and record it; do not build COLMAP by hand without asking (the node costs money while idle).
 8. **Data.** On the node, pull the archives directly:
    ```bash
