@@ -10,6 +10,7 @@ interface and the capture-set amendments. The live API contracts of the build pl
 - [Step 0 status and findings](step0-status.md)
 - [Underwater benchmark spec (RC-P12)](underwater-benchmark-spec.md)
 - [Plan: matching, lenses, scale and what to borrow (2026-12-23)](plan-matching-2026-12-23.md)
+- [Plan: an end-to-end result worth showing (overnight, 2026-12-24)](plan-overnight-2026-12-24.md)
 - [Research, drone and phone datasets (2026-11-26)](research-drone-phone-datasets-2026-11-26.md)
 - [Research: the photogrammetry landscape](research-landscape-2026-11-23.md)
 - [Research: Metashape, other tools, underwater, cameras](research-metashape-underwater-2026-11-23.md)
