@@ -12,6 +12,7 @@
   let busy = $state(false);
   let left = $state(0);
   let copied = $state<string | null>(null);
+  let qr = $state<string | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
 
   async function start() {
@@ -19,6 +20,10 @@
     error = '';
     try {
       pairing = await api.pairingStart();
+      // /pairing/qr shows the code just started: it is the newest live one.
+      const blob = await api.pairingQr().catch(() => null);
+      if (qr) URL.revokeObjectURL(qr);
+      qr = blob ? URL.createObjectURL(blob) : null;
       left = pairing.expires_in_s;
       clearInterval(timer);
       timer = setInterval(() => (left = Math.max(0, left - 1)), 1000);
@@ -37,7 +42,10 @@
       /* clipboard refused: the address stays selectable */
     }
   }
-  onDestroy(() => clearInterval(timer));
+  onDestroy(() => {
+    clearInterval(timer);
+    if (qr) URL.revokeObjectURL(qr);
+  });
   const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const share = $derived(pairing ? left / pairing.expires_in_s : 0);
 </script>
@@ -52,13 +60,16 @@
     <ol class="steps">
       <li><b>Start pairing here.</b> The code works once and expires after five minutes.</li>
       <li><b>Open the capture app</b> on the phone, on the same network, and choose Pair.</li>
-      <li><b>Enter the code.</b> If the phone does not find the Studio by itself, type one of the addresses.</li>
+      <li><b>Scan the QR code.</b> It carries the code, the addresses and the certificate pin. Without a camera, type the code and one of the addresses.</li>
     </ol>
 
     {#if pairing}
       <div class="code-box" aria-live="polite">
         <span class="label">Pairing code</span>
-        <span class={['code mono', left === 0 && 'expired']}>{pairing.code.slice(0, 3)}<span class="gap"></span>{pairing.code.slice(3)}</span>
+        <div class="scan">
+          {#if qr}<img class={['qr', left === 0 && 'expired']} src={qr} alt="QR code that pairs the phone with {pairing.studio_name ?? 'this Studio'}" />{/if}
+          <span class={['code mono', left === 0 && 'expired']}>{pairing.code.slice(0, 3)}<span class="gap"></span>{pairing.code.slice(3)}</span>
+        </div>
         <div class="timer">
           <div class="bar"><i style:width="{share * 100}%"></i></div>
           {#if left > 0}<span class="dim">Expires in <span class="mono">{mmss(left)}</span></span>{:else}<span class="err">The code expired. Start again.</span>{/if}
@@ -72,7 +83,7 @@
             </li>
           {/each}
         </ul>
-        {#if pairing.fingerprint}<p class="note">Certificate fingerprint <span class="mono">{pairing.fingerprint}</span>: the phone shows the same.</p>{/if}
+        {#if pairing.fingerprint}<p class="note">Certificate pin <span class="mono">{pairing.fingerprint}</span>: the phone pins this key.</p>{/if}
       </div>
     {:else}
       <div class="code-box idle">
@@ -112,6 +123,9 @@
   .code-box.idle { place-items: center; color: var(--text-faint); min-height: 220px; align-content: center; }
   .label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-faint); text-transform: uppercase; letter-spacing: .08em; }
   .code { font-size: clamp(48px, 9vw, 80px); line-height: 1.05; letter-spacing: .12em; font-weight: 500; color: var(--accent-ink); }
+  .scan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-5); }
+  .qr { width: 168px; height: 168px; background: #fff; border-radius: var(--r-2); padding: var(--sp-2); }
+  .qr.expired { opacity: .25; }
   .code .gap { display: inline-block; width: .35em; }
   .code.expired { color: var(--text-faint); text-decoration: line-through; text-decoration-thickness: 2px; }
   .timer { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }

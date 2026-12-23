@@ -1,0 +1,59 @@
+"""Two listeners on one app: loopback over HTTP for the browser, other addresses over HTTPS.
+
+A uvicorn server has one SSL setting, so the TLS listener is a second server on its own thread,
+bound only to the addresses the phone is given. The browser cannot pin a certificate, so the
+Studio UI keeps plain HTTP on loopback, which never leaves the machine.
+"""
+
+import socket
+import threading
+import time
+
+import uvicorn
+
+from recon.service.tls import TlsIdentity
+
+
+def bind(ip: str, port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((ip, port))
+    except OSError:
+        sock.close()
+        raise
+    sock.listen(128)
+    return sock
+
+
+class HttpsListener:
+    def __init__(self, app, ips: list[str], port: int, identity: TlsIdentity) -> None:
+        self.sockets = [bind(ip, port) for ip in ips]
+        config = uvicorn.Config(
+            app,
+            ssl_certfile=str(identity.cert_path),
+            ssl_keyfile=str(identity.key_path),
+            timeout_graceful_shutdown=3,
+        )
+        self.server = uvicorn.Server(config)
+        self.thread = threading.Thread(
+            target=self.server.run, args=(self.sockets,), name="https-listener", daemon=True
+        )
+
+    @property
+    def port(self) -> int:
+        return self.sockets[0].getsockname()[1]
+
+    def start(self, timeout_s: float = 10.0) -> None:
+        self.thread.start()
+        deadline = time.monotonic() + timeout_s
+        while not self.server.started:
+            if not self.thread.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError("the HTTPS listener did not start")
+            time.sleep(0.02)
+
+    def stop(self) -> None:
+        self.server.should_exit = True
+        self.thread.join(10)
+        for sock in self.sockets:
+            sock.close()

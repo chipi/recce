@@ -59,6 +59,13 @@ class Auth:
             self._codes[code] = now + CODE_TTL_S
             return code
 
+    def current_code(self) -> str | None:
+        """The newest live code, or None."""
+        with self._lock:
+            now = self._clock()
+            live = {c: exp for c, exp in self._codes.items() if exp > now}
+            return max(live, key=live.__getitem__) if live else None
+
     def pair(self, code: str, client_name: str) -> str | None:
         """Exchange a live code for a token; None for a wrong, expired or used code."""
         with self._lock:

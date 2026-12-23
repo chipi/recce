@@ -20,8 +20,9 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   opens the token prompt.
 - **Projects** (`/`): the library as cards with each project's latest photograph, newest first, and a card
   to create a project.
-- **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows the six-digit code large with the time
-  left and the Studio's addresses, each with a copy button.
+- **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows a QR code (`GET /pairing/qr`, the
+  `recce://pair` URL the app scans) with the six-digit code beside it and the time left, the Studio's
+  addresses, each with a copy button, and the certificate pin when the engine serves TLS.
 - **Live** (`/projects/{id}`): subscribes to the event stream, then loads `GET /projects/{id}/preview`
   and the gaps, and applies the stream from there, in the RC-05 frame:
   - the outliner: layers to show or hide (surface or full-pass mesh, photographs, gap pins, matched points),

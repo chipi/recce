@@ -72,10 +72,35 @@ Start the Studio so the phone can reach it, and turn pairing on:
 recon studio --host 0.0.0.0 --pair
 ```
 
-The Studio prints the pairing code (valid 300 s) and listens on port 8710 by default. The Studio's
-`POST /api/v1/pairing/start` (it needs the launch token) returns a fresh code and every address the Studio
-can be reached on. On the phone, enter an address such as `192.168.1.20:8710` and the code. The phone and the
-Mac need the same Wi-Fi network or the phone's hotspot.
+The Studio prints the pairing code (valid 300 s) and its certificate pin, and listens on port 8710 by default:
+HTTPS with a self-signed certificate on the addresses it gives out, and plain HTTP on 127.0.0.1 for its own
+browser. `recon studio --no-tls` keeps plain HTTP on `--host`. The Studio's pairing page shows a QR code; the
+same URL is in the `pair_url` field of `POST /api/v1/pairing/start` (it needs the launch token).
+
+### The pair URL
+
+```
+recce://pair?v=1&code=<code>&name=<studio name>&fp=sha256/<base64 SPKI>&addr=<host:port>&addr=<host:port>
+```
+
+Every value is percent-encoded (the pin's `/`, `+` and `=` too). `addr` repeats, in the order to try: a
+Tailscale MagicDNS name first when the Studio knows one, then LAN addresses, then others; there are no Docker or
+other bridge addresses. `fp` is absent when the Studio serves plain HTTP; then the scheme is `http`. An app
+that sees an unknown `v` refuses the code.
+
+### The pin
+
+`fp` is `sha256/` plus the base64 (standard alphabet, with padding) of the SHA-256 of the server certificate's
+SubjectPublicKeyInfo, DER-encoded: the same form as HTTP Public Key Pinning, and `openssl x509 -pubkey -noout |
+openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64` produces it. The key is EC P-256 and
+outlives any certificate, so the Studio can reissue its certificate (a new address, a renewal) without the
+phone pairing again. Pinning replaces chain and host-name checks: accept the server trust in the
+`URLSessionDelegate` only when the pin of the leaf's public key matches `fp`, and refuse otherwise. Store the
+pin with the token. `POST /api/v1/pair` answers `scheme` and `fingerprint` too, which must equal what the QR said.
+
+Without the camera, enter an address such as `192.168.1.20:8710` and the code; the phone then has no pin and
+the app shows the pin the Studio's pairing page prints for a person to compare. The phone and the Mac need the
+same Wi-Fi network, the phone's hotspot or the same tailnet.
 
 ## Plain HTTP in E2E-1
 
@@ -88,8 +113,8 @@ with the Studio's MagicDNS name, such as `omarchy.tail6d0ed4.ts.net:8710`; that 
 carries the traffic inside WireGuard, so the exception adds no cleartext hop, and it fits only the owner's own
 tailnet: another user's Studio needs TLS.
 
-TLS with a pinned certificate replaces both in E2E-2: the pairing answer already carries `fingerprint` and
-`scheme` (both unused now), and the exceptions are removed then. No capture of an interior leaves loopback, the
+TLS with a pinned certificate replaces both: the Studio side is built (above), and the exceptions are removed
+when the app pins. No capture of an interior leaves loopback, the
 owner's LAN or the owner's tailnet before then.
 
 ## Not verified yet

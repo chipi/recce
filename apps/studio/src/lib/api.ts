@@ -218,6 +218,8 @@ export interface PairingStart {
   addresses: string[];
   fingerprint?: string | null;
   scheme?: string;
+  studio_name?: string;
+  pair_url?: string;
 }
 
 export interface Datasheet {
@@ -256,6 +258,12 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 export const api = {
   health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),
   pairingStart: () => request<PairingStart>('/pairing/start', { method: 'POST' }),
+  // The QR needs the bearer token, which an <img src> cannot send: fetch it and show a blob URL.
+  pairingQr: async (): Promise<Blob> => {
+    const res = await fetch(API_BASE + '/pairing/qr', { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return await res.blob();
+  },
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
   project: (id: string, signal?: AbortSignal) => request<ProjectDetail>(`/projects/${id}`, { signal }),
   createProject: (name: string) => request<{ id: string }>('/projects', json({ name })),

@@ -23,7 +23,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
@@ -51,6 +51,8 @@ from recon.service.importing import (
     iso,
     list_sources,
 )
+from recon.service.network import is_loopback_host, list_interfaces, phone_hosts, tailscale_name
+from recon.service.pairing import build_pair_url, qr_svg
 from recon.service.preview_api import (
     PreviewFactory,
     default_preview_factory,
@@ -58,6 +60,7 @@ from recon.service.preview_api import (
     normalize_convention,
 )
 from recon.service.runtime import ProjectRuntime
+from recon.service.tls import TlsIdentity
 
 try:  # HEIC needs the opener; PNG and JPEG do not
     import pi_heif
@@ -85,29 +88,11 @@ def sniff_format(data: bytes) -> str | None:
     return None
 
 
-def local_addresses(host: str, port: int) -> list[str]:
-    """Every address the phone could try; a loopback-only Studio offers just loopback."""
-    if host in ("127.0.0.1", "localhost", "::1"):
-        return [f"http://127.0.0.1:{port}"]
-    found: list[str] = []
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))  # no packet is sent; this picks the outbound interface
-            found.append(s.getsockname()[0])
-    except OSError:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            found.append(info[4][0])
-    except OSError:
-        pass
-    if host not in ("0.0.0.0", "::"):  # noqa: S104
-        found.insert(0, host)
-    seen = []
-    for ip in found:
-        if ip not in seen and not ip.startswith("127."):
-            seen.append(ip)
-    return [f"http://{ip}:{port}" for ip in seen] or [f"http://127.0.0.1:{port}"]
+def default_hosts(bind_host: str) -> list[str]:
+    """The hosts the phone can try on this machine: MagicDNS first, then LAN, no bridges."""
+    if is_loopback_host(bind_host):
+        return phone_hosts(bind_host)
+    return phone_hosts(bind_host, list_interfaces(), tailscale_name())
 
 
 class PairBody(BaseModel):
@@ -360,6 +345,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     port: int | None = None,
     ui_dir: Path | None = None,
     source_roots: list[Path] | None = None,
+    tls: TlsIdentity | None = None,
+    hosts: Callable[[], list[str]] | None = None,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     store = ProjectStore(projects_dir)
@@ -368,6 +355,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     factory = preview_factory or default_preview_factory
     client_factory = server_client_factory or default_client_factory
     name = studio_name or socket.gethostname()
+    scheme = "https" if tls else "http"
+    fingerprint = tls.pin if tls else None
+    phone_hosts_now = hosts or (lambda: default_hosts(bind_host))
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
 
@@ -421,16 +411,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def health() -> dict:
         return {"ok": True, "version": __version__}
 
+    def pairing_answer(request: Request, code: str) -> dict:
+        used_port = port or request.url.port or 80
+        host_ports = [f"{h}:{used_port}" for h in phone_hosts_now()]
+        return {
+            "code": code,
+            "expires_in_s": CODE_TTL_S,
+            "addresses": [f"{scheme}://{a}" for a in host_ports],
+            "fingerprint": fingerprint,
+            "scheme": scheme,
+            "studio_name": name,
+            "pair_url": build_pair_url(code, name, fingerprint, host_ports),
+        }
+
     @protected.post("/pairing/start")
     def pairing_start(request: Request) -> dict:
-        used_port = port or request.url.port or 80
-        return {
-            "code": auth.start_pairing(),
-            "expires_in_s": CODE_TTL_S,
-            "addresses": local_addresses(bind_host, used_port),
-            "fingerprint": None,
-            "scheme": "http",
-        }
+        return pairing_answer(request, auth.start_pairing())
+
+    @protected.get("/pairing/qr")
+    def pairing_qr(request: Request) -> Response:
+        """The QR of the live pairing code; starts one when none is live."""
+        code = auth.current_code() or auth.start_pairing()
+        svg = qr_svg(pairing_answer(request, code)["pair_url"])
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
     @api.post("/pair")
     def pair(body: PairBody):
@@ -440,8 +443,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return JSONResponse({"detail": "too many wrong codes; wait a minute"}, 429)
         if token is None:
             raise HTTPException(403, "the code is wrong, expired or already used")
-        # fingerprint and scheme are reserved so TLS is additive (amendment 9).
-        return {"token": token, "studio_name": name, "fingerprint": None, "scheme": "http"}
+        return {"token": token, "studio_name": name, "fingerprint": fingerprint, "scheme": scheme}
 
     @protected.get("/projects")
     def list_projects() -> list[dict]:

@@ -88,14 +88,16 @@ The Studio engine's HTTP API (contract 2). Copied from the build plan as it stoo
 rows are the likeliest to go stale: check them against `src/recon/service/app.py` and amend this
 page when they differ.
 
-Base `http://127.0.0.1:<port>/api/v1`. Every request except `GET /health` and `POST /pair`
-carries `Authorization: Bearer <token>`. JSON unless stated.
+Base `http://127.0.0.1:<port>/api/v1` for the Studio UI; a phone uses `https://<address>:<port>/api/v1`
+and pins the certificate's public key (`recon studio --no-tls` keeps plain HTTP). Every request
+except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. JSON unless stated.
 
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /health` | | `{"ok": true, "version": "..."}` |
-| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["http://..."]}`; the Studio UI shows it |
-| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "..."}`; single use |
+| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=..."}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
+| `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
+| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null}`; single use |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null}]` |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
 | `POST /projects` | `{"name"}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`) |
@@ -246,7 +248,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
-| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | Planned (E2E-2); today a six-digit code and a bearer token |
+| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app's pinning, mutual TLS and the server's TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |

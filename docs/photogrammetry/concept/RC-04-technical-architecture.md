@@ -403,8 +403,8 @@ The capture app ships, from this repository, minimal *(owner, 2026-12-22)*.
 | Capture | ARKit world tracking with scene depth; a shutter button; the still from `ARSession.captureHighResolutionFrame(completion:)` (the call needs iOS 16; the app's deployment target is iOS 17), which carries the frame's pose |
 | Image encoding | A setting in the app *(owner, 2026-12-22)*. The still arrives as an 8-bit YCbCr pixel buffer and the app encodes it. Default: HEIC at high quality (about 2–3 MB at 12 MP), the best compromise that streams photograph by photograph; the set says `lossy: true`. Options: JPEG (larger, and what an Android app writes, since not every Android phone encodes HEIC) and lossless PNG (about 20 MB, for a capture saved and sent at the end of the run). The engine reads all three |
 | Per photograph | Image, pose as ARKit gives it, intrinsics, tracking state, depth and confidence, exposure (RC-03 §2.3) |
-| Pairing | **Planned (E2E-2):** the Studio shows a QR code with every address it can be reached on, a one-time token and its certificate fingerprint; the app pins that certificate; the QR is shown again when the Studio's network changes. **Built:** the person types the Studio's address and the six-digit code; the app keeps the token in the Keychain |
-| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or a VPN the person uses; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run. **Built:** the queue, the per-photograph request and the manifest; the connection is plain HTTP, with `NSAllowsLocalNetworking` and an App Transport Security exception for the owner's tailnet (`apps/ios/README.md`). TLS with a pinned certificate comes with QR pairing |
+| Pairing | The Studio shows a QR code with every address it can be reached on, a one-time token and its certificate fingerprint; the app pins that certificate; the QR is shown again when the Studio's network changes. *Built (2026-12-23):* the QR carries `recce://pair?v=1&code=<code>&name=<studio name>&fp=sha256/<base64 SPKI>&addr=<host:port>&addr=...` (URL-encoded, addresses in the order to try); the pin is the SHA-256 of the certificate's SubjectPublicKeyInfo, so the Studio can reissue its certificate without re-pairing |
+| Transport | HTTPS to the Studio over the local network (a Wi-Fi network, or the phone's own hotspot in the field) or a VPN the person uses; one request per photograph as it is taken; a local queue that survives a lost connection; the manifest and cameras at the end of the run |
 | On screen, first version | Pairing, the camera, the shutter, photographs taken and acknowledged, the tracking state (RC-05 §9); the Studio shows the preview |
 | Later | The preview on the phone (RC-M8), guided capture from the gap list |
 | Tests | XCTest for the capture-set writer against the engine's JSON Schemas. Built: `apps/ios/Tests/ConversionTests.swift` checks the pose, intrinsics and record conversion against `scripts/simulate_phone.py --as-arkit` values; the JSON Schemas do not exist yet |
@@ -434,7 +434,11 @@ server is a separate process (`recon server`), not yet built into the Studio.
   Studio asks.
 - **The phone's door.** The engine also listens on the local network or VPN interface, with
   TLS and the pairing token, while a capture session with a paired phone is active; it closes when
-  the session ends. Pairing is the moment the token is exchanged.
+  the session ends. Pairing is the moment the token is exchanged. *Built (2026-12-23):* the engine
+  serves HTTPS with a self-signed EC P-256 certificate (ten years; its key is made once and kept, the
+  certificate is reissued when the address set changes) on the non-loopback addresses it gives out,
+  and plain HTTP on 127.0.0.1 for the Studio's own browser, which cannot pin. The listener is open
+  while the engine runs, not only during a capture session; `--no-tls` restores plain HTTP.
 - **The engine inside the Studio** is a standalone Python runtime (python-build-standalone,
   installed with uv; its builds avoid GPL libraries and ship their licence texts, which the Studio
   includes) with `recon` and its libraries *(proposed; proven when the first Studio installs on a
