@@ -2,11 +2,15 @@
 
 A photograph with a usable device pose is placed at that pose the moment it lands, and its depth,
 when it has some, is fused into a TSDF surface (ADR-0001). Every photograph is then reduced to a
-working size, gets COLMAP SIFT features, is matched against neighbours (chosen by prior pose when
-it has one, else the latest photographs), and joins a sparse model through pycolmap's
-`IncrementalMapper`. With device poses that join only confirms the photograph and measures its
-agreement with the device; without them it is the only way a photograph is placed. A photograph
-that does not join is held and retried after later ones and at `end_run`. See RC-04 §4.
+working size, gets COLMAP SIFT features and is matched against neighbours (chosen by prior pose
+when it has one, else the latest photographs).
+
+With a device pose the photograph is registered at that pose in one reconstruction, COLMAP's
+incremental triangulator makes points from its matches with no adjustment of any pose, and its
+tracks confirm it or flag it, one photograph at a time (ADR-0002). Without a device pose it joins a
+sparse model through pycolmap's `IncrementalMapper`, which is then the only way it is placed. A
+photograph that does not join or is not confirmed is held and retried after later ones and at
+`end_run`. See RC-04 §4.
 
 Placing a photograph takes milliseconds and matching it a second or more, so they are separate
 calls: `place`, then `match` (in placement order), with `refresh_surface` when `surface_due`. The
@@ -31,6 +35,7 @@ from recon import quality as quality_state
 from recon import surface as surf
 from recon.capture_set import CaptureSetError
 from recon.model import Pose
+from recon.preview import device_model
 from recon.preview.types import Event, PhotoMeta, RunHeader
 
 register_heif_opener()
@@ -42,12 +47,6 @@ MAX_FEATURES = 4000
 # COLMAP's one-thread-per-core default cost more in start-up than it saved per photograph
 # (8 photos of 320x240: 18 s at the default, 8 s at 1 to 2 threads).
 WORKER_THREADS = 1
-MIN_REGISTERED_FOR_ALIGNMENT = 3
-PRIOR_ALIGN_MAX_ERROR_M = 0.5
-# A component is drawn only if its cameras agree with the device's tracking: on 42444858 the
-# good components were 2-15 mm off (median), the squashed one 0.35 m (max 1.5 m).
-AGREE_MEDIAN_M = 0.10
-AGREE_MAX_M = 0.30
 # A preview seeds on a modest baseline: a hand-held walk gives small angles between neighbours.
 INIT_MIN_TRI_ANGLE_DEG = 8.0
 INIT_MIN_INLIERS = 40
@@ -64,10 +63,6 @@ COVERAGE_SAMPLE_M = 0.05
 # 2 a second): it fell 51 s behind. With more than this many waiting behind it, a photograph the
 # device placed is left unchecked, so confirmation stays seconds behind the walk.
 MATCH_BACKLOG_MAX = 3
-# A drawn component is judged against the device again after this many more cameras join: on
-# 42444858 one judged on its first cameras ended 0.20 m off (median) at 175, and its cameras had
-# been shown as confirmed all along.
-REJUDGE_EVERY = 10
 
 
 class PreviewError(RuntimeError):
@@ -129,11 +124,12 @@ class PreviewSession:
         self._run_order: list[str] = []
         self._conversions: list[dict] = []
         self._comps: list[pycolmap.Reconstruction] = []
+        # A component is drawn when True: the device's own, never an image-made one with priors.
         self._comp_aligned: list[bool] = []
-        self._comp_agreement: dict[int, dict] = {}
-        # Per component, the image ids of cameras the images put too far from the device.
-        self._comp_outliers: dict[int, dict[int, float]] = {}
-        self._judged_at: dict[int, int] = {}
+        # The reconstruction of device-posed photographs, an entry of `_comps`; made on the first.
+        self._device_ci: int | None = None
+        # Per device-posed photograph, what its tracks said at the last judgement.
+        self._verdicts: dict[str, device_model.Verdict] = {}
         self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
         self._skipped: set[str] = set()
@@ -277,10 +273,6 @@ class PreviewSession:
         if self._comps:
             events += self._register_pending(trigger=None)
             self._refine_globally()
-            if self._align_to_priors():
-                events.append(
-                    self._points_reset_event() if self._has_priors else self._reset_event()
-                )
         events += self.refresh_surface()
         with self._state_lock:
             self._run_order = [r for r in self._run_order if r != run_id] + [run_id]
@@ -322,6 +314,7 @@ class PreviewSession:
         snap["latency"] = quality_state.latency_summary(latencies)
         for cam in snap["cameras"]:
             cam["depth_m"] = depth_m.get(f"{cam['run_id']}/{cam['photo_id']}")
+            self._annotate(cam)
         return snap
 
     def gaps(self) -> dict:
@@ -336,10 +329,20 @@ class PreviewSession:
             return q
 
     def _agreement(self) -> list[dict]:
-        """Each component checked against the device's tracking; a disagreeing one is not drawn."""
+        """The device-posed photographs as their tracks judge them (ADR-0002)."""
+        if self._device_ci is None:
+            return []
+        verdicts = list(self._verdicts.values())
+        counted = [v.median_px for v in verdicts if v.confirmed and v.median_px is not None]
         return [
-            {"component": ci, "cameras": self._comps[ci].num_reg_images(), **a}
-            for ci, a in sorted(self._comp_agreement.items())
+            {
+                "component": self._device_ci,
+                "cameras": self._comps[self._device_ci].num_reg_images(),
+                "confirmed": sum(v.confirmed for v in verdicts),
+                "flagged": sum(not v.confirmed for v in verdicts),
+                "median_reprojection_px": float(np.median(counted)) if counted else None,
+                "agrees": all(v.confirmed for v in verdicts),
+            }
         ]
 
     def datasheet(self) -> dict:
@@ -520,18 +523,77 @@ class PreviewSession:
         ba = pycolmap.BundleAdjustmentOptions()
         tri = self._triangulation_options()
         newly: list[str] = []
-        for recon in list(self._comps):
+        for ci, recon in enumerate(list(self._comps)):
+            if ci == self._device_ci:
+                continue
             mapper.begin_reconstruction(recon)
             newly += self._join_all(cache, mapper, opts, ba, tri)
             mapper.end_reconstruction(False)
         while (seeded := self._seed(cache, mapper, opts, ba, tri)) is not None:
             newly += seeded
+        self._triangulate_at_device_poses(cache, mapper, trigger)
         del mapper, cache
         registered = self._registered_ids()
         todo = [p.uid for p in self._matched() if self._image_ids[p.uid] not in registered]
         for uid in todo:
             self._note_hold(uid)
         return self._events_for(newly, todo, trigger)
+
+    def _triangulate_at_device_poses(self, cache, mapper, trigger: str | None) -> None:
+        """Register the photographs that can be at their device poses, triangulate, and judge.
+
+        A photograph with no verified pair yet (the first of a run) is registered once a later
+        one gives it some. No pose is adjusted. The flagged photographs the trigger was matched
+        with are judged again, on the tracks it added; at the end of a run (no trigger) every
+        flagged one is.
+        """
+        if trigger is None:
+            self._judge([u for u, v in self._verdicts.items() if not v.confirmed])
+            return
+        new = [
+            p
+            for p in self._matched()
+            if p.prior_usable
+            and p.uid not in self._verdicts
+            and cache.exists_image(self._image_ids[p.uid])
+        ]
+        if not new:
+            return
+        recon = self._device_recon()
+        # COLMAP's default skips tracks of two photographs: they confirm nothing here (a pose moved
+        # along the baseline fits one) and each only adds a point for the gap rules to read.
+        tri = pycolmap.IncrementalTriangulatorOptions()
+        mapper.begin_reconstruction(recon)
+        for meta in new:
+            iid = self._image_ids[meta.uid]
+            device_model.register(recon, iid, meta.pose)
+            mapper.triangulate_image(tri, iid)
+            recon.extract_colors_for_image(iid, self._images_dir)
+        recon.update_point_3d_errors()
+        mapper.end_reconstruction(False)
+        index = next(i for i, p in enumerate(self._photos) if p.uid == trigger)
+        partners = choose_pairs(index, self._photos, eligible=self._eligible())
+        flagged = [u for j in partners if (u := self._photos[j].uid) in self._verdicts]
+        self._judge([*flagged, *(p.uid for p in new)])
+
+    def _judge(self, uids: list[str]) -> None:
+        for uid in uids:
+            verdict = self._verdicts.get(uid)
+            # A confirmed photograph stays confirmed: only a flagged or new one is judged.
+            if verdict is None or not verdict.confirmed:
+                self._verdicts[uid] = device_model.judge(
+                    self._comps[self._device_ci], self._image_ids[uid]
+                )
+
+    def _device_recon(self) -> pycolmap.Reconstruction:
+        if self._device_ci is None:
+            self._device_ci = len(self._comps)
+            self._comps.append(pycolmap.Reconstruction())
+            self._comp_aligned.append(True)
+        return self._comps[self._device_ci]
+
+    def _eligible(self) -> set[int]:
+        return {i for i, p in enumerate(self._photos) if p.uid in self._image_ids}
 
     def _join_all(self, cache, mapper, opts, ba, tri) -> list[str]:
         """Try every unregistered photo; a join can unlock another, so repeat until no progress."""
@@ -540,7 +602,7 @@ class PreviewSession:
         while progress:
             progress = False
             registered = self._registered_ids()
-            for p in self._matched():
+            for p in self._sfm_matched():
                 iid = self._image_ids[p.uid]
                 # An image with no verified pair is not in the cache; the mapper cannot take it.
                 if iid in registered or not cache.exists_image(iid):
@@ -558,11 +620,14 @@ class PreviewSession:
         stays held may still have neighbours among the other held photographs.
         """
         registered = self._registered_ids()
+        mine = {self._image_ids[p.uid] for p in self._sfm_matched()}
         pairs = sorted(
             (
                 (n, a, b)
                 for (a, b), n in model_view.all_verified_pairs(self._db_path).items()
                 if n >= INIT_MIN_INLIERS
+                and a in mine
+                and b in mine
                 and a not in registered
                 and b not in registered
                 and (a, b) not in self._failed_seeds
@@ -607,15 +672,23 @@ class PreviewSession:
             self._db_path, self._image_ids, uid, self._registered_ids()
         )["reason_code"]
 
+    def _flagged(self) -> set[str]:
+        """Device-posed photographs whose tracks do not confirm them; they stay at the device."""
+        return {u for u, v in self._verdicts.items() if not v.confirmed}
+
     def _drawn_ids(self) -> dict[str, int]:
-        """Image ids, less the cameras the images put too far from the device (not confirmed)."""
-        out = {i for o in self._comp_outliers.values() for i in o}
-        return {u: i for u, i in self._image_ids.items() if i not in out}
+        """Image ids, less the flagged photographs (not confirmed)."""
+        flagged = self._flagged()
+        return {u: i for u, i in self._image_ids.items() if u not in flagged}
 
     def _matched(self) -> list[PhotoMeta]:
         """Photographs that have been through `match`; later ones are placed only."""
         with self._state_lock:
             return [p for p in self._photos if p.uid in self._image_ids]
+
+    def _sfm_matched(self) -> list[PhotoMeta]:
+        """The matched photographs the incremental mapper places: those with no usable pose."""
+        return [p for p in self._matched() if not p.prior_usable]
 
     def _registered_ids(self) -> set[int]:
         return {int(i) for r in self._comps for i in r.reg_image_ids()}
@@ -649,24 +722,26 @@ class PreviewSession:
         now = time.monotonic()
         for uid in newly:
             self._held.pop(uid, None)
+        for uid, verdict in self._verdicts.items():
+            if verdict.confirmed:
+                self._held.pop(uid, None)
+                continue
+            entry = self._held.setdefault(uid, {"trials": 0, "since": len(self._photos)})
+            entry["reason"] = verdict.reason
+        for uid in newly:
             self._latency_record(uid)["received_to_registered_s"] = now - self._received[uid]
             self._comps[self._comp_of(uid)].extract_colors_for_image(
                 self._image_ids[uid], self._images_dir
             )
         events: list[Event] = []
         if self._has_priors:
-            if self._rejudge():
-                events.append(self._points_reset_event())
-            self._try_align()
             events += self._confirmed_events()
-        elif self._try_align():
-            events.append(self._reset_event())
         else:
             visible = self._visible()
             events += [
                 self._registered_event(uid) for uid in newly if self._comp_of(uid) in visible
             ]
-        if trigger in todo:
+        if trigger in todo or trigger in self._flagged():
             meta = next(p for p in self._photos if p.uid == trigger)
             events.append(
                 {
@@ -701,6 +776,17 @@ class PreviewSession:
             place_by_prior=self._aligned,
         )
         cam["depth_m"] = self._depth_m.get(uid)
+        return self._annotate(cam)
+
+    def _annotate(self, cam: dict) -> dict:
+        """What the tracks say about a camera. At the device pose the images' offset is nil, so
+        `agreement_m` is None and `reprojection_px`, the median over its counted tracks, stands
+        for it."""
+        verdict = self._verdicts.get(f"{cam['run_id']}/{cam['photo_id']}")
+        if cam["component"] is not None and cam["component"] == self._device_ci:
+            cam["agreement_m"] = None
+        counted = verdict is not None and verdict.confirmed and verdict.median_px is not None
+        cam["reprojection_px"] = round(verdict.median_px, 3) if counted else None
         return cam
 
     def _placed_event(self, uid: str) -> Event:
@@ -733,15 +819,6 @@ class PreviewSession:
             pts = model_view.points_payload(visible, ids)
             events.append({"type": "points_added", **pts})
         return events
-
-    def _points_reset_event(self) -> Event:
-        """A global adjustment moved the sparse points; cameras stay at the device's poses."""
-        snap = self.snapshot()
-        self._emitted_points = model_view.point_ids(self._visible())
-        self._announced = {
-            f"{c['run_id']}/{c['photo_id']}" for c in snap["cameras"] if c["confirmed"]
-        }
-        return {"type": "points_reset", "points": snap["points"], "cameras": snap["cameras"]}
 
     def _fuse(self, meta: PhotoMeta, name: str) -> None:
         """Fuse the photograph's depth into the surface; `refresh_surface` extracts it."""
@@ -830,101 +907,15 @@ class PreviewSession:
             }
         ]
 
-    def _reset_event(self) -> Event:
-        """Aligning to the priors moves a model, so every camera and point is re-sent.
-
-        `reset: true` tells the scene to replace what it holds with `cameras` and `new_points`.
-        """
-        snap = self.snapshot()
-        self._emitted_points = model_view.point_ids(self._visible())
-        cameras = [c for c in snap["cameras"] if c["registered"]]
-        return {
-            "type": "photo_registered",
-            "camera": cameras[-1] if cameras else None,
-            "new_points": snap["points"],
-            "reset": True,
-            "cameras": cameras,
-        }
-
-    def _try_align(self) -> bool:
-        """Align every component that has enough usable priors and is not yet in their frame."""
-        changed = False
-        for ci in range(len(self._comps)):
-            if not self._comp_aligned[ci]:
-                changed |= self._align_component(ci)
-        return changed
-
-    def _rejudge(self) -> bool:
-        """Judge again each drawn component that grew by `REJUDGE_EVERY` cameras; True when one
-        was, since its points moved (and it may no longer be drawn)."""
-        again = False
-        for ci in range(len(self._comps)):
-            grown = self._comps[ci].num_reg_images() - self._judged_at.get(ci, 0)
-            if self._comp_aligned[ci] and grown >= REJUDGE_EVERY:
-                self._align_component(ci)
-                again = True
-        return again
-
-    def _align_to_priors(self) -> bool:
-        changed = False
-        for ci in range(len(self._comps)):
-            changed |= self._align_component(ci)
-        return changed
-
-    def _align_component(self, ci: int) -> bool:
-        recon = self._comps[ci]
-        names, locations, iids = [], [], []
-        for p in self._matched():
-            iid = self._image_ids[p.uid]
-            if p.prior_usable and recon.exists_image(iid) and recon.image(iid).has_pose:
-                names.append(self._names[p.uid])
-                locations.append(p.pose.centre)
-                iids.append(iid)
-        if len(names) < MIN_REGISTERED_FOR_ALIGNMENT:
-            return False
-        ransac = pycolmap.RANSACOptions()
-        ransac.max_error = PRIOR_ALIGN_MAX_ERROR_M
-        sim = pycolmap.align_reconstruction_to_locations(
-            recon,
-            names,
-            np.asarray(locations, dtype=np.float64),
-            MIN_REGISTERED_FOR_ALIGNMENT,
-            ransac,
-        )
-        if sim is None:
-            return False
-        recon.transform(sim)
-        self._judged_at[ci] = recon.num_reg_images()
-        # A component built mostly from rotation can align with a wrong shape: on ARKitScenes
-        # 42444858 one squashed 14 cameras from a 1.5 m walk into one spot (median 0.35 m off).
-        # One that disagrees with the device's own tracking (by its median) is not drawn; its
-        # photos fall back to their priors. In one that agrees, a camera farther than
-        # AGREE_MAX_M is not confirmed on its own: on 42444858 (300 photographs) one camera 1.77 m
-        # off hid a component of 132 that agreed to 2.5 cm.
-        offsets = [
-            float(np.linalg.norm(np.asarray(recon.image(i).projection_center()) - np.asarray(c)))
-            for i, c in zip(iids, locations, strict=True)
-        ]
-        median, worst = float(np.median(offsets)), float(max(offsets))
-        agrees = median <= AGREE_MEDIAN_M
-        outliers = {i: o for i, o in zip(iids, offsets, strict=True) if o > AGREE_MAX_M}
-        self._comp_outliers[ci] = outliers if agrees else {}
-        self._comp_agreement[ci] = {
-            "median_offset_m": median,
-            "max_offset_m": worst,
-            "agrees": agrees,
-            "outliers": len(outliers) if agrees else 0,
-        }
-        was = self._comp_aligned[ci]
-        self._comp_aligned[ci] = agrees
-        return agrees or was
-
     def _refine_globally(self) -> None:
+        """Global bundle adjustment of the image-made components; never of the device's."""
         cache, mapper = self._mapper()
         opts = self._options()
         ba = pycolmap.BundleAdjustmentOptions()
         tri = self._triangulation_options()
-        for recon in self._comps:
+        for ci, recon in enumerate(self._comps):
+            if ci == self._device_ci:
+                continue
             mapper.begin_reconstruction(recon)
             mapper.iterative_global_refinement(5, 0.005, opts, ba, tri, False)
             mapper.end_reconstruction(False)
@@ -961,40 +952,13 @@ class PreviewSession:
         for ci, recon in enumerate(self._comps):
             if ci in visible:
                 continue
-            agreement = self._comp_agreement.get(ci)
-            if agreement is None:
-                reason = "component_not_aligned"
-            else:
-                reason = "disagrees_with_device"
             for iid in recon.reg_image_ids():
-                held[by_id[int(iid)]] = {"trials": 0, "since": 0, "reason": reason}
-        for outliers in self._comp_outliers.values():
-            for iid in outliers:
-                held[by_id[iid]] = {"trials": 0, "since": 0, "reason": "disagrees_with_device"}
-        return held
-
-    def _disagreements(self) -> list[dict]:
-        by_id = {v: k for k, v in self._image_ids.items()}
-        out = []
-        for ci, a in sorted(self._comp_agreement.items()):
-            if a["agrees"] or self._comp_aligned[ci]:
-                continue
-            uids = [by_id[int(i)] for i in self._comps[ci].reg_image_ids()]
-            out.append({"component": ci, **a, "uids": uids})
-        for ci, outliers in sorted(self._comp_outliers.items()):
-            if not outliers or ci not in self._visible():
-                continue
-            off = list(outliers.values())
-            out.append(
-                {
-                    "component": ci,
-                    "median_offset_m": float(np.median(off)),
-                    "max_offset_m": float(max(off)),
-                    "agrees": False,
-                    "uids": [by_id[i] for i in outliers],
+                held[by_id[int(iid)]] = {
+                    "trials": 0,
+                    "since": 0,
+                    "reason": "component_not_aligned",
                 }
-            )
-        return out
+        return held
 
     def _inputs(self) -> model_view.Inputs:
         with self._state_lock:
@@ -1018,5 +982,4 @@ class PreviewSession:
             boundary=self._boundary,
             boundary_kind=self._boundary_kind,
             floor_z=self._floor_z,
-            disagreements=self._disagreements(),
         )

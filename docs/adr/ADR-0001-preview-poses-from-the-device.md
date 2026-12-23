@@ -1,6 +1,6 @@
 # ADR-0001: Preview poses come from the device where it has them
 
-**Status:** Accepted
+**Status:** Accepted. Superseded in part by [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md), which replaces the confirmation rule only.
 **Date:** 2026-12-23
 **TA anchor:** [RC-TA §components/preview-engine](RC-TA.md#components)
 

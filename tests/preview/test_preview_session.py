@@ -1,5 +1,4 @@
 import math
-import threading
 from pathlib import Path
 
 import numpy as np
@@ -107,6 +106,7 @@ def test_snapshot_shape_is_flat_points_and_structured_poses(no_priors):
         "placed_by",
         "agreement_m",
         "depth_m",
+        "reprojection_px",
         "position",
         "orientation",
         "direction",
@@ -476,7 +476,7 @@ def test_a_limited_tracking_state_keeps_a_prior_out_of_the_alignment():
     assert not meta(0).prior_usable
 
 
-def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path):
+def test_two_scenes_that_share_no_feature_are_confirmed_in_the_one_device_frame(tmp_path):
     session = PreviewSession(tmp_path / "work")
     session.start_run("run-a", ARKIT_HEADER)
     azimuths = [30, 38, 46]
@@ -494,100 +494,32 @@ def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path)
 
     snap = session.snapshot()
     cams = snap["cameras"]
-    joined = [c for c in cams if c["registered"]]
+    joined = [c for c in cams if c["confirmed"]]
     assert len(joined) == 6
-    assert {c["component"] for c in joined} == {0, 1}
     assert snap["scale_state"] == "metric-from-priors"
     for c in joined:
         i = int(c["photo_id"].split(".")[0])
         got = np.array([c["position"][k] for k in "xyz"])
-        assert np.linalg.norm(got - sc.arc_centre(azimuths[i])) < 0.3, c["photo_id"]
-    placed = [c for c in cams if not c["registered"]]
+        assert np.linalg.norm(got - sc.arc_centre(azimuths[i])) < 1e-6, c["photo_id"]
+        assert c["placed_by"] == "device"
+        assert c["agreement_m"] is None
+        assert c["reprojection_px"] <= 2.0
+    placed = [c for c in cams if not c["confirmed"]]
     assert len(placed) == 1
     assert placed[0]["placed_by"] == "device"
     assert placed[0]["component"] is None
     assert np.allclose([placed[0]["position"][k] for k in "xyz"], stray_centre, atol=1e-6)
 
     q = session.quality()["registration"]
-    assert q["components"] == 2
-    agreement = q["agreement_with_device"]
-    assert [a["agrees"] for a in agreement] == [True, True]
-    assert all(a["median_offset_m"] <= 0.10 for a in agreement)
-    assert q["component_sizes"] == [3, 3]
+    assert q["components"] == 1
+    (agreement,) = q["agreement_with_device"]
+    assert agreement["confirmed"] == 6 and agreement["flagged"] == 0
+    assert agreement["median_reprojection_px"] <= 2.0
     # The device placed the stray photograph, so it is not a gap; its verdict says why it is
     # unconfirmed instead of "pending".
     assert all(g["kind"] != "photo_not_joined" for g in session.gaps()["gaps"])
     verdicts = {v["photo_id"]: v for v in session.quality()["images"] if v["run_id"] == "run-b"}
-    assert verdicts["000009.jpg"]["reason"] != "pending"
-
-
-def test_a_component_that_disagrees_with_the_device_is_not_drawn():
-    """A component whose cameras sit far from their priors falls back to the priors."""
-    from recon.preview import session as s
-
-    class FakeImage:
-        def __init__(self, centre):
-            self._c = centre
-
-        def projection_center(self):
-            return self._c
-
-    class FakeRecon:
-        def __init__(self, centres):
-            self._c = centres
-
-        def exists_image(self, iid):
-            return iid in self._c
-
-        def image(self, iid):
-            img = FakeImage(self._c[iid])
-            img.has_pose = True
-            return img
-
-        def transform(self, sim):
-            pass
-
-        def num_reg_images(self):
-            return len(self._c)
-
-    session = s.PreviewSession.__new__(s.PreviewSession)
-    truth = {i: np.array([float(i), 0.0, 0.0]) for i in range(4)}
-    squashed = {i: np.array([0.0, 0.0, 0.0]) for i in range(4)}
-    from types import SimpleNamespace as Ns
-
-    photos = [Ns(uid=f"r/{i}", prior_usable=True, pose=Ns(centre=truth[i])) for i in range(4)]
-    session._photos = photos
-    session._image_ids = {p.uid: i for i, p in enumerate(photos)}
-    session._names = {p.uid: f"{i:06d}.jpg" for i, p in enumerate(photos)}
-    session._comps = [FakeRecon(squashed)]
-    session._comp_aligned = [False]
-    session._comp_agreement = {}
-    session._comp_outliers = {}
-    session._judged_at = {}
-    session._state_lock = threading.RLock()
-    orig = s.pycolmap.align_reconstruction_to_locations
-    s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
-    try:
-        assert session._align_component(0) is False
-    finally:
-        s.pycolmap.align_reconstruction_to_locations = orig
-    assert session._comp_aligned == [False]
-    assert session._comp_agreement[0]["agrees"] is False
-    assert session._comp_agreement[0]["max_offset_m"] == 3.0
-
-    # One camera 1.5 m off in a component that otherwise agrees: the component is drawn, that
-    # camera is not confirmed and is reported on its own.
-    one_off = {i: truth[i] + (np.array([0.0, 1.5, 0.0]) if i == 3 else 0.0) for i in range(4)}
-    session._comps = [FakeRecon(one_off)]
-    session._comp_aligned = [False]
-    s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
-    try:
-        assert session._align_component(0) is True
-    finally:
-        s.pycolmap.align_reconstruction_to_locations = orig
-    assert session._comp_aligned == [True]
-    assert set(session._comp_outliers[0]) == {3}
-    assert "r/3" not in session._drawn_ids() and "r/2" in session._drawn_ids()
+    assert verdicts["000009.jpg"]["reason"] in {"no_pairs_matched", "too_few_matches"}
 
 
 def test_a_gap_ranked_out_of_the_list_stays_open_and_a_shown_one_keeps_its_place():
@@ -640,21 +572,3 @@ def test_a_listed_gap_stays_while_its_region_keeps_half_the_minimum():
     t.begin("r1")
     assert g._candidates(xyz, [], "far", t, 0.15, weak=[half]) == [], "a new gap needs the minimum"
     assert len(less) < g.KEEP_SHARE * g.REGION_MIN_SAMPLES
-
-
-def test_a_drawn_component_is_judged_again_as_it_grows():
-    from types import SimpleNamespace as Ns
-
-    from recon.preview import session as s
-
-    session = s.PreviewSession.__new__(s.PreviewSession)
-    size = {"n": 5}
-    session._comps = [Ns(num_reg_images=lambda: size["n"])]
-    session._comp_aligned = [True]
-    session._judged_at = {0: 5}
-    judged = []
-    session._align_component = lambda ci: judged.append(ci) or True
-    size["n"] = 5 + s.REJUDGE_EVERY - 1
-    assert session._rejudge() is False and judged == []
-    size["n"] = 5 + s.REJUDGE_EVERY
-    assert session._rejudge() is True and judged == [0]

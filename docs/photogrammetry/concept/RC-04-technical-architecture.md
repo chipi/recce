@@ -307,9 +307,13 @@ quick, sparse and right about the gaps.
 
 With a device pose ([ADR-0001](../../adr/ADR-0001-preview-poses-from-the-device.md)), the
 photograph is placed at that pose when it lands and, where it carries depth, integrated into a
-TSDF surface (the full pass's `mesh/tsdf`, run incrementally); steps 2–4 below then confirm it
-and measure its agreement with the device, and a disagreement is a warning, never a hidden
-photograph. Without a device pose, the steps below build the preview.
+TSDF surface (the full pass's `mesh/tsdf`, run incrementally). Steps 2, 3 and 5 below then confirm
+it by its own tracks
+([ADR-0002](../../adr/ADR-0002-confirm-per-photograph-by-triangulation.md)): the matches are
+triangulated at the device poses, with no pose adjusted, and a photograph that fails stays where
+the device put it, unconfirmed and marked with the reason. A failure is a warning about that one
+photograph, never a hidden photograph and never a withdrawn group. Without a device pose, the
+steps below build the preview.
 
 Placing a photograph takes milliseconds and matching it about a second, so they run on separate
 workers: one places photographs in upload order as they arrive, one matches them in the same
@@ -337,19 +341,24 @@ flowchart LR
    nearest by position and view direction; without them, the last photographs of the run plus
    retrieval over the project with COLMAP's vocabulary tree (a tree file the Studio ships; its licence to verify)
    *(proposed: k = 20 to start)*.
-4. **Register.** COLMAP's incremental mapper, driven step by step through pycolmap 4.2's
+4. **Register** (a photograph with no device pose). COLMAP's incremental mapper, driven step by step through pycolmap 4.2's
    `IncrementalMapper` (`begin_reconstruction`, `find_next_images`, `register_next_image`,
    `triangulate_image`, `adjust_local_bundle`, `adjust_global_bundle`), as COLMAP's
    `custom_incremental_pipeline.py` example does (the calls verified on the installed 4.2.1). A
    global adjustment runs every n new photographs or when the person pauses.
-5. **Priors.** `register_next_image` estimates a pose from matches and takes no initial pose, so
-   placing a photograph by its prior when matching fails is Recce's own code; COLMAP contributes
-   position priors in bundle adjustment and `align_reconstruction_to_locations` for the similarity
-   transform to the priors' frame. With priors the preview is metric-from-priors from the first
-   photographs.
-6. **Not registered.** A photograph that does not join is held and retried after later ones; if
-   it stays out it becomes a `photo_not_joined` gap with its reason (RC-03 §5.4). Separate
-   components are kept and shown as separate, never forced together (RC-P10).
+5. **Priors.** A photograph with a usable device pose is not registered by matching. It is
+   registered at its pose in one reconstruction (the device frame, so the preview is
+   metric-from-priors from the first photograph), and the incremental triangulator
+   (`triangulate_image`) makes tracks from its matches with the earlier photographs, with no
+   bundle adjustment. It is confirmed when at least 30 tracks of three or more photographs, seen
+   at 2 degrees or wider, reproject within 4 px and their median error is within 4 px; otherwise
+   it is flagged `too_few_tracks` or `disagrees_with_device` and judged again as later photographs
+   add tracks. A confirmed photograph stays confirmed. A single similarity fit of an image-made
+   model to the poses is not used: it cannot follow drift that accumulates along a walk.
+6. **Not registered.** A photograph with no device pose that does not join is held and retried
+   after later ones; if it stays out it becomes a `photo_not_joined` gap with its reason
+   (RC-03 §5.4). Separate components are kept and shown as separate, never forced together
+   (RC-P10).
 7. **Coverage and gaps** are recomputed for the region the new points touched, not the whole
    model. With depth, coverage is measured on the TSDF surface: how many photographs saw a region,
    from what range and angle. A sparse preview has no surface, so its coverage is RC-P3's
