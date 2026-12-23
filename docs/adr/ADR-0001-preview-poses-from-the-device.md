@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-12-23
+**TA anchor:** [RC-TA §components/preview-engine](RC-TA.md#components)
 
 ## Context
 
