@@ -48,7 +48,7 @@ create table if not exists jobs (
 );
 create table if not exists shares (
   id text primary key, url text not null, kind text not null, created_at text not null,
-  reconstruction text, revoked_at text, server text
+  reconstruction text, revoked_at text, server text, expires_at text
 );
 create table if not exists history (
   id integer primary key autoincrement, at text not null, who text, client text, what text
@@ -56,7 +56,10 @@ create table if not exists history (
 """
 
 # Columns added after the first catalogs were made: table -> column -> declaration.
-_ADDED_COLUMNS = {"jobs": {"stages": "text"}, "shares": {"revoked_at": "text", "server": "text"}}
+_ADDED_COLUMNS = {
+    "jobs": {"stages": "text"},
+    "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
+}
 _migrated: set[tuple[str, int]] = set()
 _migrated_lock = threading.Lock()
 
@@ -444,18 +447,25 @@ class Project:
         return row["id"] if row else None
 
     def add_share(
-        self, share_id: str, url: str, kind: str, rec_id: str | None, server: str | None = None
+        self,
+        share_id: str,
+        url: str,
+        kind: str,
+        rec_id: str | None,
+        server: str | None = None,
+        expires_at: str | None = None,
     ) -> None:
         with self.db() as conn:
             conn.execute(
-                "insert into shares (id, url, kind, created_at, reconstruction, server)"
-                " values (?, ?, ?, ?, ?, ?)",
-                (share_id, url, kind, now_iso(), rec_id, server),
+                "insert into shares (id, url, kind, created_at, reconstruction, server, expires_at)"
+                " values (?, ?, ?, ?, ?, ?, ?)",
+                (share_id, url, kind, now_iso(), rec_id, server, expires_at),
             )
 
     def shares(self) -> list[dict]:
         with self.db() as conn:
             rows = conn.execute("select * from shares order by rowid desc").fetchall()
+        now = now_iso()
         return [
             {
                 "share_id": r["id"],
@@ -465,6 +475,8 @@ class Project:
                 "reconstruction": r["reconstruction"],
                 "revoked_at": r["revoked_at"],
                 "server": r["server"],
+                "expires_at": r["expires_at"],
+                "expired": r["expires_at"] is not None and r["expires_at"] <= now,
             }
             for r in rows
         ]

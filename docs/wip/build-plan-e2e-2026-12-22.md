@@ -173,8 +173,8 @@ carries `Authorization: Bearer <token>`. JSON unless stated.
 | `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued|running|done|failed", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous"}` | `{"url", "share_id"}` |
-| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server"}]`, newest first |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down) |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 
@@ -213,11 +213,16 @@ E2E-1 issues them from a pairing code as in contract 2).
 | `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
 | `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
 | `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |
-| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous"}` | `{"share_id", "url"}` |
-| `DELETE /shares/{share_id}` | | `{"ok": true}`; the id is 32 lowercase hex characters, anything else is `404` |
+| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
+| `GET /shares` | | `[{"share_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first |
+| `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
 
 The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
-(a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
+(a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
+expired share answers `410` with a short page. A protected share answers `401` with a password
+form until `POST /s/{share_id}/` (form field `password`) succeeds with `303` and a one-hour signed
+cookie scoped to `/s/{share_id}/`; five wrong passwords per share in five minutes answer `429`. The
+gateway counts each served index page in `.views/` beside the bundles; settings live in `.meta/`.
 
 ## Contract 4: the agent's stage interface
 

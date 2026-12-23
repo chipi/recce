@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import { shareBody, type ShareOptions } from './shares.ts';
 import { parseFrame, splitFrames } from './sse.ts';
 
 export const API_BASE: string =
@@ -176,6 +177,11 @@ export interface Share {
   revoked_at: string | null;
   /** The Recce server the share lives on; null for a share made before it was recorded. */
   server?: string | null;
+  /** When the link stops working; null for one that never does. */
+  expires_at?: string | null;
+  expired?: boolean;
+  /** Opens of the share's page, counted by the gateway; null when the server did not say. */
+  views?: number | null;
 }
 
 export interface PairingStart {
@@ -233,7 +239,8 @@ export const api = {
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
   job: (id: string, jobId: string, signal?: AbortSignal) => request<Job>(`/projects/${id}/jobs/${jobId}`, { signal }),
   shares: (id: string, signal?: AbortSignal) => request<Share[]>(`/projects/${id}/shares`, { signal }),
-  share: (id: string) => request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json({ kind: 'anonymous' })),
+  share: (id: string, options?: ShareOptions) =>
+    request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
   importFolder: (id: string, folder: string) => request<{ run_id: string; found: number }>(`/projects/${id}/import`, json({ folder })),

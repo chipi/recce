@@ -133,8 +133,21 @@ class ImportBody(BaseModel):
 
 class ShareBody(BaseModel):
     kind: str = "anonymous"
+    password: str | None = None
+    expires_in_s: int | None = None
     server: str | None = None
     server_token: str | None = None
+
+
+def _check_share_options(body: ShareBody) -> None:
+    if body.kind not in ("anonymous", "protected"):
+        raise HTTPException(422, "a share is anonymous or protected")
+    if body.kind == "protected" and not 8 <= len(body.password or "") <= 256:
+        raise HTTPException(422, "a protected share needs a password of 8 to 256 characters")
+    if body.kind == "anonymous" and body.password is not None:
+        raise HTTPException(422, "only a protected share takes a password")
+    if body.expires_in_s is not None and not 0 < body.expires_in_s <= 365 * 86400:
+        raise HTTPException(422, "the lifetime is between 1 second and 365 days")
 
 
 def _num(d: dict, key: str) -> float:
@@ -727,7 +740,28 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/projects/{project_id}/shares")
     def list_shares(project_id: str) -> list[dict]:
-        return project_of(project_id).shares()
+        project = project_of(project_id)
+        shares = project.shares()
+        # Views are the gateway's, read through the server. Unknown (null) when no server is
+        # known, the share lives on another one, or the server is too old to list.
+        rt_server = runtime(project).server
+        views: dict[str, int] = {}
+        if rt_server is not None and any(not x["revoked_at"] for x in shares):
+            client = client_factory(*rt_server)
+            try:
+                resp = client.get("shares")
+                if resp.status_code == 200:
+                    views = {x["share_id"]: x["views"] for x in resp.json()}
+            except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
+                pass
+            finally:
+                client.close()
+        for x in shares:
+            here = rt_server is not None and (
+                not x["server"] or x["server"].rstrip("/") == rt_server[0].rstrip("/")
+            )
+            x["views"] = views.get(x["share_id"]) if here else None
+        return shares
 
     @protected.delete("/projects/{project_id}/shares/{share_id}")
     def revoke_share(project_id: str, share_id: str) -> dict:
@@ -769,8 +803,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def create_share(project_id: str, body: ShareBody) -> dict:
         project = project_of(project_id)
         rt = runtime(project)
-        if body.kind != "anonymous":
-            raise HTTPException(422, "only anonymous shares are in this slice")
+        _check_share_options(body)
         server = (
             (body.server, body.server_token) if body.server and body.server_token else rt.server
         )
@@ -790,17 +823,26 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         client = client_factory(*server)
         try:
             sha = put_blob(client, bundle)
-            resp = client.post("shares", json={"bundle": sha, "kind": body.kind})
+            options = {"password": body.password, "expires_in_s": body.expires_in_s}
+            resp = client.post(
+                "shares",
+                json={"bundle": sha, "kind": body.kind, **{k: v for k, v in options.items() if v}},
+            )
             if resp.status_code not in (200, 201):
                 raise HTTPException(502, f"the server refused the share: HTTP {resp.status_code}")
             answer = resp.json()
+            if body.expires_in_s and not answer.get("expires_at"):
+                # A server that predates expiry ignored the lifetime: the link would never end.
+                # Take it down rather than leave a link that outlives what was asked.
+                client.delete(f"shares/{answer['share_id']}")
+                raise HTTPException(502, "the server does not enforce expiry; update it first")
         except (ServerError, httpx.HTTPError, KeyError, ValueError) as exc:
             raise HTTPException(502, f"the server failed the share: {exc}") from exc
         finally:
             client.close()
         url = urljoin(server[0].rstrip("/") + "/", answer["url"])
         share_id = answer.get("share_id") or new_id("shr")
-        project.add_share(share_id, url, body.kind, rec.name, server[0])
+        project.add_share(share_id, url, body.kind, rec.name, server[0], answer.get("expires_at"))
         project.log(f"published a share of {rec.name}")
         return {"url": url, "share_id": answer.get("share_id")}
 

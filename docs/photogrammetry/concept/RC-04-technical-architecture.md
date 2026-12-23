@@ -228,16 +228,29 @@ account, so the share gateway is the one part of the system meant for the open i
   from the datasheet (scale statement, coverage, accuracy, limits with photo ids replaced by
   numbers). Photographs go only if the person adds them, with their EXIF stripped. The
   georeference is left out unless the person opts in. File names, paths and notes never go.
-- **Two kinds** *(owner, 2026-12-22)*: **anonymous** and **protected**. What makes them hold
-  *(proposed)*:
+- **Two kinds** *(owner, 2026-12-22)*: **anonymous** and **protected**. What makes them hold:
   - an unguessable link: at least 128 random bits in the path, and the gateway never lists
-    bundles;
+    bundles *(built)*;
   - a password, checked by the gateway with a slow hash, rate-limited per link, then a
-    short-lived cookie;
-  - an invite: a per-recipient token, revocable on its own;
-  - expiry, enforced by the gateway, not only by the publisher;
-  - revoking deletes the bundle. Deleting a project revokes all its shares, and the deletion
-    receipt lists them (RC-03 §8).
+    short-lived cookie *(built, 2026-12-23)*. The server keeps a per-share salt and an scrypt hash
+    (N=2^15, r=8, p=1, 32 MiB), never the password. The gateway asks on a small form and allows 5
+    wrong passwords per share in 5 minutes, then answers 429 until the window passes; the counts
+    live in the gateway's memory, so a restart clears them. A right password sets a signed cookie
+    for one hour, scoped to that share's path (HttpOnly, SameSite=Strict, Secure over TLS), and
+    the key that signs it is kept beside the bundles so cookies outlive a restart. The password
+    also guards the share's data files, not only its page;
+  - an invite: a per-recipient token, revocable on its own *(proposed; not built)*;
+  - expiry, enforced by the gateway, not only by the publisher *(built, 2026-12-23)*. A share
+    carries an optional lifetime (1 second to 365 days); the gateway answers 410 with a short page
+    once it has passed, and the server's share listing marks the share expired. The Studio offers
+    never, 1 day, 7 days or 30 days. An expired share's bundle stays on disk until it is revoked;
+  - revoking deletes the bundle *(built)*, with its settings and view count. Deleting a project
+    revokes all its shares, and the deletion receipt lists them (RC-03 §8) *(proposed)*.
+- **View counts** *(built, 2026-12-23)*: the gateway counts the opens of each share's index page,
+  not every asset, and a protected share counts only after the password. The count is written
+  atomically beside the bundles, so a restart keeps it; the server lists it and the Studio shows
+  it per share. A reload counts again, and the gateway keeps no viewer identity. One gateway
+  process owns a bundles directory.
 - **Reaching the internet** depends on the deployment *(proposed)*. A rented server has a public
   address, and its gateway listens there. A server at home needs a way in: the gateway opens an
   outbound tunnel to a public relay the person chooses, so no port opens on the home router. The

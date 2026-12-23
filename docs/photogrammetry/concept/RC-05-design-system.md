@@ -374,8 +374,9 @@ and empty states.
 - **Empty project:** offers pairing and import.
 - **Full pass:** the Jobs page lists every job with the server's stages, its error in words and a
   new pass; render agents and cost are not shown.
-- **Share:** lists the live and removed links, copies one and removes one after a second click;
-  choosing what to publish, protection, expiry and view counts are not built.
+- **Share:** makes a link (anyone with it, or behind a password; never, 1, 7 or 30 days), lists the
+  live and removed links with their kind, expiry and view count, copies one and removes one after a
+  second click; choosing what to publish and invites are not built.
 - **Errors:** read as banners with the next action.
 - **Settings:** holds the theme, reduced motion, the Studio token and the Recce server address.
 

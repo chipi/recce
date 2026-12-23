@@ -9,11 +9,19 @@ import secrets
 import shutil
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from ..share.access import (
+    MAX_PASSWORD_CHARS,
+    hash_password,
+    read_meta,
+    read_views,
+    remove_share_files,
+)
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from .config import ServerConfig
 from .coordinator import Coordinator, LeaseError
@@ -22,6 +30,8 @@ from .store import BlobStore, HashMismatchError, is_sha256
 _LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
 _MAX_PAIR_FAILURES = 5
 _SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
+MIN_SHARE_PASSWORD_CHARS = 8
+MAX_SHARE_LIFETIME_S = 365 * 86400
 
 
 class PairBody(BaseModel):
@@ -62,6 +72,14 @@ class FailBody(HolderBody):
 class ShareBody(BaseModel):
     bundle: str
     kind: str = "anonymous"
+    password: str | None = None
+    expires_in_s: int | None = None
+
+
+def _iso(ts: float | None) -> str | None:
+    if ts is None:
+        return None
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _hash_token(token: str) -> str:
@@ -280,15 +298,62 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     @app.post(f"{base}/shares", dependencies=auth)
     def create_share(body: ShareBody) -> dict:
-        if body.kind != "anonymous":
-            raise HTTPException(400, "only anonymous shares exist in E2E-1")
+        if body.kind not in ("anonymous", "protected"):
+            raise HTTPException(400, "a share is anonymous or protected")
+        settings: dict[str, Any] = {"kind": body.kind, "created_at": clock()}
+        if body.kind == "protected":
+            if not body.password or not (
+                MIN_SHARE_PASSWORD_CHARS <= len(body.password) <= MAX_PASSWORD_CHARS
+            ):
+                raise HTTPException(
+                    400,
+                    f"a protected share needs a password of {MIN_SHARE_PASSWORD_CHARS} to "
+                    f"{MAX_PASSWORD_CHARS} characters",
+                )
+            settings["password"] = hash_password(body.password)
+        elif body.password is not None:
+            raise HTTPException(400, "only a protected share takes a password")
+        if body.expires_in_s is not None:
+            if not 0 < body.expires_in_s <= MAX_SHARE_LIFETIME_S:
+                raise HTTPException(400, "expires_in_s is between 1 second and 365 days")
+            settings["expires_at"] = clock() + body.expires_in_s
         if not store.has(body.bundle):
             raise HTTPException(400, "bundle blob not uploaded")
         try:
-            share_id = unpack_bundle(store.get(body.bundle), bundles_dir, cfg.max_bundle_bytes)
+            share_id = unpack_bundle(
+                store.get(body.bundle), bundles_dir, cfg.max_bundle_bytes, settings
+            )
         except BundleError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"share_id": share_id, "url": f"{cfg.share_base_url.rstrip('/')}/s/{share_id}/"}
+        return {
+            "share_id": share_id,
+            "url": f"{cfg.share_base_url.rstrip('/')}/s/{share_id}/",
+            "kind": body.kind,
+            "expires_at": _iso(settings.get("expires_at")),
+        }
+
+    @app.get(f"{base}/shares", dependencies=auth)
+    def list_shares() -> list[dict]:
+        out = []
+        for child in bundles_dir.iterdir() if bundles_dir.is_dir() else []:
+            if not _SHARE_ID.fullmatch(child.name) or not child.is_dir():
+                continue
+            try:
+                meta = read_meta(bundles_dir, child.name)
+            except ValueError:
+                continue
+            expires = meta.get("expires_at")
+            out.append(
+                {
+                    "share_id": child.name,
+                    "kind": meta.get("kind", "anonymous"),
+                    "created_at": _iso(meta.get("created_at")),
+                    "expires_at": _iso(expires),
+                    "expired": expires is not None and clock() >= expires,
+                    "views": read_views(bundles_dir, child.name),
+                }
+            )
+        return sorted(out, key=lambda x: x["created_at"] or "", reverse=True)
 
     @app.delete(f"{base}/shares/{{share_id}}", dependencies=auth)
     def delete_share(share_id: str) -> dict:
@@ -299,6 +364,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if not target.is_dir():
             raise HTTPException(404, "no such share")
         shutil.rmtree(target)
+        remove_share_files(bundles_dir, share_id)
         return {"ok": True}
 
     return app

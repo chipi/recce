@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from .access import meta_path, write_json_atomic
 
 SHARE_ID_BYTES = 16  # 128 bits, RC-04 §3.2
 BUNDLE_FILES = ("mesh.glb", "about.json")
@@ -56,12 +57,15 @@ def new_share_id() -> str:
     return secrets.token_hex(SHARE_ID_BYTES)
 
 
-def unpack_bundle(data: bytes, bundles_dir: Path, max_bytes: int) -> str:
+def unpack_bundle(
+    data: bytes, bundles_dir: Path, max_bytes: int, settings: dict[str, Any] | None = None
+) -> str:
     """Unpack into `bundles_dir/<share_id>` and return the id.
 
     Only the two data files are accepted, by exact name, so no path in the zip is ever used.
     Extraction goes to a hidden sibling and is renamed into place, so the gateway never serves a
-    half-written bundle.
+    half-written bundle. `settings` (kind, expiry, password hash) is written before the rename, so
+    a protected share is never visible without its password.
     """
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
@@ -81,8 +85,11 @@ def unpack_bundle(data: bytes, bundles_dir: Path, max_bytes: int) -> str:
         for name, info in infos.items():
             with zf.open(info) as src, open(staging / name, "wb") as out:
                 shutil.copyfileobj(src, out)
+        if settings is not None:
+            write_json_atomic(meta_path(bundles_dir, share_id), settings)
         os.rename(staging, bundles_dir / share_id)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
+        meta_path(bundles_dir, share_id).unlink(missing_ok=True)
         raise
     return share_id

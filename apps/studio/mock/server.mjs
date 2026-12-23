@@ -328,11 +328,18 @@ async function api(req, res, path) {
   if (rest === 'jobs') return json(res, 200, [...p.jobs.values()].reverse());
   const jm = rest.match(/^jobs\/([^/]+)$/);
   if (jm) return p.jobs.has(jm[1]) ? json(res, 200, p.jobs.get(jm[1])) : json(res, 404, { detail: 'no such job' });
-  if (rest === 'shares' && req.method === 'GET') return json(res, 200, [...p.shares.values()].reverse());
+  if (rest === 'shares' && req.method === 'GET') {
+    const now = Date.now();
+    return json(res, 200, [...p.shares.values()].reverse().map((s) => ({ ...s, expired: !!s.expires_at && Date.parse(s.expires_at) <= now })));
+  }
   if (rest === 'shares' && req.method === 'POST') {
     if (p.sheet?.kind !== 'full') return json(res, 409, { detail: 'no full pass to share yet' });
+    const b = await readBody(req);
+    const kind = b.kind === 'protected' ? 'protected' : 'anonymous';
+    if (kind === 'protected' && !(typeof b.password === 'string' && b.password.length >= 8)) return json(res, 422, { detail: 'a protected share needs a password of 8 to 256 characters' });
     const share_id = randomBytes(16).toString('hex');
-    const share = { share_id, url: `http://127.0.0.1:${PORT}/s/${share_id}/`, kind: 'anonymous', created_at: new Date().toISOString(), reconstruction: 'rec-mock', revoked_at: null };
+    const expires_at = b.expires_in_s ? new Date(Date.now() + b.expires_in_s * 1000).toISOString() : null;
+    const share = { share_id, url: `http://127.0.0.1:${PORT}/s/${share_id}/`, kind, created_at: new Date().toISOString(), reconstruction: 'rec-mock', revoked_at: null, expires_at, views: 0 };
     p.shares.set(share_id, share);
     return json(res, 200, { url: share.url, share_id });
   }

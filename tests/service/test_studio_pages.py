@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -122,6 +124,7 @@ def test_shares_list_and_revoke(tmp_path):
         listed = c.get(f"{API}/projects/{pid}/shares").json()
         assert set(listed[0]) == {
             "share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server",
+            "expires_at", "expired", "views",
         }  # fmt: skip
         assert listed[0]["url"] == shared["url"] and listed[0]["revoked_at"] is None
         assert listed[0]["reconstruction"].startswith("rec-")
@@ -190,6 +193,109 @@ def test_revoking_needs_a_known_server(tmp_path):
         pid = c.post(f"{API}/projects", json={"name": "S"}).json()["id"]
         app.state.store.get(pid).add_share("shr-x", "http://s/s/x/", "anonymous", None)
         assert c.delete(f"{API}/projects/{pid}/shares/shr-x").status_code == 409
+
+
+def test_share_options_go_to_the_server_and_the_expiry_is_kept(tmp_path):
+    fake = FakeServer()
+    inner = fake.handle
+
+    def handle(request):
+        if request.url.path.endswith("/shares") and request.method == "POST":
+            body = json.loads(request.content)
+            sid = f"{len(fake.shares):032x}"
+            answer = {"share_id": sid, "url": f"/s/{sid}/", "kind": body["kind"]}
+            if body.get("expires_in_s"):
+                answer["expires_at"] = "2999-01-01T00:00:00Z"
+            fake.shares.append(body)
+            return httpx.Response(200, json=answer)
+        return inner(request)
+
+    fake.handle = handle
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "O"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        wait_for(c, pid, start(c, pid))
+        body = {"kind": "protected", "password": "long enough pw", "expires_in_s": 86400}
+        assert c.post(f"{API}/projects/{pid}/shares", json=body).status_code == 200
+        assert fake.shares[-1] == {"bundle": fake.shares[-1]["bundle"], **body}
+        c.post(f"{API}/projects/{pid}/shares", json={})
+        assert set(fake.shares[-1]) == {"bundle", "kind"}  # nothing asked, nothing sent
+        listed = c.get(f"{API}/projects/{pid}/shares").json()
+        assert [(x["kind"], x["expires_at"], x["expired"]) for x in listed] == [
+            ("anonymous", None, False),
+            ("protected", "2999-01-01T00:00:00Z", False),
+        ]
+        assert "long enough pw" not in json.dumps(listed)
+        with app.state.store.get(pid).db() as conn:
+            dump = " ".join(str(v) for row in conn.execute("select * from shares") for v in row)
+        assert "long enough pw" not in dump  # the catalog keeps no password
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kind": "protected"},
+        {"kind": "protected", "password": "short"},
+        {"kind": "anonymous", "password": "long enough pw"},
+        {"kind": "invite"},
+        {"expires_in_s": 0},
+        {"expires_in_s": 366 * 86400},
+    ],
+)
+def test_share_options_that_do_not_fit_are_refused_before_anything_is_sent(tmp_path, body):
+    fake = FakeServer()
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "O"}).json()["id"]
+        assert c.post(f"{API}/projects/{pid}/shares", json=body).status_code == 422
+    assert fake.puts == []
+
+
+def test_a_server_that_ignores_the_lifetime_has_the_share_taken_down(tmp_path):
+    fake = FakeServer()  # answers a share without expires_at, as a server from before expiry did
+    removed = []
+    inner = fake.handle
+
+    def handle(request):
+        if request.method == "DELETE":
+            removed.append(request.url.path)
+            return httpx.Response(204)
+        return inner(request)
+
+    fake.handle = handle
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "O"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        wait_for(c, pid, start(c, pid))
+        r = c.post(f"{API}/projects/{pid}/shares", json={"expires_in_s": 3600})
+        assert r.status_code == 502 and "expiry" in r.json()["detail"]
+        assert removed == [f"/server/v1/shares/{'s' * 22}"]
+        assert c.get(f"{API}/projects/{pid}/shares").json() == []
+
+
+def test_the_listing_carries_the_view_counts_the_server_reports(tmp_path):
+    fake = FakeServer()
+    inner = fake.handle
+
+    def handle(request):
+        if request.url.path == "/server/v1/shares" and request.method == "GET":
+            return httpx.Response(200, json=[{"share_id": "s" * 22, "views": 7}])
+        return inner(request)
+
+    fake.handle = handle
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "V"}).json()["id"]
+        run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        upload(c, pid, run, 1)
+        published(c, pid)
+        assert c.get(f"{API}/projects/{pid}/shares").json()[0]["views"] == 7
+        fake.handle = inner  # a server with no listing: the count is unknown, not zero
+        assert c.get(f"{API}/projects/{pid}/shares").json()[0]["views"] is None
 
 
 @pytest.mark.parametrize("path", ["jobs", "shares"])

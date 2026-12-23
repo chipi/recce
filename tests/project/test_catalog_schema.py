@@ -40,10 +40,16 @@ def test_an_old_catalog_gains_the_new_columns_on_open(tmp_path):
     old = project.job("job-old")
     assert old["stages"] == [] and old["server"] == "http://s"
     assert project.shares()[0]["revoked_at"] is None
+    assert project.shares()[0]["expires_at"] is None and project.shares()[0]["expired"] is False
+    project.add_share("shr-new", "http://s/s/y/", "protected", None, None, "2026-12-01T00:00:00Z")
+    project.add_share("shr-far", "http://s/s/z/", "anonymous", None, None, "2999-01-01T00:00:00Z")
+    by_id = {x["share_id"]: x for x in project.shares()}
+    assert by_id["shr-new"]["expired"] is True and by_id["shr-far"]["expired"] is False
+    assert by_id["shr-new"]["kind"] == "protected"
     project.update_job("job-old", "running", 0.5, stages=[{"stage": "a", "state": "done"}])
     assert project.job("job-old")["stages"] == [{"stage": "a", "state": "done"}]
     assert project.revoke_share("shr-old")
-    assert project.shares()[0]["revoked_at"]
+    assert {x["share_id"]: x for x in project.shares()}["shr-old"]["revoked_at"]
 
 
 def test_migrating_twice_is_harmless(tmp_path):
@@ -104,3 +110,4 @@ def test_another_process_adding_the_column_first_is_harmless(tmp_path, monkeypat
     with project.db() as conn:
         cols = [r["name"] for r in conn.execute("pragma table_info(shares)")]
     assert cols.count("server") == 1 and cols.count("revoked_at") == 1
+    assert cols.count("expires_at") == 1

@@ -39,7 +39,11 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
 - **Report** (`/projects/{id}/report`): the datasheet's readable side, the readiness stamps
   (`src/lib/readiness.ts`, each a rule with its requirement), the gaps as what to shoot next, the history.
 - **Jobs** (`/projects/{id}/jobs`): every full pass with the Recce server's stages, and a new one.
-- **Shares** (`/projects/{id}/shares`): the live and removed links; copy, or remove after a second click.
+- **Shares** (`/projects/{id}/shares`): a small form makes a link, open to anyone with it or behind a
+  password (8 to 256 characters, never stored by the Studio), that works for a day, a week, a month or
+  with no end. The live and removed links show who can open each, when it expires and how often the
+  gateway served its page (views; "Unknown" when the Recce server does not say). Copy, or remove after
+  a second click. The Live page's quick share stays open to anyone with the link.
 - **Import** (`/projects/{id}/import`): a folder on the engine's computer becomes one run. Each
   photograph is calibrated from its EXIF focal length and placed by the images; one without a
   focal length is held.
