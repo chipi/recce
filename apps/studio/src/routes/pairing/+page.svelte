@@ -66,9 +66,9 @@
 
   <div class="panel">
     <ol class="steps">
-      <li><b>Start pairing here.</b> The code works once and expires after five minutes.</li>
-      <li><b>Open the capture app</b> on the phone, on the same network, and choose Pair.</li>
-      <li><b>Scan the QR code.</b> It carries the code, the addresses and the certificate pin. Without a camera, type the code and one of the addresses.</li>
+      <li><span><b>Start pairing here.</b> The code works once and expires after five minutes.</span></li>
+      <li><span><b>Open the capture app</b> on the phone, on the same network, and choose Pair.</span></li>
+      <li><span><b>Scan the QR code.</b> It carries the code, the addresses and the certificate pin. Without a camera, type the code and one of the addresses.</span></li>
     </ol>
 
     {#if pairing}
