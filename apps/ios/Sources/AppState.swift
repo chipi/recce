@@ -14,9 +14,28 @@ struct RunState: Codable, Equatable {
 
 @MainActor
 final class AppState: ObservableObject {
-    enum Stage { case pair, projects, capture }
+    enum Stage { case splash, pair, start, capture, end }
 
-    @Published var stage: Stage = .pair
+    /// What the end-of-run screen shows; kept after the run itself is closed.
+    struct RunSummary {
+        let projectID: String
+        let projectName: String
+        let runID: String
+        let taken: Int
+        let reached: Int
+        let confirmed: Int
+        let placed: Int
+        let held: [String: Int]
+        let gaps: [GapItem]
+    }
+
+    @Published var stage: Stage = .splash
+    @Published var project: ProjectSummary?
+    @Published private(set) var summary: RunSummary?
+    /// Capturing the gaps of the run just ended: the capture screen guides to one gap at a time.
+    @Published var guided = false
+    let live = LiveRun()
+    private var afterSplash: Stage = .pair
     @Published var address: String
     @Published var studioName: String?
     @Published var projects: [ProjectSummary] = []
@@ -39,15 +58,21 @@ final class AppState: ObservableObject {
         token = Keychain.load()
         pinning = PinningDelegate(pin: Keychain.load(Keychain.pinAccount))
         session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
-        queue.onAck = { [weak self] photo, ack in self?.acknowledged(photo, ack) }
+        queue.onAck = { [weak self] photo, ack in
+            self?.acknowledged(photo, ack)
+            self?.live.acknowledged(index: photo.index, photoID: ack.photoId)
+        }
+        if let data = UserDefaults.standard.data(forKey: Prefs.projectKey),
+           let saved = try? JSONDecoder().decode(ProjectSummary.self, from: data) { project = saved }
         guard token != nil else { return }
-        stage = .projects
+        afterSplash = .start
         if let data = UserDefaults.standard.data(forKey: Prefs.runKey),
            let saved = try? JSONDecoder().decode(RunState.self, from: data),
            let client = client {
             run = saved
-            stage = .capture
+            afterSplash = .capture
             queue.attach(client: client, projectID: saved.projectID, runID: saved.runID, sent: saved.acknowledged.count)
+            live.start(client: client, projectID: saved.projectID, runID: saved.runID)
         }
     }
 
@@ -145,7 +170,32 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(scheme, forKey: Prefs.schemeKey)
         UserDefaults.standard.set(result.studioName, forKey: Prefs.studioNameKey)
         if let client { queue.updateClient(client) }
-        stage = run == nil ? .projects : .capture
+        stage = run == nil ? .start : .capture
+    }
+
+    func splashDone() {
+        guard stage == .splash else { return }
+        stage = afterSplash
+    }
+
+    func choose(_ p: ProjectSummary) {
+        project = p
+        if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Prefs.projectKey) }
+    }
+
+    /// Starts a run in the chosen project, or in a new one named for today when none is chosen.
+    func startCapture(guided: Bool = false) async {
+        guard let client else { return }
+        if project == nil {
+            await attempt {
+                let name = "Capture " + Date().formatted(.dateTime.year().month().day().hour().minute())
+                let id = try await client.createProject(name: name)
+                choose(ProjectSummary(id: id, name: name, photoCount: 0))
+            }
+        }
+        guard let project else { return }
+        self.guided = guided
+        await startRun(in: project, withDepth: CaptureController.depthSupported)
     }
 
     func unpair() {
@@ -175,8 +225,30 @@ final class AppState: ObservableObject {
             run = RunState(projectID: project.id, projectName: project.name, runID: id, withDepth: withDepth)
             persist()
             queue.attach(client: client, projectID: project.id, runID: id)
+            live.start(client: client, projectID: project.id, runID: id)
             stage = .capture
         }
+    }
+
+    private func makeSummary(_ r: RunState) -> RunSummary {
+        var held: [String: Int] = [:]
+        var confirmed = 0, placed = 0
+        for s in live.status.values {
+            switch s {
+            case .confirmed: confirmed += 1
+            case .placed: placed += 1
+            case .held(let why): held[why, default: 0] += 1
+            case .sent: break
+            }
+        }
+        return RunSummary(projectID: r.projectID, projectName: r.projectName, runID: r.runID,
+                          taken: r.nextIndex - 1, reached: r.acknowledged.count, confirmed: confirmed,
+                          placed: placed, held: held, gaps: live.gaps)
+    }
+
+    func doneWithSummary() {
+        summary = nil
+        stage = .start
     }
 
     /// Reserves the index of the next photograph.
@@ -221,9 +293,12 @@ final class AppState: ObservableObject {
             try await client.endRun(projectID: current.projectID, runID: current.runID,
                                     sha256: current.acknowledged, cameras: cameras)
             queue.stop()
+            live.stop()
+            summary = makeSummary(current)
             run = nil
             persist()
-            stage = .projects
+            guided = false
+            stage = .end
         }
     }
 }

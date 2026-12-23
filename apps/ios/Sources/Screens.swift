@@ -66,150 +66,50 @@ struct SettingsView: View {
     }
 }
 
-struct ProjectsView: View {
+/// The projects on the paired Studio; a tap chooses one for the next run.
+struct ProjectPicker: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
     @State private var newName = ""
-    @State private var showSettings = false
 
     var body: some View {
-        List {
-            Section("Projects on \(app.studioName ?? "the Studio")") {
-                ForEach(app.projects) { project in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(project.name)
-                            Text("\(project.photoCount ?? 0) photographs").font(.caption).foregroundStyle(.secondary)
+        NavigationStack {
+            List {
+                Section("Projects on \(app.studioName ?? "the Studio")") {
+                    ForEach(app.projects) { project in
+                        Button {
+                            app.choose(project)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(project.name).foregroundStyle(.primary)
+                                    Text("\(project.photoCount ?? 0) photographs").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if project.id == app.project?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            }
                         }
-                        Spacer()
-                        Button("Start run") {
-                            Task { await app.startRun(in: project, withDepth: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)) }
+                    }
+                    if app.projects.isEmpty { Text("No projects yet.").foregroundStyle(.secondary) }
+                }
+                Section("New project") {
+                    TextField("Name", text: $newName)
+                    Button("Create") {
+                        Task {
+                            await app.createProject(named: newName)
+                            if let made = app.projects.first(where: { $0.name == newName }) { app.choose(made); dismiss() }
+                            newName = ""
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(app.busy)
                     }
+                    .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                if app.projects.isEmpty { Text("No projects yet.").foregroundStyle(.secondary) }
+                Section { MessageLine(text: app.message) }
             }
-            Section("New project") {
-                TextField("Name", text: $newName)
-                Button("Create") {
-                    Task {
-                        await app.createProject(named: newName)
-                        newName = ""
-                    }
-                }
-                .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            Section { MessageLine(text: app.message) }
+            .navigationTitle("Project")
+            .toolbar { Button("Done") { dismiss() } }
+            .task { await app.loadProjects() }
+            .refreshable { await app.loadProjects() }
         }
-        .navigationTitle("Projects")
-        .alert("Check the Studio's pin", isPresented: Binding(
-            get: { app.pinToCompare != nil }, set: { if !$0 { app.pinToCompare = nil } })) {
-            Button("It matches") { app.pinToCompare = nil }
-            Button("It does not match", role: .destructive) { app.pinToCompare = nil; app.unpair() }
-        } message: {
-            Text("The Studio's pairing page shows its pin. It should read:\n\n\(app.pinToCompare ?? "")")
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { Button("Unpair") { app.unpair() } }
-            ToolbarItem(placement: .topBarTrailing) { Button("Settings") { showSettings = true } }
-        }
-        .sheet(isPresented: $showSettings) { SettingsView() }
-        .task { await app.loadProjects() }
-        .refreshable { await app.loadProjects() }
-    }
-}
-
-struct ARCameraView: UIViewRepresentable {
-    let session: ARSession
-
-    func makeUIView(context: Context) -> ARSCNView {
-        let view = ARSCNView()
-        view.session = session
-        view.automaticallyUpdatesLighting = false
-        return view
-    }
-
-    func updateUIView(_ view: ARSCNView, context: Context) {}
-}
-
-struct CaptureView: View {
-    @EnvironmentObject var app: AppState
-    @StateObject private var capture = CaptureController()
-    @State private var showSettings = false
-    @State private var confirmDrop = false
-
-    var body: some View {
-        ZStack {
-            if capture.supported {
-                ARCameraView(session: capture.session).ignoresSafeArea()
-            } else {
-                Color.black.ignoresSafeArea()
-                Text("ARKit world tracking is not available on this device.")
-                    .foregroundStyle(.white).padding()
-            }
-            VStack {
-                statusPanel
-                Spacer()
-                controls
-            }
-            .padding()
-        }
-        .navigationTitle(app.run?.projectName ?? "Capture")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Settings") { showSettings = true } }
-        .sheet(isPresented: $showSettings) { SettingsView() }
-        .onAppear {
-            capture.bind(app)
-            capture.start()
-        }
-        .onDisappear { capture.stop() }
-        .confirmationDialog("End the run without the photographs still waiting?", isPresented: $confirmDrop,
-                            titleVisibility: .visible) {
-            Button("End and drop \(app.queue.waiting) photographs", role: .destructive) {
-                Task { await app.endRun(dropUnsent: true) }
-            }
-        }
-    }
-
-    private var statusPanel: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(capture.trackingText)
-            Text("Taken \(capture.taken)   Sent \(app.queue.sent)   Waiting \(app.queue.waiting)"
-                 + (app.queue.rejected > 0 ? "   Rejected \(app.queue.rejected)" : ""))
-            if app.run?.withDepth == true { Text("Depth on") } else { Text("No depth sensor") }
-            MessageLine(text: capture.lastError ?? app.queue.lastError ?? app.message)
-        }
-        .font(.footnote.monospacedDigit())
-        .padding(8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var controls: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 32) {
-                Toggle("Auto", isOn: $capture.auto).toggleStyle(.button)
-                Button {
-                    Task { await capture.capture() }
-                } label: {
-                    Circle().strokeBorder(.white, lineWidth: 4)
-                        .background(Circle().fill(capture.capturing ? .gray : .white).padding(6))
-                        .frame(width: 72, height: 72)
-                }
-                .disabled(capture.auto)
-                .accessibilityLabel("Shutter")
-                Button("End run") {
-                    capture.auto = false
-                    if app.queue.waiting > 0 { confirmDrop = true } else { Task { await app.endRun(dropUnsent: false) } }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(app.busy)
-            }
-            if app.queue.pairingLost {
-                Button("Pair again") { app.unpair() }.buttonStyle(.bordered)
-            }
-        }
-        .padding(.bottom, 8)
     }
 }

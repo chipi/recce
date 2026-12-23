@@ -15,6 +15,12 @@ struct RecceApp: App {
                     if let i = args.firstIndex(of: "-pairURL"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
                         app.open(url)
                     }
+                    // `-captureIn <project id>` skips the splash and starts a run there, for simulator checks.
+                    if let i = args.firstIndex(of: "-captureIn"), i + 1 < args.count {
+                        app.choose(ProjectSummary(id: args[i + 1], name: args[i + 1], photoCount: nil))
+                        app.splashDone()
+                        await app.startCapture(guided: args.contains("-guided"))
+                    }
                     #endif
                 }
         }
@@ -27,10 +33,13 @@ struct RootView: View {
     var body: some View {
         NavigationStack {
             switch app.stage {
+            case .splash: SplashView()
             case .pair: PairView()
-            case .projects: ProjectsView()
-            case .capture: CaptureView()
+            case .start: StartView()
+            case .capture: CaptureView(live: app.live)
+            case .end: EndRunView()
             }
         }
+        .preferredColorScheme(.dark)
     }
 }

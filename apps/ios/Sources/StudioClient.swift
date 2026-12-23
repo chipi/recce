@@ -34,7 +34,7 @@ struct PairResult: Decodable {
     let scheme: String?
 }
 
-struct ProjectSummary: Decodable, Identifiable, Hashable {
+struct ProjectSummary: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let photoCount: Int?
@@ -109,6 +109,26 @@ struct StudioClient {
 
     private func jsonBody(_ object: [String: Any]) throws -> Data {
         try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// The project's event stream (`text/event-stream`), line by line, on this client's pinned session.
+    func eventLines(projectID: String) async throws -> URLSession.AsyncBytes {
+        var req = URLRequest(url: base.appendingPathComponent("projects/\(projectID)/events"), timeoutInterval: 60)
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, resp): (URLSession.AsyncBytes, URLResponse)
+        do { (bytes, resp) = try await session.bytes(for: req) } catch {
+            throw StudioError.transport(error.localizedDescription)
+        }
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw StudioError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "events")
+        }
+        return bytes
+    }
+
+    /// The project's gap list now, as JSON; the same records `gaps_updated` carries.
+    func gaps(projectID: String) async throws -> Data {
+        try await send("projects/\(projectID)/gaps", method: "GET")
     }
 
     func pair(code: String, clientName: String) async throws -> PairResult {

@@ -21,6 +21,7 @@ enum Prefs {
     static let studioNameKey = "studioName"
     static let schemeKey = "studioScheme"
     static let runKey = "activeRun"
+    static let projectKey = "lastProject"
 
     static var format: ImageFormat {
         ImageFormat(rawValue: UserDefaults.standard.string(forKey: formatKey) ?? "") ?? .heic
