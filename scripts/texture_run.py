@@ -20,12 +20,10 @@ import time
 from pathlib import Path
 
 import numpy as np
-import open3d as o3d
-import open3d.core as o3c
 from pi_heif import register_heif_opener
 from PIL import Image
 
-from recon import surface
+from recon import surface, texture
 from recon.service.preview_api import engine_pose, normalize_convention
 
 register_heif_opener()
@@ -61,8 +59,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--confidence", type=int, default=surface.MIN_CONFIDENCE)
     ap.add_argument("--voxel", type=float, default=surface.VOXEL_M)
     ap.add_argument("--min-weight", type=float, default=surface.MIN_WEIGHT)
-    ap.add_argument("--texture", type=int, default=4096, help="texture atlas size in pixels")
-    ap.add_argument("--views", type=int, default=40, help="photographs projected into the texture")
     ap.add_argument(
         "--image-scale", type=float, default=0.5, help="photograph scale for the texture"
     )
@@ -92,38 +88,40 @@ def main(argv: list[str] | None = None) -> int:
     fused_s = time.monotonic() - started
     (out / "mesh_vertex.glb").write_bytes(surface.to_glb(mesh))
 
-    # Texture: the photographs, a spread of them, projected into a UV atlas.
-    tmesh = o3d.t.geometry.TriangleMesh.from_legacy(mesh)
-    tmesh.compute_uvatlas(size=args.texture)
-    step = max(1, len(records) // args.views)
-    chosen = records[::step][: args.views]
-    images, ks, exts = [], [], []
-    for rec in chosen:
-        im = Image.open(folder / rec["file"]).convert("RGB")
-        w, h = im.size
-        im = im.resize((round(w * args.image_scale), round(h * args.image_scale)), Image.LANCZOS)
-        images.append(o3d.t.geometry.Image(o3c.Tensor(np.asarray(im))))
-        ks.append(o3c.Tensor(k_of(rec, args.image_scale), o3c.float64))
-        exts.append(o3c.Tensor(world_to_cam(rec, convention), o3c.float64))
-    tmesh.project_images_to_albedo(images, ks, exts, tex_size=args.texture, update_material=True)
-    textured = out / "mesh_textured.glb"
-    o3d.t.io.write_triangle_mesh(str(textured), _y_up(tmesh))
+    # Texture: each face from the photograph that sees it best (recon.texture, portable).
+    views = []
+    for rec in records:
+        depth = np.asarray(Image.open(folder / rec["depth"])).astype(np.float32) / 1000.0
+        views.append(
+            texture.View(
+                key=Path(rec["file"]).stem,
+                image=Image.open(folder / rec["file"]).convert("RGB"),
+                k=k_of(rec),
+                world_to_cam=world_to_cam(rec, convention),
+                depth_m=depth,
+            )
+        )
+    t_tex = time.monotonic()
+    scene, tex_stats = texture.textured_scene(
+        np.asarray(mesh.vertices),
+        np.asarray(mesh.triangles),
+        np.asarray(mesh.vertex_colors) if mesh.has_vertex_colors() else None,
+        views,
+        image_scale=args.image_scale,
+    )
+    scene.apply_transform(surface.ZUP_TO_YUP)
+    scene.export(out / "mesh_textured.glb")
     result = {
         "triangles": len(mesh.triangles),
         "confidence": args.confidence,
         "voxel_m": args.voxel,
-        "views_projected": len(chosen),
+        **tex_stats,
+        "texture_s": round(time.monotonic() - t_tex, 1),
         "fuse_s": round(fused_s, 1),
         "total_s": round(time.monotonic() - started, 1),
     }
     print(json.dumps(result), flush=True)
     return 0
-
-
-def _y_up(tmesh: o3d.t.geometry.TriangleMesh) -> o3d.t.geometry.TriangleMesh:
-    """World z up to glTF y up, as `surface.to_glb` does: rotate -90 degrees about x."""
-    rot = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64)
-    return tmesh.clone().transform(o3c.Tensor(rot))
 
 
 if __name__ == "__main__":
