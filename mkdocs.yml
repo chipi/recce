@@ -67,6 +67,8 @@ nav:
       - Brief: photogrammetry/concept/RC-brief.md
       - Architecture sketch: photogrammetry/concept/RC-architecture-sketch.md
       - Use cases: photogrammetry/concept/RC-use-cases.md
+  - Decisions:
+      - ADR-0001 Preview poses from the device: adr/ADR-0001-preview-poses-from-the-device.md
   - Live lidar scouting:
       - live-lidar/concept/index.md
       - LL-01 Vision: live-lidar/concept/LL-01-vision.md

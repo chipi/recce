@@ -197,7 +197,7 @@ def test_a_failing_preview_holds_the_photo_and_keeps_going(tmp_path):
     from svc_helpers import FakePreview, make_app
 
     class Broken(FakePreview):
-        def add_photo(self, image_path, meta):
+        def add_photo(self, image_path, meta, on_event=None):
             if len(self.metas) == 0:
                 self.metas.append(meta)
                 raise RuntimeError("boom")

@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pycolmap
@@ -92,6 +92,11 @@ class Inputs:
     runs: list[str]
     conversions: list[dict]
     latencies: list[dict] = field(default_factory=list)
+    # The TSDF surface's coverage and the vertices where it stops (None without depth).
+    coverage: Any = None
+    boundary: np.ndarray | None = None
+    # Components hidden because they disagree with the device, with their photographs.
+    disagreements: list[dict] = field(default_factory=list)
 
     def registered_uids(self) -> list[str]:
         regs = {int(i) for r in self.comps.values() for i in r.reg_image_ids()}
@@ -174,17 +179,21 @@ def camera_dict(
 ) -> dict:
     """A camera as on the wire.
 
-    A photograph in a component has `registered: true` and its `component` id. One in none keeps
-    `registered: false`; with `place_by_prior` and a usable prior it still carries that prior's
-    pose, marked `placed_by: "prior"`, so the scene can draw where it was probably taken.
+    With `place_by_prior` and a usable prior, the camera is at the device's pose, `placed_by:
+    "device"` (ADR-0001); `confirmed` says whether the images joined it to a drawn component and
+    `agreement_m` how far that component puts its centre from the device's. Otherwise a joined
+    photograph is at its matched pose, `placed_by: "images"`, and one in no component has no
+    position. `registered` repeats `confirmed` for older readers.
     """
     meta = next(p for p in photos if p.uid == uid)
     out = {
         "photo_id": meta.photo_id,
         "run_id": meta.run_id,
         "registered": False,
+        "confirmed": False,
         "component": None,
         "placed_by": None,
+        "agreement_m": None,
         "position": None,
         "orientation": None,
         "direction": "camera_to_world",
@@ -198,16 +207,23 @@ def camera_dict(
         },
     }
     iid = image_ids.get(uid)
+    image = None
     for comp, recon in comps.items():
         if iid is not None and recon.exists_image(iid) and recon.image(iid).has_pose:
-            out["registered"] = True
+            image = recon.image(iid)
+            out["registered"] = out["confirmed"] = True
             out["component"] = comp
-            out["position"], out["orientation"] = _centre_and_orientation(recon.image(iid))
-            return out
+            break
     if place_by_prior and meta.prior_usable:
         wire = meta.pose.to_wire()
-        out["placed_by"] = "prior"
+        out["placed_by"] = "device"
         out["position"], out["orientation"] = wire["position"], wire["orientation"]
+        if image is not None:
+            offset = np.asarray(image.projection_center()) - np.asarray(meta.pose.centre)
+            out["agreement_m"] = round(float(np.linalg.norm(offset)), 4)
+    elif image is not None:
+        out["placed_by"] = "images"
+        out["position"], out["orientation"] = _centre_and_orientation(image)
     return out
 
 

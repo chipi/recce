@@ -36,7 +36,7 @@ class FakePreview:
         self.started.append((run_id, header))
         return []
 
-    def add_photo(self, image_path: Path, meta) -> list[dict]:
+    def add_photo(self, image_path: Path, meta, on_event=None) -> list[dict]:
         assert image_path.is_file()
         self.metas.append(meta)
         n = len(self.metas)

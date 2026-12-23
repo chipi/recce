@@ -23,10 +23,8 @@ def frame_id(inp: mv.Inputs) -> str:
     return "frm-" + hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
-def residual_rms_m(inp: mv.Inputs) -> float | None:
-    """RMS distance between registered camera centres and their prior positions, in metres."""
-    if not inp.aligned:
-        return None
+def _offsets(inp: mv.Inputs) -> list[float]:
+    """Per confirmed photograph with a usable prior: matched centre to prior centre, metres."""
     errs = []
     for p in inp.photos:
         iid = inp.image_ids.get(p.uid)
@@ -35,9 +33,30 @@ def residual_rms_m(inp: mv.Inputs) -> float | None:
         for recon in inp.comps.values():
             if recon.exists_image(iid) and recon.image(iid).has_pose:
                 errs.append(math.dist(recon.image(iid).projection_center(), p.pose.centre))
+    return errs
+
+
+def residual_rms_m(inp: mv.Inputs) -> float | None:
+    """RMS distance between registered camera centres and their prior positions, in metres."""
+    errs = _offsets(inp) if inp.aligned else []
     if not errs:
         return None
     return float(np.sqrt(np.mean(np.square(errs))))
+
+
+def _placement(inp: mv.Inputs) -> dict:
+    """How many photographs the device placed and how many the images confirmed (ADR-0001)."""
+    errs = _offsets(inp)
+    return {
+        "placed_by_device": sum(p.prior_usable for p in inp.photos),
+        "confirmed": len(inp.registered_uids()),
+        "confirmed_offset_m": {
+            "median": round(float(np.median(errs)), 4),
+            "max": round(float(max(errs)), 4),
+        }
+        if errs
+        else None,
+    }
 
 
 def _reprojection(table: mv.PointTable) -> dict:
@@ -87,11 +106,11 @@ def _verdicts(inp: mv.Inputs) -> list[dict]:
     return out
 
 
-def _latency(records: list[dict]) -> dict:
+def latency_summary(records: list[dict]) -> dict:
     """The two latencies of RC-04 §4.4, in seconds, with the size of the photographs they cost."""
 
     def stats(key: str) -> dict | None:
-        vals = sorted(r[key] for r in records if r[key] is not None)
+        vals = sorted(r[key] for r in records if r.get(key) is not None)
         if not vals:
             return None
         return {
@@ -103,6 +122,7 @@ def _latency(records: list[dict]) -> dict:
 
     pixels = sorted({r["source_pixels"] for r in records})
     return {
+        "received_to_placed": stats("received_to_placed_s"),
         "received_to_registered": stats("received_to_registered_s"),
         "received_to_gaps_updated": stats("received_to_gaps_s"),
         "source_pixels": pixels,
@@ -110,6 +130,12 @@ def _latency(records: list[dict]) -> dict:
         "note": "Measured on photographs of the source size above, reduced to the working size; "
         "frames smaller than 12 MP understate the decode and reduce cost.",
     }
+
+
+def _frame_source(inp: mv.Inputs) -> str:
+    if inp.has_priors:
+        return "the capture device's frame"
+    return "similarity fit to prior camera positions" if inp.aligned else "none"
 
 
 def build_quality(inp: mv.Inputs) -> dict:
@@ -125,19 +151,20 @@ def build_quality(inp: mv.Inputs) -> dict:
             "rate": registered / total if total else 0.0,
             "components": len(inp.comps),
             "component_sizes": inp.component_sizes(),
+            **_placement(inp),
         },
         "images": _verdicts(inp),
         "reprojection": _reprojection(mv.point_table(inp.comps)),
         "frame": {
             "id": frame_id(inp),
-            "aligned": "similarity fit to prior camera positions" if inp.aligned else "none",
+            "aligned": _frame_source(inp),
             "residual_rms_m": residual_rms_m(inp),
             "up": "+z" if inp.aligned else None,
         },
         "regions": [],
         "runs": inp.runs,
         "conversions": inp.conversions,
-        "latency": _latency(inp.latencies),
+        "latency": latency_summary(inp.latencies),
     }
 
 
@@ -174,13 +201,27 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
     for v in _verdicts(inp):
         if v["verdict"] != "registered":
             reasons[v["reason"]] = reasons.get(v["reason"], 0) + 1
-    limits = [
-        "A sparse preview: it has points and cameras, no surface; coverage is not measured.",
-    ]
+    placement = _placement(inp)
+    if inp.coverage is not None:
+        limits = [
+            "A preview surface from the capture device's poses and depth; the full pass makes "
+            "the finished mesh.",
+        ]
+    else:
+        limits = [
+            "A sparse preview: it has points and cameras, no surface; coverage is not measured.",
+        ]
+    if inp.has_priors:
+        off = placement["confirmed_offset_m"]
+        agree = f", {off['median'] * 100:.1f} cm from the device (median)" if off else ""
+        limits.append(
+            f"The images confirmed {placement['confirmed']} of {len(inp.photos)} photographs"
+            f"{agree}; the rest stand at the device's poses unchecked."
+        )
     joined = set(inp.registered_uids())
     for p in inp.photos:
         entry = inp.held.get(p.uid)
-        if entry is not None and p.uid not in joined:
+        if entry is not None and p.uid not in joined and not p.prior_usable:
             limits.append(f"{p.photo_id} did not join the model ({entry['reason']}).")
     return {
         "datasheet": DATASHEET_VERSION,
@@ -207,6 +248,7 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
             "components": len(inp.comps),
             "component_sizes": inp.component_sizes(),
             "not_joined": reasons,
+            **placement,
         },
         "products": [],
         "limits": limits,

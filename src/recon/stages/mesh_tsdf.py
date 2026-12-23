@@ -4,9 +4,8 @@ Inputs by name: `preview` (snapshot JSON), `poses` and `intrinsics` (JSON, keyed
 `depth/<id>` (16-bit PNG, mm), `confidence/<id>` (8-bit PNG, ARKit 0..2), `image/<id>` (optional
 working image; the mesh is coloured only when some are given). Poses are objects, never arrays.
 
-The fusion uses Open3D's tensor VoxelBlockGrid, not the legacy ScalableTSDFVolume: in Open3D 0.20
-the legacy volume returned an empty mesh for every synthetic scene tried here, even one frame at
-the identity pose, as RC-P10 found; the cause was not diagnosed.
+The fusion is `recon.surface.Surface`, the same one the preview grows photograph by photograph
+(ADR-0001).
 
 The phone's own poses fuse by default (`poses: "prior"`). On ARKitScenes 42444858 (E2E-1,
 2026-12-22) the preview's aligned poses gave 2,273 pieces and a 4.55 m tall room; ARKit's gave one
@@ -21,23 +20,16 @@ from pathlib import Path
 
 import numpy as np
 import open3d as o3d
-import open3d.core as o3c
-import trimesh
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
-DEFAULT_VOXEL_M = 0.02
-DEFAULT_TRUNC_M = 0.08
-DEFAULT_DEPTH_TRUNC_M = 5.0  # LiDAR depth is unreliable beyond a few metres
-DEFAULT_MIN_CONFIDENCE = 2  # RC-P10 kept ARKit's confidence 2 only
-# Open3D keeps a voxel only when its weight exceeds this; 1 drops what a single view saw, and its
-# own default of 3 drops most of a sparse photo set.
-DEFAULT_MIN_WEIGHT = 1.0
-BLOCK_RESOLUTION = 16
-INITIAL_BLOCKS = 10000  # the grid grows past this on its own
+from recon import surface
 
-# World is z up; glTF is y up, so the browser copy is rotated -90 degrees about x.
-_ZUP_TO_YUP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=float)
+DEFAULT_VOXEL_M = surface.VOXEL_M
+DEFAULT_TRUNC_M = surface.TRUNC_M
+DEFAULT_DEPTH_TRUNC_M = surface.DEPTH_MAX_M
+DEFAULT_MIN_CONFIDENCE = surface.MIN_CONFIDENCE
+DEFAULT_MIN_WEIGHT = surface.MIN_WEIGHT
 
 
 def _load(inputs: dict[str, Path], name: str) -> dict | list:
@@ -89,37 +81,13 @@ def _masked_depth(pid: str, inputs: dict[str, Path], min_conf: int) -> np.ndarra
     if depth.dtype != np.uint16:
         raise ValueError(f"{pid}: depth must be a 16-bit PNG in millimetres")
     conf_name = f"confidence/{pid}"
-    if conf_name in inputs and min_conf > 0:
-        h, w = depth.shape
-        conf = Image.open(inputs[conf_name])
-        if conf.size != (w, h):
-            conf = conf.resize((w, h), Image.NEAREST)
-        depth = np.where(np.asarray(conf) >= min_conf, depth, 0).astype(np.uint16)
-    return depth
+    conf = np.asarray(Image.open(inputs[conf_name])) if conf_name in inputs else None
+    return surface.masked_depth(depth, conf, min_conf)
 
 
-def _k_matrix(intr: dict, w: int, h: int) -> o3c.Tensor:
-    # ARKit depth is smaller than the colour image, so the intrinsics scale with it.
-    sx, sy = w / intr["width"], h / intr["height"]
-    return o3c.Tensor(
-        np.array(
-            [
-                [intr["fx"] * sx, 0, intr["cx"] * sx],
-                [0, intr["fy"] * sy, intr["cy"] * sy],
-                [0, 0, 1],
-            ]
-        ),
-        o3c.float64,
-    )
-
-
-def _colour_image(pid: str, inputs: dict[str, Path], w: int, h: int) -> o3d.t.geometry.Image:
+def _colour(pid: str, inputs: dict[str, Path]) -> np.ndarray | None:
     name = f"image/{pid}"
-    if name in inputs:
-        rgb = np.asarray(Image.open(inputs[name]).convert("RGB").resize((w, h)))
-    else:
-        rgb = np.full((h, w, 3), 128, np.uint8)  # a view without an image must still integrate
-    return o3d.t.geometry.Image(o3c.Tensor(np.ascontiguousarray(rgb)))
+    return np.asarray(Image.open(inputs[name]).convert("RGB")) if name in inputs else None
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -135,15 +103,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     min_weight = float(params.get("min_weight", DEFAULT_MIN_WEIGHT))
     coloured = any(n.startswith("image/") for n in inputs)
 
-    grid = o3d.t.geometry.VoxelBlockGrid(
-        attr_names=("tsdf", "weight", "color") if coloured else ("tsdf", "weight"),
-        attr_dtypes=(o3c.float32,) * (3 if coloured else 2),
-        attr_channels=(1, 1, 3) if coloured else (1, 1),
-        voxel_size=voxel,
-        block_resolution=BLOCK_RESOLUTION,
-        block_count=INITIAL_BLOCKS,
-        device=o3c.Device("CPU:0"),
-    )
+    fused = surface.Surface(voxel=voxel, trunc=trunc, depth_max=depth_max, coloured=coloured)
     used, skipped = 0, []
     for name in sorted(n for n in inputs if n.startswith("depth/")):
         pid = name.removeprefix("depth/")
@@ -153,19 +113,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             continue
         pose, intr = found
         depth = _masked_depth(pid, inputs, min_conf)
-        if not np.any((depth > 0) & (depth < depth_max * 1000)):
+        rgb = _colour(pid, inputs) if coloured else None
+        if not fused.integrate(pid, depth, intr, world_to_cam(pose), rgb):
             skipped.append(pid)
             continue
-        h, w = depth.shape
-        k, ext = _k_matrix(intr, w, h), o3c.Tensor(world_to_cam(pose), o3c.float64)
-        d_img = o3d.t.geometry.Image(o3c.Tensor(np.ascontiguousarray(depth)))
-        mult = trunc / voxel
-        blocks = grid.compute_unique_block_coordinates(d_img, k, ext, 1000.0, depth_max, mult)
-        if coloured:
-            c_img = _colour_image(pid, inputs, w, h)
-            grid.integrate(blocks, d_img, c_img, k, k, ext, 1000.0, depth_max, mult)
-        else:
-            grid.integrate(blocks, d_img, k, ext, 1000.0, depth_max, mult)
         used += 1
     if used == 0:
         raise ValueError(
@@ -173,27 +124,12 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             f"(skipped {len(skipped)})"
         )
 
-    mesh = grid.extract_triangle_mesh(weight_threshold=min_weight).to_legacy()
+    mesh = fused.extract(min_weight)
     if len(mesh.triangles) == 0:
         raise ValueError(f"the {used} depth maps fused to an empty surface")
-    mesh.compute_vertex_normals()
 
-    colours = None
-    if coloured and mesh.has_vertex_colors():
-        colours = np.asarray(mesh.vertex_colors)
-        if colours.max() <= 1.0:
-            colours = colours * 255
-        mesh.vertex_colors = o3d.utility.Vector3dVector(colours / 255.0)
-        colours = colours.astype(np.uint8)
     ply = workdir / "mesh.ply"
     o3d.io.write_triangle_mesh(str(ply), mesh)
-    tm = trimesh.Trimesh(
-        np.asarray(mesh.vertices),
-        np.asarray(mesh.triangles),
-        vertex_colors=colours,
-        process=False,
-    )
-    tm.apply_transform(_ZUP_TO_YUP)
     glb = workdir / "mesh.glb"
-    glb.write_bytes(tm.export(file_type="glb"))
+    glb.write_bytes(surface.to_glb(mesh))
     return {"mesh_ply": ply, "mesh_glb": glb}

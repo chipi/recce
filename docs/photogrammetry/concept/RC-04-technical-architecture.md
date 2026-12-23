@@ -64,7 +64,9 @@ whole set at once: 3–4 times faster than incremental in RC-P1's mapping step, 
 accuracy, but about twice the reprojection error (mean 1.9–2.9 px against 1.1–1.3 px) and a long
 tail whose cause is unknown. So a global bundle adjustment follows it, and the recipe's fallback
 re-runs incremental mapping on the photographs it leaves out. The incremental mapper is the
-default for the preview, which adds photographs one at a time (section 4).
+default for the preview of photographs without device poses, which adds them one at a time
+(section 4); with device poses the preview places photographs by those poses and matching checks
+them ([ADR-0001](../../adr/ADR-0001-preview-poses-from-the-device.md)).
 
 Packaging *(Step 0)*: PyPI's `pycolmap` wheels are CPU-only (Linux x86_64, macOS arm64, Windows);
 PyPI's `pycolmap-cuda12` covers CUDA on Linux x86_64, rented machines; CUDA on Linux aarch64
@@ -277,6 +279,12 @@ quick, sparse and right about the gaps.
 
 ### 4.1 One photograph arriving
 
+With a device pose ([ADR-0001](../../adr/ADR-0001-preview-poses-from-the-device.md)), the
+photograph is placed at that pose when it lands and, where it carries depth, integrated into a
+TSDF surface (the full pass's `mesh/tsdf`, run incrementally); steps 2–4 below then confirm it
+and measure its agreement with the device, and a disagreement is a warning, never a hidden
+photograph. Without a device pose, the steps below build the preview.
+
 ```mermaid
 flowchart LR
   A[Photo lands] --> B[Hash, index<br/>reduce to working size]
@@ -311,9 +319,9 @@ flowchart LR
    it stays out it becomes a `photo_not_joined` gap with its reason (RC-03 §5.4). Separate
    components are kept and shown as separate, never forced together (RC-P10).
 7. **Coverage and gaps** are recomputed for the region the new points touched, not the whole
-   model. A sparse preview has no surface, so its coverage is RC-P3's per-region coverage over the
-   sparse points, with support from depth where the capture app recorded it *(proposed; the rule's
-   thresholds are open, RC-03)*.
+   model. With depth, coverage is measured on the TSDF surface: how many photographs saw a region,
+   from what range and angle. A sparse preview has no surface, so its coverage is RC-P3's
+   per-region coverage over the sparse points *(proposed; the rule's thresholds are open, RC-03)*.
 8. **The event** carries the new camera, the new points and the changed gaps, so the Studio's
    scene adds them without reloading (RC-M1's build-up, live instead of replayed).
 

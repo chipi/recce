@@ -177,6 +177,16 @@ Events (`event: <type>`, `data: <json>`): `photo_received {photo_id}`, `photo_re
 {camera, new_points: {xyz, rgb}}` (camera as in `snapshot()`), `photo_held {photo_id, reason}`,
 `gaps_updated {count, gaps}`, `run_ended {}`, `job_status {job_id, state, progress}`.
 
+With device poses ([ADR-0001](../adr/ADR-0001-preview-poses-from-the-device.md), 2026-12-23) a
+photograph is placed when it lands and never moves: `photo_placed {camera}`, then
+`photo_confirmed {camera}` when the images join it (`confirmed`, `agreement_m`), `points_added
+{count, xyz, rgb}`, `points_reset {points, cameras}` after the end-of-run adjustment, and
+`surface_updated {version, file, floor_z, triangles, views}` for the TSDF surface the preview
+grows from the depth. `gaps_updated` also carries `left_out`, the count per kind of the smaller
+gaps it does not list. `photo_registered` and its `reset` remain for photographs without device
+poses. Cameras carry `placed_by` (`device` or `images`) and `depth_m`; the snapshot carries
+`surface`, `floor_z` and `latency`.
+
 The phone talks only to this API (pair, start a run, send photos, end the run).
 
 ## Contract 3: the Recce server's API

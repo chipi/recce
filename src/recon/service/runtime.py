@@ -58,6 +58,8 @@ class ProjectRuntime:
             if "latency_s" in data and "latency_ms" not in data:
                 # The preview measures seconds; the UI and the build plan speak milliseconds.
                 data["latency_ms"] = round(data["latency_s"] * 1000, 1)
+            if event_type == "surface_updated":
+                data["file"] = self._product_path(data["file"])
             if event_type == "gaps_updated" and self._rec_dir is not None:
                 body = {"gaps": data.get("gaps", [])}
                 atomic_write(self._rec_dir / "gaps.json", json.dumps(body).encode())
@@ -82,7 +84,7 @@ class ProjectRuntime:
             try:
                 meta = make_meta(record, photo_id, run_id, run_dir, convention)
                 with self.lock:
-                    events = self._ensure_session().add_photo(image_path, meta)
+                    events = self._ensure_session().add_photo(image_path, meta, self._emit)
                 self._emit(events)
             except Exception as exc:  # the preview must not kill the worker thread
                 log.exception("preview failed for %s", photo_id)
@@ -94,15 +96,18 @@ class ProjectRuntime:
 
     def submit_end(self, run_id: str):
         def work() -> None:
+            events: list[dict] = []
             try:
                 with self.lock:
                     session = self._ensure_session()
-                    events = session.end_run(run_id)
+                    events = session.end_run(run_id) or []
                     self._persist(session)
                 self._emit(events)
             except Exception:
                 log.exception("end_run failed for %s", run_id)
-            self.publish("run_ended", {"run_id": run_id})
+            # One run_ended per run: the session's own, or this one when it sent none or failed.
+            if not any(e.get("type") == "run_ended" for e in events):
+                self.publish("run_ended", {"run_id": run_id})
 
         return self.executor.submit(work)
 
@@ -133,8 +138,21 @@ class ProjectRuntime:
             return json.loads((rec / name).read_text())
         return None
 
+    def _product_path(self, rel: str) -> str:
+        """A product the session names relative to its folder, as the files route takes it."""
+        rec = self._rec_dir or self.project.latest_reconstruction("preview")
+        if rec is None:
+            return rel
+        return (Path(rec) / rel).relative_to(self.project.path).as_posix()
+
     def snapshot(self) -> dict:
-        return self._read(lambda s: s.snapshot(), "preview.json") or empty_snapshot()
+        snap = self._read(lambda s: s.snapshot(), "preview.json") or empty_snapshot()
+        if snap.get("surface"):
+            snap["surface"] = {
+                **snap["surface"],
+                "file": self._product_path(snap["surface"]["file"]),
+            }
+        return snap
 
     def gaps(self) -> dict:
         got = self._read(lambda s: s.gaps(), "gaps.json")

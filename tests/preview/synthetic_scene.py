@@ -115,3 +115,33 @@ def _quat(m: np.ndarray) -> tuple[float, float, float, float]:
     from recon.capture_set import matrix_to_quat
 
     return matrix_to_quat(tuple(tuple(float(v) for v in row) for row in m))  # type: ignore[arg-type]
+
+
+def render_depth(centre: np.ndarray) -> np.ndarray:
+    """Depth along the optical axis, in millimetres, as a 16-bit image; 0 where nothing is hit."""
+    rot, _ = look_at(centre)
+    u, v = np.meshgrid(np.arange(W), np.arange(H))
+    rays_cam = np.stack([(u - CX) / FOCAL, (v - CY) / FOCAL, np.ones_like(u, float)], axis=-1)
+    rays = rays_cam @ rot
+    best = np.full((H, W), np.inf)
+    for axis in (2, 0, 1):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = -centre[axis] / rays[..., axis]
+        hit = centre + t[..., None] * rays
+        others = [a for a in range(3) if a != axis]
+        inside = (
+            (t > 0)
+            & (hit[..., others[0]] >= 0)
+            & (hit[..., others[0]] < EXTENT_M)
+            & (hit[..., others[1]] >= 0)
+            & (hit[..., others[1]] < EXTENT_M)
+            & (t < best)
+        )
+        best[inside] = t[inside]
+    # The rays have unit z in the camera, so the ray parameter is the depth along the axis.
+    return np.where(np.isfinite(best), best * 1000.0, 0).round().astype(np.uint16)
+
+
+def write_depth(path: Path, depth_mm: np.ndarray) -> Path:
+    cv2.imwrite(str(path), depth_mm)
+    return path

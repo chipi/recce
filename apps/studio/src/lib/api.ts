@@ -57,15 +57,19 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 export type Vec3 = [number, number, number];
 
 // A camera on the wire (Amendment 1, item 5): camera-to-world, OpenCV camera axes, world z up.
+// With device poses every photograph stands at the device's pose (ADR-0001); `confirmed` says
+// the images joined it, `agreement_m` how far they put it from the device.
 export interface Camera {
   photo_id: string;
   run_id: string;
   registered: boolean;
-  // "prior": not joined by the images; drawn at the device's own pose.
-  placed_by?: 'prior' | null;
+  confirmed?: boolean;
+  placed_by?: 'device' | 'images' | null;
+  agreement_m?: number | null;
+  depth_m?: number | null;
   component?: number | null;
-  position: { x: number; y: number; z: number };
-  orientation: { x: number; y: number; z: number; w: number };
+  position: { x: number; y: number; z: number } | null;
+  orientation: { x: number; y: number; z: number; w: number } | null;
   direction: 'camera_to_world';
   intrinsics: { fx: number; fy: number; cx: number; cy: number; width: number; height: number };
 }
@@ -75,6 +79,18 @@ export interface Snapshot {
   frame: { name: string; up: string | null };
   cameras: Camera[];
   points: { count: number; xyz: number[]; rgb: number[] };
+  surface?: { version: number; file: string; views: number } | null;
+  floor_z?: number | null;
+  latency?: {
+    received_to_placed?: { n: number; median_s: number; p95_s: number; max_s: number } | null;
+    received_to_gaps_updated?: { n: number; median_s: number; p95_s: number; max_s: number } | null;
+  };
+}
+
+export interface PointsPayload {
+  count: number;
+  xyz: number[];
+  rgb: number[];
 }
 
 export interface Gap {
@@ -84,6 +100,7 @@ export interface Gap {
   // Run fields (Amendment 1, item 6) are not named by the contract; these names are an assumption.
   run_id?: string;
   found_in_run?: string;
+  closed_in_run?: string | null;
   status?: { state: string; closed_by_run?: string };
   severity?: { level: string; score?: number; basis?: string };
   region?: { shape: string; centre: Vec3; radius: number; units?: string };
@@ -93,6 +110,7 @@ export interface Gap {
 
 export interface GapsDoc {
   gaps: Gap[];
+  left_out?: Record<string, number>;
   frame?: { scale_state?: string };
 }
 
@@ -119,13 +137,21 @@ export interface PairingStart {
 
 export type StudioEvent =
   | { type: 'photo_received'; data: { photo_id: string } }
+  | { type: 'photo_placed'; data: { camera: Camera; latency_ms?: number } }
+  | { type: 'photo_confirmed'; data: { camera: Camera } }
+  | { type: 'points_added'; data: PointsPayload }
+  | { type: 'points_reset'; data: { points: PointsPayload; cameras: Camera[] } }
+  | {
+      type: 'surface_updated';
+      data: { version: number; file: string; floor_z?: number | null; triangles: number; views: number; extract_s?: number };
+    }
   | {
       type: 'photo_registered';
       // reset: aligning to the priors moved the whole model; the scene reloads the snapshot.
       data: { camera?: Camera; new_points: { xyz: number[]; rgb: number[] }; latency_ms?: number; reset?: boolean };
     }
   | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string } }
-  | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; photo_id?: string; latency_ms?: number } }
+  | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; left_out?: Record<string, number>; photo_id?: string; latency_ms?: number } }
   | { type: 'run_ended'; data: Record<string, never> }
   | { type: 'job_status'; data: { job_id: string; state: Job['state']; progress: number } };
 

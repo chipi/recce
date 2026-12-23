@@ -96,7 +96,8 @@ product comes after it.
 **The preview is a deliberate compromise.** The quick pass that builds it does not aim at the best
 reconstruction; it aims at the quickest one that is right about the gaps. Reduced photographs; each new photograph
 matched against its likely neighbours instead of every other one; added to the model that is
-already there instead of solved again from the start; a sparse shape, no dense geometry. Minutes
+already there instead of solved again from the start; a sparse shape, no dense geometry, unless
+the capture app sent its own position and depth, which give a surface at once. Minutes
 for a run at most, seconds for a photograph where it can, on the laptop in the field and offline,
 or on the operator's station outside the burned building. Nobody waits for hours of processing to
 know what to do next. The preview does not need to be finished; it needs to be right about the

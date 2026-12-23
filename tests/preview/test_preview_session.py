@@ -101,8 +101,11 @@ def test_snapshot_shape_is_flat_points_and_structured_poses(no_priors):
         "photo_id",
         "run_id",
         "registered",
+        "confirmed",
         "component",
         "placed_by",
+        "agreement_m",
+        "depth_m",
         "position",
         "orientation",
         "direction",
@@ -172,7 +175,7 @@ def test_gap_list_names_its_ruleset_and_thresholds(no_priors):
     session, _ = no_priors
     g = session.gaps()
     assert g["gap_list"] == 1
-    assert g["ruleset"] == "gaps-1"
+    assert g["ruleset"] == "gaps-2"
     assert g["thresholds"]["thin_angle_deg"] == 15.0
     assert g["frame"]["scale_state"] == "arbitrary"
     for gap in g["gaps"]:
@@ -224,14 +227,17 @@ def test_datasheet_with_priors_states_metric_from_priors(with_priors):
     assert d["frame"]["placement"]["status"] == "estimated"
 
 
-def test_reset_event_resends_the_model_when_the_priors_frame_is_found(with_priors):
+def test_with_priors_cameras_stand_at_the_device_and_never_move(with_priors):
+    """ADR-0001: placed on arrival, confirmed later, no reset that moves a camera."""
     _, events = with_priors
-    resets = [e for e in events if e.get("reset")]
-    assert len(resets) >= 1
-    first = resets[0]
-    assert first["type"] == "photo_registered"
-    assert len(first["cameras"]) >= 3
-    assert first["new_points"]["count"] > 0
+    assert not [e for e in events if e.get("reset")]
+    placed = [e for e in events if e["type"] == "photo_placed"]
+    assert len(placed) == len(AZ)
+    assert all(e["camera"]["placed_by"] == "device" for e in placed)
+    confirmed = [e for e in events if e["type"] == "photo_confirmed"]
+    assert len(confirmed) >= 3
+    assert all(e["camera"]["confirmed"] for e in confirmed)
+    assert sum(e["count"] for e in events if e["type"] == "points_added") > 0
 
 
 def test_a_photo_that_cannot_join_is_held_then_becomes_a_gap(tmp_path):
@@ -497,7 +503,7 @@ def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path)
         assert np.linalg.norm(got - sc.arc_centre(azimuths[i])) < 0.3, c["photo_id"]
     placed = [c for c in cams if not c["registered"]]
     assert len(placed) == 1
-    assert placed[0]["placed_by"] == "prior"
+    assert placed[0]["placed_by"] == "device"
     assert placed[0]["component"] is None
     assert np.allclose([placed[0]["position"][k] for k in "xyz"], stray_centre, atol=1e-6)
 
@@ -507,8 +513,11 @@ def test_a_scene_that_splits_keeps_both_components_in_the_priors_frame(tmp_path)
     assert [a["agrees"] for a in agreement] == [True, True]
     assert all(a["median_offset_m"] <= 0.10 for a in agreement)
     assert q["component_sizes"] == [3, 3]
-    gap = next(g for g in session.gaps()["gaps"] if g["kind"] == "photo_not_joined")
-    assert gap["severity"]["level"] == "minor"
+    # The device placed the stray photograph, so it is not a gap; its verdict says why it is
+    # unconfirmed instead of "pending".
+    assert all(g["kind"] != "photo_not_joined" for g in session.gaps()["gaps"])
+    verdicts = {v["photo_id"]: v for v in session.quality()["images"] if v["run_id"] == "run-b"}
+    assert verdicts["000009.jpg"]["reason"] != "pending"
 
 
 def test_a_component_that_disagrees_with_the_device_is_not_drawn():

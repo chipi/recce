@@ -1,4 +1,5 @@
-// The 3D scene (RC-05 section 6): z up, cameras as frusta, points coloured by the photographs.
+// The 3D scene (RC-05 section 6, ADR-0001): z up; the device's surface, the walk as a path of
+// photo markers, one full camera (the latest or the picked one) with its photograph, gap pins.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -7,18 +8,9 @@ import type { Camera, Gap, Snapshot } from './api';
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 // One colour per run, in order of first appearance: the first run is the accent.
-export const RUN_COLOURS = ['#7cc4ff', '#e6e9ef', '#9aa3b2', '#c9d8ff'];
-const NEW = new THREE.Color('#ffb36b');
-const SETTLE_MS = 1600;
+export const RUN_COLOURS = ['#7cc4ff', '#f0b46b', '#b58cff', '#7be0b0'];
+export const UNCONFIRMED = '#8a93a3';
 
-interface Cam {
-  group: THREE.Group;
-  born: number;
-  colour: THREE.Color;
-  mats: THREE.Material[];
-}
-
-/** A photo id repeats in every run (000001.png), so a camera is keyed by run and photo. */
 export function severityColour(level?: string) {
   if (level === 'critical') return '#ff4d4d';
   if (level === 'major') return '#ff8a3d';
@@ -26,7 +18,7 @@ export function severityColour(level?: string) {
   return '#9aa3b2';
 }
 
-/** A numbered disc that always faces the viewer and draws over the points it marks. */
+/** A numbered disc that always faces the viewer and draws over what it marks. */
 function makePin(n: number, colour: string, on: boolean) {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -51,8 +43,15 @@ function makePin(n: number, colour: string, on: boolean) {
   return sprite;
 }
 
+/** A photo id repeats in every run (000001.png), so a camera is keyed by run and photo. */
 export function camKey(cam: { run_id: string; photo_id: string }) {
   return `${cam.run_id}/${cam.photo_id}`;
+}
+
+interface Marker {
+  cam: Camera;
+  mesh: THREE.Mesh;
+  runIndex: number;
 }
 
 export class StudioScene {
@@ -60,9 +59,13 @@ export class StudioScene {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private cams = new Map<string, Cam>();
-  private frustaGroup = new THREE.Group();
+  private markers = new Map<string, Marker>();
+  private markerGroup = new THREE.Group();
+  private pathGroup = new THREE.Group();
+  private frustumGroup = new THREE.Group();
   private gapGroup = new THREE.Group();
+  private grid: THREE.GridHelper;
+  private surface: THREE.Object3D | null = null;
   private mesh: THREE.Object3D | null = null;
   private points: THREE.Points;
   private posAttr: THREE.BufferAttribute;
@@ -72,7 +75,16 @@ export class StudioScene {
   private raf = 0;
   private ro: ResizeObserver;
   private fitted = false;
-  private frustumDepth = 0.25;
+  private surfaceFramed = false;
+  private scale = 0.25;
+  private latest: string | null = null;
+  private picked: string | null = null;
+  private shownFrusta = '';
+  private raycaster = new THREE.Raycaster();
+  /** Fetches a camera's thumbnail; set by the page, which holds the token. */
+  thumbLoader: ((cam: Camera) => Promise<string | null>) | null = null;
+  /** Told when a photo marker is clicked (null: empty space). */
+  onPick: ((key: string | null) => void) | null = null;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -85,35 +97,38 @@ export class StudioScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
 
-    const grid = new THREE.GridHelper(20, 40, 0x2c3442, 0x1b2029);
-    grid.rotation.x = Math.PI / 2; // GridHelper lies in xz; the grid lies in z = 0
-    this.scene.add(grid);
-    this.scene.add(new THREE.AxesHelper(0.5));
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.9));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(2, -3, 5);
-    this.scene.add(sun);
-    this.scene.add(this.frustaGroup, this.gapGroup);
+    this.grid = new THREE.GridHelper(20, 20, 0x2c3442, 0x1b2029);
+    this.grid.rotation.x = Math.PI / 2; // GridHelper lies in xz; the grid lies in z = floor
+    this.scene.add(this.grid);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+    this.scene.add(this.markerGroup, this.pathGroup, this.frustumGroup, this.gapGroup);
 
     const geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(new Float32Array(0), 3);
     this.colAttr = new THREE.BufferAttribute(new Float32Array(0), 3);
     geo.setAttribute('position', this.posAttr);
     geo.setAttribute('color', this.colAttr);
-    this.points = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true })
-    );
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true }));
     this.points.frustumCulled = false;
     this.scene.add(this.points);
     this.grow(4096);
+
+    // A click (not a drag) picks the photo marker under the pointer.
+    let down: { x: number; y: number } | null = null;
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
+    el.addEventListener('pointerup', (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) this.pickAt(e.clientX, e.clientY);
+      down = null;
+    });
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
     this.resize();
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
-      this.tick();
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
     };
     loop();
   }
@@ -126,21 +141,6 @@ export class StudioScene {
     this.renderer.domElement.style.height = '100%';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-  }
-
-  private tick() {
-    const now = performance.now();
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    for (const c of this.cams.values()) {
-      const t = reduce ? 1 : Math.min(1, (now - c.born) / SETTLE_MS);
-      if (t < 1 || c.mats[0].userData.settled !== true) {
-        const col = NEW.clone().lerp(c.colour, t);
-        for (const m of c.mats) (m as THREE.LineBasicMaterial | THREE.MeshBasicMaterial).color.copy(col);
-        c.mats[0].userData.settled = t >= 1;
-      }
-    }
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
   }
 
   private grow(min: number) {
@@ -177,47 +177,105 @@ export class StudioScene {
     this.points.geometry.boundingSphere = null;
   }
 
+  replacePoints(xyz: number[], rgb: number[]) {
+    this.count = 0;
+    this.points.geometry.setDrawRange(0, 0);
+    this.appendPoints(xyz, rgb);
+  }
+
   get pointCount() {
     return this.count;
   }
 
-  /** Fetches a camera's thumbnail; set by the page, which holds the token. */
-  thumbLoader: ((cam: Camera) => Promise<string | null>) | null = null;
-
-  hasCamera(cam: Camera) {
-    return this.cams.has(camKey(cam));
+  /** Matched points are the images' check; once there is a surface they are off unless asked. */
+  set showPoints(on: boolean) {
+    this.points.visible = on;
   }
 
-  addCamera(cam: Camera, fresh: boolean, runIndex = 0) {
-    const placed = !cam.registered && cam.placed_by === 'prior';
-    if ((!cam.registered && !placed) || this.cams.has(camKey(cam))) return;
-    const d = this.frustumDepth;
+  hasCamera(cam: Camera) {
+    return this.markers.has(camKey(cam));
+  }
+
+  /** Adds or updates a photo marker; a photo with no position yet is not drawn. */
+  addCamera(cam: Camera, runIndex = 0, latest = false) {
+    if (!cam.position || !cam.orientation) return;
+    const key = camKey(cam);
+    const old = this.markers.get(key);
+    if (old) {
+      old.cam = cam;
+      this.styleMarker(old);
+    } else {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial());
+      mesh.userData.key = key;
+      const m: Marker = { cam, mesh, runIndex };
+      this.styleMarker(m);
+      this.markers.set(key, m);
+      this.markerGroup.add(mesh);
+    }
+    if (latest) this.latest = key;
+    this.redrawPaths();
+    this.redrawFrusta();
+  }
+
+  /** Confirmed by the images: filled in the run's colour. Placed by the device only: grey ring. */
+  private styleMarker(m: Marker) {
+    const { cam, mesh } = m;
+    mesh.position.set(cam.position!.x, cam.position!.y, cam.position!.z);
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    const confirmed = cam.confirmed ?? cam.registered;
+    mat.color.set(confirmed ? RUN_COLOURS[m.runIndex % RUN_COLOURS.length] : UNCONFIRMED);
+    mat.wireframe = !confirmed;
+    mesh.scale.setScalar(this.scale * (confirmed ? 0.09 : 0.07));
+  }
+
+  private redrawPaths() {
+    for (const ch of [...this.pathGroup.children]) this.pathGroup.remove(ch);
+    const byRun = new Map<number, Marker[]>();
+    for (const m of this.markers.values()) {
+      if (!byRun.has(m.runIndex)) byRun.set(m.runIndex, []);
+      byRun.get(m.runIndex)!.push(m);
+    }
+    for (const [run, list] of byRun) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => a.cam.photo_id.localeCompare(b.cam.photo_id, undefined, { numeric: true }));
+      const pts = list.map((m) => m.mesh.position.clone());
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: RUN_COLOURS[run % RUN_COLOURS.length], transparent: true, opacity: 0.5 })
+      );
+      this.pathGroup.add(line);
+    }
+  }
+
+  /** The full camera for the latest photo and the picked one: a pyramid ending at its photograph. */
+  private redrawFrusta() {
+    const keys = [...new Set([this.picked, this.latest].filter((k): k is string => !!k && this.markers.has(k)))];
+    const sig = keys.map((k) => `${k}:${this.markers.get(k)!.cam.confirmed}`).join('|');
+    if (sig === this.shownFrusta) return;
+    this.shownFrusta = sig;
+    for (const ch of [...this.frustumGroup.children]) this.frustumGroup.remove(ch);
+    for (const k of keys) this.frustumGroup.add(this.frustum(this.markers.get(k)!, k === this.picked));
+  }
+
+  private frustum(m: Marker, picked: boolean) {
+    const cam = m.cam;
+    // The panel stands at the photo's own median depth, so the photograph meets what it shows.
+    const d = cam.depth_m && cam.depth_m > 0 ? cam.depth_m : this.scale;
     const k = cam.intrinsics;
-    // A photo placed only by the device's pose is drawn grey: the images did not confirm it.
-    const colour = new THREE.Color(placed ? '#6b7280' : RUN_COLOURS[runIndex % RUN_COLOURS.length]);
+    const confirmed = cam.confirmed ?? cam.registered;
+    const colour = new THREE.Color(picked ? '#ffffff' : confirmed ? RUN_COLOURS[m.runIndex % RUN_COLOURS.length] : UNCONFIRMED);
     // OpenCV camera axes: x right, y down, z forward.
-    const corner = (u: number, v: number) =>
-      new THREE.Vector3(((u - k.cx) / k.fx) * d, ((v - k.cy) / k.fy) * d, d);
+    const corner = (u: number, v: number) => new THREE.Vector3(((u - k.cx) / k.fx) * d, ((v - k.cy) / k.fy) * d, d);
     const c = [corner(0, 0), corner(k.width, 0), corner(k.width, k.height), corner(0, k.height)];
     const o = new THREE.Vector3();
     const group = new THREE.Group();
-
-    const rays: THREE.Vector3[] = [];
-    for (const p of c) rays.push(o, p);
-    const rayMat = new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity: 0.45 });
-    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rays), rayMat));
-
-    // The image plane, drawn as a faint fill with no outline (RC-05 section 6).
+    const edges: THREE.Vector3[] = [];
+    for (let i = 0; i < 4; i++) edges.push(o, c[i], c[i], c[(i + 1) % 4]);
+    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges), new THREE.LineBasicMaterial({ color: colour })));
     const quad = new THREE.BufferGeometry().setFromPoints(c);
     quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
-    const planeMat = new THREE.MeshBasicMaterial({
-      color: colour,
-      transparent: true,
-      opacity: 0.22,
-      side: THREE.DoubleSide,
-      depthWrite: false
-    });
+    const planeMat = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.15, side: THREE.DoubleSide, depthWrite: false });
     group.add(new THREE.Mesh(quad, planeMat));
     if (this.thumbLoader) {
       void this.thumbLoader(cam).then((url) => {
@@ -225,47 +283,70 @@ export class StudioScene {
         new THREE.TextureLoader().load(url, (tex) => {
           tex.colorSpace = THREE.SRGBColorSpace;
           planeMat.map = tex;
-          // The photograph shows in its own colours; a grey one (placed by prior) stays dimmer.
-          planeMat.color.set(placed ? '#8a8f99' : '#ffffff');
-          planeMat.opacity = placed ? 0.55 : 0.92;
+          planeMat.color.set('#ffffff');
+          // The latest photo stays see-through so it does not hide the room; a picked one is solid.
+          planeMat.opacity = picked ? 0.9 : 0.45;
           planeMat.needsUpdate = true;
         });
       });
     }
+    group.position.set(cam.position!.x, cam.position!.y, cam.position!.z);
+    group.quaternion.set(cam.orientation!.x, cam.orientation!.y, cam.orientation!.z, cam.orientation!.w);
+    return group;
+  }
 
-    const dotMat = new THREE.MeshBasicMaterial({ color: colour });
-    group.add(new THREE.Mesh(new THREE.SphereGeometry(d * 0.06, 10, 8), dotMat));
+  pick(key: string | null) {
+    this.picked = key;
+    this.redrawFrusta();
+  }
 
-    group.position.set(cam.position.x, cam.position.y, cam.position.z);
-    group.quaternion.set(cam.orientation.x, cam.orientation.y, cam.orientation.z, cam.orientation.w);
-    this.frustaGroup.add(group);
-    this.cams.set(camKey(cam), {
-      group,
-      born: fresh ? performance.now() : -SETTLE_MS,
-      colour,
-      mats: [rayMat, planeMat, dotMat]
-    });
+  private pickAt(x: number, y: number) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    // Markers are tiny; test against a sphere three times their size.
+    let best: { key: string; d: number } | null = null;
+    for (const m of this.markers.values()) {
+      const s = new THREE.Sphere(m.mesh.position, m.mesh.scale.x * 3);
+      const hit = this.raycaster.ray.intersectSphere(s, new THREE.Vector3());
+      if (hit) {
+        const d = hit.distanceTo(this.camera.position);
+        if (!best || d < best.d) best = { key: m.mesh.userData.key, d };
+      }
+    }
+    this.onPick?.(best?.key ?? null);
   }
 
   setSnapshot(s: Snapshot, runIndex: (runId: string) => number) {
     this.clearModel();
-    this.sizeFrusta(s.cameras);
-    for (const c of s.cameras) this.addCamera(c, false, runIndex(c.run_id));
+    this.sizeTo(s.cameras);
+    const placed = s.cameras.filter((c) => c.position);
+    for (const c of placed) this.addCamera(c, runIndex(c.run_id));
+    this.latest = placed.length ? camKey(placed[placed.length - 1]) : null;
+    this.redrawFrusta();
     this.appendPoints(s.points.xyz, s.points.rgb);
+    if (typeof s.floor_z === 'number') this.grid.position.z = s.floor_z;
     this.fit();
   }
 
-  private sizeFrusta(cams: Camera[]) {
-    if (cams.length < 2) return;
+  /** Marker size and the fallback panel depth follow the size of the walk. */
+  private sizeTo(cams: Camera[]) {
     const b = new THREE.Box3();
-    for (const c of cams) b.expandByPoint(new THREE.Vector3(c.position.x, c.position.y, c.position.z));
-    const diag = b.getSize(new THREE.Vector3()).length();
-    if (diag > 0) this.frustumDepth = Math.min(0.5, Math.max(0.08, diag * 0.08));
+    for (const c of cams) if (c.position) b.expandByPoint(new THREE.Vector3(c.position.x, c.position.y, c.position.z));
+    const diag = b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length();
+    if (diag > 0) this.scale = Math.min(0.5, Math.max(0.08, diag * 0.08));
+  }
+
+  setFloor(z: number | null | undefined) {
+    if (typeof z === 'number') this.grid.position.z = z;
   }
 
   private clearModel() {
-    for (const c of this.cams.values()) this.frustaGroup.remove(c.group);
-    this.cams.clear();
+    for (const m of this.markers.values()) this.markerGroup.remove(m.mesh);
+    this.markers.clear();
+    this.redrawPaths();
+    this.shownFrusta = '';
+    for (const ch of [...this.frustumGroup.children]) this.frustumGroup.remove(ch);
     this.count = 0;
     this.points.geometry.setDrawRange(0, 0);
     this.fitted = false;
@@ -275,32 +356,51 @@ export class StudioScene {
   fit(force = false) {
     if (this.fitted && !force) return;
     const box = new THREE.Box3();
-    for (const c of this.cams.values()) box.expandByPoint(c.group.position);
-    const pos = this.posAttr.array as Float32Array;
-    for (let i = 0; i < this.count; i++) box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+    for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
+    if (this.surface) box.expandByObject(this.surface);
+    else {
+      const pos = this.posAttr.array as Float32Array;
+      for (let i = 0; i < this.count; i++) box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+    }
     if (this.mesh) box.expandByObject(this.mesh);
     if (box.isEmpty()) return;
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
     this.controls.target.copy(centre);
-    this.camera.position.copy(centre).add(new THREE.Vector3(1.1, -1.5, 0.9).multiplyScalar(r * 1.5));
+    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, -1.3, 1.2).multiplyScalar(r * 1.3));
     this.camera.near = r / 200;
     this.camera.far = r * 100;
     this.camera.updateProjectionMatrix();
     this.fitted = true;
   }
 
+  /** Looks at the model from a direction (world vector), keeping its framing. */
+  viewFrom(dir: [number, number, number]) {
+    this.fit(true);
+    const r = this.camera.position.distanceTo(this.controls.target);
+    const d = new THREE.Vector3(...dir).normalize().multiplyScalar(r);
+    this.camera.position.copy(this.controls.target).add(d);
+    this.controls.update();
+  }
+
+  get markerKeys() {
+    return [...this.markers.keys()];
+  }
+
+  private lastGaps: Gap[] = [];
+  private lastSelected: string | null = null;
+
   setGaps(gaps: Gap[], selected: string | null) {
-    for (const ch of [...this.gapGroup.children]) {
-      this.gapGroup.remove(ch);
-    }
-    gaps.forEach((g, i) => {
+    this.lastGaps = gaps;
+    this.lastSelected = selected;
+    for (const ch of [...this.gapGroup.children]) this.gapGroup.remove(ch);
+    gaps.filter((g) => g.status?.state !== 'closed').forEach((g, i) => {
       if (!g.region || g.region.shape !== 'sphere') return;
       const on = g.id === selected;
       const colour = severityColour(g.severity?.level);
       const pin = makePin(i + 1, colour, on);
       pin.position.set(...g.region.centre);
-      pin.scale.setScalar(this.frustumDepth * (on ? 1.6 : 1.1));
+      pin.scale.setScalar(this.scale * (on ? 1.4 : 0.9));
       this.gapGroup.add(pin);
       if (on) {
         const outline = new THREE.Mesh(
@@ -313,11 +413,57 @@ export class StudioScene {
     });
   }
 
-  async setMeshGlb(buf: ArrayBuffer) {
+  private async parseGlb(buf: ArrayBuffer) {
     const gltf = await new GLTFLoader().parseAsync(buf, '');
+    const root = gltf.scene;
+    // glTF is y up; the scene is z up.
+    root.rotation.x = Math.PI / 2;
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        const hasColour = !!mesh.geometry.getAttribute('color');
+        // Only the side that faced the phone is drawn: from outside a room the near walls vanish
+        // and the inside shows, like a dollhouse.
+        mesh.material = new THREE.MeshBasicMaterial({ vertexColors: hasColour, color: hasColour ? 0xffffff : 0x9aa3b2, side: THREE.FrontSide });
+      }
+    });
+    return root;
+  }
+
+  /** The preview's surface from the device's depth; replaces the previous one. */
+  async setSurfaceGlb(buf: ArrayBuffer) {
+    const root = await this.parseGlb(buf);
+    if (this.surface) this.scene.remove(this.surface);
+    this.surface = root;
+    this.scene.add(root);
+    this.points.visible = false;
+    // The surface is larger than the walk: frame it once when it first arrives, then leave the
+    // view to the person.
+    // Pins and markers follow the size of what is drawn, not only of the walk.
+    const diag = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length();
+    const scale = Math.min(0.5, Math.max(0.08, diag * 0.04));
+    if (scale > this.scale) {
+      this.scale = scale;
+      for (const m of this.markers.values()) this.styleMarker(m);
+      this.shownFrusta = '';
+      this.redrawFrusta();
+      this.setGaps(this.lastGaps, this.lastSelected);
+    }
+    this.fit(!this.surfaceFramed);
+    this.surfaceFramed = true;
+  }
+
+  get hasSurface() {
+    return this.surface !== null;
+  }
+
+  /** The full pass's mesh: it takes the surface's place. */
+  async setMeshGlb(buf: ArrayBuffer) {
+    const root = await this.parseGlb(buf);
     if (this.mesh) this.scene.remove(this.mesh);
-    this.mesh = gltf.scene;
-    this.scene.add(this.mesh);
+    if (this.surface) this.surface.visible = false;
+    this.mesh = root;
+    this.scene.add(root);
     this.fit(true);
   }
 
