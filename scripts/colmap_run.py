@@ -15,6 +15,7 @@ Prints the model's statistics. Runs stay in the local data cache, never in git.
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -56,6 +57,89 @@ def pairs_by_pose(centres: np.ndarray, views: np.ndarray, k: int, max_angle: flo
     return sorted(pairs)
 
 
+# Refine poses and triangulate again this many times: each round lets tracks the device's pose noise
+# had broken close.
+ROUNDS = 3
+
+
+def verified_pairs(db_path: Path, min_inliers: int = 15) -> int:
+    db = pycolmap.Database.open(db_path)
+    try:
+        _, geometries = db.read_two_view_geometries()
+        return sum(1 for g in geometries if len(g.inlier_matches) >= min_inliers)
+    finally:
+        db.close()
+
+
+def stats(rec: pycolmap.Reconstruction) -> dict:
+    return {
+        "images": rec.num_reg_images(),
+        "points": rec.num_points3D(),
+        "mean_track_length": round(rec.compute_mean_track_length(), 2),
+        "mean_observations_per_image": round(rec.compute_mean_observations_per_reg_image(), 1),
+        "reprojection_px": round(rec.compute_mean_reprojection_error(), 3),
+    }
+
+
+def adjust(rec: pycolmap.Reconstruction, poses: bool) -> None:
+    """Bundle adjustment with ARKit's intrinsics fixed; poses refined or held."""
+    opts = pycolmap.BundleAdjustmentOptions()
+    opts.refine_focal_length = False
+    opts.refine_principal_point = False
+    opts.refine_extra_params = False
+    opts.refine_rig_from_world = poses
+    config = pycolmap.BundleAdjustmentConfig()
+    for image_id in rec.reg_image_ids():
+        config.add_image(image_id)
+        config.set_constant_cam_intrinsics(rec.image(image_id).camera_id)
+        if not poses:
+            config.set_constant_rig_from_world_pose(rec.image(image_id).frame_id)
+    if poses:
+        config.fix_gauge(pycolmap.BundleAdjustmentGauge.THREE_POINTS)
+    pycolmap.create_default_bundle_adjuster(opts, config, rec).solve()
+
+
+def refine(rec: pycolmap.Reconstruction, db_path: Path, out: Path, centres: np.ndarray) -> dict:
+    """Triangulate at the device poses, then let the images correct the poses (ARKit's rotation
+    noise is up to 1 degree, ADR-0003), triangulate again, and bring the model back to the phone's
+    metric frame with one similarity on the camera centres."""
+    work = out / "sparse_work"
+    work.mkdir(exist_ok=True)
+    at_device = pycolmap.triangulate_points(rec, db_path, out / "images", work)
+    first = stats(at_device)
+    print("triangulated at device poses", first, flush=True)
+    second = at_device
+    for _ in range(ROUNDS):
+        adjust(second, poses=True)
+        second = pycolmap.triangulate_points(second, db_path, out / "images", work)
+    adjust(second, poses=True)
+    ids = sorted(second.reg_image_ids())
+    refined = np.array([second.image(i).projection_center() for i in ids])
+    device = np.array([centres[i - 1] for i in ids])
+    found = pycolmap.estimate_sim3d_robust(refined, device)
+    sim = found["tgt_from_src"] if found else None
+    if sim is not None:
+        second.transform(sim)
+    moved = np.linalg.norm(
+        np.array([second.image(i).projection_center() for i in ids]) - device, axis=1
+    )
+    sparse = out / "sparse" / "0"
+    sparse.mkdir(parents=True, exist_ok=True)
+    second.write(sparse)
+    print("refined model written; undistorting", flush=True)
+    shutil.rmtree(out / "undistorted", ignore_errors=True)
+    pycolmap.undistort_images(out / "undistorted", sparse, out / "images")
+    return {
+        **stats(second),
+        "at_device_poses": first,
+        "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
+        "centre_change_m": {
+            "median": round(float(np.median(moved)), 4),
+            "p95": round(float(np.percentile(moved, 95)), 4),
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("run", type=Path)
@@ -63,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--partners", type=int, default=20)
     ap.add_argument("--max-angle", type=float, default=60.0)
     ap.add_argument("--features", type=int, default=8000)
+    ap.add_argument("--refine-only", action="store_true", help="reuse database and sparse_poses")
     args = ap.parse_args(argv)
     folder, out = args.run.expanduser(), args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -74,6 +159,15 @@ def main(argv: list[str] | None = None) -> int:
         json.loads((folder / "images.json").read_text())["images"], key=lambda r: r["index"]
     )
     names = jpegs(folder, records, out / "images")
+    if args.refine_only:
+        poses = [engine_pose(r["pose"], convention) for r in records]
+        centres = np.array([-np.asarray(r).T @ np.asarray(t) for r, t in poses])
+        rec = pycolmap.Reconstruction(out / "sparse_poses")
+        result = refine(rec, out / "database.db", out, centres)
+        result["verified_pairs"] = verified_pairs(out / "database.db")
+        (out / "summary.json").write_text(json.dumps(result, indent=1))
+        print(json.dumps(result), flush=True)
+        return 0
 
     poses = [engine_pose(r["pose"], convention) for r in records]
     rots = [np.asarray(rot) for rot, _ in poses]
@@ -137,34 +231,15 @@ def main(argv: list[str] | None = None) -> int:
     sparse_in = out / "sparse_poses"
     sparse_in.mkdir(exist_ok=True)
     rec.write(sparse_in)
-    sparse = out / "sparse"
-    sparse.mkdir(exist_ok=True)
-    tri = pycolmap.triangulate_points(rec, db_path, out / "images", sparse)
-    t_tri = time.monotonic() - t0 - t_extract - t_match
-
-    # Bundle adjustment of the points with every pose and intrinsic fixed: the phone's frame stays.
-    config = pycolmap.BundleAdjustmentConfig()
-    for image_id in tri.reg_image_ids():
-        config.add_image(image_id)
-        config.set_constant_rig_from_world_pose(tri.image(image_id).frame_id)
-        config.set_constant_cam_intrinsics(tri.image(image_id).camera_id)
-    before = tri.compute_mean_reprojection_error()
-    pycolmap.create_default_bundle_adjuster(pycolmap.BundleAdjustmentOptions(), config, tri).solve()
-    tri.write(sparse)
-    und = out / "undistorted"
-    pycolmap.undistort_images(und, sparse, out / "images")
-    result = {
-        "images": tri.num_reg_images(),
-        "points": tri.num_points3D(),
-        "mean_track_length": round(tri.compute_mean_track_length(), 2),
-        "mean_observations_per_image": round(tri.compute_mean_observations_per_reg_image(), 1),
-        "reprojection_px_before_ba": round(before, 3),
-        "reprojection_px": round(tri.compute_mean_reprojection_error(), 3),
+    t_tri0 = time.monotonic()
+    result = refine(rec, db_path, out, centres)
+    result |= {
         "pairs": len(pair_list),
+        "verified_pairs": verified_pairs(db_path),
         "seconds": {
             "extract": round(t_extract),
             "match": round(t_match),
-            "triangulate": round(t_tri),
+            "triangulate_and_refine": round(time.monotonic() - t_tri0),
             "total": round(time.monotonic() - t0),
         },
     }
