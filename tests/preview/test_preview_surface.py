@@ -164,21 +164,109 @@ def test_surface_colours_stay_in_range(grey):
 
 
 def test_a_region_missed_by_run_one_is_a_gap_that_run_two_closes(tmp_path):
-    """RC-P3's hold-out on the preview: run 1's depth stops short; run 2 sees past it."""
+    """RC-P3's hold-out on the preview: run 1 walks one side of the arc and never looks past
+    some edges; run 2 walks the other side and sees past them."""
     session = PreviewSession(tmp_path / "work")
-
-    def near_only(depth):
-        return np.where(depth < 2300, depth, 0).astype(np.uint16)
-
+    one, two = [15, 20, 25, 30, 35], [45, 50, 55, 60, 65, 70, 75]
     session.start_run("run-1", ARKIT_HEADER)
-    feed(session, tmp_path, "run-1", AZ, crop=near_only)
+    feed(session, tmp_path, "run-1", one)
     session.end_run("run-1")
     first = {g["id"]: g for g in session.gaps()["gaps"] if g["kind"] == "not_seen"}
-    assert first, "run 1's cut-off depth leaves an edge in the surface"
+    assert first, "run 1 leaves edges no photograph looked past"
     session.start_run("run-2", ARKIT_HEADER)
-    feed(session, tmp_path, "run-2", AZ, start=len(AZ))
+    feed(session, tmp_path, "run-2", two, start=len(one))
     session.end_run("run-2")
     after = {g["id"]: g for g in session.gaps()["gaps"]}
     closed = [g for gid, g in after.items() if gid in first and g["status"]["state"] == "closed"]
     assert closed, "a not_seen gap of run 1 is closed once run 2 sees past the edge"
     assert all(g["closed_in_run"] == "run-2" and g["found_in_run"] == "run-1" for g in closed)
+
+
+def _corner_surface(azimuths):
+    s = surf.Surface(coloured=False)
+    intr = {"fx": sc.FOCAL, "fy": sc.FOCAL, "cx": sc.CX, "cy": sc.CY, "width": sc.W, "height": sc.H}
+    for az in azimuths:
+        centre = sc.arc_centre(az, radius=RADIUS)
+        rot, trans = sc.look_at(centre)
+        w2c = np.eye(4)
+        w2c[:3, :3], w2c[:3, 3] = rot, trans
+        s.integrate(f"{az}", sc.render_depth(centre), intr, w2c)
+    return s
+
+
+def test_incremental_coverage_matches_a_full_recount():
+    """Cells checked once keep their verdicts; the count after a second batch equals a recount."""
+    s = _corner_surface(AZ[:3])
+    tracker = surf.CoverageTracker(0.05)
+    tracker.update(s.extract(), s.views)
+    for az in AZ[3:]:
+        centre = sc.arc_centre(az, radius=RADIUS)
+        rot, trans = sc.look_at(centre)
+        w2c = np.eye(4)
+        w2c[:3, :3], w2c[:3, 3] = rot, trans
+        intr = {"fx": sc.FOCAL, "fy": sc.FOCAL, "cx": sc.CX, "cy": sc.CY}
+        s.integrate(f"{az}", sc.render_depth(centre), intr | {"width": sc.W, "height": sc.H}, w2c)
+    mesh = s.extract()
+    step = tracker.update(mesh, s.views)
+    full = surf.coverage(mesh, s.views, 0.05)
+    assert np.array_equal(step.xyz, full.xyz)
+    assert np.mean(step.seen == full.seen) > 0.99
+    assert np.mean(np.abs(step.n_views - full.n_views) <= 1) > 0.99
+
+
+def test_edges_are_told_apart_by_what_lay_past_them():
+    """A probe past each edge: never looked at, nothing back from near or far, farther, or there."""
+    depth = np.full((200, 200), 1.5, np.float32)
+    depth[80:120, 80:120] = 0.0
+    k = np.array([[100.0, 0, 100], [0, 100.0, 100], [0, 0, 1]])
+    view = surf.View("v", np.eye(4), k, depth)
+    probe = surf.EDGE_PROBE_M
+    mid = np.array(
+        [
+            [0.0 - probe, 0.0, 1.5],  # into the hole from 1.5 m
+            [0.5 - probe, 0.5, 1.5],  # surface at the probe's depth
+            [0.5 - probe, 0.5, 1.0],  # the view saw 1.5 m there: free space
+            [50.0, 0.0, 1.0],  # outside the view
+            [0.0 - probe, 0.0, 3.0],  # into the hole, but from 3 m
+        ]
+    )
+    away = np.tile([1.0, 0.0, 0.0], (len(mid), 1))
+    got = surf.classify_edges(mid, away, [view])
+    want = [surf.NO_DEPTH, surf.SURFACE, surf.OPEN, surf.FRONTIER, surf.FRONTIER]
+    assert got.tolist() == want
+
+
+def test_a_photo_behind_a_backlog_is_placed_and_left_unchecked(tmp_path):
+    session = PreviewSession(tmp_path / "work")
+    session.start_run("run-a", ARKIT_HEADER)
+    centre = sc.arc_centre(30, radius=RADIUS)
+    img = sc.write_jpeg(tmp_path / "a.jpg", sc.render(centre))
+    meta = PhotoMeta(
+        photo_id="000001.jpg",
+        run_id="run-a",
+        sha256="a" * 64,
+        width=sc.W,
+        height=sc.H,
+        fx=sc.FOCAL,
+        fy=sc.FOCAL,
+        cx=sc.CX,
+        cy=sc.CY,
+        pose_record=sc.arkit_record(centre),
+        pose_source="belief",
+    )
+    placed = session.place(img, meta)
+    assert placed[0]["type"] == "photo_placed"
+    assert session.match(meta.uid, behind=4) == []
+    verdicts = session.quality()["images"]
+    assert [v["reason"] for v in verdicts] == ["not_checked"]
+    assert session.snapshot()["cameras"][0]["placed_by"] == "device"
+
+
+def test_incremental_edge_verdicts_match_a_full_pass():
+    s = _corner_surface(AZ[:3])
+    tracker = surf.EdgeTracker()
+    tracker.update(*surf.boundary_edges(s.extract()), s.views)
+    s2 = _corner_surface(AZ)
+    mid, away = surf.boundary_edges(s2.extract())
+    step = tracker.update(mid, away, s2.views)
+    assert np.mean(step == surf.classify_edges(mid, away, s2.views)) > 0.99

@@ -6,17 +6,25 @@ The thresholds are placeholders until RC-P3 measures them; they are stated in th
 With a depth surface (ADR-0001) the region rules read the surface's coverage
 (`recon.surface.coverage`), sampled every `COVERAGE_SAMPLE_M` and grouped in cells of `CELL_M`:
 
-- `not_seen` (scope region): where the surface stops, a connected group of its boundary vertices
-  at least `NOT_SEEN_MIN_EXTENT_M` across, split into pieces of about `EDGE_PIECE_M`.
+- `not_seen` (scope region): where the surface stops because no photograph looked past it from
+  near enough, or too few did for fusion to keep it (`recon.surface.classify_edges`, FRONTIER
+  and SURFACE), a connected group of boundary edges at least `NOT_SEEN_MIN_EXTENT_M` across,
+  split into pieces of about `EDGE_PIECE_M`.
+- `no_depth` (scope region): the same, where photographs looked from near and the sensor
+  returned nothing (NO_DEPTH). An edge the photographs saw past (OPEN) is the object's own and
+  no gap.
 - A region gap covers at least `REGION_MIN_SAMPLES` samples. Each kind lists its
-  `MAX_PER_KIND` largest; `left_out` counts the rest, so none is dropped silently.
-  Severity minor.
+  `MAX_PER_KIND` largest, a gap listed before counting `SHOWN_BONUS` times its size; `left_out`
+  counts the rest, so none is dropped silently. A gap ranked out keeps its id and stays open:
+  it closes only when its region is gone. A listed gap stays while its region keeps
+  `KEEP_SHARE` of the minimum size. Severity minor.
 - `few_photos` (scope region): surface seen by one photograph only. Severity minor.
 - `grazing` (scope region): surface whose most head-on view is steeper than `GRAZING_DEG` from
   its normal. Severity minor.
 - `far` (scope region): surface seen from no nearer than `FAR_M`. Severity minor.
 - `pose_disagreement` (scope region): a component the images built that disagrees with the
-  device's tracking; its photographs stay at the device's poses. Severity minor.
+  device's tracking, while another agrees; its photographs stay at the device's poses.
+  Severity minor.
 
 Without a surface the region rules read the sparse points:
 
@@ -45,6 +53,7 @@ import numpy as np
 from scipy import ndimage
 
 from recon import model as mv
+from recon import surface as surf
 from recon.quality import frame_id
 
 GAP_LIST_VERSION = 1
@@ -63,6 +72,11 @@ EDGE_PIECE_MIN_VERTICES = 20
 REGION_MIN_SAMPLES = 40
 # A gap list is where to point next: the largest few of each kind, and a count of the rest.
 MAX_PER_KIND = 5
+SHOWN_BONUS = 2.0
+# A gap already listed stays while its region keeps this share of the minimum size (samples,
+# edge extent, edge vertices); a new one needs the whole minimum. Without it a region at the
+# threshold blinked in and out from photo to photo (ARKitScenes 42444858, 300 photographs).
+KEEP_SHARE = 0.5
 NOT_SEEN_MIN_EXTENT_M = 1.0
 GRAZING_DEG = 75.0
 FAR_M = 3.0
@@ -80,6 +94,7 @@ class GapTracker:
         self._known: list[dict] = []
         self.first_seen: dict[str, str] = {}
         self.current_run: str | None = None
+        self.shown: set[str] = set()
 
     def begin(self, run_id: str | None) -> None:
         self.current_run = run_id
@@ -122,6 +137,20 @@ class GapTracker:
             self._next += 1
             self._known.append(best)
             self.first_seen[best["id"]] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        best["centre"], best["radius"], best["claimed"] = centre, radius, True
+        return best["id"]
+
+    def keep(self, kind: str, centre: np.ndarray, radius: float, near: float) -> str | None:
+        """The id of a listed, unclaimed gap this region continues, or None; never a new id."""
+        best, best_d = None, None
+        for k in self._known:
+            if k["kind"] != kind or k["id"] not in self.shown or k["claimed"] or k["closed_in_run"]:
+                continue
+            d = float(np.linalg.norm(k["centre"] - centre))
+            if d <= min(k["radius"], radius) + near and (best_d is None or d < best_d):
+                best, best_d = k, d
+        if best is None:
+            return None
         best["centre"], best["radius"], best["claimed"] = centre, radius, True
         return best["id"]
 
@@ -209,7 +238,7 @@ def _sphere(table: mv.PointTable, pts: np.ndarray, units: str) -> tuple[dict, np
 
 def _photos_of(table: mv.PointTable, pts: np.ndarray, inp: mv.Inputs) -> dict:
     """Photo ids and run ids of the photographs that see these points."""
-    by_image = {inp.image_ids[p.uid]: p for p in inp.photos}
+    by_image = {inp.image_ids[p.uid]: p for p in inp.photos if p.uid in inp.image_ids}
     seen = {by_image[i] for q in pts for i in table.images[q] if i in by_image}
     return {
         "photos": sorted(p.photo_id for p in seen),
@@ -449,11 +478,77 @@ _SURFACE_TEXT = {
 }
 
 
-def _largest(groups: list[np.ndarray], kind: str, left_out: dict) -> list[np.ndarray]:
-    groups = sorted(groups, key=len, reverse=True)
-    if len(groups) > MAX_PER_KIND:
-        left_out[kind] = len(groups) - MAX_PER_KIND
-    return groups[:MAX_PER_KIND]
+def _shown(cands: list[dict], kind: str, tracker: GapTracker, left_out: dict) -> list[dict]:
+    """The `MAX_PER_KIND` to list. Every candidate keeps its id, so one ranked out is still open
+    and a gap closes only when its region is gone; one listed before counts `SHOWN_BONUS` times
+    its size, so the list does not trade pins between near equals from photo to photo."""
+
+    def weight(c: dict) -> float:
+        return c["size"] * (SHOWN_BONUS if c["id"] in tracker.shown else 1.0)
+
+    ranked = sorted(cands, key=weight, reverse=True)
+    if len(ranked) > MAX_PER_KIND:
+        left_out[kind] = len(ranked) - MAX_PER_KIND
+    return ranked[:MAX_PER_KIND]
+
+
+def _candidates(
+    xyz: np.ndarray,
+    groups: list[np.ndarray],
+    kind: str,
+    tracker: GapTracker,
+    near: float,
+    weak: list[np.ndarray] = (),
+) -> list[dict]:
+    """Every group that meets the minimum gets an id; a `weak` one, under it but over
+    `KEEP_SHARE` of it, only continues a gap already listed."""
+    out = []
+    for members in sorted(groups, key=len, reverse=True):
+        region, centre, radius = _region(xyz[members])
+        gid = tracker.assign(kind, centre, radius, None, near=near)
+        out.append(
+            {
+                "id": gid,
+                "members": members,
+                "region": region,
+                "centre": centre,
+                "size": len(members),
+            }
+        )
+    for members in sorted(weak, key=len, reverse=True):
+        region, centre, radius = _region(xyz[members])
+        gid = tracker.keep(kind, centre, radius, near)
+        if gid is None:
+            continue
+        out.append(
+            {
+                "id": gid,
+                "members": members,
+                "region": region,
+                "centre": centre,
+                "size": len(members),
+            }
+        )
+    return out
+
+
+def _where(inp: mv.Inputs, centre: np.ndarray) -> str:
+    """Height above the floor and the nearest photograph, so two cards never read the same."""
+    parts = []
+    if inp.floor_z is not None:
+        h = float(centre[2]) - inp.floor_z
+        if h < 0.3:
+            parts.append("at floor level")
+        elif h > 2.0:
+            parts.append(f"high up, {h:.1f} m above the floor")
+        else:
+            parts.append(f"{h:.1f} m above the floor")
+    placed = [p for p in inp.photos if p.pose is not None]
+    if placed:
+        dist = [float(np.linalg.norm(np.asarray(q.pose.centre) - centre)) for q in placed]
+        i = int(np.argmin(dist))
+        parts.append(f"{dist[i]:.1f} m from where {placed[i].photo_id} was taken")
+    return ", ".join(parts)
 
 
 def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
@@ -467,23 +562,25 @@ def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[d
         "far": (cov.min_range_m > FAR_M, "min_range_m_max", FAR_M),
     }
     for kind, (flag, key, limit) in rules.items():
-        groups = [g for g in _cell_groups(cov.xyz, flag) if len(g) >= REGION_MIN_SAMPLES]
-        for members in _largest(groups, kind, left_out):
-            region, centre, radius = _region(cov.xyz[members])
-            gid = tracker.assign(kind, centre, radius, None, near=CELL_M)
+        found = _cell_groups(cov.xyz, flag)
+        groups = [g for g in found if len(g) >= REGION_MIN_SAMPLES]
+        weak = [g for g in found if KEEP_SHARE * REGION_MIN_SAMPLES <= len(g) < REGION_MIN_SAMPLES]
+        cands = _candidates(cov.xyz, groups, kind, tracker, CELL_M, weak)
+        for c in _shown(cands, kind, tracker, left_out):
+            members = c["members"]
             mask = np.zeros(len(cov.xyz), bool)
             mask[members] = True
             title, instruction, why = _SURFACE_TEXT[kind]
             out.append(
                 {
-                    "id": gid,
+                    "id": c["id"],
                     "kind": kind,
                     "scope": "region",
-                    "status": _status(tracker, gid),
+                    "status": _status(tracker, c["id"]),
                     "severity": _severity(
                         "minor", 0.4, f"{len(members)} surface samples; {key} {limit:g}"
                     ),
-                    "region": region,
+                    "region": c["region"],
                     "evidence": {
                         "samples": len(members),
                         **_photos_by_key(inp, cov.seen_by(mask)),
@@ -498,50 +595,95 @@ def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[d
                     "close_when": {key: limit},
                     "viewpoints": [],
                     "landmark": None,
-                    "text": {"title": title, "instruction": instruction, "why": why},
+                    "text": {
+                        "title": title,
+                        "where": _where(inp, c["centre"]),
+                        "instruction": instruction,
+                        "why": why,
+                    },
                     "hints": {"photos": {"min": 2, "target": 3}},
                 }
             )
-    out += _not_seen_gaps(inp, tracker, left_out)
+    out += _edge_gaps(inp, tracker, left_out)
     return out
 
 
-def _not_seen_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
-    edge = inp.boundary
-    if edge is None or len(edge) == 0:
+_EDGE_TEXT = {
+    "not_seen": (
+        "The surface stops here",
+        "Point the phone past this edge, from within 2 m: 2 or 3 photographs that show what "
+        "lies beyond it.",
+        "No photograph looked past this edge from near enough for depth, or only one did.",
+    ),
+    "no_depth": (
+        "The depth sensor returned nothing here",
+        "Nothing to do if it is glass, a mirror or a dark, glossy surface: the full pass fills "
+        "it from the photographs. Otherwise take 2 photographs of it from closer.",
+        "Photographs looked at this part from close by and got no depth back.",
+    ),
+}
+
+
+def _edge_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
+    """Where the surface stops: `not_seen` at the frontier, `no_depth` at a sensor hole.
+
+    An edge where the photographs saw past to something farther is the object's own edge and
+    no gap.
+    """
+    edge, kinds = inp.boundary, inp.boundary_kind
+    if edge is None or len(edge) == 0 or kinds is None:
         return []
-    pieces = []
-    for group in _cell_groups(edge, np.ones(len(edge), bool)):
-        extent_all = float(np.linalg.norm(edge[group].max(axis=0) - edge[group].min(axis=0)))
-        if extent_all >= NOT_SEEN_MIN_EXTENT_M:
-            pieces += _pieces(edge, group)
-    return [_not_seen_gap(inp, tracker, edge, m) for m in _largest(pieces, "not_seen", left_out)]
+    out = []
+    for kind, codes in (
+        ("not_seen", (surf.FRONTIER, surf.SURFACE)),
+        ("no_depth", (surf.NO_DEPTH,)),
+    ):
+        mine = np.flatnonzero(np.isin(kinds, codes))
+        if not len(mine):
+            continue
+        pieces, weak = [], []
+        for group in _cell_groups(edge[mine], np.ones(len(mine), bool)):
+            members = mine[group]
+            span = float(np.linalg.norm(edge[members].max(axis=0) - edge[members].min(axis=0)))
+            if span < KEEP_SHARE * NOT_SEEN_MIN_EXTENT_M:
+                continue
+            for piece in _pieces(edge, members, KEEP_SHARE * EDGE_PIECE_MIN_VERTICES):
+                strong = span >= NOT_SEEN_MIN_EXTENT_M and len(piece) >= EDGE_PIECE_MIN_VERTICES
+                (pieces if strong else weak).append(piece)
+        cands = _candidates(edge, pieces, kind, tracker, CELL_M, weak)
+        out += [
+            _edge_gap(inp, tracker, edge, kind, c) for c in _shown(cands, kind, tracker, left_out)
+        ]
+    return out
 
 
-def _pieces(xyz: np.ndarray, members: np.ndarray) -> list[np.ndarray]:
+def _pieces(
+    xyz: np.ndarray, members: np.ndarray, min_vertices: float = EDGE_PIECE_MIN_VERTICES
+) -> list[np.ndarray]:
     """A long edge split into pieces of about `EDGE_PIECE_M`, so each gap is one place to go."""
     cells = np.floor(xyz[members] / EDGE_PIECE_M).astype(int)
     _, which = np.unique(cells, axis=0, return_inverse=True)
     pieces = [members[which.reshape(-1) == k] for k in range(which.max() + 1)]
-    return [m for m in pieces if len(m) >= EDGE_PIECE_MIN_VERTICES]
+    return [m for m in pieces if len(m) >= min_vertices]
 
 
-def _not_seen_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, members) -> dict:
-    xyz = edge[members]
+def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, c: dict) -> dict:
+    xyz = edge[c["members"]]
     extent = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0)))
-    region, centre, radius = _region(xyz)
-    gid = tracker.assign("not_seen", centre, radius, None, near=CELL_M)
     cov = inp.coverage
-    near = np.linalg.norm(cov.xyz - centre, axis=1) <= radius + CELL_M
+    near = np.linalg.norm(cov.xyz - c["centre"], axis=1) <= c["region"]["radius"] + CELL_M
+    title, instruction, why = _EDGE_TEXT[kind]
     return {
-        "id": gid,
-        "kind": "not_seen",
+        "id": c["id"],
+        "kind": kind,
         "scope": "region",
-        "status": _status(tracker, gid),
-        "severity": _severity("minor", 0.5, f"surface edge {extent:.2f} m across"),
-        "region": region,
+        "status": _status(tracker, c["id"]),
+        "severity": _severity(
+            "minor", 0.5 if kind == "not_seen" else 0.2, f"surface edge {extent:.2f} m across"
+        ),
+        "region": c["region"],
         "evidence": {
-            "edge_vertices": len(members),
+            "edge_vertices": len(c["members"]),
             "extent_m": round(extent, 2),
             **_photos_by_key(inp, cov.seen_by(near)),
         },
@@ -549,17 +691,21 @@ def _not_seen_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, members
         "viewpoints": [],
         "landmark": None,
         "text": {
-            "title": "The surface stops here",
-            "instruction": "Point the phone past this edge: 2 or 3 photographs that show "
-            "what lies beyond it.",
-            "why": "No photograph's depth reached past this edge.",
+            "title": f"{title}: {extent:.1f} m of edge",
+            "where": _where(inp, c["centre"]),
+            "instruction": instruction,
+            "why": why,
         },
         "hints": {"photos": {"min": 2, "target": 3}},
     }
 
 
 def _disagreement_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
+    """A disagreeing component, when another one agrees: with none confirmed anywhere the images
+    failed, not the device, and the quality report's agreement says so instead."""
     out = []
+    if not inp.registered_uids():
+        return out
     by_uid = {p.uid: p for p in inp.photos}
     for d in inp.disagreements:
         photos = [by_uid[u] for u in d["uids"] if u in by_uid and by_uid[u].pose is not None]
@@ -628,6 +774,7 @@ def build_gaps(
     gaps += _disagreement_gaps(inp, tracker)
     for g in gaps:
         tracker.remember(g)
+    tracker.shown = {g["id"] for g in gaps}
     gaps += tracker.closed()
     core = json.dumps([[g["id"], g["kind"], g["status"]["state"]] for g in gaps])
     digest = hashlib.sha256(f"{reconstruction_id}|{RULESET}|{core}".encode()).hexdigest()[:6]
@@ -658,6 +805,10 @@ def build_gaps(
             "edge_piece_min_vertices": EDGE_PIECE_MIN_VERTICES,
             "region_min_samples": REGION_MIN_SAMPLES,
             "max_per_kind": MAX_PER_KIND,
+            "shown_bonus": SHOWN_BONUS,
+            "keep_share": KEEP_SHARE,
+            "edge_probe_m": surf.EDGE_PROBE_M,
+            "no_depth_near_m": surf.NO_DEPTH_NEAR_M,
             "grazing_deg": GRAZING_DEG,
             "far_m": FAR_M,
         },

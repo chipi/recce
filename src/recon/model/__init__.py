@@ -92,9 +92,12 @@ class Inputs:
     runs: list[str]
     conversions: list[dict]
     latencies: list[dict] = field(default_factory=list)
-    # The TSDF surface's coverage and the vertices where it stops (None without depth).
+    # The TSDF surface's coverage, the midpoints of the edges where it stops and why it stops
+    # there (`recon.surface.classify_edges`), and the floor's height (None without depth).
     coverage: Any = None
     boundary: np.ndarray | None = None
+    boundary_kind: np.ndarray | None = None
+    floor_z: float | None = None
     # Components hidden because they disagree with the device, with their photographs.
     disagreements: list[dict] = field(default_factory=list)
 

@@ -441,7 +441,9 @@ without changing them:
 
 - `frame` and `scale_state` repeated; viewpoints are usable as robot goals only when the scale is
   metric and the frame id is the robot's (`usable_as_goal`, `unusable_reason`).
-- `kind`: `thin_angle`, `few_photos`, `photo_not_joined`, `no_scale` now; `holes`,
+- `kind`: on a sparse preview `thin_angle`, `few_photos`, `photo_not_joined`; on a preview with
+  a depth surface (ruleset `gaps-2`, ADR-0001) `not_seen`, `no_depth` (the sensor returned
+  nothing), `few_photos`, `grazing`, `far`, `pose_disagreement`; `no_scale` now; `holes`,
   `blurred_photo`, `missing_colour_reference`, `disconnected_components` later. `scope`:
   `region`, `photo` or `reconstruction`.
 - `severity.level`: `critical`, `major`, `minor`, `info`; a priority per purpose.

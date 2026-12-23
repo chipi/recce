@@ -11,11 +11,20 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 export const RUN_COLOURS = ['#7cc4ff', '#f0b46b', '#b58cff', '#7be0b0'];
 export const UNCONFIRMED = '#8a93a3';
 
-export function severityColour(level?: string) {
-  if (level === 'critical') return '#ff4d4d';
-  if (level === 'major') return '#ff8a3d';
-  if (level === 'minor') return '#ffcf5c';
-  return '#9aa3b2';
+// Pins are coloured by kind: each kind asks for a different thing on site.
+export const GAP_KINDS: Record<string, { colour: string; label: string }> = {
+  not_seen: { colour: '#ff8a3d', label: 'Not seen yet: go there' },
+  no_depth: { colour: '#9aa3b2', label: 'No depth back: glass, dark or glossy' },
+  few_photos: { colour: '#ffcf5c', label: 'Seen by one photo only' },
+  grazing: { colour: '#e07be0', label: 'Seen only at a steep angle' },
+  far: { colour: '#5ce0e6', label: 'Seen only from far away' },
+  pose_disagreement: { colour: '#ff4d4d', label: 'Photos and tracking disagree' },
+  photo_not_joined: { colour: '#ff4d4d', label: 'Photo did not join' },
+  thin_angle: { colour: '#e07be0', label: 'Seen from too narrow an angle' }
+};
+
+export function gapColour(kind: string) {
+  return GAP_KINDS[kind]?.colour ?? '#9aa3b2';
 }
 
 /** A numbered disc that always faces the viewer and draws over what it marks. */
@@ -397,7 +406,7 @@ export class StudioScene {
     gaps.filter((g) => g.status?.state !== 'closed').forEach((g, i) => {
       if (!g.region || g.region.shape !== 'sphere') return;
       const on = g.id === selected;
-      const colour = severityColour(g.severity?.level);
+      const colour = gapColour(g.kind);
       const pin = makePin(i + 1, colour, on);
       pin.position.set(...g.region.centre);
       pin.scale.setScalar(this.scale * (on ? 1.4 : 0.9));

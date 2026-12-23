@@ -1,4 +1,5 @@
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -558,6 +559,7 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
     session._comps = [FakeRecon(squashed)]
     session._comp_aligned = [False]
     session._comp_agreement = {}
+    session._state_lock = threading.RLock()
     orig = s.pycolmap.align_reconstruction_to_locations
     s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
     try:
@@ -567,3 +569,55 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
     assert session._comp_aligned == [False]
     assert session._comp_agreement[0]["agrees"] is False
     assert session._comp_agreement[0]["max_offset_m"] == 3.0
+
+
+def test_a_gap_ranked_out_of_the_list_stays_open_and_a_shown_one_keeps_its_place():
+    from recon import gaps as g
+
+    t = GapTracker()
+    xyz = np.array([[float(i) * 2, 0.0, 0.0] for i in range(7)])
+
+    def groups(sizes):
+        # One sample per region keeps the geometry trivial; the size ranks them.
+        return [np.full(n, i) for i, n in enumerate(sizes)]
+
+    t.begin("r1")
+    left: dict = {}
+    shown = g._shown(
+        g._candidates(xyz, groups([70, 60, 50, 40, 30, 20, 10]), "far", t, 0.15), "far", t, left
+    )
+    for c in shown:
+        t.remember({"id": c["id"], "status": {"state": "open"}})
+    t.shown = {c["id"] for c in shown}
+    first = [c["id"] for c in shown]
+    assert left == {"far": 2}
+    t.finalise("r1")
+    t.begin("r2")
+    # Run 2: the 5th region shrinks below the 6th, but within the bonus; the 1st falls to last.
+    left = {}
+    shown = g._shown(
+        g._candidates(xyz, groups([5, 60, 50, 40, 25, 30, 10]), "far", t, 0.15), "far", t, left
+    )
+    ids = [c["id"] for c in shown]
+    assert first[4] in ids, "a shown gap within the bonus keeps its place"
+    assert first[0] not in ids
+    t.finalise("r2")
+    assert t.closed() == [], "a gap ranked out is still open, not closed"
+
+
+def test_a_listed_gap_stays_while_its_region_keeps_half_the_minimum():
+    from recon import gaps as g
+
+    t = GapTracker()
+    xyz = np.zeros((1, 3))
+    full, half, less = np.zeros(40, int), np.zeros(20, int), np.zeros(19, int)
+    t.begin("r1")
+    first = g._candidates(xyz, [full], "far", t, 0.15)
+    t.shown = {first[0]["id"]}
+    t.begin("r1")
+    kept = g._candidates(xyz, [], "far", t, 0.15, weak=[half])
+    assert [c["id"] for c in kept] == [first[0]["id"]]
+    t.shown = set()
+    t.begin("r1")
+    assert g._candidates(xyz, [], "far", t, 0.15, weak=[half]) == [], "a new gap needs the minimum"
+    assert len(less) < g.KEEP_SHARE * g.REGION_MIN_SAMPLES

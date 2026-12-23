@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { api, subscribe, type Camera, type Gap, type Job, type Snapshot, type StudioEvent } from '#lib/api.ts';
-  import { StudioScene, RUN_COLOURS, UNCONFIRMED, camKey, severityColour } from '#lib/scene.ts';
+  import { StudioScene, RUN_COLOURS, UNCONFIRMED, GAP_KINDS, camKey, gapColour } from '#lib/scene.ts';
   import Ring from '#lib/Ring.svelte';
 
   const id = page.params.id as string;
@@ -337,6 +337,7 @@
   const ms = (x: number) => String(Math.round(x));
   const runOf = (g: Gap) => g.found_in_run ?? g.run_id;
   const openGaps = $derived(gaps.filter((g) => g.status?.state !== 'closed'));
+  const gapKinds = $derived([...new Set(openGaps.map((g) => g.kind))]);
   const leftOutTotal = $derived(Object.values(leftOut).reduce((a, b) => a + b, 0));
   const closedGaps = $derived(gaps.filter((g) => g.status?.state === 'closed'));
   const sheetRows = $derived(datasheet ? flat(datasheet).filter(([k]) => k !== 'datasheet') : []);
@@ -412,7 +413,7 @@
     {#each runs as r, i (r)}<li><i class="mk" style:background={RUN_COLOURS[i % RUN_COLOURS.length]}></i>Photo confirmed by the images, {r}</li>{/each}
     <li><i class="mk hollow" style:border-color={UNCONFIRMED}></i>Photo placed by the phone only</li>
     <li><i class="cam"></i>Latest or picked photo, at the distance it saw</li>
-    <li><i class="pin" style:background={severityColour('minor')}></i>Gap, numbered as in the list</li>
+    {#each gapKinds as k (k)}<li><i class="pin" style:background={gapColour(k)}></i>{GAP_KINDS[k]?.label ?? k.replaceAll('_', ' ')}</li>{/each}
     {#if surface}<li class="toggle"><label><input type="checkbox" bind:checked={showPoints} /> Matched points</label></li>{/if}
   </ul>
   </details>
@@ -458,8 +459,9 @@
         {#if g.evidence?.ring}<Ring seen={g.evidence.ring.seen} />{/if}
         <span class="gtext">
           <span class="row">
-            <b><span class="gnum" style:background={severityColour(g.severity?.level)}>{gi + 1}</span> {g.text?.title ?? g.kind.replaceAll('_', ' ')}</b>
+            <b><span class="gnum" style:background={gapColour(g.kind)}>{gi + 1}</span> {g.text?.title ?? g.kind.replaceAll('_', ' ')}</b>
           </span>
+          {#if g.text?.where}<span class="where">{g.text.where}</span>{/if}
           <span class="meta">
             {#if g.status?.state === 'closed'}<span class="chip ok">closed{g.status.closed_by_run ? ` by ${g.status.closed_by_run}` : ''}</span>{/if}
             {#if runOf(g)}<span class="mono faint">found in {runOf(g)}</span>{/if}
@@ -540,6 +542,7 @@
     position: absolute; right: var(--sp-3); bottom: var(--sp-3); z-index: 1; max-width: 320px; display: grid; gap: var(--sp-1);
     padding: var(--sp-2) var(--sp-3); background: rgba(12, 15, 20, .9); border: 1px solid var(--border); border-radius: var(--r-2); font-size: var(--fs-sm);
   }
+  .gap .where { color: var(--text); font-size: var(--fs-sm); }
   .legend .pin { width: 11px; height: 11px; border-radius: 50%; border: 1px solid #0c0f14; }
   .gnum {
     display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 50%; margin-right: 4px;

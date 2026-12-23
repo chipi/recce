@@ -1,12 +1,16 @@
 """Per-project runtime: one preview session, fed one photograph at a time.
 
-The session is not thread-safe and each `add_photo` is slow, so a single worker thread feeds it in
-upload order; reads take the same lock and so wait for the photograph in flight, not for the queue.
+A session that splits `place` from `match` (ADR-0001) gets three workers: one places photographs
+in upload order the moment they arrive, one matches them in the same order and may lag, and one
+re-extracts the surface, at most one extraction waiting. Such a session locks itself, so reads go
+straight to it. A session with only `add_photo` gets the one match worker and this runtime's
+lock, and reads wait for the photograph in flight.
 """
 
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,9 +38,17 @@ class ProjectRuntime:
         self._bus = bus
         self.lock = threading.Lock()
         self.upload_lock = threading.Lock()
+        self._session_lock = threading.Lock()
         self.executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"preview-{project.id}"
         )
+        self.placer = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"place-{project.id}")
+        self.surfacer = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix=f"surface-{project.id}"
+        )
+        self._surface_waiting = threading.Event()
+        self._matches_waiting = 0
+        self._count_lock = threading.Lock()
         self._session: PreviewLike | None = None
         self._rec_dir: Path | None = None
         # Kept in memory only: a bearer token for a Recce server is not written to the project.
@@ -46,10 +58,15 @@ class ProjectRuntime:
         self._bus.publish(self.project.id, event_type, data)
 
     def _ensure_session(self) -> PreviewLike:
-        if self._session is None:
-            _, self._rec_dir = self.project.new_reconstruction("preview")
-            self._session = self._factory(self._rec_dir)
-        return self._session
+        with self._session_lock:
+            if self._session is None:
+                _, self._rec_dir = self.project.new_reconstruction("preview")
+                self._session = self._factory(self._rec_dir)
+            return self._session
+
+    @property
+    def _split(self) -> bool:
+        return hasattr(self._ensure_session(), "place")
 
     def _emit(self, events: list[dict] | None) -> None:
         # start_run returns nothing: declaring a run changes no model.
@@ -61,55 +78,113 @@ class ProjectRuntime:
             if event_type == "surface_updated":
                 data["file"] = self._product_path(data["file"])
             if event_type == "gaps_updated" and self._rec_dir is not None:
-                body = {"gaps": data.get("gaps", [])}
+                body = {"gaps": data.get("gaps", []), "left_out": data.get("left_out", {})}
                 atomic_write(self._rec_dir / "gaps.json", json.dumps(body).encode())
             self.publish(event_type, data)
 
     def submit_start(self, run_id: str, header: dict):
         def work() -> None:
             try:
-                with self.lock:
-                    events = self._ensure_session().start_run(run_id, header)
+                session = self._ensure_session()
+                if self._split:
+                    events = session.start_run(run_id, header)
+                else:
+                    with self.lock:
+                        events = session.start_run(run_id, header)
                 self._emit(events)
             except Exception:
                 log.exception("start_run failed for %s", run_id)
 
-        return self.executor.submit(work)
+        return self.placer.submit(work)
 
     def submit_photo(self, image_path: Path, record: dict, run_id: str, convention: dict | None):
+        received = time.monotonic()
         photo_id = image_path.name
         run_dir = image_path.parent.parent
 
-        def work() -> None:
+        def held(exc: Exception) -> None:
+            log.exception("preview failed for %s", photo_id)
+            self.publish("photo_held", {"photo_id": photo_id, "reason": f"preview error: {exc!r}"})
+
+        def place() -> None:
             try:
                 meta = make_meta(record, photo_id, run_id, run_dir, convention)
-                with self.lock:
-                    events = self._ensure_session().add_photo(image_path, meta, self._emit)
-                self._emit(events)
+                session = self._ensure_session()
+                if not self._split:
+                    self.executor.submit(whole, session, meta)
+                    return
+                self._emit(session.place(image_path, meta, received))
             except Exception as exc:  # the preview must not kill the worker thread
-                log.exception("preview failed for %s", photo_id)
-                self.publish(
-                    "photo_held", {"photo_id": photo_id, "reason": f"preview error: {exc!r}"}
-                )
+                held(exc)
+                return
+            if session.surface_due():
+                self._queue_surface(session)
+            with self._count_lock:
+                self._matches_waiting += 1
+            self.executor.submit(match, session, meta.uid)
 
-        return self.executor.submit(work)
+        def match(session, uid: str) -> None:
+            with self._count_lock:
+                self._matches_waiting -= 1
+                behind = self._matches_waiting
+            try:
+                self._emit(session.match(uid, behind))
+            except Exception as exc:
+                held(exc)
+
+        def whole(session, meta) -> None:
+            try:
+                with self.lock:
+                    events = session.add_photo(image_path, meta, self._emit)
+                self._emit(events)
+            except Exception as exc:
+                held(exc)
+
+        return self.placer.submit(place)
+
+    def _queue_surface(self, session) -> None:
+        """One extraction runs and at most one waits; the waiting one takes everything fused."""
+        if self._surface_waiting.is_set():
+            return
+        self._surface_waiting.set()
+
+        def work() -> None:
+            self._surface_waiting.clear()
+            try:
+                events = session.refresh_surface()
+                if events:
+                    self._emit(events)
+                    self._emit([session.gaps_event()])
+            except Exception:
+                log.exception("surface refresh failed")
+
+        self.surfacer.submit(work)
 
     def submit_end(self, run_id: str):
         def work() -> None:
             events: list[dict] = []
             try:
-                with self.lock:
-                    session = self._ensure_session()
+                session = self._ensure_session()
+                # Persisted after the events: a gaps event writes only its list, and the full
+                # document is the session's.
+                if self._split:
                     events = session.end_run(run_id) or []
+                    self._emit(events)
                     self._persist(session)
-                self._emit(events)
+                else:
+                    with self.lock:
+                        events = session.end_run(run_id) or []
+                    self._emit(events)
+                    with self.lock:
+                        self._persist(session)
             except Exception:
                 log.exception("end_run failed for %s", run_id)
             # One run_ended per run: the session's own, or this one when it sent none or failed.
             if not any(e.get("type") == "run_ended" for e in events):
                 self.publish("run_ended", {"run_id": run_id})
 
-        return self.executor.submit(work)
+        # Behind every placement queued before it, then behind their matches.
+        return self.placer.submit(lambda: self.executor.submit(work))
 
     def _persist(self, session: PreviewLike) -> None:
         if self._rec_dir is None:
@@ -127,9 +202,13 @@ class ProjectRuntime:
         self.project.set_reconstruction_status(self._rec_dir.name, "done")
 
     def drain(self) -> None:
+        self.placer.submit(lambda: None).result()
         self.executor.submit(lambda: None).result()
+        self.surfacer.submit(lambda: None).result()
 
     def _read(self, live: Callable[[PreviewLike], dict], name: str) -> dict | None:
+        if self._session is not None and self._split:
+            return live(self._session)
         with self.lock:
             if self._session is not None:
                 return live(self._session)
@@ -184,4 +263,5 @@ class ProjectRuntime:
         return None
 
     def shutdown(self) -> None:
-        self.executor.shutdown(wait=False, cancel_futures=True)
+        for pool in (self.placer, self.executor, self.surfacer):
+            pool.shutdown(wait=False, cancel_futures=True)

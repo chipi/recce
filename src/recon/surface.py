@@ -8,6 +8,13 @@ ScalableTSDFVolume returned an empty mesh for every synthetic scene tried (RC-P1
 `coverage` says, per surface sample, how many depth maps saw it, from how far and how obliquely:
 a sample counts as seen by a view when it projects inside the view's depth map and the depth there
 is within `SEEN_TOLERANCE_M` of the sample's own depth.
+
+`classify_edges` says why the surface stops at each boundary edge, from a probe `EDGE_PROBE_M`
+past it: no view looked there, or looked only from farther than `NO_DEPTH_NEAR_M` and got nothing
+back (`FRONTIER`: go there, or closer); views looked from nearer and the sensor returned nothing
+(`NO_DEPTH`: glass, mirrors, dark or glossy surfaces); or views saw through to something farther
+(`OPEN`: the object's own edge); or saw surface there, which fusion did not keep because too few
+views saw it (`SURFACE`).
 """
 
 from __future__ import annotations
@@ -28,6 +35,11 @@ MIN_WEIGHT = 1.0
 BLOCK_RESOLUTION = 16
 INITIAL_BLOCKS = 10000  # the grid grows past this on its own
 SEEN_TOLERANCE_M = 0.05
+EDGE_PROBE_M = 0.10
+OPEN_MARGIN_M = 0.10
+# Proposed: ARKit's confidence falls with range, so nothing back from far is distance, not material.
+NO_DEPTH_NEAR_M = 2.0
+FRONTIER, NO_DEPTH, OPEN, SURFACE = 0, 1, 2, 3
 
 
 def k_matrix(intr: dict, w: int, h: int) -> np.ndarray:
@@ -155,58 +167,106 @@ class Coverage:
         return [k for k, h in zip(self.keys, hit, strict=True) if h]
 
 
+def _check(xyz: np.ndarray, nrm: np.ndarray, view: View):
+    """Which samples `view` saw, and from how far and how obliquely (for those it saw)."""
+    n = len(xyz)
+    cam = xyz @ view.world_to_cam[:3, :3].T + view.world_to_cam[:3, 3]
+    z = cam[:, 2]
+    front = z > 1e-3
+    u = np.full(n, -1)
+    v = np.full(n, -1)
+    u[front] = np.round(view.k[0, 0] * cam[front, 0] / z[front] + view.k[0, 2]).astype(int)
+    v[front] = np.round(view.k[1, 1] * cam[front, 1] / z[front] + view.k[1, 2]).astype(int)
+    h, w = view.depth_m.shape
+    inside = front & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    d = np.zeros(n)
+    d[inside] = view.depth_m[v[inside], u[inside]]
+    seen = inside & (d > 0) & (np.abs(d - z) < SEEN_TOLERANCE_M)
+    if not seen.any():
+        return seen, None, None
+    centre = -view.world_to_cam[:3, :3].T @ view.world_to_cam[:3, 3]
+    ray = xyz[seen] - centre
+    rng = np.linalg.norm(ray, axis=1)
+    cos = np.abs(np.einsum("ij,ij->i", ray / rng[:, None], nrm[seen]))
+    return seen, rng, np.degrees(np.arccos(np.clip(cos, 0.0, 1.0)))
+
+
+def _cell_keys(cells: np.ndarray) -> np.ndarray:
+    c = cells + (1 << 20)
+    return (c[:, 0] << 42) | (c[:, 1] << 21) | c[:, 2]
+
+
+class CoverageTracker:
+    """`coverage` kept up to date: a sample cell checked once against each view stays checked.
+
+    Samples are keyed by their `sample_m` cell, so between extractions only new cells meet every
+    view and old cells meet only the views fused since; a cell the surface no longer has is
+    dropped. A sample keeps the current mesh's position and normal.
+    """
+
+    def __init__(self, sample_m: float) -> None:
+        self.sample_m = sample_m
+        self._keys = np.zeros(0, np.int64)
+        self._range = np.zeros(0)
+        self._angle = np.zeros(0)
+        self._seen = np.zeros((0, 0), bool)
+        self._views = 0
+
+    def update(self, mesh: o3d.geometry.TriangleMesh, views: list[View]) -> Coverage:
+        verts = np.asarray(mesh.vertices)
+        normals = np.asarray(mesh.vertex_normals)
+        if len(verts) == 0:
+            empty = np.zeros(0)
+            none = np.zeros((0, len(views)), bool)
+            keys = [v.key for v in views]
+            return Coverage(np.zeros((0, 3)), np.zeros((0, 3)), empty, empty, empty, none, keys)
+        cells = np.floor(verts / self.sample_m).astype(np.int64)
+        keys, first = np.unique(_cell_keys(cells), return_index=True)
+        xyz, nrm = verts[first], normals[first]
+        n, total = len(keys), len(views)
+        rng = np.full(n, np.inf)
+        ang = np.full(n, 90.0)
+        seen = np.zeros((n, total), bool)
+        old = np.searchsorted(self._keys, keys)
+        known = np.zeros(n, bool)
+        if len(self._keys):
+            known = (old < len(self._keys)) & (
+                self._keys[np.minimum(old, len(self._keys) - 1)] == keys
+            )
+        rng[known] = self._range[old[known]]
+        ang[known] = self._angle[old[known]]
+        seen[known, : self._views] = self._seen[old[known]]
+        for j, view in enumerate(views):
+            rows = np.flatnonzero(~known) if j < self._views else np.arange(n)
+            if not len(rows):
+                continue
+            hit, r, a = _check(xyz[rows], nrm[rows], view)
+            if r is None:
+                continue
+            idx = rows[hit]
+            seen[idx, j] = True
+            rng[idx] = np.minimum(rng[idx], r)
+            ang[idx] = np.minimum(ang[idx], a)
+        self._keys, self._range, self._angle, self._seen = keys, rng, ang, seen
+        self._views = total
+        return Coverage(
+            xyz, nrm, seen.sum(axis=1), rng.copy(), ang.copy(), seen.copy(), [v.key for v in views]
+        )
+
+
 def coverage(mesh: o3d.geometry.TriangleMesh, views: list[View], sample_m: float) -> Coverage:
     """Samples the surface on a `sample_m` grid and checks each sample against every view."""
-    verts = np.asarray(mesh.vertices)
-    normals = np.asarray(mesh.vertex_normals)
-    if len(verts) == 0:
-        empty = np.zeros(0)
-        keys = [v.key for v in views]
-        none = np.zeros((0, len(views)), bool)
-        return Coverage(np.zeros((0, 3)), np.zeros((0, 3)), empty, empty, empty, none, keys)
-    cells = np.floor(verts / sample_m).astype(np.int64)
-    _, first = np.unique(cells, axis=0, return_index=True)
-    xyz, nrm = verts[first], normals[first]
-    n = len(xyz)
-    n_views = np.zeros(n, int)
-    min_range = np.full(n, np.inf)
-    best_angle = np.full(n, 90.0)
-    seen_all = np.zeros((n, len(views)), bool)
-    homo = np.hstack([xyz, np.ones((n, 1))])
-    for j, view in enumerate(views):
-        cam = homo @ view.world_to_cam.T
-        z = cam[:, 2]
-        front = z > 1e-3
-        u = np.full(n, -1)
-        v = np.full(n, -1)
-        u[front] = np.round(view.k[0, 0] * cam[front, 0] / z[front] + view.k[0, 2]).astype(int)
-        v[front] = np.round(view.k[1, 1] * cam[front, 1] / z[front] + view.k[1, 2]).astype(int)
-        h, w = view.depth_m.shape
-        inside = front & (u >= 0) & (u < w) & (v >= 0) & (v < h)
-        d = np.zeros(n)
-        d[inside] = view.depth_m[v[inside], u[inside]]
-        seen = inside & (d > 0) & (np.abs(d - z) < SEEN_TOLERANCE_M)
-        if not seen.any():
-            continue
-        centre = -view.world_to_cam[:3, :3].T @ view.world_to_cam[:3, 3]
-        ray = xyz[seen] - centre
-        rng = np.linalg.norm(ray, axis=1)
-        cos = np.abs(np.einsum("ij,ij->i", ray / rng[:, None], nrm[seen]))
-        angle = np.degrees(np.arccos(np.clip(cos, 0.0, 1.0)))
-        idx = np.flatnonzero(seen)
-        n_views[idx] += 1
-        min_range[idx] = np.minimum(min_range[idx], rng)
-        best_angle[idx] = np.minimum(best_angle[idx], angle)
-        seen_all[idx, j] = True
-    keys = [v.key for v in views]
-    return Coverage(xyz, nrm, n_views, min_range, best_angle, seen_all, keys)
+    return CoverageTracker(sample_m).update(mesh, views)
 
 
-def floor_height(cov: Coverage, bin_m: float = 0.05, share: float = 0.1) -> float | None:
+def floor_height(
+    cov: Coverage, bin_m: float = 0.05, share: float = 0.1, window_bins: int = 3
+) -> float | None:
     """The height of the lowest level holding `share` of the upward-facing surface, or None.
 
     Tables and shelves face up too, so the floor is the lowest well-populated level, not the
-    most populated one.
+    most populated one. A level is `window_bins` bins deep, so a noisy floor spread over a few
+    bins still counts as one.
     """
     up = cov.normal[:, 2] > 0.9
     if up.sum() < 20:
@@ -214,21 +274,108 @@ def floor_height(cov: Coverage, bin_m: float = 0.05, share: float = 0.1) -> floa
     z = cov.xyz[up, 2]
     bins = np.floor((z - z.min()) / bin_m).astype(int)
     counts = np.bincount(bins)
-    for b, n in enumerate(counts):
+    window = np.convolve(counts, np.ones(window_bins, int))[window_bins - 1 :]
+    for b, n in enumerate(window):
         if n >= share * len(z):
-            return round(float(np.median(z[bins == b])), 3)
+            level = (bins >= b) & (bins < b + window_bins)
+            return round(float(np.median(z[level])), 3)
     return None
 
 
-def boundary_vertices(mesh: o3d.geometry.TriangleMesh) -> np.ndarray:
-    """Positions of vertices on an edge used by one triangle only: where the surface stops."""
-    tris = np.asarray(mesh.triangles)
+def boundary_edges(mesh: o3d.geometry.TriangleMesh) -> tuple[np.ndarray, np.ndarray]:
+    """Midpoints of the edges used by one triangle only, and the unit direction leading off the
+    surface across each, in its triangle's plane."""
+    tris = np.asarray(mesh.triangles).astype(np.int64)
     if len(tris) == 0:
-        return np.zeros((0, 3))
-    edges = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
-    uniq, counts = np.unique(edges, axis=0, return_counts=True)
-    ends = np.unique(uniq[counts == 1])
-    return np.asarray(mesh.vertices)[ends]
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    verts = np.asarray(mesh.vertices)
+    pairs = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    third = np.concatenate([tris[:, 2], tris[:, 0], tris[:, 1]])
+    lo, hi = pairs.min(axis=1), pairs.max(axis=1)
+    key = lo * len(verts) + hi
+    _, inverse, counts = np.unique(key, return_inverse=True, return_counts=True)
+    lone = counts[inverse] == 1
+    a, b, c = verts[pairs[lone, 0]], verts[pairs[lone, 1]], verts[third[lone]]
+    mid = (a + b) / 2
+    along = (b - a) / np.maximum(np.linalg.norm(b - a, axis=1, keepdims=True), 1e-9)
+    away = mid - c
+    away -= np.einsum("ij,ij->i", away, along)[:, None] * along
+    away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
+    return mid, away
+
+
+def _probe(probe: np.ndarray, view: View):
+    """What `view` says about each probe: surface there, free space past it, nothing back."""
+    n = len(probe)
+    cam = probe @ view.world_to_cam[:3, :3].T + view.world_to_cam[:3, 3]
+    z = cam[:, 2]
+    front = (z > 1e-3) & (z <= DEPTH_MAX_M)
+    u = np.full(n, -1)
+    v = np.full(n, -1)
+    u[front] = np.round(view.k[0, 0] * cam[front, 0] / z[front] + view.k[0, 2]).astype(int)
+    v[front] = np.round(view.k[1, 1] * cam[front, 1] / z[front] + view.k[1, 2]).astype(int)
+    h, w = view.depth_m.shape
+    inside = front & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    d = np.zeros(n)
+    d[inside] = view.depth_m[v[inside], u[inside]]
+    surface = inside & (d > 0) & (np.abs(d - z) < SEEN_TOLERANCE_M)
+    beyond = inside & (d > z + OPEN_MARGIN_M) & (d <= DEPTH_MAX_M)
+    nothing = inside & (d == 0)
+    return surface, beyond, nothing, z
+
+
+class EdgeTracker:
+    """`classify_edges` kept up to date, like `CoverageTracker`: probes are keyed by their
+    `VOXEL_M` cell, and a cell meets each view once."""
+
+    def __init__(self) -> None:
+        self._keys = np.zeros(0, np.int64)
+        self._found = np.zeros(0, int)
+        self._nothing_z = np.zeros(0)
+        self._views = 0
+
+    def update(self, mid: np.ndarray, away: np.ndarray, views: list[View]) -> np.ndarray:
+        n = len(mid)
+        if n == 0:
+            return np.zeros(0, int)
+        probe = mid + EDGE_PROBE_M * away
+        cells = _cell_keys(np.floor(probe / VOXEL_M).astype(np.int64))
+        keys, first, back = np.unique(cells, return_index=True, return_inverse=True)
+        pts = probe[first]
+        m = len(keys)
+        found = np.full(m, FRONTIER)
+        nothing_z = np.full(m, np.inf)
+        known = np.zeros(m, bool)
+        if len(self._keys):
+            old = np.searchsorted(self._keys, keys)
+            idx = np.minimum(old, len(self._keys) - 1)
+            known = (old < len(self._keys)) & (self._keys[idx] == keys)
+            found[known] = self._found[idx[known]]
+            nothing_z[known] = self._nothing_z[idx[known]]
+        for j, view in enumerate(views):
+            rows = np.flatnonzero(~known) if j < self._views else np.arange(m)
+            if not len(rows):
+                continue
+            surface, beyond, nothing, z = _probe(pts[rows], view)
+            f = found[rows]
+            f = np.where(surface, SURFACE, f)
+            f = np.where(beyond & (f != SURFACE), OPEN, f)
+            f = np.where(nothing & (f == FRONTIER), NO_DEPTH, f)
+            found[rows] = f
+            nothing_z[rows] = np.where(nothing, np.minimum(nothing_z[rows], z), nothing_z[rows])
+        self._keys, self._found, self._nothing_z, self._views = keys, found, nothing_z, len(views)
+        out = np.where((found == NO_DEPTH) & (nothing_z > NO_DEPTH_NEAR_M), FRONTIER, found)
+        return out[back.reshape(-1)]
+
+
+def classify_edges(mid: np.ndarray, away: np.ndarray, views: list[View]) -> np.ndarray:
+    """Per boundary edge, `FRONTIER`, `NO_DEPTH`, `OPEN` or `SURFACE` (module docstring).
+
+    A view counts only where the probe is in front of it, inside its depth map and within
+    `DEPTH_MAX_M`; a view whose depth there is nearer than the probe saw something in front of it
+    and says nothing. The strongest evidence wins, in the order SURFACE, OPEN, NO_DEPTH.
+    """
+    return EdgeTracker().update(mid, away, views)
 
 
 # World is z up; glTF is y up, so the browser copy is rotated -90 degrees about x.

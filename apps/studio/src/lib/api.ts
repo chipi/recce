@@ -105,7 +105,7 @@ export interface Gap {
   severity?: { level: string; score?: number; basis?: string };
   region?: { shape: string; centre: Vec3; radius: number; units?: string };
   evidence?: { points?: number; photos?: string[]; ring?: { bins: number; seen: number[] } };
-  text?: { title?: string; instruction?: string; why?: string };
+  text?: { title?: string; where?: string; instruction?: string; why?: string };
 }
 
 export interface GapsDoc {

@@ -285,6 +285,12 @@ TSDF surface (the full pass's `mesh/tsdf`, run incrementally); steps 2–4 below
 and measure its agreement with the device, and a disagreement is a warning, never a hidden
 photograph. Without a device pose, the steps below build the preview.
 
+Placing a photograph takes milliseconds and matching it about a second, so they run on separate
+workers: one places photographs in upload order as they arrive, one matches them in the same
+order and may lag, and one re-extracts the surface, with at most one extraction waiting. With
+more than three photographs waiting to be matched, a photograph the device placed is left
+unchecked (`not_checked`), so confirmation stays seconds behind the walk instead of minutes.
+
 ```mermaid
 flowchart LR
   A[Photo lands] --> B[Hash, index<br/>reduce to working size]

@@ -7,10 +7,16 @@ it has one, else the latest photographs), and joins a sparse model through pycol
 `IncrementalMapper`. With device poses that join only confirms the photograph and measures its
 agreement with the device; without them it is the only way a photograph is placed. A photograph
 that does not join is held and retried after later ones and at `end_run`. See RC-04 §4.
+
+Placing a photograph takes milliseconds and matching it a second or more, so they are separate
+calls: `place`, then `match` (in placement order), with `refresh_surface` when `surface_due`. The
+three may run on different threads; `add_photo` runs them in turn. Locks are taken in the order
+model, then state; the surface lock is never held with either.
 """
 
 import dataclasses
 import math
+import threading
 import time
 from pathlib import Path
 
@@ -54,20 +60,27 @@ SURFACE_EVERY_S = 3.0
 # The browser copy merges vertices on this grid; the gap rules read the full surface.
 SURFACE_DISPLAY_M = 0.04
 COVERAGE_SAMPLE_M = 0.05
+# Matching a photograph costs about 1.3 s on a laptop core (ARKitScenes 42444858, 300 photos at
+# 2 a second): it fell 51 s behind. With more than this many waiting behind it, a photograph the
+# device placed is left unchecked, so confirmation stays seconds behind the walk.
+MATCH_BACKLOG_MAX = 3
 
 
 class PreviewError(RuntimeError):
     """A photograph or run the preview cannot take at all."""
 
 
-def choose_pairs(index: int, photos: list[PhotoMeta], k: int = PAIRS_PER_PHOTO) -> list[int]:
+def choose_pairs(
+    index: int, photos: list[PhotoMeta], k: int = PAIRS_PER_PHOTO, eligible=None
+) -> list[int]:
     """Indices of earlier photographs to match photograph `index` against.
 
     With a prior on both: the k nearest by camera position among those looking the same way
     (optical axes within 90 degrees). Otherwise the k most recent. Never every other photograph.
+    `eligible`, when given, holds the indices that may be chosen (those with features).
     """
     me = photos[index]
-    earlier = range(index)
+    earlier = [j for j in range(index) if eligible is None or j in eligible]
     if me.pose is not None:
         ranked = []
         for j in earlier:
@@ -116,6 +129,7 @@ class PreviewSession:
         self._comp_agreement: dict[int, dict] = {}
         self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
+        self._skipped: set[str] = set()
         self._emitted_points: set[tuple[int, int]] = set()
         self._ended = False
         self._received: dict[str, float] = {}
@@ -126,59 +140,117 @@ class PreviewSession:
         self._surface: surf.Surface | None = None
         self._surface_mesh = None
         self._coverage: surf.Coverage | None = None
+        self._coverage_tracker = surf.CoverageTracker(COVERAGE_SAMPLE_M)
+        self._edge_tracker = surf.EdgeTracker()
         self._boundary = np.zeros((0, 3))
+        self._boundary_kind = np.zeros(0, int)
         self._surface_version = 0
+        self._surface_views = 0
         self._fused_since = 0
-        self._extracted_at = 0.0
+        # Counted from creation: a first extraction from one photograph is all holes.
+        self._extracted_at = time.monotonic()
         self._depth_m: dict[str, float] = {}
         self._floor_z: float | None = None
+        # model: pycolmap's database and components, the gap tracker; held through a match.
+        # state: the photograph lists and every dict beside them; held for moments.
+        self._model_lock = threading.RLock()
+        self._state_lock = threading.RLock()
+        self._surface_lock = threading.Lock()
 
     def start_run(self, run_id: str, header: dict | None = None) -> None:
         """Declare a run: its pose convention, frame, clock and depth registration."""
-        if run_id in self._runs:
-            raise PreviewError(f"run {run_id} already started")
-        self._runs[run_id] = RunHeader.from_dict(header)
-        self._run_order.append(run_id)
+        with self._state_lock:
+            if run_id in self._runs:
+                raise PreviewError(f"run {run_id} already started")
+            self._runs[run_id] = RunHeader.from_dict(header)
+            self._run_order.append(run_id)
 
     def add_photo(self, image_path: Path, meta: PhotoMeta, on_event=None) -> list[Event]:
-        """Take one photograph; returns its events.
+        """Take one photograph: place it, refresh the surface when due, then match it.
 
         `on_event`, when given, receives the placement and surface events as soon as they exist,
         before matching starts; they are then not repeated in the returned list.
         """
-        received = time.monotonic()
-        if meta.run_id not in self._runs:
-            self.start_run(meta.run_id)
-        if meta.uid in self._image_ids:
-            raise PreviewError(f"{meta.uid} was already added")
-        meta = self._ingest_pose(meta)
-        index = len(self._photos)
-        name = f"{index:06d}.jpg"
-        self._prepare_image(Path(image_path), meta, name)
-        self._photos.append(meta)
-        self._names[meta.uid] = name
-        self._received[meta.uid] = received
-        self._ended = False
-        self._run_order = [r for r in self._run_order if r != meta.run_id] + [meta.run_id]
-        early: list[Event] = []
-        if meta.prior_usable:
-            early.append(self._placed_event(meta.uid))
-            early += self._fuse(meta, name)
+        early = self.place(image_path, meta)
+        if self.surface_due():
+            early += self.refresh_surface()
         if on_event is not None and early:
             on_event(early)
             early = []
-        self._image_ids[meta.uid] = self._extract(name, meta)
-        self._match(index)
-        events = early + self._register_pending(trigger=meta.uid)
-        gaps_event = self._gaps_event()
-        gaps_event.update(photo_id=meta.photo_id, run_id=meta.run_id)
-        gaps_event["latency_s"] = time.monotonic() - received
-        self._latency_record(meta.uid)["received_to_gaps_s"] = gaps_event["latency_s"]
-        events.append(gaps_event)
+        return early + self.match(meta.uid)
+
+    def place(
+        self, image_path: Path, meta: PhotoMeta, received: float | None = None
+    ) -> list[Event]:
+        """Store the photograph and, with a usable prior, place it and fuse its depth.
+
+        `received` is the `time.monotonic()` of its arrival, which the latency record counts from;
+        by default, now.
+        """
+        received = time.monotonic() if received is None else received
+        with self._state_lock:
+            if meta.run_id not in self._runs:
+                self.start_run(meta.run_id)
+            if meta.uid in self._names:
+                raise PreviewError(f"{meta.uid} was already added")
+            meta = self._ingest_pose(meta)
+            name = f"{len(self._photos):06d}.jpg"
+            self._prepare_image(Path(image_path), meta, name)
+            self._photos.append(meta)
+            self._names[meta.uid] = name
+            self._received[meta.uid] = received
+            self._ended = False
+            self._run_order = [r for r in self._run_order if r != meta.run_id] + [meta.run_id]
+        if not meta.prior_usable:
+            return []
+        events = [self._placed_event(meta.uid)]
+        self._fuse(meta, name)
         return events
+
+    def match(self, uid: str, behind: int = 0) -> list[Event]:
+        """Features, matching and registration for a placed photograph, then the gaps.
+
+        `behind` is how many photographs wait to be matched after this one; past
+        `MATCH_BACKLOG_MAX` a photograph the device placed is skipped and stays unchecked.
+        """
+        with self._model_lock:
+            with self._state_lock:
+                index = next(i for i, p in enumerate(self._photos) if p.uid == uid)
+                meta, name = self._photos[index], self._names[uid]
+                if behind > MATCH_BACKLOG_MAX and meta.prior_usable:
+                    self._skipped.add(uid)
+                    return []
+            iid = self._extract(name, meta)
+            with self._state_lock:
+                self._image_ids[uid] = iid
+            self._match(index)
+            events = self._register_pending(trigger=uid)
+            gaps_event = self._gaps_event()
+            gaps_event.update(photo_id=meta.photo_id, run_id=meta.run_id)
+            with self._state_lock:
+                gaps_event["latency_s"] = time.monotonic() - self._received[uid]
+                self._latency_record(uid)["received_to_gaps_s"] = gaps_event["latency_s"]
+            events.append(gaps_event)
+            return events
+
+    def surface_due(self) -> bool:
+        with self._surface_lock:
+            if not self._fused_since:
+                return False
+            return self._fused_since >= SURFACE_EVERY_PHOTOS or (
+                time.monotonic() - self._extracted_at >= SURFACE_EVERY_S
+            )
+
+    def gaps_event(self) -> Event:
+        """The current gap list as an event, for a caller that refreshed the surface."""
+        return self._gaps_event()
 
     def end_run(self, run_id: str | None = None) -> list[Event]:
         """Global adjustment, a last retry of held photographs, and the run's gap verdicts."""
+        with self._model_lock:
+            return self._end_run(run_id)
+
+    def _end_run(self, run_id: str | None) -> list[Event]:
         run_id = run_id or (self._run_order[-1] if self._run_order else None)
         if run_id not in self._runs:
             raise PreviewError(f"run {run_id} was never started")
@@ -191,9 +263,9 @@ class PreviewSession:
                 events.append(
                     self._points_reset_event() if self._has_priors else self._reset_event()
                 )
-        if self._surface is not None and self._fused_since:
-            events += self._extract_surface()
-        self._run_order = [r for r in self._run_order if r != run_id] + [run_id]
+        events += self.refresh_surface()
+        with self._state_lock:
+            self._run_order = [r for r in self._run_order if r != run_id] + [run_id]
         self.gaps()
         self._gap_tracker.finalise(run_id)
         events.append(self._gaps_event())
@@ -201,37 +273,45 @@ class PreviewSession:
         return events
 
     def snapshot(self) -> dict:
-        snap = model_view.snapshot(
-            self._visible(),
-            self._photos,
-            self._image_ids,
-            scale_state=self.scale_state,
-            frame=self._frame_brief(),
-            place_by_prior=self._aligned,
-        )
-        snap["surface"] = (
-            {
-                "version": self._surface_version,
-                "file": "products/surface.glb",
-                "views": len(self._surface.views),
-            }
-            if self._surface_version
-            else None
-        )
-        snap["floor_z"] = self._floor_z
-        snap["latency"] = quality_state.latency_summary(self.latencies())
+        with self._model_lock:
+            with self._state_lock:
+                photos, image_ids = list(self._photos), dict(self._image_ids)
+                depth_m, latencies = dict(self._depth_m), self.latencies()
+                surface = (
+                    {
+                        "version": self._surface_version,
+                        "file": "products/surface.glb",
+                        "views": self._surface_views,
+                    }
+                    if self._surface_version
+                    else None
+                )
+                floor_z = self._floor_z
+            snap = model_view.snapshot(
+                self._visible(),
+                photos,
+                image_ids,
+                scale_state=self.scale_state,
+                frame=self._frame_brief(),
+                place_by_prior=self._aligned,
+            )
+        snap["surface"] = surface
+        snap["floor_z"] = floor_z
+        snap["latency"] = quality_state.latency_summary(latencies)
         for cam in snap["cameras"]:
-            cam["depth_m"] = self._depth_m.get(f"{cam['run_id']}/{cam['photo_id']}")
+            cam["depth_m"] = depth_m.get(f"{cam['run_id']}/{cam['photo_id']}")
         return snap
 
     def gaps(self) -> dict:
-        current = self._run_order[-1] if self._run_order else None
-        return gap_rules.build_gaps(self._inputs(), self._gap_tracker, self._rec_id, current)
+        with self._model_lock:
+            current = self._run_order[-1] if self._run_order else None
+            return gap_rules.build_gaps(self._inputs(), self._gap_tracker, self._rec_id, current)
 
     def quality(self) -> dict:
-        q = quality_state.build_quality(self._inputs())
-        q["registration"]["agreement_with_device"] = self._agreement()
-        return q
+        with self._model_lock:
+            q = quality_state.build_quality(self._inputs())
+            q["registration"]["agreement_with_device"] = self._agreement()
+            return q
 
     def _agreement(self) -> list[dict]:
         """Each component checked against the device's tracking; a disagreeing one is not drawn."""
@@ -241,7 +321,8 @@ class PreviewSession:
         ]
 
     def datasheet(self) -> dict:
-        return quality_state.build_datasheet(self._inputs(), self._rec_id)
+        with self._model_lock:
+            return quality_state.build_datasheet(self._inputs(), self._rec_id)
 
     def latencies(self) -> list[dict]:
         """Per photograph: seconds from receipt to registered and to gaps updated.
@@ -249,7 +330,8 @@ class PreviewSession:
         `source_pixels` is the size decoded and reduced; a figure from small frames understates
         the cost of 12 MP HEICs and must say so beside it.
         """
-        return [dict(v) for v in self._latency.values()]
+        with self._state_lock:
+            return [dict(v) for v in self._latency.values()]
 
     @property
     def scale_state(self) -> str:
@@ -260,18 +342,19 @@ class PreviewSession:
         return [dict(c) for c in self._conversions]
 
     def _latency_record(self, uid: str) -> dict:
-        if uid not in self._latency:
-            meta = next(p for p in self._photos if p.uid == uid)
-            self._latency[uid] = {
-                "photo_id": meta.photo_id,
-                "run_id": meta.run_id,
-                "source_pixels": meta.width * meta.height,
-                "working_long_side": self.working_long_side,
-                "received_to_placed_s": None,
-                "received_to_registered_s": None,
-                "received_to_gaps_s": None,
-            }
-        return self._latency[uid]
+        with self._state_lock:
+            if uid not in self._latency:
+                meta = next(p for p in self._photos if p.uid == uid)
+                self._latency[uid] = {
+                    "photo_id": meta.photo_id,
+                    "run_id": meta.run_id,
+                    "source_pixels": meta.width * meta.height,
+                    "working_long_side": self.working_long_side,
+                    "received_to_placed_s": None,
+                    "received_to_registered_s": None,
+                    "received_to_gaps_s": None,
+                }
+            return self._latency[uid]
 
     def _ingest_pose(self, meta: PhotoMeta) -> PhotoMeta:
         """Convert a wire pose by the run's declared convention and record the conversion."""
@@ -364,7 +447,10 @@ class PreviewSession:
             db.close()
 
     def _match(self, index: int) -> None:
-        partners = choose_pairs(index, self._photos)
+        with self._state_lock:
+            photos = list(self._photos)
+            eligible = {i for i, p in enumerate(photos) if p.uid in self._image_ids}
+        partners = choose_pairs(index, photos, eligible=eligible)
         if not partners:
             return
         mine = self._names[self._photos[index].uid]
@@ -420,7 +506,7 @@ class PreviewSession:
             newly += seeded
         del mapper, cache
         registered = self._registered_ids()
-        todo = [p.uid for p in self._photos if self._image_ids[p.uid] not in registered]
+        todo = [p.uid for p in self._matched() if self._image_ids[p.uid] not in registered]
         for uid in todo:
             self._note_hold(uid)
         return self._events_for(newly, todo, trigger)
@@ -432,7 +518,7 @@ class PreviewSession:
         while progress:
             progress = False
             registered = self._registered_ids()
-            for p in self._photos:
+            for p in self._matched():
                 iid = self._image_ids[p.uid]
                 # An image with no verified pair is not in the cache; the mapper cannot take it.
                 if iid in registered or not cache.exists_image(iid):
@@ -498,6 +584,11 @@ class PreviewSession:
         entry["reason"] = model_view.not_joined_reason(
             self._db_path, self._image_ids, uid, self._registered_ids()
         )["reason_code"]
+
+    def _matched(self) -> list[PhotoMeta]:
+        """Photographs that have been through `match`; later ones are placed only."""
+        with self._state_lock:
+            return [p for p in self._photos if p.uid in self._image_ids]
 
     def _registered_ids(self) -> set[int]:
         return {int(i) for r in self._comps for i in r.reg_image_ids()}
@@ -585,9 +676,10 @@ class PreviewSession:
 
     def _placed_event(self, uid: str) -> Event:
         """The photograph at the device's pose, before any matching (ADR-0001)."""
-        cam = self._camera(uid)
-        latency = time.monotonic() - self._received[uid]
-        self._latency_record(uid)["received_to_placed_s"] = latency
+        with self._state_lock:
+            cam = self._camera(uid, visible={})
+            latency = time.monotonic() - self._received[uid]
+            self._latency_record(uid)["received_to_placed_s"] = latency
         return {"type": "photo_placed", "camera": cam, "latency_s": latency}
 
     def _confirmed_events(self) -> list[Event]:
@@ -621,10 +713,10 @@ class PreviewSession:
         }
         return {"type": "points_reset", "points": snap["points"], "cameras": snap["cameras"]}
 
-    def _fuse(self, meta: PhotoMeta, name: str) -> list[Event]:
-        """Fuse the photograph's depth into the surface; re-extract it when due."""
+    def _fuse(self, meta: PhotoMeta, name: str) -> None:
+        """Fuse the photograph's depth into the surface; `refresh_surface` extracts it."""
         if meta.depth_path is None or not Path(meta.depth_path).is_file():
-            return []
+            return
         depth = np.asarray(Image.open(meta.depth_path))
         conf = None
         if meta.confidence_path is not None and Path(meta.confidence_path).is_file():
@@ -643,42 +735,64 @@ class PreviewSession:
         world_to_cam = np.eye(4)
         world_to_cam[:3, :3] = np.asarray(meta.pose.rot, dtype=float)
         world_to_cam[:3, 3] = np.asarray(meta.pose.trans, dtype=float)
-        if self._surface is None:
-            self._surface = surf.Surface()
-        if not self._surface.integrate(meta.uid, depth, intr, world_to_cam, rgb):
-            return []
+        with self._surface_lock:
+            if self._surface is None:
+                self._surface = surf.Surface()
+            if not self._surface.integrate(meta.uid, depth, intr, world_to_cam, rgb):
+                return
+            self._fused_since += 1
         valid = depth[(depth > 0) & (depth < surf.DEPTH_MAX_M * 1000)]
-        self._depth_m[meta.uid] = round(float(np.median(valid)) / 1000.0, 3)
-        self._fused_since += 1
-        due = self._fused_since >= SURFACE_EVERY_PHOTOS or (
-            time.monotonic() - self._extracted_at >= SURFACE_EVERY_S
-        )
-        return self._extract_surface() if due else []
+        with self._state_lock:
+            self._depth_m[meta.uid] = round(float(np.median(valid)) / 1000.0, 3)
 
-    def _extract_surface(self) -> list[Event]:
-        t0 = time.monotonic()
-        mesh = self._surface.extract()
-        self._surface_mesh = mesh
-        self._coverage = surf.coverage(mesh, self._surface.views, COVERAGE_SAMPLE_M)
-        self._boundary = surf.boundary_vertices(mesh)
-        self._floor_z = surf.floor_height(self._coverage)
-        self._surface_version += 1
-        products = self.workdir / "products"
-        products.mkdir(exist_ok=True)
-        tmp = products / "surface.glb.tmp"
-        tmp.write_bytes(surf.to_glb(mesh, SURFACE_DISPLAY_M))
-        tmp.replace(products / "surface.glb")
-        self._fused_since = 0
-        self._extracted_at = time.monotonic()
+    def refresh_surface(self) -> list[Event]:
+        """Extract the surface from what is fused, write it for the Studio, recompute coverage."""
+        steps: dict[str, float] = {}
+        t0 = mark = time.monotonic()
+
+        def lap(name: str) -> None:
+            nonlocal mark
+            now = time.monotonic()
+            steps[name] = round(now - mark, 3)
+            mark = now
+
+        with self._surface_lock:
+            if self._surface is None or not self._fused_since:
+                return []
+            mesh = self._surface.extract()
+            views = list(self._surface.views)
+            self._fused_since = 0
+            self._extracted_at = time.monotonic()
+        lap("extract")
+        coverage = self._coverage_tracker.update(mesh, views)
+        lap("coverage")
+        boundary, away = surf.boundary_edges(mesh)
+        boundary_kind = self._edge_tracker.update(boundary, away, views)
+        lap("edges")
+        floor_z = surf.floor_height(coverage)
+        glb = surf.to_glb(mesh, SURFACE_DISPLAY_M)
+        lap("glb")
+        with self._state_lock:
+            self._surface_version += 1
+            version = self._surface_version
+            products = self.workdir / "products"
+            products.mkdir(exist_ok=True)
+            tmp = products / "surface.glb.tmp"
+            tmp.write_bytes(glb)
+            tmp.replace(products / "surface.glb")
+            self._surface_mesh, self._coverage, self._boundary = mesh, coverage, boundary
+            self._boundary_kind = boundary_kind
+            self._floor_z, self._surface_views = floor_z, len(views)
         return [
             {
                 "type": "surface_updated",
-                "version": self._surface_version,
+                "version": version,
                 "file": "products/surface.glb",
-                "floor_z": self._floor_z,
+                "floor_z": floor_z,
                 "triangles": len(mesh.triangles),
-                "views": len(self._surface.views),
-                "extract_s": round(self._extracted_at - t0, 3),
+                "views": len(views),
+                "extract_s": round(time.monotonic() - t0, 3),
+                "steps_s": steps,
             }
         ]
 
@@ -715,7 +829,7 @@ class PreviewSession:
     def _align_component(self, ci: int) -> bool:
         recon = self._comps[ci]
         names, locations, iids = [], [], []
-        for p in self._photos:
+        for p in self._matched():
             iid = self._image_ids[p.uid]
             if p.prior_usable and recon.exists_image(iid) and recon.image(iid).has_pose:
                 names.append(self._names[p.uid])
@@ -789,6 +903,8 @@ class PreviewSession:
     def _held_view(self) -> dict[str, dict]:
         """Held photographs, plus those in a component that is not drawn, with its reason."""
         held = dict(self._held)
+        for uid in self._skipped:
+            held[uid] = {"trials": 0, "since": 0, "reason": "not_checked"}
         visible = self._visible()
         by_id = {v: k for k, v in self._image_ids.items()}
         for ci, recon in enumerate(self._comps):
@@ -814,10 +930,14 @@ class PreviewSession:
         return out
 
     def _inputs(self) -> model_view.Inputs:
+        with self._state_lock:
+            return self._inputs_locked()
+
+    def _inputs_locked(self) -> model_view.Inputs:
         return model_view.Inputs(
             comps=self._visible(),
-            photos=self._photos,
-            image_ids=self._image_ids,
+            photos=list(self._photos),
+            image_ids=dict(self._image_ids),
             held=self._held_view(),
             db_path=self._db_path,
             aligned=self._aligned,
@@ -829,5 +949,7 @@ class PreviewSession:
             latencies=self.latencies(),
             coverage=self._coverage,
             boundary=self._boundary,
+            boundary_kind=self._boundary_kind,
+            floor_z=self._floor_z,
             disagreements=self._disagreements(),
         )
