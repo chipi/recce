@@ -134,7 +134,7 @@
 <div class={['app', sheet && `sheet-${sheet}`]}>
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
-    <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} />
+    <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} />
   </aside>
 
   <div class="view">

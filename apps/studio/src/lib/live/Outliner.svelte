@@ -1,5 +1,6 @@
 <script lang="ts">
   // The outliner (RC-M1): layers to show or hide, runs, counts, latencies, what has no place.
+  import type { RunRow } from '../api.ts';
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import { heldKey, runVar } from '../model.ts';
@@ -8,7 +9,31 @@
   import Eye from 'phosphor-svelte/lib/EyeIcon';
   import EyeSlash from 'phosphor-svelte/lib/EyeSlashIcon';
 
-  let { store, layers = $bindable(), fullMesh }: { store: ProjectStore; layers: Layers; fullMesh: boolean } = $props();
+  let {
+    store,
+    layers = $bindable(),
+    fullMesh,
+    catalogRuns = []
+  }: { store: ProjectStore; layers: Layers; fullMesh: boolean; catalogRuns?: RunRow[] } = $props();
+  // Every run the catalog holds, with what the preview made of it; a run the preview never saw
+  // (an import it could not place) still shows, with its stored count.
+  const runRows = $derived.by(() => {
+    const seen = new Map(store.perRun.map((r, i) => [r.id, { ...r, i }]));
+    const ids = [...new Set([...catalogRuns.map((r) => r.run_id), ...store.perRun.map((r) => r.id)])];
+    return ids.map((id) => {
+      const live = seen.get(id);
+      const row = catalogRuns.find((r) => r.run_id === id);
+      return {
+        id,
+        i: live?.i ?? store.s.runs.length,
+        // The catalog count is read once; during a capture the preview runs ahead of it.
+        stored: Math.max(row?.photos ?? 0, live?.placed ?? 0),
+        placed: live?.placed ?? 0,
+        confirmed: live?.confirmed ?? 0,
+        imported: row?.device === 'import'
+      };
+    });
+  });
   const s = $derived(store.s);
   const ms = (x: number) => String(Math.round(x));
   const rows = $derived.by(() => {
@@ -33,15 +58,15 @@
   {/each}
 </Panel>
 
-<Panel title="Runs" meta={String(store.perRun.length)}>
-  {#each store.perRun as r, i (r.id)}
-    <div class="row static" title="{r.placed} placed, {r.confirmed} confirmed by the images">
-      <span class="sw round" style:background={runVar(i)}></span>
+<Panel title="Runs" meta={String(runRows.length)}>
+  {#each runRows as r (r.id)}
+    <div class="row static" title="{r.stored} stored, {r.placed} placed, {r.confirmed} confirmed by the images{r.imported ? '; imported' : ''}">
+      <span class="sw round" style:background={runVar(r.i)}></span>
       <span class="mono">{r.id}</span>
-      <span class="sub end">{r.placed} · {r.confirmed} confirmed</span>
+      <span class="sub end">{r.placed} / {r.stored} placed{r.confirmed ? ` · ${r.confirmed} confirmed` : ''}</span>
     </div>
   {:else}
-    <p class="note">No run yet. A run starts when the phone sends its first photograph.</p>
+    <p class="note">No run yet. A run starts when the phone sends its first photograph, or with an import.</p>
   {/each}
 </Panel>
 

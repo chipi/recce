@@ -125,3 +125,17 @@ test('the snapshot counts every photograph it holds as received', () => {
   assert.equal(s.frameName, 'arkit, +z up');
   assert.equal(s.latest, 'run-a/1.png', 'a photograph with no place is never the latest');
 });
+
+test('after the engine restarts its numbers start again, and the new snapshot lets them in', () => {
+  const s = emptyState();
+  const p = emptyPoints();
+  applySnapshot(s, p, snapshot([cam('1.png')], 500));
+  applyEvent(s, p, { seq: 501, type: 'photo_placed', data: { camera: cam('2.png') } });
+  // The engine restarted: the store catches up from a snapshot numbered from 0 again.
+  applySnapshot(s, p, snapshot([cam('1.png'), cam('2.png')], 3));
+  applyGaps(s, { seq: 3, gaps: [{ id: 'g1', kind: 'not_seen' }] });
+  applyEvent(s, p, { seq: 4, type: 'photo_placed', data: { camera: cam('3.png') } });
+  assert.deepEqual(s.order, ['run-a/1.png', 'run-a/2.png', 'run-a/3.png']);
+  assert.equal(s.gaps.length, 1, 'the gap list numbered from the restart is not taken as older');
+  assert.equal(s.seq, 4);
+});

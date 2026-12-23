@@ -74,6 +74,10 @@ def test_photos_are_placed_while_matching_lags(tmp_path):
     bus = Bus()
     rt = ProjectRuntime(project, SlowMatch, bus)
     run_id = project.create_run("capture_set", None, {})
+    # As the run route does before any photograph: the session and its catalog row are made
+    # here, so the first photograph's wait measures placing, not setting up (owner, 2026-12-23).
+    rt.submit_start(run_id, {})
+    rt.drain()
     sent: dict[str, float] = {}
     for i in range(1, 7):
         stored = project.store_photo(
@@ -158,6 +162,8 @@ def test_the_surface_refreshes_when_due_with_no_photograph_after(tmp_path):
     bus = Bus()
     rt = ProjectRuntime(project, ClockSurface, bus)
     run_id = project.create_run("capture_set", None, {})
+    rt.submit_start(run_id, {})
+    rt.drain()
     stored = project.store_photo(
         run_id, 1, "png", png_bytes(), "sha1", {**record(1), "width": 64, "height": 48}, 64, 48
     )
@@ -168,8 +174,11 @@ def test_the_surface_refreshes_when_due_with_no_photograph_after(tmp_path):
     rt.shutdown()
 
 
-def wait_for(bus: Bus, *kinds: str, timeout_s: float = 3.0) -> list[str]:
-    """The event kinds so far, once every one asked for has arrived or the time is up."""
+def wait_for(bus: Bus, *kinds: str, timeout_s: float = 10.0) -> list[str]:
+    """The event kinds so far, once every one asked for has arrived or the time is up.
+
+    The limit is only how long to wait: under a parallel load the catalog's first write
+    stalled for seconds on btrfs (2026-12-23), and the test returns the moment it is done."""
     deadline = time.monotonic() + timeout_s
     while True:
         with bus.lock:
@@ -186,6 +195,8 @@ def test_a_photograph_fused_while_the_timer_waits_is_refreshed_too(tmp_path):
     bus = Bus()
     rt = ProjectRuntime(project, ClockSurface, bus)
     run_id = project.create_run("capture_set", None, {})
+    rt.submit_start(run_id, {})
+    rt.drain()
     for i in (1, 2):
         stored = project.store_photo(
             run_id,

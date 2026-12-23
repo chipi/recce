@@ -33,6 +33,7 @@ from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
+from recon.service.calibration import intrinsics_from_exif
 from recon.service.events import EventBus
 from recon.service.fullpass import (
     ClientFactory,
@@ -266,6 +267,19 @@ def _detail(resp: httpx.Response) -> str | None:
     return body.get("detail") if isinstance(body, dict) else None
 
 
+def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
+    """A file's bytes, format and size, or None when it is too large or not a photograph."""
+    try:
+        if path.stat().st_size > MAX_UPLOAD_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    fmt = sniff_format(data)
+    size = _image_size(data) if fmt else None
+    return (data, fmt, size) if fmt and size else None
+
+
 def store_upload(
     project: Project, rt: ProjectRuntime, run_id: str, record: dict, up: Upload
 ) -> tuple[dict, bool]:
@@ -493,39 +507,41 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def _import_thread(project: Project, rt: ProjectRuntime, run: dict, files: list[Path]) -> None:
         run_id = run["id"]
         known = project.known_hashes()
-        imported = already = unreadable = failed = 0
+        imported = already = unreadable = failed = calibrated = 0
         try:
             for path in files:
-                try:
-                    if path.stat().st_size > MAX_UPLOAD_BYTES:
-                        unreadable += 1
-                        continue
-                    data = path.read_bytes()
-                except OSError:
+                read = read_photograph(path)
+                if read is None:
                     unreadable += 1
                     continue
-                fmt = sniff_format(data)
-                size = _image_size(data) if fmt else None
-                if size is None:
-                    unreadable += 1
-                    continue
+                data, fmt, size = read
                 sha = hashlib.sha256(data).hexdigest()
                 if sha in known:
                     already += 1
                     continue
                 up = ({}, data, fmt, sha, size, {})
+                record: dict = {"source_name": path.name}
+                k = intrinsics_from_exif(data, size[0], size[1])
+                if k is not None:
+                    record["intrinsics"] = k
                 try:
-                    photo, new = store_upload(project, rt, run_id, {"source_name": path.name}, up)
+                    photo, new = store_upload(project, rt, run_id, record, up)
                 except Exception:
                     # One photograph that cannot be stored does not end the import.
                     log.exception("importing %s into %s failed", path, run_id)
                     failed += 1
                     continue
                 known.add(sha)
-                if new:
-                    imported += 1
-                    rt.publish("photo_received", {"photo_id": photo["photo_id"]})
-                    # No calibration, so nothing the preview could place: held, not failed there.
+                if not new:
+                    continue
+                imported += 1
+                rt.publish("photo_received", {"photo_id": photo["photo_id"]})
+                if k is not None:
+                    calibrated += 1
+                    rt.submit_photo(photo["path"], photo["record"], run_id, None)
+                else:
+                    # No focal length in its EXIF: nothing the preview could place, so held
+                    # here rather than failed there.
                     rt.publish(
                         "photo_held",
                         {
@@ -537,6 +553,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             note = (
                 f"imported {imported} photographs from {run['header']['folder']}"
                 f" ({already} already in the project)"
+                + (f"; {calibrated} calibrated from EXIF" if calibrated else "")
                 + (f"; {unreadable} unreadable" if unreadable else "")
                 + (f"; {failed} failed to store" if failed else "")
             )

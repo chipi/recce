@@ -367,8 +367,10 @@ and empty states.
 - **Library:** cards carry the latest photograph.
 - **Import:** reads a folder on the Studio's computer into one run, skipping photographs the
   project already holds, and follows the count as they are stored. A plugged-in camera, a card
-  and grouping by run are not built. Imported photographs carry no camera calibration yet, so
-  the preview does not place them and the full pass leaves them out; the page says so.
+  and grouping by run are not built. Each photograph's camera calibration is guessed from its
+  EXIF focal length (square pixels, centred, no distortion), and the images place it, without a
+  pose, at a size the page calls unknown; one whose EXIF gives no focal length is held, and the
+  page says so.
 - **Empty project:** offers pairing and import.
 - **Full pass:** the Jobs page lists every job with the server's stages, its error in words and a
   new pass; render agents and cost are not shown.

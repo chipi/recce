@@ -42,7 +42,8 @@
   let scene = $state<StudioScene>();
   let metresPerPx = $state(0);
   let meshShown = $state(false);
-  const refitAt = new Set([2, 4, 8, 16, 32, 64]);
+  // The view refits as the model doubles, up to 64 photographs; after that it is the person's.
+  let fittedAt = 0;
 
   export function fit() {
     scene?.fit(true);
@@ -61,14 +62,8 @@
     s.onViewChange = () => (metresPerPx = s.metresPerPixel());
     // For automated screenshots (scripts/ and the e2e checks): views and picks by key.
     (window as unknown as { recceScene?: StudioScene }).recceScene = s;
-    store.onPlaced = (n) => {
-      if (refitAt.has(n)) s.fit(true);
-    };
     scene = s;
-    return () => {
-      store.onPlaced = null;
-      s.dispose();
-    };
+    return () => s.dispose();
   });
 
   // Each effect pushes one whole value; the scene works out what changed.
@@ -81,7 +76,13 @@
     const s = store.s;
     // A lookup, not runIndex(): an effect must not write the state it reads.
     scene.syncCameras(store.camList, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
-    scene.fit();
+    // Counted from the state, not from placement events: photographs the images place can
+    // arrive all at once through a reset of the model.
+    const n = store.placed.length;
+    if (n >= 2 && fittedAt < 64 && n >= fittedAt * 2) {
+      fittedAt = n;
+      scene.fit(true);
+    } else scene.fit();
   });
   $effect(() => {
     void store.pointsTick;
@@ -182,7 +183,7 @@
 
   {#if store.loaded && !s.received && stored > 0 && !store.error}
     <EmptyState overlay icon={Images} title="{stored} photographs, none placed">
-      <p>The project holds photographs the preview cannot place: imported ones carry no camera calibration yet. They are stored and listed on the Import page.</p>
+      <p>The project holds photographs the preview cannot place: imported ones whose EXIF gives no focal length, so their lens is unknown. They are stored and listed on the Import page.</p>
       <p class="faint">A capture from the phone places each photograph as it arrives.</p>
       {#snippet actions()}
         <a class="btn" href={`/projects/${store.id}/import`}>See the import</a>

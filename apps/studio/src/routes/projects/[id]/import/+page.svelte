@@ -54,7 +54,7 @@
   <p class="note hint">JPEG, PNG and HEIC, up to 5,000 a folder, in name order. A photograph the project already holds is skipped.</p>
 
   <Banner tone="info">
-    <b>Imported photographs are stored, not placed yet.</b> They carry no camera calibration, so the live preview cannot place them and the full pass leaves them out. Reading the calibration from each photograph's EXIF is not built yet.
+    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
   </Banner>
 
   {#if error}<Banner ondismiss={() => (error = '')}>The import did not start: {error}</Banner>{/if}

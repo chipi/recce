@@ -76,3 +76,31 @@ def test_detail_lists_runs_oldest_first_and_history_newest_first(tmp_path):
     assert len(d["history"]) == 50 and d["history"][0]["what"] == "event 59"
     assert set(d["history"][0]) == {"at", "who", "what"}
     assert project.summary()["latest_photo"] == d["latest_photo"]
+
+
+def test_another_process_adding_the_column_first_is_harmless(tmp_path, monkeypatch):
+    # Two processes open the same old catalog: both see the column missing, one adds it, and
+    # the other's alter fails with "duplicate column". That used to stop the project opening.
+    pid = old_catalog(tmp_path)
+    (path,) = tmp_path.glob("*/recce/catalog.sqlite3")
+    st._migrated.clear()
+    real_connect = sqlite3.connect
+
+    class Racing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("alter table"):
+                other = real_connect(path)
+                other.execute(sql)
+                other.commit()
+                other.close()
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(
+        st.sqlite3, "connect", lambda *a, **kw: real_connect(*a, **kw, factory=Racing)
+    )
+    project = ProjectStore(tmp_path).get(pid)
+    monkeypatch.undo()
+    assert project.shares()[0]["revoked_at"] is None
+    with project.db() as conn:
+        cols = [r["name"] for r in conn.execute("pragma table_info(shares)")]
+    assert cols.count("server") == 1 and cols.count("revoked_at") == 1

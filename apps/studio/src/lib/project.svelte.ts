@@ -43,9 +43,6 @@ export class ProjectStore {
     return mesh?.path ?? null;
   });
 
-  /** Told about each newly placed photograph, for the view's refits. */
-  onPlaced: ((count: number) => void) | null = null;
-
   private stopStream: (() => void) | null = null;
   private ctrl = new AbortController();
   private buffer: Sequenced[] = [];
@@ -98,6 +95,8 @@ export class ProjectStore {
           applySnapshot(this.s, this.points, snap);
           if (gaps) applyGaps(this.s, gaps);
           this.pointsTick += 1;
+          // Shown as soon as one snapshot is in, even while a busy import keeps asking for more.
+          this.loaded = true;
           await this.loadDatasheet();
           this.error = '';
         } catch (e) {
@@ -127,7 +126,6 @@ export class ProjectStore {
     if (fx.points) this.pointsTick += 1;
     if (fx.resync) void this.resync();
     if (fx.datasheet) void this.loadDatasheet();
-    if (fx.placed) this.onPlaced?.(this.placed.length);
   }
 
   cam(key: string | null): Camera | null {

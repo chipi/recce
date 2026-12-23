@@ -40,8 +40,9 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   (`src/lib/readiness.ts`, each a rule with its requirement), the gaps as what to shoot next, the history.
 - **Jobs** (`/projects/{id}/jobs`): every full pass with the Recce server's stages, and a new one.
 - **Shares** (`/projects/{id}/shares`): the live and removed links; copy, or remove after a second click.
-- **Import** (`/projects/{id}/import`): a folder on the engine's computer becomes one run. Imported
-  photographs carry no camera calibration yet, so the preview does not place them.
+- **Import** (`/projects/{id}/import`): a folder on the engine's computer becomes one run. Each
+  photograph is calibrated from its EXIF focal length and placed by the images; one without a
+  focal length is held.
 - **Settings** (`/settings`): theme, reduced motion (`data-motion`), the Studio token and the Recce server
   address. Everything stays in this browser.
 

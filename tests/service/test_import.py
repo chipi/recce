@@ -132,3 +132,32 @@ def test_an_imported_photograph_is_held_for_its_calibration_not_failed(
     held = [d for k, d in seen if k == "photo_held"]
     assert [d["reason"] for d in held] == ["no_camera_calibration"] * 2
     assert all(d["run_id"] == run_id for d in held)
+
+
+def test_a_photograph_with_a_focal_length_is_calibrated_and_sent_to_the_preview(
+    client, project, app, tmp_path
+):
+    from PIL import ExifTags
+
+    exif = Image.Exif()
+    exif.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.FocalLengthIn35mmFilm] = 26
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (40, 90, 140)).save(buf, "JPEG", exif=exif)
+    folder = folder_of(tmp_path, {"phone.jpg": buf.getvalue(), "bare.png": png_bytes((7, 7, 7))})
+    held = []
+    publish = app.state.bus.publish
+    app.state.bus.publish = lambda pid, kind, data: (
+        held.append(data["photo_id"]) if kind == "photo_held" else None,
+        publish(pid, kind, data),
+    )
+    run_id = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)}).json()[
+        "run_id"
+    ]
+    settle(client, project, run_id)
+    stored = {p["record"]["source_name"]: p for p in app.state.store.get(project).photos(run_id)}
+    k = stored["phone.jpg"]["record"]["intrinsics"]
+    assert k["source"] == "exif_35mm" and k["cx"] == 32.0
+    assert "intrinsics" not in stored["bare.png"]["record"]
+    # Only the bare one is held for its calibration; the other went to the preview.
+    app.state.drain(project)
+    assert stored["bare.png"]["id"] in held
