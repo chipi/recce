@@ -50,8 +50,34 @@ def k_matrix(intr: dict, w: int, h: int) -> np.ndarray:
     )
 
 
+# ARKit's depth is interpolated from a sparse LiDAR: at a silhouette it spans the gap between the
+# near and the far surface ("flying pixels"), which the fusion turns into webbing. A pixel whose
+# 4-neighbours differ from it by more than this is dropped, at every confidence.
+FLYING_PIXEL_MM = 50
+# Medium-confidence depth (1) is kept only this near: its error grows with range.
+MEDIUM_CONFIDENCE_MAX_MM = 3000
+
+
+def drop_flying_pixels(depth_mm: np.ndarray, step_mm: int = FLYING_PIXEL_MM) -> np.ndarray:
+    """Zero the pixels on a depth edge: a 4-neighbour more than `step_mm` nearer or farther."""
+    d = depth_mm.astype(np.int32)
+    edge = np.zeros(d.shape, bool)
+    for shifted in (d[1:, :] - d[:-1, :], d[:, 1:] - d[:, :-1]):
+        big = np.abs(shifted) > step_mm
+        if shifted.shape[0] != d.shape[0]:
+            edge[1:, :] |= big
+            edge[:-1, :] |= big
+        else:
+            edge[:, 1:] |= big
+            edge[:, :-1] |= big
+    return np.where(edge, 0, depth_mm).astype(np.uint16)
+
+
 def masked_depth(depth_mm: np.ndarray, confidence: np.ndarray | None, min_conf: int) -> np.ndarray:
-    """Depth in millimetres with low-confidence pixels zeroed; confidence is resized to fit."""
+    """Depth in millimetres with low-confidence pixels zeroed; confidence is resized to fit.
+
+    With `min_conf` 1, medium-confidence pixels count only within `MEDIUM_CONFIDENCE_MAX_MM`, and
+    flying pixels at depth edges are dropped (`drop_flying_pixels`)."""
     if depth_mm.dtype != np.uint16:
         raise ValueError("depth must be 16-bit, in millimetres")
     if confidence is None or min_conf <= 0:
@@ -60,7 +86,11 @@ def masked_depth(depth_mm: np.ndarray, confidence: np.ndarray | None, min_conf: 
         rows = np.linspace(0, confidence.shape[0] - 1, depth_mm.shape[0]).round().astype(int)
         cols = np.linspace(0, confidence.shape[1] - 1, depth_mm.shape[1]).round().astype(int)
         confidence = confidence[np.ix_(rows, cols)]
-    return np.where(confidence >= min_conf, depth_mm, 0).astype(np.uint16)
+    keep = confidence >= min_conf
+    if min_conf <= 1:
+        keep &= (confidence >= 2) | (depth_mm <= MEDIUM_CONFIDENCE_MAX_MM)
+        return drop_flying_pixels(np.where(keep, depth_mm, 0).astype(np.uint16))
+    return np.where(keep, depth_mm, 0).astype(np.uint16)
 
 
 @dataclass

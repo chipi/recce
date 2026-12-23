@@ -4,11 +4,20 @@ Portable (numpy, trimesh, Pillow): Open3D's `project_images_to_albedo` runs only
 
 For every view, the mesh's vertices are projected with its pose and intrinsics. A vertex counts as
 seen when it is in front of the camera, inside the image, and its distance agrees with the view's
-own LiDAR depth there within `OCCLUSION_M` (so a face behind the table is not painted with the
-table). A face is seen by a view when all three vertices are; its score is how squarely and how
-closely the view sees it. Each face takes its best view; the result is one glTF primitive per used
-photograph with the face's projected image coordinates as UVs, and faces no view sees keep their
-vertex colour. No blending across views: seams show where the chosen view changes.
+own LiDAR depth there: within the nearest and farthest depth of a 3 x 3 window, widened by
+`OCCLUSION_M` or 2% of the distance (so nothing is painted from a view it hides behind, and a vertex
+on a silhouette is not rejected for landing on the far side of a depth edge). A face is seen by a
+view when all three vertices are; its score is how squarely and how closely the view sees it. Each
+face takes its best view, then neighbour voting removes the speckle of single faces painted from a
+slightly misaligned photograph. Views that texture only a few faces are dropped and their faces go
+to the next best kept view, so the file carries fewer images.
+
+Each kept photograph is colour-corrected to the fused vertex colours (one gain and offset per
+channel, fitted over the vertices it textures: the fused colour is an average of many views, so it
+is consistent where single photographs differ in exposure), cropped to the part it textures, and
+written as one glTF primitive with a plain material (base colour factor 1, metallic 0). Faces no
+view sees keep their vertex colour. No blending across views: seams show where the chosen view
+changes.
 """
 
 from __future__ import annotations
@@ -21,68 +30,89 @@ import trimesh
 from PIL import Image
 
 OCCLUSION_M = 0.05
-# Rounds of neighbour voting: a face takes its neighbours' most common view when that view sees it
-# too. Removes the speckle of single faces painted from a slightly misaligned photograph.
-SMOOTH_ROUNDS = 6
+OCCLUSION_RELATIVE = 0.02
 # Faces seen at more than this angle from straight on are not textured from that view.
 MAX_ANGLE_DEG = 75.0
+# Rounds of neighbour voting: a face takes its neighbours' most common view when that view sees it
+# too.
+SMOOTH_ROUNDS = 6
+# A view kept for fewer faces than this costs a whole image in the file for little; its faces go to
+# the next best kept view.
+MIN_FACES_PER_VIEW = 200
 
 
 @dataclass
 class View:
     key: str
-    image: Image.Image  # RGB, full size
-    k: np.ndarray  # 3x3 for the full-size image
+    image: Image.Image  # RGB, any size
+    k: np.ndarray  # 3x3 for `image` as given
     world_to_cam: np.ndarray  # 4x4, OpenCV camera axes
     depth_m: np.ndarray | None  # the view's depth map, metres, any size (0 for no data)
 
 
-def _project(view: View, vertices: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Pixel coordinates, camera depth and a seen-mask for every vertex in one view."""
+def _project(view: View, vertices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pixel coordinates (float32) and a seen-mask for every vertex in one view."""
     cam = vertices @ view.world_to_cam[:3, :3].T + view.world_to_cam[:3, 3]
     z = cam[:, 2]
     front = z > 1e-3
-    uv = np.full((len(vertices), 2), -1.0)
+    uv = np.full((len(vertices), 2), -1.0, dtype=np.float32)
     uv[front] = (cam[front, :2] / z[front, None]) @ view.k[:2, :2].T + view.k[:2, 2]
     w, h = view.image.size
-    inside = front & (uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h)
-    seen = inside.copy()
+    seen = front & (uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h)
     if view.depth_m is not None:
-        dh, dw = view.depth_m.shape
+        d = view.depth_m
+        dh, dw = d.shape
         px = np.clip((uv[:, 0] * dw / w).astype(int), 0, dw - 1)
         py = np.clip((uv[:, 1] * dh / h).astype(int), 0, dh - 1)
-        d = view.depth_m[py, px]
-        seen &= (d > 0) & (np.abs(d - z) <= OCCLUSION_M)
-    return uv, z, seen
+        near = np.full(len(vertices), np.inf)
+        far = np.zeros(len(vertices))
+        for oy in (-1, 0, 1):
+            for ox in (-1, 0, 1):
+                s = d[np.clip(py + oy, 0, dh - 1), np.clip(px + ox, 0, dw - 1)]
+                valid = s > 0
+                near = np.where(valid, np.minimum(near, s), near)
+                far = np.where(valid, np.maximum(far, s), far)
+        tol = np.maximum(OCCLUSION_M, OCCLUSION_RELATIVE * z)
+        seen &= np.isfinite(near) & (z >= near - tol) & (z <= far + tol)
+    return uv, seen
 
 
-def choose_views(
-    vertices: np.ndarray, faces: np.ndarray, views: list[View]
-) -> tuple[np.ndarray, list[np.ndarray]]:
-    """Per face its best view's index (-1 for none); per view its vertices' pixel coordinates."""
+def _scores(vertices: np.ndarray, faces: np.ndarray, views: list[View]) -> np.ndarray:
+    """Per view and face, how well the view sees the face (0 for not at all), float16."""
     tri = vertices[faces]
     normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
     centres = tri.mean(axis=1)
-    best = np.full(len(faces), -1)
-    best_score = np.zeros(len(faces))
-    sees = []  # per view, which faces it can texture
     cos_min = np.cos(np.radians(MAX_ANGLE_DEG))
-    uvs = []
+    out = np.zeros((len(views), len(faces)), dtype=np.float16)
     for i, view in enumerate(views):
-        uv, _, seen = _project(view, vertices)
-        uvs.append(uv)
+        _, seen = _project(view, vertices)
         ok = seen[faces].all(axis=1)
-        c2w = np.linalg.inv(view.world_to_cam)
-        to_cam = c2w[:3, 3] - centres
+        to_cam = np.linalg.inv(view.world_to_cam)[:3, 3] - centres
         dist = np.linalg.norm(to_cam, axis=1)
         cos = np.abs(np.einsum("ij,ij->i", normals, to_cam)) / np.maximum(dist, 1e-9)
-        score = np.where(ok & (cos >= cos_min), cos / np.maximum(dist, 0.1), 0.0)
-        sees.append(score > 0)
-        better = score > best_score
-        best[better] = i
-        best_score[better] = score[better]
-    return smooth(best, faces, np.array(sees)), uvs
+        out[i] = np.where(ok & (cos >= cos_min), cos / np.maximum(dist, 0.1), 0.0)
+    return out
+
+
+def _best(scores: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    masked = np.where(keep[:, None], scores, 0)
+    best = masked.argmax(axis=0)
+    return np.where(masked.max(axis=0) > 0, best, -1)
+
+
+def choose_views(
+    vertices: np.ndarray, faces: np.ndarray, views: list[View], min_faces: int = MIN_FACES_PER_VIEW
+) -> np.ndarray:
+    """Per face, the index of the view that textures it (-1 for none)."""
+    scores = _scores(vertices, faces, views)
+    best = smooth(_best(scores, np.ones(len(views), bool)), faces, scores > 0)
+    if min_faces > 0:
+        counts = np.bincount(best[best >= 0], minlength=len(views))
+        keep = counts >= min_faces
+        if keep.any() and not keep.all():
+            best = smooth(_best(scores, keep), faces, (scores > 0) & keep[:, None])
+    return best
 
 
 def smooth(best: np.ndarray, faces: np.ndarray, sees: np.ndarray, rounds: int = SMOOTH_ROUNDS):
@@ -111,14 +141,33 @@ def smooth(best: np.ndarray, faces: np.ndarray, sees: np.ndarray, rounds: int = 
     return best
 
 
-def _jpeg(image: Image.Image, scale: float) -> Image.Image:
-    """The photograph at `scale`, reopened from JPEG so trimesh writes it as JPEG, not PNG."""
-    w, h = image.size
-    small = image.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+def colour_fit(sampled: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Per channel gain and offset (2 x 3) that map `sampled` onto `target`, both in 0..1."""
+    out = np.zeros((2, 3))
+    for c in range(3):
+        x, y = sampled[:, c], target[:, c]
+        if len(x) < 10 or np.std(x) < 1e-3:
+            out[:, c] = (1.0, float(np.mean(y - x)) if len(x) else 0.0)
+            continue
+        a, b = np.polyfit(x, y, 1)
+        out[:, c] = (np.clip(a, 0.5, 2.0), np.clip(b, -0.3, 0.3))
+    return out
+
+
+def _sample(image: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    h, w = image.shape[:2]
+    x = np.clip(uv[:, 0].astype(int), 0, w - 1)
+    y = np.clip(uv[:, 1].astype(int), 0, h - 1)
+    return image[y, x].astype(np.float32) / 255.0
+
+
+def _jpeg(image: Image.Image) -> tuple[Image.Image, int]:
+    """Reopened from JPEG so trimesh writes it as JPEG, not PNG; with its size in bytes."""
     buf = io.BytesIO()
-    small.save(buf, format="JPEG", quality=90)
+    image.save(buf, format="JPEG", quality=88)
+    size = buf.tell()
     buf.seek(0)
-    return Image.open(buf)
+    return Image.open(buf), size
 
 
 def textured_scene(
@@ -127,27 +176,51 @@ def textured_scene(
     colours: np.ndarray | None,
     views: list[View],
     image_scale: float = 0.5,
+    colour_correct: bool = True,
+    min_faces: int = MIN_FACES_PER_VIEW,
 ) -> tuple[trimesh.Scene, dict]:
-    """A scene with one textured primitive per used photograph and the rest vertex-coloured."""
-    best, uvs = choose_views(vertices, faces, views)
+    """A scene with one textured primitive per kept photograph and the rest vertex-coloured."""
+    best = choose_views(vertices, faces, views, min_faces)
     scene = trimesh.Scene()
     used = 0
+    image_bytes = 0
     for i, view in enumerate(views):
         mine = np.nonzero(best == i)[0]
         if len(mine) == 0:
             continue
         used += 1
-        f = faces[mine]
-        flat = f.reshape(-1)
-        w, h = view.image.size
-        uv = uvs[i][flat] / [w, h]
-        uv[:, 1] = 1.0 - uv[:, 1]  # glTF UVs start at the bottom
-        material = trimesh.visual.material.SimpleMaterial(image=_jpeg(view.image, image_scale))
-        visual = trimesh.visual.TextureVisuals(uv=uv, material=material)
+        keep_v, local = np.unique(faces[mine].reshape(-1), return_inverse=True)
+        uv, _ = _project(view, vertices[keep_v])
+        rgb = np.asarray(view.image.convert("RGB"))
+        if colour_correct and colours is not None:
+            fit = colour_fit(_sample(rgb, uv), colours[keep_v])
+            rgb = (np.clip(rgb.astype(np.float32) / 255.0 * fit[0] + fit[1], 0, 1) * 255).astype(
+                np.uint8
+            )
+        # Crop to what this view textures, then scale.
+        h, w = rgb.shape[:2]
+        x0, y0 = np.floor(uv.min(axis=0)).astype(int) - 2
+        x1, y1 = np.ceil(uv.max(axis=0)).astype(int) + 2
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        crop = Image.fromarray(rgb[y0:y1, x0:x1])
+        cw, ch = crop.size
+        tex, size = _jpeg(
+            crop.resize((max(1, round(cw * image_scale)), max(1, round(ch * image_scale))))
+        )
+        image_bytes += size
+        local_uv = np.empty_like(uv)
+        local_uv[:, 0] = (uv[:, 0] - x0) / max(cw, 1)
+        local_uv[:, 1] = 1.0 - (uv[:, 1] - y0) / max(ch, 1)  # glTF UVs start at the bottom
+        material = trimesh.visual.material.PBRMaterial(
+            baseColorTexture=tex,
+            baseColorFactor=[255, 255, 255, 255],
+            metallicFactor=0.0,
+            roughnessFactor=1.0,
+        )
         part = trimesh.Trimesh(
-            vertices=vertices[flat],
-            faces=np.arange(len(flat)).reshape(-1, 3),
-            visual=visual,
+            vertices=vertices[keep_v],
+            faces=local.reshape(-1, 3),
+            visual=trimesh.visual.TextureVisuals(uv=local_uv, material=material),
             process=False,
         )
         scene.add_geometry(part, geom_name=f"view_{view.key}")
@@ -161,7 +234,9 @@ def textured_scene(
     stats = {
         "faces": len(faces),
         "textured_faces": int((best >= 0).sum()),
+        "textured_share": round(float((best >= 0).mean()) if len(faces) else 0.0, 3),
         "views_used": used,
         "views": len(views),
+        "texture_bytes": image_bytes,
     }
     return scene, stats

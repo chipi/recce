@@ -62,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--image-scale", type=float, default=0.5, help="photograph scale for the texture"
     )
+    ap.add_argument("--target-faces", type=int, default=0, help="decimate the mesh to this first")
     args = ap.parse_args(argv)
     folder, out = args.run.expanduser(), args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -85,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         }
         fused.integrate(rec["file"], masked, intr, world_to_cam(rec, convention), rgb)
     mesh = fused.extract(args.min_weight)
+    fused_faces = len(mesh.triangles)
+    if args.target_faces and len(mesh.triangles) > args.target_faces:
+        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=args.target_faces)
+        mesh.compute_vertex_normals()
     fused_s = time.monotonic() - started
     (out / "mesh_vertex.glb").write_bytes(surface.to_glb(mesh))
 
@@ -112,7 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     scene.apply_transform(surface.ZUP_TO_YUP)
     scene.export(out / "mesh_textured.glb")
     result = {
+        "fused_faces": fused_faces,
         "triangles": len(mesh.triangles),
+        "glb_mb": round((out / "mesh_textured.glb").stat().st_size / 1e6, 1),
         "confidence": args.confidence,
         "voxel_m": args.voxel,
         **tex_stats,
