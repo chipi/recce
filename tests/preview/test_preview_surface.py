@@ -163,9 +163,14 @@ def test_surface_colours_stay_in_range(grey):
     assert np.median(np.asarray(m.visual.vertex_colors)[:, :3]) == pytest.approx(grey, abs=3)
 
 
-def test_a_region_missed_by_run_one_is_a_gap_that_run_two_closes(tmp_path):
+def test_a_region_missed_by_run_one_is_a_gap_that_run_two_closes(tmp_path, monkeypatch):
     """RC-P3's hold-out on the preview: run 1 walks one side of the arc and never looks past
     some edges; run 2 walks the other side and sees past them."""
+    from recon.preview import session as s
+
+    # Refresh by count only: the clock makes the gap lists, and so the listed gaps, differ by
+    # machine load.
+    monkeypatch.setattr(s, "SURFACE_EVERY_S", 1e9)
     session = PreviewSession(tmp_path / "work")
     one, two = [15, 20, 25, 30, 35], [45, 50, 55, 60, 65, 70, 75]
     session.start_run("run-1", ARKIT_HEADER)
@@ -256,7 +261,7 @@ def test_a_photo_behind_a_backlog_is_placed_and_left_unchecked(tmp_path):
     )
     placed = session.place(img, meta)
     assert placed[0]["type"] == "photo_placed"
-    assert session.match(meta.uid, behind=4) == []
+    assert [e["reason"] for e in session.match(meta.uid, behind=4)] == ["not_checked"]
     verdicts = session.quality()["images"]
     assert [v["reason"] for v in verdicts] == ["not_checked"]
     assert session.snapshot()["cameras"][0]["placed_by"] == "device"

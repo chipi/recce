@@ -3,8 +3,8 @@
 A session that splits `place` from `match` (ADR-0001) gets three workers: one places photographs
 in upload order the moment they arrive, one matches them in the same order and may lag, and one
 re-extracts the surface, at most one extraction waiting. Such a session locks itself, so reads go
-straight to it. A session with only `add_photo` gets the one match worker and this runtime's
-lock, and reads wait for the photograph in flight.
+straight to it (and wait for the match in flight). A session with only `add_photo` gets the one
+match worker and this runtime's lock, and reads wait for the photograph in flight.
 """
 
 import json
@@ -163,6 +163,8 @@ class ProjectRuntime:
     def submit_end(self, run_id: str):
         def work() -> None:
             events: list[dict] = []
+            # A refresh queued by the last photographs lands before the run's verdict, not after.
+            self.surfacer.submit(lambda: None).result()
             try:
                 session = self._ensure_session()
                 # Persisted after the events: a gaps event writes only its list, and the full

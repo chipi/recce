@@ -16,8 +16,9 @@ With a depth surface (ADR-0001) the region rules read the surface's coverage
 - A region gap covers at least `REGION_MIN_SAMPLES` samples. Each kind lists its
   `MAX_PER_KIND` largest, a gap listed before counting `SHOWN_BONUS` times its size; `left_out`
   counts the rest, so none is dropped silently. A gap ranked out keeps its id and stays open:
-  it closes only when its region is gone. A listed gap stays while its region keeps
-  `KEEP_SHARE` of the minimum size. Severity minor.
+  it closes only when its region is gone. During a run a listed gap stays while its region
+  keeps `KEEP_SHARE` of the minimum size; a run's final list uses the minimum alone.
+  Severity minor.
 - `few_photos` (scope region): surface seen by one photograph only. Severity minor.
 - `grazing` (scope region): surface whose most head-on view is steeper than `GRAZING_DEG` from
   its normal. Severity minor.
@@ -95,6 +96,9 @@ class GapTracker:
         self.first_seen: dict[str, str] = {}
         self.current_run: str | None = None
         self.shown: set[str] = set()
+        # At a run's end the verdict uses the minimum alone: a remnant kept open by the
+        # hysteresis has met its gap's `close_when`.
+        self.strict = False
 
     def begin(self, run_id: str | None) -> None:
         self.current_run = run_id
@@ -515,7 +519,7 @@ def _candidates(
                 "size": len(members),
             }
         )
-    for members in sorted(weak, key=len, reverse=True):
+    for members in sorted(weak if not tracker.strict else [], key=len, reverse=True):
         region, centre, radius = _region(xyz[members])
         gid = tracker.keep(kind, centre, radius, near)
         if gid is None:

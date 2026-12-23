@@ -559,6 +559,7 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
     session._comps = [FakeRecon(squashed)]
     session._comp_aligned = [False]
     session._comp_agreement = {}
+    session._comp_outliers = {}
     session._state_lock = threading.RLock()
     orig = s.pycolmap.align_reconstruction_to_locations
     s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
@@ -569,6 +570,20 @@ def test_a_component_that_disagrees_with_the_device_is_not_drawn():
     assert session._comp_aligned == [False]
     assert session._comp_agreement[0]["agrees"] is False
     assert session._comp_agreement[0]["max_offset_m"] == 3.0
+
+    # One camera 1.5 m off in a component that otherwise agrees: the component is drawn, that
+    # camera is not confirmed and is reported on its own.
+    one_off = {i: truth[i] + (np.array([0.0, 1.5, 0.0]) if i == 3 else 0.0) for i in range(4)}
+    session._comps = [FakeRecon(one_off)]
+    session._comp_aligned = [False]
+    s.pycolmap.align_reconstruction_to_locations = lambda *a, **k: object()
+    try:
+        assert session._align_component(0) is True
+    finally:
+        s.pycolmap.align_reconstruction_to_locations = orig
+    assert session._comp_aligned == [True]
+    assert set(session._comp_outliers[0]) == {3}
+    assert "r/3" not in session._drawn_ids() and "r/2" in session._drawn_ids()
 
 
 def test_a_gap_ranked_out_of_the_list_stays_open_and_a_shown_one_keeps_its_place():

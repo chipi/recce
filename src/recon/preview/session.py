@@ -11,7 +11,7 @@ that does not join is held and retried after later ones and at `end_run`. See RC
 Placing a photograph takes milliseconds and matching it a second or more, so they are separate
 calls: `place`, then `match` (in placement order), with `refresh_surface` when `surface_due`. The
 three may run on different threads; `add_photo` runs them in turn. Locks are taken in the order
-model, then state; the surface lock is never held with either.
+model, refresh, surface, state; a reader takes model, so it waits for the match in flight.
 """
 
 import dataclasses
@@ -127,6 +127,8 @@ class PreviewSession:
         self._comps: list[pycolmap.Reconstruction] = []
         self._comp_aligned: list[bool] = []
         self._comp_agreement: dict[int, dict] = {}
+        # Per component, the image ids of cameras the images put too far from the device.
+        self._comp_outliers: dict[int, dict[int, float]] = {}
         self._failed_seeds: set[tuple[int, int]] = set()
         self._held: dict[str, dict] = {}
         self._skipped: set[str] = set()
@@ -156,6 +158,8 @@ class PreviewSession:
         self._model_lock = threading.RLock()
         self._state_lock = threading.RLock()
         self._surface_lock = threading.Lock()
+        # One refresh at a time: the coverage and edge trackers are not thread-safe.
+        self._refresh_lock = threading.Lock()
 
     def start_run(self, run_id: str, header: dict | None = None) -> None:
         """Declare a run: its pose convention, frame, clock and depth registration."""
@@ -203,9 +207,8 @@ class PreviewSession:
             self._run_order = [r for r in self._run_order if r != meta.run_id] + [meta.run_id]
         if not meta.prior_usable:
             return []
-        events = [self._placed_event(meta.uid)]
         self._fuse(meta, name)
-        return events
+        return [self._placed_event(meta.uid)]
 
     def match(self, uid: str, behind: int = 0) -> list[Event]:
         """Features, matching and registration for a placed photograph, then the gaps.
@@ -219,7 +222,8 @@ class PreviewSession:
                 meta, name = self._photos[index], self._names[uid]
                 if behind > MATCH_BACKLOG_MAX and meta.prior_usable:
                     self._skipped.add(uid)
-                    return []
+                    held = {"type": "photo_held", "photo_id": meta.photo_id}
+                    return [{**held, "run_id": meta.run_id, "reason": "not_checked"}]
             iid = self._extract(name, meta)
             with self._state_lock:
                 self._image_ids[uid] = iid
@@ -266,7 +270,11 @@ class PreviewSession:
         events += self.refresh_surface()
         with self._state_lock:
             self._run_order = [r for r in self._run_order if r != run_id] + [run_id]
-        self.gaps()
+        self._gap_tracker.strict = True
+        try:
+            self.gaps()
+        finally:
+            self._gap_tracker.strict = False
         self._gap_tracker.finalise(run_id)
         events.append(self._gaps_event())
         events.append({"type": "run_ended", "run_id": run_id})
@@ -275,7 +283,7 @@ class PreviewSession:
     def snapshot(self) -> dict:
         with self._model_lock:
             with self._state_lock:
-                photos, image_ids = list(self._photos), dict(self._image_ids)
+                photos, image_ids = list(self._photos), self._drawn_ids()
                 depth_m, latencies = dict(self._depth_m), self.latencies()
                 surface = (
                     {
@@ -585,6 +593,11 @@ class PreviewSession:
             self._db_path, self._image_ids, uid, self._registered_ids()
         )["reason_code"]
 
+    def _drawn_ids(self) -> dict[str, int]:
+        """Image ids, less the cameras the images put too far from the device (not confirmed)."""
+        out = {i for o in self._comp_outliers.values() for i in o}
+        return {u: i for u, i in self._image_ids.items() if i not in out}
+
     def _matched(self) -> list[PhotoMeta]:
         """Photographs that have been through `match`; later ones are placed only."""
         with self._state_lock:
@@ -667,7 +680,7 @@ class PreviewSession:
         cam = model_view.camera_dict(
             self._visible() if visible is None else visible,
             self._photos,
-            self._image_ids,
+            self._drawn_ids(),
             uid,
             place_by_prior=self._aligned,
         )
@@ -688,10 +701,11 @@ class PreviewSession:
         events: list[Event] = []
         by_id = {v: k for k, v in self._image_ids.items()}
         now = time.monotonic()
+        drawn = set(self._drawn_ids().values())
         for recon in visible.values():
             for iid in sorted(int(i) for i in recon.reg_image_ids()):
                 uid = by_id[iid]
-                if uid in self._announced:
+                if uid in self._announced or iid not in drawn:
                     continue
                 self._announced.add(uid)
                 cam = self._camera(uid, visible)
@@ -747,6 +761,10 @@ class PreviewSession:
 
     def refresh_surface(self) -> list[Event]:
         """Extract the surface from what is fused, write it for the Studio, recompute coverage."""
+        with self._refresh_lock:
+            return self._refresh_surface()
+
+    def _refresh_surface(self) -> list[Event]:
         steps: dict[str, float] = {}
         t0 = mark = time.monotonic()
 
@@ -851,18 +869,23 @@ class PreviewSession:
         recon.transform(sim)
         # A component built mostly from rotation can align with a wrong shape: on ARKitScenes
         # 42444858 one squashed 14 cameras from a 1.5 m walk into one spot (median 0.35 m off).
-        # One that disagrees with the device's own tracking is not drawn; its photos fall back
-        # to their priors.
+        # One that disagrees with the device's own tracking (by its median) is not drawn; its
+        # photos fall back to their priors. In one that agrees, a camera farther than
+        # AGREE_MAX_M is not confirmed on its own: on 42444858 (300 photographs) one camera 1.77 m
+        # off hid a component of 132 that agreed to 2.5 cm.
         offsets = [
             float(np.linalg.norm(np.asarray(recon.image(i).projection_center()) - np.asarray(c)))
             for i, c in zip(iids, locations, strict=True)
         ]
         median, worst = float(np.median(offsets)), float(max(offsets))
-        agrees = median <= AGREE_MEDIAN_M and worst <= AGREE_MAX_M
+        agrees = median <= AGREE_MEDIAN_M
+        outliers = {i: o for i, o in zip(iids, offsets, strict=True) if o > AGREE_MAX_M}
+        self._comp_outliers[ci] = outliers if agrees else {}
         self._comp_agreement[ci] = {
             "median_offset_m": median,
             "max_offset_m": worst,
             "agrees": agrees,
+            "outliers": len(outliers) if agrees else 0,
         }
         was = self._comp_aligned[ci]
         self._comp_aligned[ci] = agrees
@@ -917,6 +940,9 @@ class PreviewSession:
                 reason = "disagrees_with_device"
             for iid in recon.reg_image_ids():
                 held[by_id[int(iid)]] = {"trials": 0, "since": 0, "reason": reason}
+        for outliers in self._comp_outliers.values():
+            for iid in outliers:
+                held[by_id[iid]] = {"trials": 0, "since": 0, "reason": "disagrees_with_device"}
         return held
 
     def _disagreements(self) -> list[dict]:
@@ -927,6 +953,19 @@ class PreviewSession:
                 continue
             uids = [by_id[int(i)] for i in self._comps[ci].reg_image_ids()]
             out.append({"component": ci, **a, "uids": uids})
+        for ci, outliers in sorted(self._comp_outliers.items()):
+            if not outliers or ci not in self._visible():
+                continue
+            off = list(outliers.values())
+            out.append(
+                {
+                    "component": ci,
+                    "median_offset_m": float(np.median(off)),
+                    "max_offset_m": float(max(off)),
+                    "agrees": False,
+                    "uids": [by_id[i] for i in outliers],
+                }
+            )
         return out
 
     def _inputs(self) -> model_view.Inputs:
@@ -937,7 +976,7 @@ class PreviewSession:
         return model_view.Inputs(
             comps=self._visible(),
             photos=list(self._photos),
-            image_ids=dict(self._image_ids),
+            image_ids=self._drawn_ids(),
             held=self._held_view(),
             db_path=self._db_path,
             aligned=self._aligned,
