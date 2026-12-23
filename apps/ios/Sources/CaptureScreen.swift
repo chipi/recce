@@ -35,7 +35,7 @@ struct CaptureView: View {
     @State private var photoMode = false
     @State private var recStart = Date()
     @State private var showDebug = false
-    @State private var confirmDrop = false
+    @State private var ending = false
 
     init(live: LiveRun, capture: CaptureController) {
         _live = ObservedObject(wrappedValue: live)
@@ -72,6 +72,7 @@ struct CaptureView: View {
             .padding(.horizontal, 12)
             .foregroundStyle(.white)
             if showDebug { debugPanel }
+            if ending { sendingPanel }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
@@ -82,11 +83,8 @@ struct CaptureView: View {
         .onDisappear { capture.pause() }
         .onChange(of: live.newlyHeld) { _, _ in capture.heldByStudio(live.takeHeld()) }
         .onChange(of: live.gaps) { _, gaps in if app.guided { guide.update(gaps) } }
-        .confirmationDialog("End the run without the photographs still waiting?", isPresented: $confirmDrop,
-                            titleVisibility: .visible) {
-            Button(app.queue.waiting == 1 ? "End and drop 1 photograph" : "End and drop \(app.queue.waiting) photographs", role: .destructive) {
-                Task { await app.endRun(dropUnsent: true) }
-            }
+        .onChange(of: app.queue.waiting) { _, waiting in
+            if ending, waiting == 0 { Task { await app.endRun(dropUnsent: false); ending = false } }
         }
     }
 
@@ -121,7 +119,10 @@ struct CaptureView: View {
             Text(d.map { String(format: $0 > 3 ? "%.1f m · too far" : $0 < 0.5 ? "%.1f m · too close" : "%.1f m", $0) } ?? "no depth")
                 .font(.caption.monospaced().weight(.semibold)).foregroundStyle(off ? Ink.warn : .white)
                 .padding(.horizontal, 9).padding(.vertical, 3).background(.black.opacity(0.45), in: Capsule())
-            if let i = capture.lastIndex {
+            if let why = capture.pacing {
+                Text(why).font(.caption.monospaced().weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 9).padding(.vertical, 3).background(.black.opacity(0.45), in: Capsule())
+            } else if let i = capture.lastIndex {
                 let s = live.status[i]
                 Text("#\(i) \(s?.label ?? (app.queue.waiting > 0 ? "waiting" : "sent"))")
                     .font(.caption.monospaced().weight(.semibold)).foregroundStyle(colour(of: s))
@@ -190,7 +191,7 @@ struct CaptureView: View {
                     let s = Int(ctx.date.timeIntervalSince(recStart))
                     HStack(spacing: 8) {
                         Circle().fill(.white).frame(width: 8, height: 8)
-                        Text(String(format: "%02d:%02d · %g a second", s / 60, s % 60, capture.rate))
+                        Text(String(format: "%02d:%02d · up to %g a second", s / 60, s % 60, capture.rate))
                     }
                     .font(.footnote.monospacedDigit().weight(.bold))
                     .padding(.horizontal, 12).frame(height: 28).background(Color(red: 1, green: 0.27, blue: 0.23).opacity(0.9), in: Capsule())
@@ -198,7 +199,7 @@ struct CaptureView: View {
             } else {
                 HStack(spacing: 22) {
                     Button("PHOTO") { photoMode = true }.foregroundStyle(photoMode ? Ink.warn : .white.opacity(0.6))
-                    Button("RECORD") { photoMode = false }.foregroundStyle(photoMode ? .white.opacity(0.6) : Ink.warn)
+                    Button("VIDEO") { photoMode = false }.foregroundStyle(photoMode ? .white.opacity(0.6) : Ink.warn)
                 }
                 .font(.footnote.weight(.bold)).tracking(1)
                 .frame(height: 28)
@@ -236,7 +237,7 @@ struct CaptureView: View {
                     .animation(.easeOut(duration: 0.16), value: recording)
             }
         }
-        .accessibilityLabel(photoMode ? "Shutter" : recording ? "Stop recording" : "Record")
+        .accessibilityLabel(photoMode ? "Shutter" : recording ? "Stop video" : "Video")
     }
 
     private var debugPanel: some View {
@@ -268,10 +269,35 @@ struct CaptureView: View {
         .onTapGesture { showDebug = false }
     }
 
+    /// End waits for the queue: the run ends by itself once the last photograph is at the Studio.
     private func endRun() {
         recording = false
         capture.auto = false
-        if app.queue.waiting > 0 { confirmDrop = true } else { Task { await app.endRun(dropUnsent: false) } }
+        if app.queue.waiting > 0 { ending = true } else { Task { await app.endRun(dropUnsent: false) } }
+    }
+
+    private var sendingPanel: some View {
+        VStack(spacing: 14) {
+            ProgressView().tint(.white)
+            Text(app.queue.waiting == 1 ? "Sending the last photograph" : "Sending \(app.queue.waiting) photographs")
+                .font(.headline.monospacedDigit())
+            Text("The run ends when they are all at the Studio.").font(.footnote).foregroundStyle(Ink.dim)
+            HStack(spacing: 10) {
+                Button("Keep capturing") { ending = false }
+                    .padding(.horizontal, 16).frame(height: 40).background(.white.opacity(0.12), in: Capsule())
+                Button("Drop them and end", role: .destructive) {
+                    ending = false
+                    Task { await app.endRun(dropUnsent: true) }
+                }
+                .padding(.horizontal, 16).frame(height: 40).background(Ink.error.opacity(0.2), in: Capsule())
+                .foregroundStyle(Ink.error)
+            }
+            .font(.footnote.weight(.semibold))
+        }
+        .padding(22)
+        .background(Color(red: 0.055, green: 0.067, blue: 0.086).opacity(0.94), in: RoundedRectangle(cornerRadius: 22))
+        .padding(24)
+        .foregroundStyle(.white)
     }
 }
 

@@ -14,10 +14,16 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
 | Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
-| Capture | The camera view with the coverage veil, a centre reticle (depth at the centre, each photograph's result), one counts bar with the coverage ring, the worst gap as one line, Record (0.5, 1 or 2 a second) and Photo, End, and a debug panel |
+| Capture | The camera view with the coverage veil, a centre reticle (depth at the centre, each photograph's result, or why Video is waiting), one counts bar with the coverage ring, the worst gap as one line, Video and Photo, End (it waits for the queue, then ends the run), and a debug panel |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
 | Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
+
+**Video and Photo.** Video, the default, keeps frames from ARKit's video stream (1920 × 1440 on an iPhone 15
+Pro, silent, with the same pose and depth): one each time the phone has moved 15 cm or turned 10 degrees since
+the last, while tracking is normal, at most at the rate chosen (0.5, 1 or 2 a second), and only while five or
+fewer wait to be sent, so the capture never outruns the upload. Photo takes one high-resolution still per tap
+(2016 × 1512 on the iPhone 15 Pro, with the system's shutter sound).
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
 photograph has seen it, lighter after one, clear after two. Each photograph stamps the 12 cm cells it saw,
@@ -164,8 +170,9 @@ simulator opened the links with `simctl launch … -pairURL '<url>'`, a Debug-on
 
 These need a real device and are checked on the first run:
 
-- the resolution of the still on the iPhone 15 Pro (12 MP expected) and whether `sceneDepth` is present on the
-  high-resolution frame (the app falls back to the video frame's depth and marks `depth_source: video`);
+- whether `sceneDepth` is present on the high-resolution still (the app falls back to the video frame's depth
+  and marks `depth_source: video`); the still is 2016 × 1512 on the iPhone 15 Pro (first run, 2026-12-23), not
+  12 MP;
 - a `--no-tls` Studio on a LAN, paired by a pair URL without `fp`;
 - the QR code scanned with the Camera app on the phone (the simulator test opened the link with `simctl openurl`);
 - the local network permission prompt, and the hotspot case;

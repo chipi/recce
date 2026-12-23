@@ -39,7 +39,7 @@ struct StartView: View {
                 }
                 .disabled(app.busy)
                 .padding(.top, 16)
-                Text("Record mode · \(rate, specifier: "%g") a second · \(Prefs.format.label)")
+                Text("Video: a frame every 15 cm or 10° · up to \(rate, specifier: "%g") a second")
                     .font(.footnote).foregroundStyle(Ink.dim).frame(maxWidth: .infinity)
                 MessageLine(text: app.message)
             }

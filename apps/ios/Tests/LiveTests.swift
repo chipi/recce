@@ -182,3 +182,18 @@ final class GuideLatestTests: XCTestCase {
         XCTAssertEqual(guide.target?.id, "c")
     }
 }
+
+final class VideoPacingTests: XCTestCase {
+    private func pose(x: Float = 0, yawDegrees: Float = 0) -> simd_float4x4 {
+        var m = simd_float4x4(simd_quatf(angle: yawDegrees * .pi / 180, axis: SIMD3(0, 1, 0)))
+        m.columns.3 = SIMD4(x, 0, 0, 1)
+        return m
+    }
+
+    /// Video keeps a frame after 15 cm of movement or 10 degrees of turn, not before.
+    func testAFrameIsKeptAfterMovingOrTurning() {
+        XCTAssertFalse(CaptureController.moved(from: pose(), to: pose(x: 0.1, yawDegrees: 5)))
+        XCTAssertTrue(CaptureController.moved(from: pose(), to: pose(x: 0.16)))
+        XCTAssertTrue(CaptureController.moved(from: pose(), to: pose(yawDegrees: 11)))
+    }
+}

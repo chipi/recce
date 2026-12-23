@@ -202,11 +202,55 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: Capture
 
+    /// Why Record is not taking a frame right now, for the reticle; nil while it is.
+    @Published private(set) var pacing: String?
+    private var lastKept: simd_float4x4?
+    private var lastKeptAt: TimeInterval = 0
+    static let keepAfterMetres: Float = 0.15
+    static let keepAfterDegrees: Float = 10
+    static let maxWaiting = 5
+
+    /// Record keeps a video frame (silent, no still capture) when the phone has moved 15 cm or turned
+    /// 10 degrees since the last kept one, tracking is normal, the rate's interval has passed, and the upload
+    /// is keeping up; standing still sends nothing.
+    private func recordTick() async {
+        #if DEBUG
+        if !supported, !replay.isEmpty {
+            if ProcessInfo.processInfo.systemUptime - lastKeptAt >= 1 / Prefs.autoRate {
+                lastKeptAt = ProcessInfo.processInfo.systemUptime
+                await capture()
+            }
+            return
+        }
+        #endif
+        guard let app, !capturing, let frame = session.currentFrame else { return }
+        guard case .normal = frame.camera.trackingState else { pacing = "waiting for tracking"; return }
+        guard app.queue.waiting <= Self.maxWaiting else { pacing = "waiting for upload"; return }
+        guard frame.timestamp - lastKeptAt >= 1 / Prefs.autoRate else { return }
+        if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }
+        pacing = nil
+        lastKept = frame.camera.transform
+        lastKeptAt = frame.timestamp
+        await capture(frame: frame)
+    }
+
+    nonisolated static func moved(from a: simd_float4x4, to b: simd_float4x4) -> Bool {
+        let d = simd_distance(SIMD3(a.columns.3.x, a.columns.3.y, a.columns.3.z), SIMD3(b.columns.3.x, b.columns.3.y, b.columns.3.z))
+        let ra = simd_float3x3(SIMD3(a.columns.0.x, a.columns.0.y, a.columns.0.z), SIMD3(a.columns.1.x, a.columns.1.y, a.columns.1.z),
+                               SIMD3(a.columns.2.x, a.columns.2.y, a.columns.2.z))
+        let rb = simd_float3x3(SIMD3(b.columns.0.x, b.columns.0.y, b.columns.0.z), SIMD3(b.columns.1.x, b.columns.1.y, b.columns.1.z),
+                               SIMD3(b.columns.2.x, b.columns.2.y, b.columns.2.z))
+        let r = ra.transpose * rb
+        let c = max(-1, min(1, (r[0][0] + r[1][1] + r[2][2] - 1) / 2))
+        return d >= keepAfterMetres || acos(c) * 180 / .pi >= keepAfterDegrees
+    }
+
     private func startTimer() {
         stopTimer()
-        let period = 1.0 / Prefs.autoRate
-        let t = Timer(timeInterval: period, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.capture() }
+        lastKept = nil
+        lastKeptAt = 0
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.recordTick() }
         }
         // Common modes, so scrolling the debug panel does not stall the shutter.
         RunLoop.main.add(t, forMode: .common)
@@ -216,9 +260,11 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+        pacing = nil
     }
 
-    func capture() async {
+    /// One photograph: a high-resolution still (Photo mode), or the given video frame (Record mode).
+    func capture(frame given: ARFrame? = nil) async {
         guard let app, !capturing, let runID = app.run?.runID else { return }
         #if DEBUG
         if !supported, !replay.isEmpty {
@@ -250,9 +296,9 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         capturing = true
         defer { capturing = false }
 
-        // The high-resolution still carries its own pose; where it fails, the video frame stands in.
-        let still: ARFrame? = try? await session.captureHighResolutionFrame()
-        guard let frame = still ?? session.currentFrame else { return }
+        // Photo mode: the high-resolution still carries its own pose; where it fails, the video frame stands in.
+        let still: ARFrame? = given == nil ? try? await session.captureHighResolutionFrame() : nil
+        guard let frame = given ?? still ?? session.currentFrame else { return }
         let video = session.currentFrame
         guard let index = app.takeIndex() else { return }
 
