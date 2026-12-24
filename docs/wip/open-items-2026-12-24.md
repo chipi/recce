@@ -35,9 +35,9 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 |---|---|
 | Everything a node needs comes from the Studio, nothing from outside: built for Linux x86-64, Linux ARM64, macOS; checked on the X3 | done |
 | GPU builds: NVIDIA on Linux x86-64 (pycolmap-cuda12), chosen by the installer; the DGX's GPU needs COLMAP built from source | later (owner: use what exists for now) |
-| A node that reaches the server but not the Studio (the DGX): the build served through the server, or a tailnet grant | open |
+| A node that reaches the server but not the Studio (the DGX): the build served through the server | done: the X3 and the DGX installed from the server |
 | The one-line install on macOS | open |
-| The DGX and the MacBook moved onto the Studio-served build | open |
+| The MacBook moved onto the Studio-served build (the owner runs the line: the agent's shell refuses a script piped into `sh`) | asks |
 | The X3 Studio updated, with `make dist` beside it | open |
 | `make ui` fails under nvm's Node 25 (`node --test tests/`); passes under Node 26 as in CI. Changing the test command is a gate change | asks |
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
@@ -59,6 +59,7 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | Item | Status |
 |---|---|
 | Checkpoints inside long stages (Brush resume) | open |
+| Cancel a job (a stale server job kept the splat node busy while new ones waited) | asks: proposed |
 | A Retry button for a failed job | open |
 | OpenTelemetry logs and metrics from the Studio and nodes, shown in the Studio beside the nodes with small charts | open |
 | Grafana or Victoria integration | later |
@@ -94,8 +95,9 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| OBJ with texture, PLY, STL, 3MF with colour | open |
-| Watertight closing, a base, a size in millimetres, thin-part check, split to a printer bed | open |
+| OBJ with texture, PLY, GLB, STL, 3MF with colour; the Export panel in the project view | done |
+| Closed prints (shell, solid to the base, solid object), a base, a size in millimetres, split to a printer bed | done on the desk model; a print on a printer is open |
+| Thin-part check; fewer triangles in the print (900,000 now); a true scale such as 1:100 once the model has metres | open |
 | Sketchfab upload with the person's token, as a draft | open |
 
 ## Large sets and tests

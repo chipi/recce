@@ -89,6 +89,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make docs-serve` | Live-reload docs at `http://127.0.0.1:8000` |
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |
 | `make check` | lint + test + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
+| `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
 | `make clean` | Removes caches and build output |
 
 Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`, job `ci`) runs the same steps. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.

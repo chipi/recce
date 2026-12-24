@@ -79,19 +79,24 @@ tools only as external processes), and the owner's rule that shared machines are
    Desktop or WSL2.
 
 6. **One line, from the Studio.** A node installs the build its Studio runs, never the repository's
-   latest (owner, 2026-12-24: versions must match, and a public repository is not the source of
-   trust). `make dist` writes the Studio's agent build: the Recce wheel, the requirements pinned to
-   `uv.lock` with their hashes, the installer and a manifest (build id, sha256 of each file). The
-   Studio serves them at `/install/agent.sh` and `/install/agent/<file>` without its token, since
-   the pairing code is what admits a node. With a pairing code the Render nodes page shows one
-   line per address the Studio answers on:
+   latest, and downloads nothing from outside (owner, 2026-12-24: versions must match, and a public
+   repository is not the source of trust). `make dist` writes the Studio's agent build: the Recce
+   wheel and, per platform (Linux x86-64, Linux ARM64, macOS on Apple silicon), a standalone
+   Python and every wheel Recce needs from `uv.lock`, each checked against its published hash, with
+   the installer and a manifest (build id, sha256 of every file). The Studio serves them at
+   `/install/agent.sh` and `/install/agent/<file>` without its token, since the pairing code is
+   what admits a node. With a pairing code the Render nodes page shows one line per address the
+   Studio answers on:
    `curl -fsSL --insecure --pinnedpubkey sha256//<pin> https://<studio>/install/agent.sh | sh -s -- <server> <code>`.
    The Studio's certificate is its own, so the line pins its key (curl still refuses a different
-   key); the script checks every file against the manifest, installs uv if missing, installs the
-   build into `~/.local/share/recce-agent` (a package with no build for the machine is skipped and
-   named), pairs, and installs and restarts the service. Each node reports its build, and the page
-   flags a node whose build differs from the Studio's. uv itself, Python and the pinned packages
-   still come from their public indexes, checked by hash where the lock has one.
+   key). The script checks every file against the manifest, unpacks the Python, installs the
+   wheels offline into `~/.local/share/recce-agent` (built beside the old install and swapped in
+   when complete; a package with no build for the platform is skipped and named), pairs, and
+   installs and restarts the service. The Recce server serves the same files, without a pin since
+   it speaks plain HTTP, for a node on a private network that reaches the server but not the
+   Studio. Pairing again replaces the node's old pairing. Each node reports its build, and the
+   page flags a node whose build differs from the Studio's. Builds are CPU builds; GPU builds of
+   COLMAP (NVIDIA on Linux x86-64) are a later choice in the installer.
 
 Steps 1 to 4 are built first; step 5 follows once the stages that need external tools exist; step 6
 is built.
@@ -132,10 +137,11 @@ unchanged; one full pass split across them; both agents still running after the 
 installed them is gone. Stage sets that differ by capability wait for the first x86-only or
 CUDA-only stage.
 
-The one-line install (step 6): on the X3, from a test Studio over HTTPS, the line installed build
-`ee49d5ea9d25-dirty` checked by hash, paired, restarted the service onto it, and the node reported
-that build; a wrong pin fails (curl exit 90) and no pin fails (exit 60). A node must reach the
-Studio to install: the DGX reaches only the server's port, so it cannot yet.
+The one-line install (step 6): the X3 (Linux x86-64) from a test Studio over HTTPS with its pin,
+and the X3 and the DGX (Linux ARM64) from the server: each installed build `4439330482c8` in about
+40 s with every file checked, paired, restarted its service onto it and reported that build; a
+wrong pin fails (curl exit 90) and no pin fails (exit 60). Sizes served: 341 MB (Linux x86-64),
+216 MB (Linux ARM64), 198 MB (macOS). The macOS install is not yet run.
 
 Closing gate: owner captures (the desk and the living room).
 

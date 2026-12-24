@@ -16,6 +16,11 @@ as code, documentation and tests.
   ALIKED (BSD-3), Open3D (MIT), Rerun (MIT or Apache-2.0), rawpy (MIT) over LibRaw (LGPL-2.1 or
   CDDL-1.0), mvs-texturing (BSD-3). MIT code may depend on all of these; their own licences keep
   applying to them. Sources: [tools overview](reference/tools-overview.md).
+- **Export and print** (2026-12-24) add permissive libraries only: lib3mf (BSD), scikit-image
+  (BSD-3), shapely (BSD-3), networkx (BSD-3), rtree (MIT) and mapbox-earcut (ISC), by their PyPI
+  metadata. The agent build a Studio serves (`make dist`) bundles a standalone CPython
+  (python-build-standalone, PSF licence and its components' own) and the wheels above under their
+  own licences; it is built locally and never committed.
 - **The alternative considered: Apache-2.0.** It adds an explicit patent grant and a NOTICE
   convention. It would matter if contributors' patents were a real concern; for a project started
   by one person and its agents, MIT's simplicity wins. Apache-licensed dependencies are used under
