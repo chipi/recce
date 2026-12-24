@@ -24,6 +24,39 @@ TOOLS = {
     "openmvs": ("DensifyPointCloud", "openmvs/bin/DensifyPointCloud"),
     "colmap": ("colmap", "colmap/bin/colmap"),
 }
+# OpenMVS may instead come as a container image on the node's own Docker engine.
+OPENMVS_IMAGE = "recce/openmvs:develop"
+
+
+def _tools_dir() -> Path:
+    return Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser() / "tools"
+
+
+def _has_image(image: str) -> bool:
+    exe = shutil.which("docker")
+    if exe is None:
+        return False
+    try:
+        out = subprocess.run(  # noqa: S603 - a fixed argument list, no shell
+            [exe, "image", "inspect", image], capture_output=True, timeout=20
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0
+
+
+def tool_path(name: str, tools_dir: Path | None = None) -> Path | None:
+    """Where a tool's program is: PATH, then the tools folder; for OpenMVS also its image."""
+    exe, cached = TOOLS[name]
+    found = shutil.which(exe)
+    if found:
+        return Path(found)
+    candidate = (tools_dir or _tools_dir()) / cached
+    if candidate.is_file():
+        return candidate
+    if name == "openmvs" and _has_image(OPENMVS_IMAGE):
+        return Path(OPENMVS_IMAGE)
+    return None
 
 
 @dataclass(frozen=True)
@@ -89,11 +122,19 @@ def backends(system: str, arch: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _has_pycolmap() -> bool:
+    """pycolmap has no wheel for every platform (none for ARM Linux)."""
+    try:
+        import pycolmap  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def find_tools(tools_dir: Path) -> tuple[str, ...]:
-    found = []
-    for name, (exe, cached) in TOOLS.items():
-        if shutil.which(exe) or (tools_dir / cached).is_file():
-            found.append(name)
+    found = [n for n in TOOLS if tool_path(n, tools_dir) is not None]
+    if _has_pycolmap():
+        found.append("pycolmap")
     return tuple(sorted(found))
 
 
@@ -102,12 +143,11 @@ def probe(memory_cap_gb: float | None = None, tools_dir: Path | None = None) -> 
     arch = _ARCH.get(platform.machine().lower(), platform.machine().lower())
     total = total_memory_gb()
     memory = min(total, memory_cap_gb) if memory_cap_gb and total else (memory_cap_gb or total)
-    data = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
     return Machine(
         os=system,
         arch=arch,
         cores=os.cpu_count() or 1,
         memory_gb=round(memory, 1),
         backends=backends(system, arch),
-        tools=find_tools(tools_dir or data / "tools"),
+        tools=find_tools(tools_dir or _tools_dir()),
     )

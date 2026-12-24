@@ -91,6 +91,29 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "The textured mesh is decimated to "
                 f"{texture.get('faces'):,} triangles; the mesh statistics are the fused surface's."
             )
+    # The products beyond the textured mesh, each with what it is good for (plan, products).
+    if "mesh_dense_glb" in inputs:
+        sheet["products"].append(
+            {
+                "kind": "mesh_dense",
+                "file": "products/mesh_dense.glb",
+                "sha256": _sha256(inputs["mesh_dense_glb"]),
+                "renderer": "OpenMVS",
+                "good_for": "sharp where the photographs overlap well; holes on blank surfaces",
+            }
+        )
+    if "splat_ply" in inputs:
+        sheet["products"].append(
+            {
+                "kind": "splat",
+                "file": "products/splat.ply",
+                "sha256": _sha256(inputs["splat_ply"]),
+                "renderer": "Brush",
+                "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
+            }
+        )
+    if "sfm_stats" in inputs:
+        sheet["sfm"] = json.loads(inputs["sfm_stats"].read_text())
     if "frame" in snapshot:
         sheet["frame"] = snapshot["frame"]
     out = workdir / "datasheet.json"

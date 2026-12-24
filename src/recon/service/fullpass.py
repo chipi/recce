@@ -164,12 +164,18 @@ def run_full_pass(
     publish: Callable[..., None],
     poll_interval_s: float = 1.0,
     timeout_s: float = 6 * 3600,
+    products: list[str] | None = None,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure."""
     inputs = job_inputs(project, client, snapshot, publish)
     resp = client.post(
         "jobs",
-        json={"kind": "full_pass", "inputs": inputs, "recipe": RECIPE, "params": FUSION_PARAMS},
+        json={
+            "kind": "full_pass",
+            "inputs": inputs,
+            "recipe": RECIPE,
+            "params": {**FUSION_PARAMS, "products": products or ["mesh_textured"]},
+        },
     )
     if resp.status_code not in (200, 201, 202):
         raise ServerError(f"POST jobs: HTTP {resp.status_code}")
@@ -217,9 +223,14 @@ def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
     base = Path("recce") / "reconstructions" / rec_id / "products"
     result = {"reconstruction": rec_id, "mesh": (base / f"mesh.{ext}").as_posix()}
     # The textured mesh, beside the plain one; a share carries it (RC-04 section 3.2).
-    if outputs.get("mesh_textured"):
-        (products / "mesh_textured.glb").write_bytes(get_blob(client, outputs["mesh_textured"]))
-        result["mesh_textured"] = (base / "mesh_textured.glb").as_posix()
+    for key, name in (
+        ("mesh_textured", "mesh_textured.glb"),
+        ("mesh_dense_glb", "mesh_dense.glb"),
+        ("splat_ply", "splat.ply"),
+    ):
+        if outputs.get(key):
+            (products / name).write_bytes(get_blob(client, outputs[key]))
+            result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
     project.set_reconstruction_status(rec_id, "done")
     result["scale_state"] = (datasheet.get("scale") or {}).get("state")
     return result

@@ -25,7 +25,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from recon import __version__
 from recon import capture_set as cs
@@ -129,6 +129,8 @@ class EndBody(BaseModel):
 class FullPassBody(BaseModel):
     server: str
     server_token: str
+    # mesh_textured always; mesh_dense (OpenMVS) and splat (Brush) when a node can render them.
+    products: list[str] = Field(default_factory=lambda: ["mesh_textured"])
 
 
 class ImportBody(BaseModel):
@@ -726,7 +728,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    def _job_thread(project: Project, rt: ProjectRuntime, job_id: str, server: str, token: str):
+    def _job_thread(
+        project: Project,
+        rt: ProjectRuntime,
+        job_id: str,
+        server: str,
+        token: str,
+        products: list[str] | None = None,
+    ):
         stages: list[dict] = []
 
         def publish(
@@ -757,6 +766,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     state, progress, new_stages=new_stages
                 ),
                 poll_interval_s,
+                products=products,
             )
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
@@ -786,7 +796,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         job_id = project.create_job("full_pass", body.server)
         threading.Thread(
             target=_job_thread,
-            args=(project, rt, job_id, body.server, body.server_token),
+            args=(project, rt, job_id, body.server, body.server_token, body.products),
             name=f"fullpass-{job_id}",
             daemon=True,
         ).start()

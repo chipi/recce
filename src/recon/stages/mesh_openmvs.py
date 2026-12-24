@@ -1,0 +1,70 @@
+"""mesh/openmvs: a dense, textured mesh from the photographs by OpenMVS (AGPL, external process).
+
+Inputs: `sfm_tar`. Params: `resolution_level` (1: half size). Output `mesh_dense_glb` (the texture
+embedded). OpenMVS runs as programs on PATH or from the node's container image
+(`recce/openmvs:develop`), never imported (docs/LICENSING.md). The desk took about 5 minutes on
+the X3 (overnight plan, phase 4): sharp where photographs agree, holes on blank surfaces.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import trimesh
+
+from recon.agent.capabilities import OPENMVS_IMAGE, tool_path
+
+from .sfm_colmap import unpack
+
+# In the image, the programs and the libraries they load (OpenMVS's and vcpkg's).
+_IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
+_IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
+
+
+def _runner(model: Path) -> tuple[list[str], str]:
+    """The command prefix that runs an OpenMVS program, and the model's path as it sees it."""
+    if shutil.which("DensifyPointCloud"):
+        return [], str(model)
+    if tool_path("openmvs") is None:
+        raise RuntimeError("OpenMVS is not installed on this node")
+    uid = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "0:0"
+    prefix = [
+        "docker", "run", "--rm", "--user", uid,
+        "-e", f"LD_LIBRARY_PATH={_IMAGE_LIBS}",
+        "-v", f"{model}:/w", "-v", f"{model / 'sparse_txt'}:/w/sparse",
+        "-w", "/w/mvs", OPENMVS_IMAGE,
+    ]  # fmt: skip
+    return prefix, "/w"
+
+
+def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    model = unpack(inputs["sfm_tar"], workdir)
+    (model / "mvs").mkdir(exist_ok=True)
+    prefix, w = _runner(model)
+    bin_ = f"{_IMAGE_BIN}/" if prefix else ""
+    mvs = f"{w}/mvs"
+    level = str(int(params.get("resolution_level", 1)))
+    steps = [
+        ["InterfaceCOLMAP", "-i", w, "-o", f"{mvs}/scene.mvs", "--image-folder", f"{w}/images"],
+        ["DensifyPointCloud", f"{mvs}/scene.mvs", "--resolution-level", level, "-w", mvs],
+        ["ReconstructMesh", f"{mvs}/scene_dense.mvs", "-w", mvs],
+        ["TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/scene_dense_mesh.ply",
+         "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", "-w", mvs],
+    ]  # fmt: skip
+    if not prefix:  # native programs read sparse/ as text from sparse_txt
+        shutil.rmtree(model / "sparse")
+        shutil.copytree(model / "sparse_txt", model / "sparse")
+    for argv in steps:
+        cmd = [*prefix, bin_ + argv[0], *argv[1:]]
+        subprocess.run(cmd, check=True, capture_output=True, cwd=model / "mvs")  # noqa: S603
+    # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
+    scene = trimesh.load(model / "mvs" / "scene_textured.glb")
+    out = workdir / "mesh_dense.glb"
+    scene.export(out)
+    return {"mesh_dense_glb": out}
+
+
+__all__ = ["run"]

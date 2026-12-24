@@ -144,15 +144,26 @@ class Agent:
             except httpx.HTTPError:
                 log.warning("heartbeat for %s failed; will retry", task_id)
 
+    # While the server is unreachable, the wait doubles up to this, and one line is logged per
+    # change of state rather than per attempt.
+    MAX_BACKOFF_S = 60.0
+
     def loop(self, max_idle_s: float | None = None) -> None:
         idle_since = time.monotonic()
+        wait, down = self.poll_s, False
         while True:
             try:
                 if self.run_once():
                     idle_since = time.monotonic()
                     continue
+                if down:
+                    log.info("server reachable again")
+                wait, down = self.poll_s, False
             except httpx.HTTPError as exc:
-                log.warning("server unreachable: %s", exc)
+                if not down:
+                    log.warning("server unreachable: %s; retrying with backoff", exc)
+                wait, down = min(wait * 2, self.MAX_BACKOFF_S), True
+                self.agent_id = None  # a restarted server may not know this agent
             if max_idle_s is not None and time.monotonic() - idle_since > max_idle_s:
                 return
-            time.sleep(self.poll_s)
+            time.sleep(wait)

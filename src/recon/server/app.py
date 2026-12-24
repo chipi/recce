@@ -25,7 +25,7 @@ from ..share.access import (
 )
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from .config import ServerConfig
-from .coordinator import Coordinator, LeaseError
+from .coordinator import PRODUCTS, Coordinator, JobError, LeaseError
 from .store import BlobStore, HashMismatchError, is_sha256
 
 _LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -242,8 +242,16 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             mesh_inputs, counts = _task_inputs(body.inputs, store)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts}
-        return {"job_id": coord.create_job(spec, mesh_inputs, body.params)}
+        params = dict(body.params)
+        products = params.pop("products", ["mesh_textured"])
+        unknown = sorted(set(products) - set(PRODUCTS))
+        if not isinstance(products, list) or unknown:
+            raise HTTPException(400, f"params.products: unknown {unknown}; known {list(PRODUCTS)}")
+        spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
+        try:
+            return {"job_id": coord.create_job(spec, mesh_inputs, params)}
+        except JobError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.get(f"{base}/jobs/{{job_id}}", dependencies=auth)
     def get_job(job_id: str) -> dict:

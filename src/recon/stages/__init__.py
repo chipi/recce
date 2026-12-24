@@ -64,6 +64,24 @@ def _mesh_textured(inputs: dict[str, Path], params: dict, workdir: Path) -> dict
     return run(inputs, params, workdir)
 
 
+def _sfm_colmap(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    from .sfm_colmap import run
+
+    return run(inputs, params, workdir)
+
+
+def _mesh_openmvs(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    from .mesh_openmvs import run
+
+    return run(inputs, params, workdir)
+
+
+def _splat_brush(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    from .splat_brush import run
+
+    return run(inputs, params, workdir)
+
+
 def _datasheet_full(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     from .datasheet import run
 
@@ -90,7 +108,34 @@ STAGES: dict[str, Stage] = {
             memory_base_gb=1.0,
             memory_per_photo_gb=0.01,
         ),
-        Stage("datasheet/full", "2", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
+        Stage(
+            "sfm/colmap",
+            "1",
+            ("cpu", "cuda", "mps"),
+            _sfm_colmap,
+            tools=("pycolmap",),
+            memory_base_gb=2.0,
+            memory_per_photo_gb=0.01,
+        ),
+        Stage(
+            "mesh/openmvs",
+            "1",
+            ("cpu", "cuda"),
+            _mesh_openmvs,
+            tools=("openmvs", "pycolmap"),
+            memory_base_gb=4.0,
+            memory_per_photo_gb=0.02,
+        ),
+        Stage(
+            "splat/brush",
+            "1",
+            ("mps", "cuda"),
+            _splat_brush,
+            tools=("brush",),
+            memory_base_gb=4.0,
+            memory_per_photo_gb=0.02,
+        ),
+        Stage("datasheet/full", "3", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }
 

@@ -40,6 +40,19 @@ CREATE TABLE IF NOT EXISTS tokens (
 FUSION_POSES_DEFAULT = "prior"
 FUSION_MIN_CONFIDENCE_DEFAULT = 2
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
+# Products a full pass can make beyond the textured mesh, and the stage that renders each; both
+# start from the shared COLMAP model (plan-products-and-nodes-2026-12-24).
+DENSE_PRODUCTS = {"mesh_dense": "mesh/openmvs", "splat": "splat/brush"}
+PRODUCTS = ("mesh_textured", *DENSE_PRODUCTS)
+
+
+def recipe_stages(spec: dict) -> tuple[str, ...]:
+    """The stages a job runs, in order, from the products it asked for."""
+    dense = [DENSE_PRODUCTS[p] for p in spec.get("products", ()) if p in DENSE_PRODUCTS]
+    sfm = ("sfm/colmap",) if dense else ()
+    return ("mesh/tsdf", "mesh/textured", *sfm, *dense, "datasheet/full")
+
+
 _STAGE_STATE = {"queued": "queued", "leased": "running", "done": "done", "failed": "failed"}
 
 
@@ -108,8 +121,21 @@ class Coordinator:
 
     # jobs
 
+    def offered_stages(self) -> set[str]:
+        """Every stage some registered agent offers (an agent registers again on each start, so
+        an agent no longer running still counts until the server's data is cleared)."""
+        with self._lock:
+            rows = self._db.execute("SELECT stages FROM agents").fetchall()
+        return {s for r in rows for s in json.loads(r["stages"])}
+
     def create_job(self, spec: dict[str, Any], mesh_inputs: dict[str, str], params: dict) -> str:
         """Queue a full_pass job; `mesh_inputs` is the first task's input name -> sha256."""
+        # A dense product nobody can render is refused now rather than left waiting; the textured
+        # mesh's stages run anywhere and may wait for the first agent to pair.
+        heavy = [s for s in recipe_stages(spec) if s not in RECIPE_E2E1_STAGES]
+        missing = [s for s in heavy if s not in self.offered_stages()]
+        if missing:
+            raise JobError(f"no paired render agent can run {', '.join(missing)}")
         job_id = _new_id("job")
         now = self._clock()
         with self._lock, self._db:
@@ -148,22 +174,23 @@ class Coordinator:
             tasks = self._db.execute(
                 "SELECT stage, state, attempts FROM tasks WHERE job_id=? ORDER BY seq", (job_id,)
             ).fetchall()
-        total_tasks = len(RECIPE_E2E1_STAGES) if row["recipe"] == "e2e-1" else total
+        spec = json.loads(row["spec"])
+        total_tasks = len(recipe_stages(spec)) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
             "state": row["state"],
             "progress": min(1.0, (done or 0) / max(total_tasks, 1)),
             "outputs": json.loads(row["outputs"]),
-            "stages": self._stages(row["recipe"], tasks),
+            "stages": self._stages(recipe_stages(spec) if row["recipe"] == "e2e-1" else (), tasks),
         }
         if row["error"]:
             out["error"] = row["error"]
         return out
 
     @staticmethod
-    def _stages(recipe: str, tasks: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    def _stages(recipe: tuple[str, ...], tasks: list[sqlite3.Row]) -> list[dict[str, Any]]:
         """Every stage of the recipe in order; one with no task yet is still waiting."""
         by_stage = {t["stage"]: t for t in tasks}
-        names = RECIPE_E2E1_STAGES if recipe == "e2e-1" else tuple(by_stage)
+        names = recipe or tuple(by_stage)
         return [
             {
                 "stage": name,
@@ -313,13 +340,59 @@ class Coordinator:
                 },
             }
             merged["texture_stats"] = outputs["texture_stats"]
+            # The datasheet waits for every product; what it needs so far is kept on the job.
+            merged["_datasheet"] = {"inputs": inputs, "params": params}
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )
-            self._add_task(row["job_id"], 2, "datasheet/full", inputs, params)
+            if "sfm/colmap" in recipe_stages(spec):
+                sfm_inputs = {
+                    k: v
+                    for k, v in texture_inputs.items()
+                    if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
+                }
+                self._add_task(
+                    row["job_id"], 2, "sfm/colmap", sfm_inputs, {"poses": texture_params["poses"]}
+                )
+            else:
+                self._add_datasheet(row["job_id"])
+        elif row["stage"] == "sfm/colmap":
+            merged["sfm_stats"] = outputs["sfm_stats"]
+            self._db.execute(
+                "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
+            )
+            for seq, stage in enumerate(recipe_stages(spec)[3:-1], start=3):
+                self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, {})
+        elif row["stage"] in DENSE_PRODUCTS.values():
+            merged |= {k: v for k, v in outputs.items()}
+            self._db.execute(
+                "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
+            )
+            wanted = recipe_stages(spec)[3:-1]
+            finished = {
+                r["stage"]
+                for r in self._db.execute(
+                    "SELECT stage FROM tasks WHERE job_id=? AND state='done'", (row["job_id"],)
+                )
+            }
+            if set(wanted) <= finished:
+                self._add_datasheet(row["job_id"])
         else:
             merged["datasheet"] = outputs["datasheet"]
+            merged.pop("_datasheet", None)
             self._db.execute(
                 "UPDATE jobs SET state='done', outputs=? WHERE job_id=?",
                 (json.dumps(merged), row["job_id"]),
             )
+
+    def _add_datasheet(self, job_id: str) -> None:
+        """The last task: the datasheet, with every product the job made."""
+        job = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        merged = json.loads(job["outputs"])
+        base = merged["_datasheet"]
+        inputs = dict(base["inputs"])
+        for name in ("mesh_dense_glb", "splat_ply", "sfm_stats"):
+            if name in merged:
+                inputs[name] = merged[name]
+        seq = len(recipe_stages(json.loads(job["spec"]))) - 1
+        self._add_task(job_id, seq, "datasheet/full", inputs, base["params"])

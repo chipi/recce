@@ -108,6 +108,8 @@ def install(s: settings_mod.Settings, start: bool) -> Path:
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    # Every idle poll is a request; the agent logs what matters (registered, tasks, outages).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if not argv or argv[0].startswith("-"):
         old = argparse.ArgumentParser(prog="recon agent")
         old.add_argument("--server", required=True)

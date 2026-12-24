@@ -43,7 +43,9 @@ def _run(tmp_path, params=None, **kw):
 
 def test_registry_carries_versions_and_backends():
     for stage in STAGES.values():
-        assert stage.version and "cpu" in stage.backends and callable(stage.fn)
+        assert stage.version and stage.backends and callable(stage.fn)
+    # A splat needs a GPU; everything else also runs on a CPU.
+    assert [n for n, s in STAGES.items() if "cpu" not in s.backends] == ["splat/brush"]
 
 
 def test_cache_key_changes_with_version_inputs_and_params():

@@ -27,6 +27,8 @@ def test_cuda_only_when_a_device_answers(monkeypatch):
 
 def test_tools_are_found_in_the_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(capabilities.shutil, "which", lambda exe: None)
+    monkeypatch.setattr(capabilities, "_has_pycolmap", lambda: False)
+    monkeypatch.setattr(capabilities, "_has_image", lambda image: False)
     assert capabilities.find_tools(tmp_path) == ()
     brush = tmp_path / "brush/brush-app-aarch64-apple-darwin/brush_app"
     brush.parent.mkdir(parents=True)
@@ -113,3 +115,26 @@ def test_pairing_stores_the_token_and_the_owners_limits(tmp_path, monkeypatch, c
     assert back.token and back.server == "http://testserver" and back.max_memory_gb == 6
     server.headers["Authorization"] = f"Bearer {back.token}"
     assert server.get("/server/v1/health").status_code == 200
+
+
+def test_an_unreachable_server_is_retried_with_backoff(monkeypatch):
+    import httpx
+
+    from recon.agent import runner
+
+    waits = []
+    agent = runner.Agent(client=None, poll_s=2.0)  # type: ignore[arg-type]
+    calls = iter([httpx.ConnectError("down")] * 4 + [False] * 3)
+
+    def run_once():
+        result = next(calls)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    agent.run_once = run_once  # type: ignore[method-assign]
+    monkeypatch.setattr(runner.time, "sleep", waits.append)
+    clock = iter(range(0, 1000, 1))
+    monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock))
+    agent.loop(max_idle_s=6)
+    assert waits[:4] == [4.0, 8.0, 16.0, 32.0] and waits[4] == 2.0

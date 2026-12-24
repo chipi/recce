@@ -172,7 +172,7 @@ def test_same_inputs_reuse_the_mesh_by_cache_key(server, tmp_path):
     second = _job(server)
     # The mesh and texture tasks are cache hits, so the only task left to lease is the datasheet.
     lease = server.post(f"{B}/tasks/lease", json={"agent_id": agent.register()}).json()
-    assert lease["stage"] == "datasheet/full" and lease["version"] == "2"
+    assert lease["stage"] == "datasheet/full" and lease["version"] == "3"
     assert server.get(f"{B}/jobs/{second}").json()["outputs"]["mesh"]
 
 
@@ -253,3 +253,71 @@ def test_an_agent_never_leases_more_than_its_memory_cap(server):
         json={"name": "big", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 4},
     ).json()["agent_id"]
     assert server.post(f"{B}/tasks/lease", json={"agent_id": big}).json()["stage"] == "mesh/tsdf"
+
+
+def _fake_stage(produced: dict[str, bytes]):
+    """A stage function that writes fixed bytes under the given output names."""
+
+    def fn(inputs, params, workdir):
+        out = {}
+        for name, data in produced.items():
+            (workdir / name).write_bytes(data)
+            out[name] = workdir / name
+        return out
+
+    return fn
+
+
+def test_dense_products_run_after_the_model_and_the_datasheet_waits_for_both(
+    server, tmp_path, monkeypatch
+):
+    """plan-products-and-nodes: mesh/textured, then sfm/colmap, then mesh/openmvs and
+    splat/brush (on any agent that offers them), then the datasheet with both."""
+    import dataclasses
+
+    from recon.stages import STAGES
+
+    fakes = {
+        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}'},
+        "mesh/openmvs": {"mesh_dense_glb": b"glTF-dense"},
+        "splat/brush": {"splat_ply": b"ply-splat"},
+    }
+    for name, produced in fakes.items():
+        fake = dataclasses.replace(STAGES[name], fn=_fake_stage(produced))
+        monkeypatch.setitem(STAGES, name, fake)
+    body = scene.upload_scene(server)
+    body["params"] = {"products": ["mesh_textured", "mesh_dense", "splat"]}
+    # No agent offers the dense stages yet: refused at once, with the reason.
+    _register(server)
+    refused = server.post(f"{B}/jobs", json=body)
+    assert refused.status_code == 409 and "mesh/openmvs" in refused.json()["detail"]
+
+    every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "splat/brush",
+             "datasheet/full"]  # fmt: skip
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
+    agent.register()
+    job = server.post(f"{B}/jobs", json=body).json()["job_id"]
+    assert [s["stage"] for s in _stages(server, job)] == every
+    while agent.run_once():
+        pass
+    done = server.get(f"{B}/jobs/{job}").json()
+    assert done["state"] == "done" and done["progress"] == 1.0
+    assert {"mesh_dense_glb", "splat_ply", "datasheet"} <= set(done["outputs"])
+    sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
+    kinds = {p["kind"] for p in sheet["products"]}
+    assert {"mesh", "mesh_dense", "splat"} <= kinds and sheet["sfm"] == {"points": 3}
+
+
+def _register_as(server, agent, stages):
+    r = server.post(
+        f"{B}/agents/register", json={"name": "all", "stages": stages, "backends": ["cpu", "mps"]}
+    )
+    agent.agent_id = r.json()["agent_id"]
+    return agent.agent_id
+
+
+def test_an_unknown_product_is_refused(server):
+    body = scene.upload_scene(server)
+    body["params"] = {"products": ["hologram"]}
+    assert server.post(f"{B}/jobs", json=body).status_code == 400

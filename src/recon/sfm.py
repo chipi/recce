@@ -1,0 +1,174 @@
+"""A COLMAP model of photographs at known poses, refined by the photographs, in the poses' frame.
+
+The input both dense paths need (OpenMVS, Gaussian splats): `build` writes JPEGs, extracts SIFT
+features, matches each photograph with its nearest neighbours by pose, builds a reconstruction at
+the given poses, triangulates, lets bundle adjustment correct the poses (intrinsics fixed), brings
+the model back to the poses' frame with one similarity on the camera centres, and writes the
+undistorted images and model (`undistorted/`). All pycolmap. On the desk (89 frames) the refined
+model had 10,699 points at 1.03 px; on the living room (529) 38,136 (overnight plan, phase 2).
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pycolmap
+from PIL import Image
+
+from recon.preview import compute
+
+# Refine poses and triangulate again this many times: each round lets tracks the device's pose noise
+# had broken close.
+ROUNDS = 3
+
+
+@dataclass
+class Shot:
+    name: str  # file name to write, .jpg
+    image: Path
+    k: tuple[float, float, float, float]  # fx, fy, cx, cy for the image as given
+    rotation: np.ndarray  # 3x3, camera from world (OpenCV axes)
+    translation: np.ndarray  # 3, camera from world
+
+
+def pairs_by_pose(centres: np.ndarray, views: np.ndarray, k: int, max_angle: float) -> list:
+    """Each photograph's k nearest photographs whose views are within `max_angle` degrees."""
+    pairs = set()
+    cos_max = np.cos(np.radians(max_angle))
+    for i in range(len(centres)):
+        d = np.linalg.norm(centres - centres[i], axis=1)
+        ok = (views @ views[i]) >= cos_max
+        ok[i] = False
+        for j in np.argsort(np.where(ok, d, np.inf))[:k]:
+            if np.isfinite(d[j]) and ok[j]:
+                pairs.add((min(i, j), max(i, j)))
+    return sorted(pairs)
+
+
+def stats(rec: pycolmap.Reconstruction) -> dict:
+    return {
+        "images": rec.num_reg_images(),
+        "points": rec.num_points3D(),
+        "mean_track_length": round(rec.compute_mean_track_length(), 2),
+        "reprojection_px": round(rec.compute_mean_reprojection_error(), 3),
+    }
+
+
+def adjust(rec: pycolmap.Reconstruction, poses: bool) -> None:
+    """Bundle adjustment with the intrinsics fixed; poses refined or held."""
+    opts = pycolmap.BundleAdjustmentOptions()
+    opts.refine_focal_length = False
+    opts.refine_principal_point = False
+    opts.refine_extra_params = False
+    opts.refine_rig_from_world = poses
+    config = pycolmap.BundleAdjustmentConfig()
+    for image_id in rec.reg_image_ids():
+        config.add_image(image_id)
+        config.set_constant_cam_intrinsics(rec.image(image_id).camera_id)
+        if not poses:
+            config.set_constant_rig_from_world_pose(rec.image(image_id).frame_id)
+    if poses:
+        config.fix_gauge(pycolmap.BundleAdjustmentGauge.THREE_POINTS)
+    pycolmap.create_default_bundle_adjuster(opts, config, rec).solve()
+
+
+def build(
+    shots: list[Shot],
+    out: Path,
+    features: int = 8000,
+    partners: int = 20,
+    max_angle: float = 60.0,
+) -> dict:
+    """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats."""
+    hw = compute.current()
+    images = out / "images"
+    images.mkdir(parents=True, exist_ok=True)
+    for s in shots:
+        target = images / s.name
+        if not target.exists():
+            Image.open(s.image).convert("RGB").save(target, quality=95)
+
+    db_path = out / "database.db"
+    db_path.unlink(missing_ok=True)
+    reader = pycolmap.ImageReaderOptions()
+    reader.camera_model = "PINHOLE"
+    extraction = pycolmap.FeatureExtractionOptions()
+    extraction.sift.max_num_features = features
+    extraction.num_threads = hw.threads
+    extraction.use_gpu = hw.gpu
+    for s in shots:
+        reader.camera_params = ",".join(str(v) for v in s.k)
+        pycolmap.extract_features(
+            db_path,
+            images,
+            image_names=[s.name],
+            camera_mode=pycolmap.CameraMode.PER_IMAGE,
+            reader_options=reader,
+            extraction_options=extraction,
+            device=hw.device,
+        )
+
+    centres = np.array([-s.rotation.T @ s.translation for s in shots])
+    views = np.array([s.rotation[2] for s in shots])  # camera +z in the world
+    pair_list = pairs_by_pose(centres, views, partners, max_angle)
+    (out / "pairs.txt").write_text(
+        "".join(f"{shots[i].name} {shots[j].name}\n" for i, j in pair_list)
+    )
+    matching = pycolmap.FeatureMatchingOptions()
+    matching.num_threads = hw.threads
+    matching.use_gpu = hw.gpu
+    pairing = pycolmap.ImportedPairingOptions()
+    pairing.match_list_path = str(out / "pairs.txt")
+    pycolmap.match_image_pairs(
+        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
+    )
+
+    db = pycolmap.Database.open(db_path)
+    rec = pycolmap.Reconstruction()
+    for cam in db.read_all_cameras():
+        rec.add_camera_with_trivial_rig(cam)
+    by_name = {img.name: img for img in db.read_all_images()}
+    keypoints = {i.image_id: db.read_keypoints(i.image_id)[:, :2] for i in by_name.values()}
+    db.close()
+    for s in shots:
+        img = by_name[s.name]
+        image = pycolmap.Image(
+            name=s.name,
+            keypoints=keypoints[img.image_id].astype(np.float64),
+            camera_id=img.camera_id,
+            image_id=img.image_id,
+        )
+        rec.add_image_with_trivial_frame(
+            image, pycolmap.Rigid3d(pycolmap.Rotation3d(s.rotation), s.translation.astype(float))
+        )
+    work = out / "sparse_work"
+    work.mkdir(exist_ok=True)
+    first = stats(rec := pycolmap.triangulate_points(rec, db_path, images, work))
+    for _ in range(ROUNDS):
+        adjust(rec, poses=True)
+        rec = pycolmap.triangulate_points(rec, db_path, images, work)
+    adjust(rec, poses=True)
+    ids = sorted(rec.reg_image_ids())
+    refined = np.array([rec.image(i).projection_center() for i in ids])
+    found = pycolmap.estimate_sim3d_robust(refined, centres[[i - 1 for i in ids]])
+    sim = found["tgt_from_src"] if found else None
+    if sim is not None:
+        rec.transform(sim)
+    sparse = out / "sparse" / "0"
+    sparse.mkdir(parents=True, exist_ok=True)
+    rec.write(sparse)
+    shutil.rmtree(out / "undistorted", ignore_errors=True)
+    pycolmap.undistort_images(out / "undistorted", sparse, images)
+    # Text as well: OpenMVS's InterfaceCOLMAP reads text, and COLMAP 4's binary adds files it skips.
+    text = out / "undistorted" / "sparse_txt"
+    text.mkdir(exist_ok=True)
+    pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
+    return {
+        **stats(rec),
+        "at_given_poses": first,
+        "pairs": len(pair_list),
+        "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
+    }
