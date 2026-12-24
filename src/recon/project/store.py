@@ -9,8 +9,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
+import zipfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -100,6 +102,10 @@ class Project:
         self.id: str = meta["id"]
         self.name: str = meta["name"]
         self.created_at: str = meta["created_at"]
+        # The catalog's own fields (owner, 2026-12-24): tags to sort by, and archived to close a
+        # project without deleting it.
+        self.tags: list[str] = list(meta.get("tags") or [])
+        self.archived: bool = bool(meta.get("archived", False))
         self._lock = threading.Lock()
         self._migrate()
 
@@ -163,7 +169,45 @@ class Project:
             "created_at": self.created_at,
             "photo_count": self.photo_count(),
             "latest_photo": self.latest_photo(),
+            "tags": self.tags,
+            "archived": self.archived,
+            "updated_at": self.updated_at(),
+            "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
         }
+
+    def updated_at(self) -> str:
+        """When the project last changed: its catalog's last write."""
+        try:
+            stamp = self.catalog_path.stat().st_mtime
+        except OSError:
+            return self.created_at
+        return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def update_meta(
+        self, name: str | None = None, tags: list[str] | None = None, archived: bool | None = None
+    ) -> None:
+        """Rename, retag, archive or reopen; written whole, so a reader never sees half."""
+        path = self.recce_dir / "project.json"
+        meta = json.loads(path.read_text())
+        if name is not None:
+            name = name.strip()
+            if not name or len(name) > 200:
+                raise ProjectError("name must be 1 to 200 characters")
+            meta["name"] = self.name = name
+        if tags is not None:
+            # One tag whatever its case: the first spelling given is kept.
+            seen: dict[str, str] = {}
+            for t in (t.strip() for t in tags):
+                if t:
+                    seen.setdefault(t.lower(), t)
+            clean = sorted(seen.values(), key=str.lower)
+            if any(len(t) > 40 for t in clean) or len(clean) > 30:
+                raise ProjectError("tags: at most 30, each at most 40 characters")
+            meta["tags"] = self.tags = clean
+        if archived is not None:
+            meta["archived"] = self.archived = archived
+        atomic_write(path, json.dumps(meta, indent=2).encode())
+        self.log(f"catalog: name={self.name!r} tags={self.tags} archived={self.archived}")
 
     def latest_photo(self) -> dict | None:
         with self.db() as conn:
@@ -569,6 +613,69 @@ class ProjectStore:
             if p.id == project_id:
                 return p
         raise ProjectError(f"no project {project_id}")
+
+    def remove(self, project_id: str) -> Path:
+        """Moves a project to `.trash` under the projects folder (list() skips it): deleted from
+        the Studio, recoverable by hand until the folder is emptied."""
+        project = self.get(project_id)
+        trash = self.root / ".trash"
+        trash.mkdir(exist_ok=True)
+        target = trash / f"{project.path.name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+        with self._lock:
+            project.path.rename(target)
+        return target
+
+    def export(self, project_id: str, out: Path, results: bool = True) -> Path:
+        """The project as one zip: photographs, catalog, thumbnails and, with `results`, its
+        reconstructions (which a full pass can make again). Paths inside start at the project's
+        folder name."""
+        project = self.get(project_id)
+        skip = set() if results else {project.recce_dir / "reconstructions"}
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
+            for path in sorted(project.path.rglob("*")):
+                if path.is_dir() or any(s in path.parents for s in skip):
+                    continue
+                if path.name.endswith(("-wal", "-shm")):
+                    continue  # the catalog is copied whole below, checkpointed
+                arc = Path(project.path.name) / path.relative_to(project.path)
+                if path == project.catalog_path:
+                    with project.db() as conn:
+                        conn.execute("pragma wal_checkpoint(truncate)")
+                z.write(path, arc.as_posix())
+        return out
+
+    def import_archive(self, archive: Path) -> Project:
+        """A project exported by a Studio, as a new project here: a fresh id if this Studio has
+        that one already; the folder name gets a suffix if it is taken."""
+        staging = self.root / f".importing-{new_id('imp')}"
+        staging.mkdir()
+        try:
+            with zipfile.ZipFile(archive) as z:
+                names = [n for n in z.namelist() if n.strip("/")]
+                tops = {n.split("/", 1)[0] for n in names}
+                if len(tops) != 1 or not any(n.endswith("recce/project.json") for n in names):
+                    raise ProjectError("not a Recce project export")
+                for info in z.infolist():
+                    target = (staging / info.filename).resolve()
+                    if staging.resolve() not in target.parents and target != staging.resolve():
+                        raise ProjectError(f"unsafe path in the archive: {info.filename}")
+                z.extractall(staging)
+            folder = staging / tops.pop()
+            meta_path = folder / "recce" / "project.json"
+            meta = json.loads(meta_path.read_text())
+            if any(p.id == meta.get("id") for p in self.list()):
+                meta["id"] = new_id("prj")
+            meta_path.write_text(json.dumps(meta, indent=2))
+            with self._lock:
+                target = self.root / folder.name
+                if target.exists():
+                    target = self.root / f"{folder.name}-{meta['id'][4:]}"
+                folder.rename(target)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        project = Project(target)
+        project.log(f"imported from an export as {project.id}")
+        return project
 
     def create(self, name: str) -> Project:
         name = name.strip()

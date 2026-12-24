@@ -8,6 +8,7 @@ import logging
 import socket
 import threading
 import time
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urljoin
@@ -471,6 +472,61 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
         return project_of(project_id).detail()
+
+    # The catalog (owner, 2026-12-24): rename, tag, archive, delete, export and import.
+
+    class ProjectEdit(BaseModel):
+        name: str | None = None
+        tags: list[str] | None = None
+        archived: bool | None = None
+
+    @protected.patch("/projects/{project_id}")
+    def project_edit(project_id: str, body: ProjectEdit) -> dict:
+        project = project_of(project_id)
+        try:
+            project.update_meta(body.name, body.tags, body.archived)
+        except ProjectError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return project.summary()
+
+    @protected.delete("/projects/{project_id}")
+    def project_delete(project_id: str, confirm: str = "") -> dict:
+        project = project_of(project_id)
+        if confirm != project.name:
+            raise HTTPException(409, "confirm with the project's exact name")
+        if project.running_job():
+            raise HTTPException(409, "a full pass is running for this project")
+        with runtimes_lock:
+            rt = runtimes.pop(project.id, None)
+        if rt is not None:
+            rt.shutdown()
+        moved = store.remove(project.id)
+        return {"deleted": project.id, "kept_in": str(moved)}
+
+    @protected.get("/projects/{project_id}/export")
+    def project_export(project_id: str, results: bool = True) -> FileResponse:
+        project = project_of(project_id)
+        out_dir = store.root / ".exports"
+        out_dir.mkdir(exist_ok=True)
+        out = out_dir / f"{project.path.name}.recce.zip"
+        store.export(project.id, out, results=results)
+        return FileResponse(out, media_type="application/zip", filename=out.name)
+
+    @protected.post("/projects/import-archive")
+    async def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
+        tmp = store.root / ".exports" / f"upload-{new_id('imp')}.zip"
+        tmp.parent.mkdir(exist_ok=True)
+        try:
+            with tmp.open("wb") as out:
+                while chunk := await file.read(1 << 20):
+                    out.write(chunk)
+            try:
+                project = await asyncio.to_thread(store.import_archive, tmp)
+            except (ProjectError, zipfile.BadZipFile) as exc:
+                raise HTTPException(422, str(exc)) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+        return project.summary()
 
     @protected.post("/projects")
     def create_project(body: ProjectBody) -> dict:

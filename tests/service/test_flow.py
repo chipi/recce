@@ -24,6 +24,10 @@ def test_project_folder_follows_rc03(client, tmp_path):
             "created_at": meta["created_at"],
             "photo_count": 0,
             "latest_photo": None,
+            "tags": [],
+            "archived": False,
+            "updated_at": listed[0]["updated_at"],
+            "has_full_pass": False,
         }
     ]
     assert client.post(f"{API}/projects", json={"name": "   "}).status_code == 422
