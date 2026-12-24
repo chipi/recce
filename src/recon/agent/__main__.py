@@ -58,6 +58,8 @@ def run(s: settings_mod.Settings) -> None:
             compute.configure(s.threads)
         except ImportError:
             pass
+    if s.max_memory_gb:
+        os.environ["RECCE_MAX_MEMORY_GB"] = str(s.max_memory_gb)  # for tools run in containers
     machine = probe(s.max_memory_gb)
     client = httpx.Client(
         base_url=s.server.rstrip("/"),

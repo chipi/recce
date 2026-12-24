@@ -138,3 +138,17 @@ def test_an_unreachable_server_is_retried_with_backoff(monkeypatch):
     monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock))
     agent.loop(max_idle_s=6)
     assert waits[:4] == [4.0, 8.0, 16.0, 32.0] and waits[4] == 2.0
+
+
+def test_openmvs_in_a_container_gets_the_agents_caps(tmp_path, monkeypatch):
+    from recon.stages import mesh_openmvs
+
+    monkeypatch.setattr(mesh_openmvs.shutil, "which", lambda exe: None)
+    monkeypatch.setattr(mesh_openmvs, "tool_path", lambda name: "recce/openmvs:develop")
+    monkeypatch.setenv("RECCE_MAX_MEMORY_GB", "3")
+    monkeypatch.setenv("RECCE_THREADS", "2")
+    prefix, _ = mesh_openmvs._runner(tmp_path)
+    assert prefix[:2] == ["docker", "run"]
+    assert "--memory" in prefix and prefix[prefix.index("--memory") + 1] == "3000000000b"
+    assert prefix[prefix.index("--memory-swap") + 1] == "3000000000b"
+    assert prefix[prefix.index("--cpus") + 1] == "2"

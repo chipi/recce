@@ -31,8 +31,16 @@ def _runner(model: Path) -> tuple[list[str], str]:
     if tool_path("openmvs") is None:
         raise RuntimeError("OpenMVS is not installed on this node")
     uid = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "0:0"
+    # A container runs in Docker's own cgroup, outside the agent service's systemd caps, so the
+    # owner's limits are passed to Docker itself (RFC-0020).
+    limits = []
+    if os.environ.get("RECCE_MAX_MEMORY_GB"):
+        cap = f"{int(float(os.environ['RECCE_MAX_MEMORY_GB']) * 1e9)}b"
+        limits += ["--memory", cap, "--memory-swap", cap]
+    if os.environ.get("RECCE_THREADS"):
+        limits += ["--cpus", os.environ["RECCE_THREADS"]]
     prefix = [
-        "docker", "run", "--rm", "--user", uid,
+        "docker", "run", "--rm", "--user", uid, *limits,
         "-e", f"LD_LIBRARY_PATH={_IMAGE_LIBS}",
         "-v", f"{model}:/w", "-v", f"{model / 'sparse_txt'}:/w/sparse",
         "-w", "/w/mvs", OPENMVS_IMAGE,
