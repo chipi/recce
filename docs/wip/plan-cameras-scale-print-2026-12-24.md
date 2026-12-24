@@ -50,6 +50,11 @@ What to ask the friend for (U1):
   Set-wide settings, as RC-P5 found best for registration: one white balance and one exposure for a
   light group. Two outputs per photograph: a neutral working copy for matching, and the graded copy
   for the texture (section 4). Nikon NEF, Sony ARW and Fuji RAF are tested first (S5).
+- **Cost of developing RAW, measured** (2026-12-24, rawpy 0.28 over LibRaw 0.22.2, ETH3D `pipes`,
+  Nikon NEF 6080 × 4044, 27 MB each, one thread on an Apple M4 Pro): full-size AHD demosaic 1.27 s
+  and JPEG 0.1 s per photograph; half size (3040 × 2022, enough for matching) 0.32 s. Across 14
+  cores about 0.1 s per photograph: 2,000 RAW files in 3 to 4 minutes, 20,000 in about 35 minutes on
+  one machine, or split across nodes as a stage. 20,000 NEFs are about 540 GB.
 - **Video frames**: OpenCV's video reader (already a dependency, built with FFmpeg). Frames are taken
   by sharpness and by motion: a new frame when the view has moved enough, the sharpest in each
   window, so a 10-minute GoPro clip gives hundreds of usable frames, not thousands of blurred ones.
