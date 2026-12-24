@@ -4,15 +4,15 @@
   import { onMount } from 'svelte';
   import { api } from '#lib/api.ts';
   import { auth, setToken } from '#lib/auth.svelte.ts';
-  import { prefs, setMotion, setServer, setTheme } from '#lib/frame.svelte.ts';
+  import { prefs, setMotion, setTheme } from '#lib/frame.svelte.ts';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
   import CatalogSettings from '#lib/CatalogSettings.svelte';
+  import ServerSettings from '#lib/ServerSettings.svelte';
   import { catalogs } from '#lib/catalogs.svelte.ts';
 
   let health = $state<{ ok: boolean; version: string } | null>(null);
   let healthError = $state('');
-  let server = $state(prefs.server);
   let token = $state('');
   let saved = $state('');
 
@@ -39,10 +39,11 @@
 <Page
   title="Settings"
   lede={catalogs.view
-    ? 'Catalogs belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
+    ? 'Catalogs and the server link belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
     : 'Kept in this browser only; another browser or computer starts from the defaults.'}
 >
   {#if catalogs.view}<CatalogSettings />{/if}
+  <ServerSettings />
   <div class="grid">
     <Panel title="Appearance">
       <div class="opt">
@@ -82,21 +83,6 @@
         <button class="btn" type="submit" disabled={!token.trim()}>{saved === 'token' ? 'Saved' : 'Save'}</button>
       </form>
       {#if auth.token}<button class="btn small forget" onclick={() => setToken('')}>Forget the token</button>{/if}
-    </Panel>
-
-    <Panel title="Recce server">
-      <form
-        class="row"
-        onsubmit={(e) => {
-          e.preventDefault();
-          setServer(server);
-          flash('server');
-        }}
-      >
-        <label class="field grow">Address<input class="input mono" placeholder="http://host:port" bind:value={server} /></label>
-        <button class="btn" type="submit">{saved === 'server' ? 'Saved' : 'Save'}</button>
-      </form>
-      <p class="note">The full pass and shares go here. Its token is asked for each time and never stored.</p>
     </Panel>
 
     <Panel title="Bundled with the Studio">

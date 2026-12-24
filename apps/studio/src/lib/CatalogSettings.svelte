@@ -6,7 +6,7 @@
   import { catalogs, loadCatalogs, openCatalog } from './catalogs.svelte.ts';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
-  import Books from 'phosphor-svelte/lib/BooksIcon';
+  import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import FolderDashed from 'phosphor-svelte/lib/FolderDashedIcon';
   import FolderOpen from 'phosphor-svelte/lib/FolderOpenIcon';
   import House from 'phosphor-svelte/lib/HouseIcon';
@@ -112,7 +112,7 @@
   <ul class="list">
     {#each list as c (c.id)}
       <li class={['card', !c.exists && 'missing', c.open && 'open']} aria-label={c.name}>
-        <span class="glyph"><Icon of={c.exists ? Books : FolderDashed} size={24} on={c.open} /></span>
+        <span class="glyph"><Icon of={c.exists ? Archive : FolderDashed} size={24} on={c.open} /></span>
         <div class="body">
           <div class="head"><h3>{c.name}</h3>{#if c.open}<span class="chip small ok">open</span>{/if}</div>
           <p class="mono path">{c.path}</p>
@@ -155,7 +155,7 @@
   {#if current}
     <div class="box">
       <h3>Storage</h3>
-      {#snippet location(icon: typeof Books, label: string, at: { path: string; bytes: number | null; disk: Disk | null })}
+      {#snippet location(icon: typeof Archive, label: string, at: { path: string; bytes: number | null; disk: Disk | null })}
         <span class="glyph"><Icon of={icon} size={20} /></span>
         <div class="body">
           <p class="head"><b>{label}</b>{@render size(at.bytes)}</p>
@@ -163,7 +163,7 @@
           {#if at.disk}<p class="facts">{@render disk(at.disk)}</p>{/if}
         </div>
       {/snippet}
-      <div class="location">{@render location(Books, `Catalog “${current.catalog.name}”`, current.catalog)}</div>
+      <div class="location">{@render location(Archive, `Catalog “${current.catalog.name}”`, current.catalog)}</div>
       <div class="parts">
         <div class="stack" aria-hidden="true">
           {#each parts as p (p.id)}{#if p.share > 0}<i class={p.id} style:flex-grow={p.share}></i>{/if}{/each}

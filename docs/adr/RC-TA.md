@@ -326,7 +326,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 Every RFC is Draft v0.1. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
-test, **owner captures** are the first real captures after Step 0.
+test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware.
 
 | RFC | Title | Status | Closes into | Closing gate |
 |---|---|---|---|---|
@@ -350,6 +350,7 @@ test, **owner captures** are the first real captures after Step 0.
 | [RFC-0018](../rfc/RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | ADR (pending) | The first build that needs a structured model |
 | [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
+| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.1 | ADR (pending) | Two Studios joined by invitation to one server |
 
 ### ADRs
 

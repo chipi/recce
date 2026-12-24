@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { catalogs, openCatalog, openName } from './catalogs.svelte.ts';
   import Icon from './Icon.svelte';
-  import Books from 'phosphor-svelte/lib/BooksIcon';
+  import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import CaretDown from 'phosphor-svelte/lib/CaretDownIcon';
 
   const MANAGE = ':manage';
@@ -24,7 +24,7 @@
 
 {#if catalogs.view}
   <span class="catalog" title="Catalog: {openName()}">
-    <Icon of={Books} />
+    <Icon of={Archive} />
     <span class="name">{openName()}</span>
     <span class="caret"><Icon of={CaretDown} size={12} /></span>
     <select aria-label="Catalog" value={catalogs.view.open} disabled={catalogs.switching} onchange={choose}>

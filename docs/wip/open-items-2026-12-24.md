@@ -165,8 +165,9 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | open: an RFC first |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written; open: the owner's decision on what stays open, then the build |
 | A server hands a task only to a node whose version of that stage matches | open |
+| Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 
 ## Later
 

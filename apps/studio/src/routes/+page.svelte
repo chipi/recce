@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { catalogs, openName } from '#lib/catalogs.svelte.ts';
-  import Books from 'phosphor-svelte/lib/BooksIcon';
+  import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import { api, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
   import { defaultWorkflowId } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
@@ -172,7 +172,7 @@
 <Page wide title="Projects" lede="Each project holds the photographs of one place, every run of them, and what Recce made from them.">
   {#snippet context()}
     {#if openName()}
-      <a class="catalog" href="/settings#catalogs" title="Catalogs and storage"><Icon of={Books} size={14} />Catalog: {openName()}</a>
+      <a class="catalog" href="/settings#catalogs" title="Catalogs and storage"><Icon of={Archive} size={14} />Catalog: {openName()}</a>
     {/if}
   {/snippet}
   {#snippet actions()}
