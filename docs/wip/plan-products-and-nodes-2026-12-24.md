@@ -69,6 +69,26 @@ Phrased per capture kind:
 During capture: warn on a blank or blurred frame, ask for a second height when the walk stays at
 one, show sides not yet seen (the coverage veil already does part of this).
 
+## 6. The robot: the same advice, to a planner instead of a person
+
+The owner's question (2026-12-24): a robot carries the phone's kind of sensors (a depth camera or
+lidar, an IMU, odometry) but has no screen and no person looking at one, so the advice has to reach
+its planner while it moves. The preview already computes what the phone shows, from any posed
+frames with depth: each frame's place, confirmation or hold, the coverage grid, and the gap list
+with a position, a stand-and-look suggestion and a reason for each gap. The phone reads it from the
+Studio's event stream and draws it; a robot needs the same, machine-readable:
+
+- **Next views**: targets as (position, view direction, priority, reason, expiry), ranked, from the
+  gap list and the coverage grid (RFC-0012's next-best view).
+- **Done and hold**: regions covered well enough to skip, and frames held (the pose and the images
+  disagree), so the planner can slow down or revisit.
+- **A channel the planner subscribes to**: the event stream the phone already uses, or the robot
+  link's own (RFC-0019), with the frame the targets are in (the robot's odometry frame, as the
+  phone's targets are in ARKit's).
+
+The planner treats targets as soft goals beside its own safety and battery rules. The same feed,
+replayed after a run, is the next-pass advice of section 4.
+
 ## Order
 
 1. The products in the pipeline: `sfm/colmap`, `mesh/openmvs`, `splat/brush`, the job's
@@ -78,7 +98,8 @@ one, show sides not yet seen (the coverage veil already does part of this).
 2. Advice for the next capture in the datasheet (all capture kinds), and its card in the Studio.
 3. The Studio's product cards and suggestions.
 4. Settings: the pipeline and node view.
-5. The phone's live guidance.
+5. The phone's live guidance, and the same targets as a machine feed for a robot's planner
+   (with RFC-0012 and RFC-0019).
 6. Packaging (RFC-0020 step 5): the OpenMVS image trimmed and pinned; Brush pinned.
 
 Each step ends with the advisor's review and the owner's look at the result.
