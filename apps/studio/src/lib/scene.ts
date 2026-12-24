@@ -652,7 +652,7 @@ export class StudioScene {
       const hasColour = !!mesh.geometry.getAttribute('color');
       const old = mesh.material;
       // A textured mesh keeps its photograph; it is drawn unlit, like the vertex colours.
-      const map = (Array.isArray(old) ? old[0] : (old as THREE.MeshStandardMaterial)).map ?? null;
+      const map = ((Array.isArray(old) ? old[0] : old) as THREE.MeshStandardMaterial).map ?? null;
       // Only the side that faced the phone is drawn: from outside a room the near walls vanish
       // and the inside shows, like a dollhouse.
       mesh.material = map
