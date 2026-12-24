@@ -189,6 +189,10 @@ export interface ProjectRow {
   created_at: string;
   photo_count: number;
   latest_photo?: PhotoRef | null;
+  tags?: string[];
+  archived?: boolean;
+  updated_at?: string;
+  has_full_pass?: boolean;
 }
 
 export interface RunRow {
@@ -300,6 +304,26 @@ export const api = {
     return await res.blob();
   },
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
+  editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean }) =>
+    request<ProjectRow>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) }),
+  deleteProject: (id: string, confirm: string) =>
+    request<{ deleted: string }>(`/projects/${id}?confirm=${encodeURIComponent(confirm)}`, { method: 'DELETE' }),
+  /** The project as one zip, saved by the browser (the bearer header rules out a plain link). */
+  async exportProject(id: string, name: string, results = true) {
+    const res = await fetch(`${API_BASE}/projects/${id}/export?results=${results}`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${name}.recce.zip` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
+  async importProject(file: File): Promise<ProjectRow> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_BASE}/projects/import-archive`, { method: 'POST', body: form, headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return (await res.json()) as ProjectRow;
+  },
   project: (id: string, signal?: AbortSignal) => request<ProjectDetail>(`/projects/${id}`, { signal }),
   createProject: (name: string) => request<{ id: string }>('/projects', json({ name })),
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),

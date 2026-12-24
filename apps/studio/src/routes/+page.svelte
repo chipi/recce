@@ -14,12 +14,55 @@
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
   import MagnifyingGlass from 'phosphor-svelte/lib/MagnifyingGlassIcon';
+  import DotsThree from 'phosphor-svelte/lib/DotsThreeIcon';
+  import UploadSimple from 'phosphor-svelte/lib/UploadSimpleIcon';
 
   let rows = $state<ProjectRow[]>([]);
   let name = $state('');
   let error = $state('');
   let loaded = $state(false);
   let filter = $state('');
+  // The catalog (owner, 2026-12-24): tags to filter by, archived projects hidden unless asked for,
+  // a menu per project, and import from another Studio's export.
+  let showArchived = $state(false);
+  let tag = $state<string | null>(null);
+  let sortBy = $state<'recent' | 'name'>('recent');
+  let menu = $state<string | null>(null);
+  let dialog = $state<{ kind: 'rename' | 'tags' | 'delete'; p: ProjectRow; value: string } | null>(null);
+  let busy = $state('');
+  let importInput = $state<HTMLInputElement>();
+  const allTags = $derived([...new Set(rows.flatMap((p) => p.tags ?? []))].sort((a, b) => a.localeCompare(b)));
+
+  async function act(run: () => Promise<unknown>, label: string) {
+    busy = label;
+    error = '';
+    try {
+      await run();
+      await load();
+    } catch (e) {
+      error = `${label}: ${(e as Error).message}`;
+    } finally {
+      busy = '';
+      menu = null;
+    }
+  }
+  async function submitDialog(e: Event) {
+    e.preventDefault();
+    const d = dialog;
+    if (!d) return;
+    dialog = null;
+    if (d.kind === 'rename') await act(() => api.editProject(d.p.id, { name: d.value }), 'Rename');
+    else if (d.kind === 'tags') await act(() => api.editProject(d.p.id, { tags: d.value.split(',') }), 'Tags');
+    else await act(() => api.deleteProject(d.p.id, d.value), 'Delete');
+  }
+  async function importFile(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    await act(async () => {
+      const p = await api.importProject(file);
+      await goto(`/projects/${p.id}`);
+    }, 'Import');
+  }
 
   async function load() {
     error = '';
@@ -60,22 +103,46 @@
 
   const sorted = $derived(
     [...rows]
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
-      .filter((p) => !filter.trim() || p.name.toLowerCase().includes(filter.trim().toLowerCase()))
+      .sort((a, b) =>
+        sortBy === 'name' ? a.name.localeCompare(b.name) : (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at)
+      )
+      .filter((p) => showArchived || !p.archived)
+      .filter((p) => !tag || (p.tags ?? []).includes(tag))
+      .filter((p) => {
+        const q = filter.trim().toLowerCase();
+        return !q || p.name.toLowerCase().includes(q) || (p.tags ?? []).some((t) => t.toLowerCase().includes(q));
+      })
   );
+  const archivedCount = $derived(rows.filter((p) => p.archived).length);
   // A stable tint per project, so cards tell apart at a glance without a thumbnail.
   const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 </script>
 
 <Page wide title="Projects" lede="Each project holds the photographs of one place, every run of them, and what Recce made from them.">
   {#snippet actions()}
-    {#if rows.length > 6}
-      <label class="search">
-        <Icon of={MagnifyingGlass} />
-        <input class="input" placeholder="Find a project" bind:value={filter} aria-label="Find a project" />
-      </label>
-    {/if}
+    <label class="search">
+      <Icon of={MagnifyingGlass} />
+      <input class="input" placeholder="Find by name or tag" bind:value={filter} aria-label="Find a project" />
+    </label>
+    <button class="btn" onclick={() => importInput?.click()} disabled={!!busy}><Icon of={UploadSimple} />Import a project</button>
+    <input type="file" accept=".zip" hidden bind:this={importInput} onchange={importFile} />
   {/snippet}
+
+  {#if rows.length}
+    <div class="filters">
+      <div class="seg" role="group" aria-label="Sort">
+        <button aria-pressed={sortBy === 'recent'} onclick={() => (sortBy = 'recent')}>Recent</button>
+        <button aria-pressed={sortBy === 'name'} onclick={() => (sortBy = 'name')}>Name</button>
+      </div>
+      {#each allTags as t (t)}
+        <button class={['chip', tag === t && 'on']} onclick={() => (tag = tag === t ? null : t)}>{t}</button>
+      {/each}
+      {#if archivedCount}
+        <label class="archived"><input type="checkbox" bind:checked={showArchived} /> Show archived ({archivedCount})</label>
+      {/if}
+      {#if busy}<span class="faint">{busy}…</span>{/if}
+    </div>
+  {/if}
 
   {#if !auth.token}
     <Banner tone="warn">
@@ -100,6 +167,18 @@
     </form>
 
     {#each sorted as p (p.id)}
+      <div class={['cardwrap', p.archived && 'archived']}>
+      <button class="iconbtn more" aria-label="Actions for {p.name}" aria-expanded={menu === p.id} onclick={() => (menu = menu === p.id ? null : p.id)}><Icon of={DotsThree} /></button>
+      {#if menu === p.id}
+        <div class="menu" role="menu">
+          <button role="menuitem" onclick={() => ((dialog = { kind: 'rename', p, value: p.name }), (menu = null))}>Rename</button>
+          <button role="menuitem" onclick={() => ((dialog = { kind: 'tags', p, value: (p.tags ?? []).join(', ') }), (menu = null))}>Tags</button>
+          <button role="menuitem" onclick={() => act(() => api.editProject(p.id, { archived: !p.archived }), p.archived ? 'Reopen' : 'Archive')}>{p.archived ? 'Reopen' : 'Archive'}</button>
+          <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, true), 'Export')}>Export with results</button>
+          <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, false), 'Export')}>Export photographs only</button>
+          <button role="menuitem" class="danger" onclick={() => ((dialog = { kind: 'delete', p, value: '' }), (menu = null))}>Delete…</button>
+        </div>
+      {/if}
       <a class="card" href={`/projects/${p.id}`}>
         {#if p.latest_photo}
           <span class="tile photo" {@attach lazyThumb(cacheFor(p.id), p.latest_photo.run_id, p.latest_photo.photo_id)}></span>
@@ -111,10 +190,38 @@
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
         </span>
+        {#if p.tags?.length || p.has_full_pass || p.archived}
+          <span class="badges">
+            {#if p.has_full_pass}<span class="badge ok">full pass</span>{/if}
+            {#if p.archived}<span class="badge">archived</span>{/if}
+            {#each p.tags ?? [] as t (t)}<span class="badge tag">{t}</span>{/each}
+          </span>
+        {/if}
         <span class="mono faint id">{p.id}</span>
       </a>
+      </div>
     {/each}
   </div>
+
+  {#if dialog}
+    <div class="scrim" role="presentation" onclick={() => (dialog = null)}></div>
+    <form class="dialog" onsubmit={submitDialog}>
+      {#if dialog.kind === 'rename'}
+        <label class="field">New name<input class="input" required bind:value={dialog.value} /></label>
+      {:else if dialog.kind === 'tags'}
+        <label class="field">Tags, separated by commas<input class="input" placeholder="home, lidar, gopro" bind:value={dialog.value} /></label>
+      {:else}
+        <p>Delete <b>{dialog.p.name}</b>? It leaves the Studio; its folder moves to the trash folder in the projects folder, where it can be recovered by hand.</p>
+        <label class="field">Type its name to confirm<input class="input" required bind:value={dialog.value} /></label>
+      {/if}
+      <div class="acts">
+        <button class="btn" type="button" onclick={() => (dialog = null)}>Cancel</button>
+        <button class={['btn', dialog.kind === 'delete' ? 'danger' : 'primary']} type="submit" disabled={dialog.kind === 'delete' && dialog.value !== dialog.p.name}>
+          {dialog.kind === 'rename' ? 'Rename' : dialog.kind === 'tags' ? 'Save tags' : 'Delete'}
+        </button>
+      </div>
+    </form>
+  {/if}
 
   {#if loaded && !rows.length && !error}
     <div class="first">
@@ -131,6 +238,27 @@
 
 <style>
   .search { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-dim); }
+  .filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+  .filters .seg { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; }
+  .filters .seg button { height: 26px; border: 0; background: transparent; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim); cursor: pointer; }
+  .filters .seg button[aria-pressed='true'] { background: var(--bg-raised); color: var(--text); box-shadow: var(--seg-shadow); }
+  .chip { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-dim); cursor: pointer; }
+  .chip.on { color: var(--accent-ink); border-color: var(--accent); background: var(--accent-soft); }
+  .archived { font-size: 12px; color: var(--text-dim); display: inline-flex; gap: 4px; align-items: center; }
+  .cardwrap { position: relative; min-width: 0; display: grid; }
+  .cardwrap.archived .card { opacity: .6; }
+  .more { position: absolute; top: var(--sp-2); right: var(--sp-2); z-index: 2; background: var(--bg-panel); }
+  .menu { position: absolute; top: 40px; right: var(--sp-2); z-index: 3; display: grid; min-width: 200px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-2); box-shadow: var(--shadow-pop); padding: 4px; }
+  .menu button { text-align: left; font: inherit; font-size: 13px; padding: 6px 10px; border: 0; background: transparent; color: var(--text); border-radius: var(--r-1); cursor: pointer; }
+  .menu button:hover { background: var(--bg-hover); }
+  .menu .danger, .btn.danger { color: var(--error-ink); }
+  .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }
+  .badge.ok { color: var(--truth-ink); border-color: var(--truth); }
+  .badge.tag { color: var(--accent-ink); }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+  .dialog { position: fixed; z-index: 41; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, calc(100vw - 32px)); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); display: grid; gap: var(--sp-3); box-shadow: var(--shadow-pop); }
+  .dialog .acts { display: flex; gap: var(--sp-2); justify-content: flex-end; }
   .search .input { width: 240px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
   .card {
