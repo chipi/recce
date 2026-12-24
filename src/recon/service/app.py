@@ -28,6 +28,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from recon import __version__
+from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
@@ -697,6 +698,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt = runtime(project_of(project_id))
         seq = bus.last_seq(project_id)
         return {**rt.gaps(), "seq": seq}
+
+    @protected.get("/projects/{project_id}/advice")
+    def capture_advice(project_id: str, kind: str | None = None) -> dict:
+        """What to change in the next capture (recon.advice), for the Studio and the phone."""
+        if kind is not None and kind not in advice_mod.KINDS:
+            raise HTTPException(422, f"kind must be one of {list(advice_mod.KINDS)}")
+        rt = runtime(project_of(project_id))
+        return advice_mod.advise(rt.snapshot(), rt.gaps(), kind)
 
     @protected.get("/projects/{project_id}/datasheet")
     def datasheet(project_id: str) -> dict:

@@ -342,3 +342,10 @@ def test_a_textured_mesh_is_kept_as_a_product_and_shared(fclient, filled, fake):
     assert resp.status_code == 200, resp.text
     bundle = zipfile.ZipFile(io.BytesIO(fake.blobs[fake.shares[0]["bundle"]]))
     assert bundle.read("mesh.glb") == fake.textured
+
+
+def test_the_advice_route_answers_for_a_project_and_checks_the_kind(fclient, filled):
+    got = fclient.get(f"{API}/projects/{filled}/advice")
+    assert got.status_code == 200 and {"kind", "summary", "items"} <= set(got.json())
+    assert fclient.get(f"{API}/projects/{filled}/advice?kind=drone").json()["kind"] == "drone"
+    assert fclient.get(f"{API}/projects/{filled}/advice?kind=submarine").status_code == 422
