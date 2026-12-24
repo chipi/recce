@@ -90,8 +90,7 @@ A project's rows and detail carry `workflow: {id, version, name, latest_version}
 
 ## Develop routes
 
-A recipe is `{"recipe": 1, "wb": [r, g, b] or null, "exposure", "temperature", "tint",
-"contrast", "saturation", "red", "dehaze", "grade": [nine numbers]}`. A light group is one run
+A light group is one run
 and its `id` is the run id. A group's `level` is its measured white balance and the EV that
 brings it to middle grey, taken once at import and kept in `recce/develop.json`; a preset
 applies as preset plus level (the preset's exposure is relative and it carries no white
@@ -102,10 +101,38 @@ balance). A photograph that is not RAW and whose matching recipe is neutral is r
 | `GET /develop/presets` | `{"presets": [{id, name, system, kind, recipe}]}` |
 | `POST /develop/presets` | `{name, kind, recipe}` to the preset |
 | `DELETE /develop/presets/{id}` | `{"deleted": id}`; 403 for a system preset |
-| `GET /projects/{id}/develop` | `{"groups": [{id, name, photos, raw, reduced, preset, matching, look, level, samples, renditions}], "originals_mb"}` |
+| `GET /projects/{id}/develop` | `{"groups": [{id, name, photos, raw, reduced, preset, matching, look, level, white_balance, samples, renditions}], "originals_mb"}` |
 | `PUT /projects/{id}/develop/{group_id}` | `{preset?, matching?, look?}`, stored as sent; `matching` is the truth and `preset` the name shown; 409 during a full pass |
 | `POST /projects/{id}/develop/{group_id}/reset` | Preset recipe plus level, and the workflow's look plus level; 409 during a full pass |
+| `POST /projects/{id}/develop/{group_id}/white-balance` | `{kelvin, tint}` to `{wb, kelvin, tint}`; computes only; 422 for a reduced group or outside 2000 to 15000 K and tint -150 to 150 |
+| `POST /projects/{id}/develop/{group_id}/pick-neutral` | `{photo_id, x, y}` (fractions of the upright photograph) to `{wb, kelvin, tint}`; 422 for a photograph that is not RAW and for a clipped or almost black patch |
 | `POST /projects/{id}/develop/{group_id}/preview` | `{photo_id, recipe or null, long_side?}` to a JPEG; nothing is saved |
+
+`white_balance` is `{kelvin, tint, as_shot: {kelvin, tint}, look: {kelvin, tint} or null}`, or null
+for a group without RAW or without a camera matrix: the matching recipe's `wb`, the level's, and
+the look's when it has one, read through the matrix of the group's median sample. A null `wb` reads
+as the camera's own.
+
+### Recipe
+
+```json
+{"recipe": 2, "wb": [r, g, b], "exposure": 0, "temperature": 0, "tint": 0, "contrast": 0,
+ "highlights": 0, "shadows": 0, "whites": 0, "blacks": 0, "saturation": 0, "red": 0, "dehaze": 0,
+ "grade": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+ "curve": [[0, 0], [1, 1]], "curve_r": [[0, 0], [1, 1]], "curve_g": [[0, 0], [1, 1]],
+ "curve_b": [[0, 0], [1, 1]],
+ "hsl": {"hue": [8 numbers], "saturation": [8 numbers], "luminance": [8 numbers]}}
+```
+
+- `wb` is null or three multipliers. `exposure` is in EV (-3 to 3); `red` is 0 to 2, `dehaze` 0 to
+  1, every other number -1 to 1.
+- A curve is 2 to 16 points in 0 to 1, sorted by x, applied in display (sRGB) space, the master
+  first, then the channel's. Interpolation is monotone cubic (Fritsch-Carlson, SciPy's
+  `PchipInterpolator`), level before the first point and after the last.
+- `hsl` bands are red, orange, yellow, green, aqua, blue, purple and magenta, centred on 0, 30, 60,
+  120, 180, 240, 270 and 300 degrees. At 1 a band turns by 30 degrees, doubles its saturation or
+  gains half its luminance.
+- A version 1 recipe, without the tone, curve and HSL fields, loads with them neutral.
 
 ## Server
 

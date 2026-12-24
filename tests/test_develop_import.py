@@ -29,7 +29,10 @@ def test_a_sidecar_becomes_a_preset_and_says_what_it_skipped():
     assert recipe.grade[8] < 0 and recipe.grade[3:6] == (0.0, 0.0, 0.0)
     assert {"Exposure", "Contrast", "Dehaze", "Colour grading"} <= set(report["read"])
     assert report["approximate"] and report["approximate"][0].startswith("White balance")
-    assert report["skipped"] == ["Clarity", "HSL per colour", "Highlights", "Lens profile"]
+    assert report["skipped"] == ["Clarity", "Lens profile"]
+    assert recipe.highlights == -0.6 and recipe.shadows == 0.0
+    assert recipe.hsl.hue == (0.0,) * 5 + (-0.12, 0.0, 0.0)
+    assert {"Highlights", "HSL per colour"} <= set(report["read"])
 
 
 def test_a_developed_jpeg_carries_its_settings_and_a_plain_one_is_refused():
@@ -51,3 +54,81 @@ def test_an_edit_of_a_jpeg_uses_its_relative_white_balance():
     recipe, report = di.recipe_from(xmp)
     assert recipe.temperature == 0.25 and recipe.tint == -0.1 and not report["approximate"]
     assert di.name_for("Reef_warm.xmp") == "Reef warm"
+
+
+def seq(name: str, points) -> bytes:
+    items = "".join(f"<rdf:li>{x}, {y}</rdf:li>\n    " for x, y in points)
+    return f"<crs:{name}>\n   <rdf:Seq>\n    {items}</rdf:Seq>\n  </crs:{name}>".encode()
+
+
+def packet(attributes: bytes, *elements: bytes) -> bytes:
+    body = b"".join(elements)
+    return (
+        b"<x:xmpmeta><rdf:Description "
+        + attributes
+        + b">"
+        + body
+        + b"</rdf:Description></x:xmpmeta>"
+    )
+
+
+def test_tone_curves_are_read_from_their_sequences():
+    master = [(0, 0), (64, 48), (192, 210), (255, 255)]
+    xmp = packet(
+        b'crs:ToneCurveName2012="Custom"',
+        seq("ToneCurvePV2012", master),
+        seq("ToneCurvePV2012Red", [(0, 20), (255, 235)]),
+        seq("ToneCurvePV2012Green", [(0, 0), (255, 255)]),
+        seq("ToneCurvePV2012Blue", [(i * 8, i * 8) for i in range(31)] + [(255, 240)]),
+    )
+    recipe, report = di.recipe_from(xmp)
+    assert recipe.curve == tuple((round(x / 255, 4), round(y / 255, 4)) for x, y in master)
+    assert recipe.curve_r == ((0.0, round(20 / 255, 4)), (1.0, round(235 / 255, 4)))
+    assert recipe.curve_g == ((0.0, 0.0), (1.0, 1.0))
+    assert len(recipe.curve_b) == 16 and recipe.curve_b[0] == (0.0, 0.0)
+    assert recipe.curve_b[-1] == (1.0, round(240 / 255, 4))
+    assert report["read"] == ["Tone curve"] and report["skipped"] == []
+
+
+def test_a_profiles_own_curve_does_not_replace_the_photographs():
+    mine = seq("ToneCurvePV2012", [(0, 0), (128, 150), (255, 255)])
+    theirs = seq("ToneCurvePV2012", [(0, 0), (22, 16), (255, 255)])
+    look = b"<crs:Look><rdf:Description><crs:Parameters><rdf:Description>"
+    look += theirs + b"</rdf:Description></crs:Parameters></rdf:Description></crs:Look>"
+    recipe, _ = di.recipe_from(packet(b'crs:Exposure2012="0"', mine, look))
+    assert recipe.curve[1] == (round(128 / 255, 4), round(150 / 255, 4))
+
+
+def test_tone_by_range_and_hsl_per_colour_are_read():
+    attributes = b'crs:Highlights2012="+10" crs:Shadows2012="+35" crs:Whites2012="-20"'
+    attributes += b' crs:Blacks2012="+5"'
+    colours = ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
+    for i, colour in enumerate(colours, 1):
+        attributes += f' crs:HueAdjustment{colour}="+{i}"'.encode()
+        attributes += f' crs:SaturationAdjustment{colour}="-{i * 10}"'.encode()
+        attributes += f' crs:LuminanceAdjustment{colour}="{i * 5}"'.encode()
+    recipe, report = di.recipe_from(packet(attributes))
+    assert (recipe.highlights, recipe.shadows, recipe.whites, recipe.blacks) == (
+        0.1, 0.35, -0.2, 0.05,
+    )  # fmt: skip
+    assert recipe.hsl.hue == tuple(i / 100 for i in range(1, 9))
+    assert recipe.hsl.saturation == tuple(-i / 10 for i in range(1, 9))
+    assert recipe.hsl.luminance == tuple(i / 20 for i in range(1, 9))
+    assert report["read"] == ["Highlights", "Shadows", "Whites", "Blacks", "HSL per colour"]
+
+
+def test_what_still_has_no_control_is_listed():
+    attributes = b'crs:Texture="+10" crs:Sharpness="40" crs:LuminanceSmoothing="20"'
+    attributes += b' crs:ParametricShadows="+15" crs:ToneCurveName2012="Strong Contrast"'
+    _, report = di.recipe_from(packet(attributes))
+    assert report["read"] == []
+    assert report["skipped"] == [
+        "Noise reduction", "Parametric curve", "Sharpening", "Texture", "Tone curve",
+    ]  # fmt: skip
+
+
+def test_masks_written_as_a_sequence_are_listed():
+    masks = b"<crs:MaskGroupBasedCorrections><rdf:Seq><rdf:li/></rdf:Seq>"
+    masks += b"</crs:MaskGroupBasedCorrections>"
+    _, report = di.recipe_from(packet(b'crs:Exposure2012="+1"', masks))
+    assert report["skipped"] == ["Masks and local adjustments"]

@@ -9,8 +9,13 @@ may apply to a photograph: the *matching* one (neutral, what geometry reads) and
 RAW goes through LibRaw (rawpy) to linear light with one white balance; JPEG and video frames are
 taken back to linear from sRGB, so the same recipe applies in reduced form (what the camera
 clipped or compressed stays lost). In linear light: exposure, temperature, tint and red restore as
-channel gains. After the sRGB curve: contrast, dehaze and the tone-by-channel grade as one curve per
-channel, then saturation.
+channel gains. After the sRGB curve, in display space: contrast, dehaze and the tone-by-channel
+grade as one curve per channel; shadows, highlights, whites and blacks; the master tone curve, then
+the channel's own. All of these are one table per channel. Then, pixel by pixel, HSL per colour
+band and saturation.
+
+White balance is three multipliers. For a RAW file they also read as a colour temperature in Kelvin
+and a tint, through the camera's own matrix.
 """
 
 from __future__ import annotations
@@ -18,7 +23,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +43,65 @@ _RANGES = np.array(
 )
 _GRADE_REACH = 0.15
 _LUMA = np.array([0.2126, 0.7152, 0.0722])
+_TONE_REACH = 0.07  # shadows and highlights, in display space
+_POINT_REACH = 0.15  # whites and blacks
+_IDENTITY = ((0.0, 0.0), (1.0, 1.0))
+CURVE_POINTS = (2, 16)
+_CURVES = ("curve", "curve_r", "curve_g", "curve_b")
+_TONES = ("highlights", "shadows", "whites", "blacks")
+# The HSL bands in order: red, orange, yellow, green, aqua, blue, purple, magenta.
+BAND_CENTRES = (0, 30, 60, 120, 180, 240, 270, 300)  # degrees of hue
+_HUE_REACH = 30.0  # degrees at +-1
+_LUM_REACH = 0.5
+# The chroma (0..255) from which a pixel takes a band's luminance in full: a grey has no band.
+_FULL_CHROMA = 32.0
+KELVIN_RANGE = (2000.0, 15000.0)
+TINT_RANGE = (-150.0, 150.0)
+_TINT_PER_UV = 3000.0  # the DNG SDK's scale: tint 150 is 0.05 off the locus in CIE 1960 uv
+# A tint never takes a camera channel below this share of what it reads on the locus.
+_CHANNEL_FLOOR = 0.25
+_WHITE = 65535
+_CLIPPED, _DARK = 0.95, 0.005
+
+
+def _numbers(values: object, count: int) -> bool:
+    return (
+        isinstance(values, list | tuple)
+        and len(values) == count
+        and all(type(v) in (int, float) and math.isfinite(v) for v in values)
+    )
+
+
+def _points(name: str, value: object) -> tuple[tuple[float, float], ...]:
+    least, most = CURVE_POINTS
+    if not (
+        isinstance(value, list | tuple)
+        and least <= len(value) <= most
+        and all(_numbers(p, 2) and all(0 <= v <= 1 for v in p) for p in value)
+    ):
+        raise ValueError(f"{name} holds {least} to {most} points [x, y], each in 0..1")
+    if any(a[0] >= b[0] for a, b in pairwise(value)):
+        raise ValueError(f"{name} is sorted by x, and no two points share one")
+    return tuple((float(x), float(y)) for x, y in value)
+
+
+@dataclass(frozen=True)
+class HSL:
+    """Hue, saturation and luminance per colour band (`BAND_CENTRES`), each -1 .. +1."""
+
+    hue: tuple[float, ...] = (0.0,) * 8
+    saturation: tuple[float, ...] = (0.0,) * 8
+    luminance: tuple[float, ...] = (0.0,) * 8
+
+    @classmethod
+    def from_dict(cls, data: object) -> HSL:
+        names = cls.__dataclass_fields__
+        if not isinstance(data, dict) or set(data) - set(names):
+            raise ValueError(f"hsl holds {', '.join(names)}")
+        for name, values in data.items():
+            if not (_numbers(values, 8) and all(-1 <= v <= 1 for v in values)):
+                raise ValueError(f"hsl {name} holds eight numbers in -1..1")
+        return cls(**{name: tuple(float(v) for v in values) for name, values in data.items()})
 
 
 @dataclass(frozen=True)
@@ -48,14 +115,24 @@ class Recipe:
     temperature: float = 0.0  # -1 cooler .. +1 warmer
     tint: float = 0.0  # -1 green .. +1 magenta
     contrast: float = 0.0  # -1 .. +1
+    highlights: float = 0.0  # -1 .. +1, the bright half
+    shadows: float = 0.0  # -1 .. +1, the dark half
+    whites: float = 0.0  # -1 .. +1, the white point
+    blacks: float = 0.0  # -1 .. +1, the black point
     saturation: float = 0.0  # -1 .. +1
     red: float = 0.0  # red restore, 0 .. 2: water takes red first
     dehaze: float = 0.0  # 0 .. 1
     # Tone by channel: shadows, midtones, highlights, each R, G, B, -1 .. +1.
     grade: tuple[float, ...] = field(default=(0.0,) * 9)
+    # Tone curves as control points in display space: the master, then one per channel.
+    curve: tuple[tuple[float, float], ...] = _IDENTITY
+    curve_r: tuple[tuple[float, float], ...] = _IDENTITY
+    curve_g: tuple[tuple[float, float], ...] = _IDENTITY
+    curve_b: tuple[tuple[float, float], ...] = _IDENTITY
+    hsl: HSL = HSL()
 
     def to_dict(self) -> dict:
-        return {"recipe": 1, **asdict(self)}
+        return {"recipe": 2, **asdict(self)}
 
     @classmethod
     def from_dict(cls, data: dict) -> Recipe:
@@ -65,6 +142,16 @@ class Recipe:
         grade = tuple(float(v) for v in known.get("grade", (0.0,) * 9))
         if len(grade) != 9:
             raise ValueError("grade holds nine numbers: shadows, midtones, highlights by R, G, B")
+        for name in _TONES:
+            if name in known:
+                if not (_numbers([known[name]], 1) and -1 <= known[name] <= 1):
+                    raise ValueError(f"{name} is a number in -1..1")
+                known[name] = float(known[name])
+        for name in _CURVES:
+            if name in known:
+                known[name] = _points(name, known[name])
+        if "hsl" in known:
+            known["hsl"] = HSL.from_dict(known["hsl"])
         return cls(**{**known, "grade": grade})
 
     def key(self) -> str:
@@ -100,6 +187,121 @@ def group_wb(paths: list[Path]) -> tuple[float, float, float]:
     all_wb = np.array([as_shot_wb(p) for p in paths])
     r, g, b = np.median(all_wb, axis=0)
     return (float(r), float(g), float(b))
+
+
+@lru_cache(maxsize=1024)
+def _camera_color(path: str, mtime_ns: int) -> tuple[np.ndarray, tuple[float, float, float]]:
+    import rawpy
+
+    with rawpy.imread(path) as raw:
+        # LibRaw: one row per camera channel (R, G, B, second G), columns X, Y, Z.
+        matrix = np.array(raw.rgb_xyz_matrix[:3], dtype=np.float64)
+        r, g, b, _ = raw.camera_whitebalance
+    if abs(np.linalg.det(matrix)) < 1e-6:
+        raise ValueError(f"LibRaw has no colour matrix for {Path(path).name}")
+    matrix.setflags(write=False)
+    return matrix, (r / g, 1.0, b / g)
+
+
+def camera_color(path: Path) -> tuple[np.ndarray, tuple[float, float, float]]:
+    """A RAW file's colour matrix, XYZ to camera, and its as-shot multipliers; read once."""
+    return _camera_color(str(path), path.stat().st_mtime_ns)
+
+
+def _planck(kelvin: float) -> np.ndarray:
+    """The Planckian locus in CIE 1960 uv (Krystek's approximation)."""
+    t = kelvin
+    u = (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (
+        1 + 8.42420235e-4 * t + 7.08145163e-7 * t * t
+    )
+    v = (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (
+        1 - 2.89741816e-5 * t + 1.61456053e-7 * t * t
+    )
+    return np.array([u, v])
+
+
+def _locus(kelvin: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A point of the locus, its unit tangent towards higher Kelvin and its unit normal towards
+    green."""
+    step = kelvin * 1e-4
+    along = _planck(kelvin + step) - _planck(kelvin - step)
+    along /= np.linalg.norm(along)
+    return _planck(kelvin), along, np.array([along[1], -along[0]])
+
+
+def _uv_per_tint(cam_from_xyz: np.ndarray, kelvin: float, sign: float) -> float:
+    """How far one unit of tint moves off the locus. It is Lightroom's scale, but for warm lights
+    with much tint: there that scale leaves the colours that exist (a camera channel reaches zero),
+    so the whole tint range is fitted into what is left."""
+    point, _, normal = _locus(kelvin)
+    # Camera channels times 2v / Y are affine in (u, v), so linear in the offset.
+    at = cam_from_xyz @ np.array([3 * point[0], 2 * point[1], 4 - point[0] - 10 * point[1]])
+    step = sign * normal
+    moved = cam_from_xyz @ np.array([3 * step[0], 2 * step[1], -step[0] - 10 * step[1]])
+    falling = moved < 0
+    reach = np.min((1 - _CHANNEL_FLOOR) * at[falling] / -moved[falling], initial=np.inf)
+    return float(min(1 / _TINT_PER_UV, max(reach, 1e-6) / TINT_RANGE[1]))
+
+
+def kelvin_to_wb(
+    cam_from_xyz: np.ndarray, kelvin: float, tint: float
+) -> tuple[float, float, float]:
+    """The multipliers (green 1) that make a light of this colour temperature neutral. The tint is
+    Lightroom's: positive renders more magenta, because it places the light towards green, at right
+    angles to the Planckian locus."""
+    point, _, normal = _locus(kelvin)
+    u, v = point + tint * _uv_per_tint(cam_from_xyz, kelvin, math.copysign(1.0, tint)) * normal
+    x, y = 3 * u / (2 * u - 8 * v + 4), 2 * v / (2 * u - 8 * v + 4)
+    camera = np.maximum(cam_from_xyz @ np.array([x / y, 1.0, (1 - x - y) / y]), 1e-6)
+    return (float(camera[1] / camera[0]), 1.0, float(camera[1] / camera[2]))
+
+
+def wb_to_kelvin(cam_from_xyz: np.ndarray, wb: tuple[float, float, float]) -> tuple[float, float]:
+    """The colour temperature and tint of the light that `wb` makes neutral, held to the ranges a
+    person can type (`KELVIN_RANGE`, `TINT_RANGE`)."""
+    x, y, z = np.linalg.solve(cam_from_xyz, wb[1] / np.asarray(wb, dtype=np.float64))
+    total = max(x + 15 * y + 3 * z, 1e-9)
+    uv = np.array([4 * x / total, 6 * y / total])
+    # Bisection in mired for the foot of the perpendicular from uv to the locus.
+    low, high = 1e6 / 20000, 1e6 / 1500
+    for _ in range(50):
+        middle = (low + high) / 2
+        point, along, _ = _locus(1e6 / middle)
+        low, high = (low, middle) if (uv - point) @ along > 0 else (middle, high)
+    kelvin = 1e6 / ((low + high) / 2)
+    point, _, normal = _locus(kelvin)
+    offset = float((uv - point) @ normal)
+    tint = offset / _uv_per_tint(cam_from_xyz, kelvin, math.copysign(1.0, offset))
+    return float(np.clip(kelvin, *KELVIN_RANGE)), float(np.clip(tint, *TINT_RANGE))
+
+
+def camera_linear(path: Path, half: bool = False) -> np.ndarray:
+    """A RAW file in the camera's own channels: linear uint16, no white balance and no colour
+    matrix, upright. What `neutral_wb` reads."""
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        return raw.postprocess(
+            user_wb=[1.0, 1.0, 1.0, 1.0],
+            output_color=rawpy.ColorSpace.raw,
+            no_auto_bright=True,
+            output_bps=16,
+            gamma=(1, 1),
+            half_size=half,
+        )
+
+
+def neutral_wb(linear_rgb16: np.ndarray, x: int, y: int, radius: int) -> tuple[float, float, float]:
+    """The multipliers (green 1) that make the patch around pixel (x, y) neutral. The array holds
+    the camera's channels without a white balance (`camera_linear`): after the camera's matrix a
+    balance cannot be divided out channel by channel."""
+    patch = linear_rgb16[max(y - radius, 0) : y + radius + 1, max(x - radius, 0) : x + radius + 1]
+    if (patch >= _CLIPPED * _WHITE).any(axis=-1).mean() > 0.05:
+        raise ValueError("the patch is clipped: pick a grey that is not blown out")
+    r, g, b = patch.reshape(-1, 3).mean(axis=0)
+    if min(r, g, b) < _DARK * _WHITE:
+        raise ValueError("the patch is too dark to read: pick a lighter grey")
+    return (float(g / r), 1.0, float(g / b))
 
 
 def exposure_for(medians: list[float]) -> float:
@@ -167,16 +369,99 @@ def gains(recipe: Recipe) -> np.ndarray:
     ])  # fmt: skip
 
 
+def _tones(v: np.ndarray, recipe: Recipe) -> np.ndarray:
+    """Shadows, highlights, whites and blacks, in that order, on display values in 0..1. With
+    s, h, w and b the recipe's numbers and bump(u) = 6.75 u (1 - u)^2, which peaks at 1 for u = 1/3:
+
+        shadows      v + 0.07 s bump(min(2 v, 1))          0 and the upper half stay
+        highlights   v + 0.07 h bump(min(2 (1 - v), 1))    1 and the lower half stay
+        whites       v + 0.15 w v^4                        moves what white becomes
+        blacks       v + 0.15 b (1 - v)^4                  moves what black becomes
+
+    Each step rises with v for any number in -1..1, so their chain does too."""
+    for value, mirrored in ((recipe.shadows, False), (recipe.highlights, True)):
+        if value:
+            u = np.minimum(2 * (1 - v if mirrored else v), 1.0)
+            v = np.clip(v + _TONE_REACH * value * 6.75 * u * (1 - u) ** 2, 0.0, 1.0)
+    if recipe.whites:
+        v = np.clip(v + _POINT_REACH * recipe.whites * v**4, 0.0, 1.0)
+    if recipe.blacks:
+        v = np.clip(v + _POINT_REACH * recipe.blacks * (1 - v) ** 4, 0.0, 1.0)
+    return v
+
+
+def _curve(points: tuple[tuple[float, float], ...], v: np.ndarray) -> np.ndarray:
+    """A tone curve through its points by monotone cubic interpolation (PCHIP), which never
+    overshoots them; level before the first point and after the last."""
+    if points == _IDENTITY:
+        return v
+    from scipy.interpolate import PchipInterpolator
+
+    x, y = np.array(points).T
+    return np.clip(PchipInterpolator(x, y)(np.clip(v, x[0], x[-1])), 0.0, 1.0)
+
+
 def lookup(recipe: Recipe) -> np.ndarray:
-    """Gains, the sRGB curve and the tone curve as one table per channel: linear uint16 in, sRGB
-    uint8 out. Everything but saturation works on one channel at a time, so a table holds it."""
+    """Gains, the sRGB curve and the tone curves as one table per channel: linear uint16 in, sRGB
+    uint8 out. Everything but HSL and saturation works on one channel at a time, so a table holds
+    it."""
     levels = np.arange(65536, dtype=np.float64) / 65535.0
     table, gain = curves(recipe), gains(recipe)
     out = np.empty((3, 65536), dtype=np.uint8)
     for c in range(3):
         v = np.interp(_to_srgb(levels * gain[c]), _KNOTS, table[c])
-        out[c] = (np.clip(v, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        v = _tones(np.clip(v, 0.0, 1.0), recipe)
+        v = _curve((recipe.curve_r, recipe.curve_g, recipe.curve_b)[c], _curve(recipe.curve, v))
+        out[c] = (v * 255.0 + 0.5).astype(np.uint8)
     return out
+
+
+def _band_weights() -> np.ndarray:
+    """Each band's share of each of OpenCV's 180 hues (two degrees apart): between neighbouring
+    centres the two cross over smoothly, and the shares of a hue add to 1."""
+    out = np.zeros((8, 180), dtype=np.float32)
+    hues = np.arange(180) * 2.0
+    ends = (*BAND_CENTRES, 360)
+    for i, (start, end) in enumerate(pairwise(ends)):
+        inside = (hues >= start) & (hues < end)
+        t = (hues[inside] - start) / (end - start)
+        step = t * t * (3 - 2 * t)
+        out[i, inside] = 1 - step
+        out[(i + 1) % 8, inside] = step
+    return out
+
+
+_BAND_WEIGHTS = _band_weights()
+
+
+def _apply_hsl(rgb: np.ndarray, hsl: HSL) -> np.ndarray:
+    """HSL per colour band on 8-bit sRGB, through OpenCV's HLS; changes `rgb` and returns it. A
+    pixel of a hue no band touches stays as it is, without the conversion's rounding."""
+    import cv2
+
+    shift, sat, lum = (
+        np.array(v, dtype=np.float32) @ _BAND_WEIGHTS
+        for v in (hsl.hue, hsl.saturation, hsl.luminance)
+    )
+    shift = np.round(shift * _HUE_REACH / 2).astype(np.int16)  # in OpenCV's hue units
+    touched = (shift != 0) | (sat != 0) | (lum != 0)
+    hue, light, chroma = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HLS))
+    hue[hue >= 180] = 0  # OpenCV rounds the last hues before red up to 180
+    mask = touched.astype(np.uint8)[hue]
+    new_hue, new_light, new_chroma = hue, light, chroma
+    if shift.any():
+        new_hue = ((np.arange(180) + shift) % 180).astype(np.uint8)[hue]
+    if sat.any():
+        table = np.clip(np.arange(256) * (1 + sat[:, None]) + 0.5, 0, 255).astype(np.uint8)
+        new_chroma = table[hue, chroma]
+    if lum.any():
+        level = np.arange(256, dtype=np.float32)
+        spread = level * (255 - np.abs(2 * level[:, None] - 255)) / 255  # [light, saturation]
+        ramp = np.minimum(spread / _FULL_CHROMA, 1.0)
+        scaled = light * (1 + _LUM_REACH * lum[hue] * ramp[light, chroma])
+        new_light = np.clip(scaled + 0.5, 0, 255).astype(np.uint8)
+    made = cv2.cvtColor(cv2.merge((new_hue, new_light, new_chroma)), cv2.COLOR_HLS2RGB)
+    return cv2.copyTo(made, mask, rgb)
 
 
 def apply(lin: np.ndarray, recipe: Recipe) -> np.ndarray:
@@ -185,6 +470,8 @@ def apply(lin: np.ndarray, recipe: Recipe) -> np.ndarray:
         lin = (np.clip(lin, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
     table = lookup(recipe)
     out = np.stack([table[c][lin[..., c]] for c in range(3)], axis=-1)
+    if recipe.hsl != HSL():
+        out = _apply_hsl(out, recipe.hsl)
     if recipe.saturation:
         v = out.astype(np.float32)
         luma = (v @ _LUMA.astype(np.float32))[..., None]

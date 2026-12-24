@@ -33,6 +33,11 @@
   --phase-input: #7cc4ff; --phase-prepare: #ffb36b; --phase-geometry: #b79cff; --phase-products: #5ee0a0;
   --phase-colour: #f08bd0; --phase-deliver: #5ce0e6;
   --ch-red: #ff7a7a; --ch-green: #5ee0a0; --ch-blue: #6ea8ff;
+  /* Develop: the eight HSL bands, and what the two white balance scales run between. */
+  --hsl-red: #ff5f5f; --hsl-orange: #ff9b3d; --hsl-yellow: #f2d338; --hsl-green: #4fcf6a;
+  --hsl-aqua: #3fd5d0; --hsl-blue: #5a8dff; --hsl-purple: #a878ff; --hsl-magenta: #f062c8;
+  --grad-temperature: linear-gradient(90deg, #4f8fe8, #c9ccd1 50%, #f0a63a);
+  --grad-tint: linear-gradient(90deg, #3fb86a, #c9ccd1 50%, #d75cc4);
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -55,6 +60,8 @@
   --phase-input: #155a9f; --phase-prepare: #8a4200; --phase-geometry: #5b35b0; --phase-products: #08663c;
   --phase-colour: #9c2670; --phase-deliver: #0a6065;
   --ch-red: #c62f2f; --ch-green: #0f7f4a; --ch-blue: #2563c9;
+  --hsl-red: #d63a3a; --hsl-orange: #d9700f; --hsl-yellow: #b59400; --hsl-green: #1f9443;
+  --hsl-aqua: #0b8f8c; --hsl-blue: #2f66d6; --hsl-purple: #7a46d6; --hsl-magenta: #c02f98;
   color-scheme: light;
 }
 

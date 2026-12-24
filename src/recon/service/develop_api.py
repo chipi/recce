@@ -85,7 +85,8 @@ class PresetStore:
         for path in self.folder.glob("*.json"):
             try:
                 doc = json.loads(path.read_text())
-                Recipe.from_dict(doc["recipe"])
+                # A file from before a field existed gives it at its neutral value.
+                doc["recipe"] = Recipe.from_dict(doc["recipe"]).to_dict()
                 out.append({k: doc[k] for k in ("id", "name", "kind", "recipe")})
             except (OSError, ValueError, KeyError, TypeError):
                 continue  # a damaged file hides one preset, it does not fail the listing
@@ -275,9 +276,55 @@ def _name(run: dict, photos: int) -> str:
     return f"Import, {day.day} {day:%b}, {photos} photograph{'' if photos == 1 else 's'}"
 
 
+def _reference(photos: list[dict], samples: list[dict]) -> str | None:
+    """The RAW photograph whose camera matrix speaks for a group: the median sample, else the
+    first; None for a group without RAW."""
+    raws = [p["id"] for p in photos if develop.is_raw(Path(p["id"]))]
+    median = next((s["photo_id"] for s in samples if s["label"] == "Median"), None)
+    return median if median in raws else next(iter(raws), None)
+
+
+def _color(project: Project, run_id: str, photo_id: str) -> tuple | None:
+    """A photograph's colour matrix and as-shot multipliers, or None when there is no reading it."""
+    source = renditions.original_path(project, run_id, photo_id)
+    try:
+        return develop.camera_color(source)
+    except Exception:  # LibRaw's errors have no common base with OSError
+        log.warning("no colour matrix of %s", source)
+        return None
+
+
+def _kelvin(matrix: np.ndarray, wb: tuple | list) -> dict:
+    kelvin, tint = develop.wb_to_kelvin(matrix, tuple(wb))
+    return {"kelvin": round(kelvin), "tint": round(tint, 1)}
+
+
+def _white_balance(
+    project: Project,
+    run_id: str,
+    reference: str | None,
+    matching: Recipe,
+    look: Recipe | None,
+    level: dict,
+) -> dict | None:
+    """The Kelvin and tint of the group's matching recipe; as `as_shot` those of its level, and as
+    `look` those of a look that has a white balance of its own."""
+    color = None if reference is None else _color(project, run_id, reference)
+    if color is None:
+        return None
+    matrix, camera = color
+    return _kelvin(matrix, matching.wb or camera) | {
+        "as_shot": _kelvin(matrix, level["wb"] or camera),
+        "look": None if look is None or look.wb is None else _kelvin(matrix, look.wb),
+    }
+
+
 def group_out(project: Project, run_id: str, photos: list[dict]) -> dict:
     preset, matching, look = renditions.group(project, run_id)
     raw = any(develop.is_raw(Path(p["id"])) for p in photos)
+    level = _level(project, run_id)
+    samples = _samples(project, photos)
+    reference = _reference(photos, samples)
     return {
         "id": run_id,
         "name": _name(project.run(run_id), len(photos)),
@@ -287,8 +334,9 @@ def group_out(project: Project, run_id: str, photos: list[dict]) -> dict:
         "preset": preset,
         "matching": matching.to_dict(),
         "look": None if look is None else look.to_dict(),
-        "level": _level(project, run_id),
-        "samples": _samples(project, photos),
+        "level": level,
+        "white_balance": _white_balance(project, run_id, reference, matching, look, level),
+        "samples": samples,
         "renditions": renditions.stats(project, run_id, matching),
     }
 
@@ -334,6 +382,27 @@ class GroupBody(BaseModel):
     preset: str | None = None
     matching: dict | None = None
     look: dict | None = None
+
+
+class BalanceBody(BaseModel):
+    kelvin: float
+    tint: float
+
+
+class PickBody(BaseModel):
+    photo_id: str
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
+_NEEDS_RAW = "white balance in Kelvin and the neutral picker need RAW photographs"
+
+
+def _usable(wb: tuple[float, float, float]) -> list[float]:
+    """Multipliers as a recipe takes them; 422 when they are beyond one."""
+    if not all(0 < v <= _WB_REACH for v in wb):
+        raise HTTPException(422, "this camera cannot be balanced that far")
+    return [round(v, 4) for v in wb]
 
 
 class PreviewBody(BaseModel):
@@ -450,6 +519,56 @@ def add_routes(  # noqa: C901 - a route table in one closure
             renditions.prune(project)
             project.log(f"develop: {group_id} reset to the preset {preset}")
         return group_out(project, group_id, photos)
+
+    @router.post("/projects/{project_id}/develop/{group_id}/white-balance")
+    def white_balance(project_id: str, group_id: str, body: BalanceBody) -> dict:
+        """The multipliers for a Kelvin and tint; nothing is saved."""
+        project = project_of(project_id)
+        photos = members(project, group_id)
+        for name, value, (low, high) in (
+            ("kelvin", body.kelvin, develop.KELVIN_RANGE),
+            ("tint", body.tint, develop.TINT_RANGE),
+        ):
+            if not low <= value <= high:
+                raise HTTPException(422, f"{name} is a number in {low:g}..{high:g}")
+        reference = _reference(photos, _samples(project, photos))
+        if reference is None:
+            raise HTTPException(422, _NEEDS_RAW)
+        color = _color(project, group_id, reference)
+        if color is None:
+            raise HTTPException(422, "the camera's colour matrix cannot be read")
+        wb = develop.kelvin_to_wb(color[0], body.kelvin, body.tint)
+        return {"wb": _usable(wb), "kelvin": body.kelvin, "tint": body.tint}
+
+    @router.post("/projects/{project_id}/develop/{group_id}/pick-neutral")
+    def pick_neutral(project_id: str, group_id: str, body: PickBody) -> dict:
+        """The multipliers that make a picked point neutral; nothing is saved."""
+        project = project_of(project_id)
+        photo = next((p for p in members(project, group_id) if p["id"] == body.photo_id), None)
+        if photo is None:
+            raise HTTPException(404, "no such photograph in this group")
+        source = renditions.original_path(project, group_id, photo["id"])
+        if not develop.is_raw(source):
+            raise HTTPException(422, _NEEDS_RAW)
+        try:
+            camera = linears.get(
+                (photo["sha256"], "camera"), lambda: develop.camera_linear(source, half=True)
+            )
+        except Exception as exc:  # LibRaw's errors have no common base with OSError
+            log.warning("no neutral from %s: %r", source, exc)
+            raise HTTPException(422, "the photograph cannot be read") from exc
+        height, width = camera.shape[:2]
+        x = min(int(body.x * width), width - 1)
+        y = min(int(body.y * height), height - 1)
+        radius = max(2, round(max(width, height) / 300))
+        try:
+            found = develop.neutral_wb(camera, x, y, radius)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        wb = _usable(found)
+        color = _color(project, group_id, photo["id"])
+        light = {"kelvin": None, "tint": None} if color is None else _kelvin(color[0], wb)
+        return {"wb": wb, **light}
 
     @router.post("/projects/{project_id}/develop/{group_id}/preview")
     def preview(project_id: str, group_id: str, body: PreviewBody) -> Response:

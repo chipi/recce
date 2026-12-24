@@ -32,6 +32,8 @@ def plain(recipe: Recipe) -> dict:
 
 
 NEUTRAL = plain(Recipe())
+# A Nikon D3X's XYZ to camera matrix.
+CAM = np.array([[0.7171, -0.1986, -0.0648], [-0.8085, 1.5555, 0.2718], [-0.2170, 0.2512, 0.7457]])
 
 
 @pytest.fixture
@@ -56,7 +58,14 @@ def raw(monkeypatch):
         with Image.open(path) as im:
             return float(np.asarray(im.convert("L")).mean()) / 255.0
 
+    def camera(path, half=False):
+        calls.append((path.name, "camera", half))
+        with Image.open(path) as im:
+            return develop._SRGB_TO_LINEAR16[np.asarray(im.convert("RGB"))]
+
     monkeypatch.setattr(develop, "linear", linear)
+    monkeypatch.setattr(develop, "camera_linear", camera)
+    monkeypatch.setattr(develop, "camera_color", lambda path: (CAM, (2.0, 1.0, 1.5)))
     monkeypatch.setattr(develop, "as_shot_wb", lambda path: (2.0, 1.0, 1.5))
     monkeypatch.setattr(develop, "small_luminance", luminance)
     monkeypatch.setattr(renditions, "upright_size", size)
@@ -183,7 +192,7 @@ def test_the_groups_carry_what_the_panel_shows(raw, client, project, tmp_path):
     [group] = body["groups"]
     assert set(group) == {
         "id", "name", "photos", "raw", "reduced", "preset", "matching", "look", "level",
-        "samples", "renditions",
+        "samples", "renditions", "white_balance",
     }  # fmt: skip
     assert group["id"] == run_id and group["photos"] == 6 and group["raw"] is True
     day = time.localtime(1_700_000_000)
@@ -497,3 +506,187 @@ def test_a_preset_is_loaded_from_a_lightroom_sidecar_or_a_developed_photograph(c
     plain = {"file": ("a.jpg", b"\xff\xd8plain", "image/jpeg")}
     refused = client.post(f"{API}/develop/presets/import", files=plain)
     assert refused.status_code == 422 and "XMP" in refused.json()["detail"]
+
+
+def kelvin_of(wb) -> dict:
+    kelvin, tint = develop.wb_to_kelvin(CAM, tuple(wb))
+    return {"kelvin": pytest.approx(kelvin, abs=1), "tint": pytest.approx(tint, abs=0.1)}
+
+
+def test_a_raw_group_shows_its_white_balance_in_kelvin(raw, client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path))
+    [group] = groups(client, project)["groups"]
+    level = kelvin_of((2.0, 1.0, 1.5))
+    assert group["white_balance"] == level | {"as_shot": level, "look": None}
+    look = group["matching"] | {"wb": [2.5, 1.0, 1.2]}
+    got = put(client, project, run_id, {"look": look}).json()
+    assert got["white_balance"] == level | {"as_shot": level, "look": kelvin_of((2.5, 1.0, 1.2))}
+    got = put(client, project, run_id, {"look": look | {"wb": None}}).json()
+    assert got["white_balance"]["look"] is None
+    put(client, project, run_id, {"look": None})
+    mine = group["matching"] | {"wb": [1.5, 1.0, 2.0]}
+    got = put(client, project, run_id, {"matching": mine}).json()
+    assert got["white_balance"] == kelvin_of((1.5, 1.0, 2.0)) | {"as_shot": level, "look": None}
+    reset = client.post(f"{API}/projects/{project}/develop/{run_id}/reset").json()
+    assert reset["white_balance"] == level | {"as_shot": level, "look": None}
+    # A recipe without a white balance reads the camera's own.
+    got = put(client, project, run_id, {"matching": NEUTRAL}).json()
+    assert got["white_balance"] == level | {"as_shot": level, "look": None}
+
+
+def test_a_group_without_a_white_balance_in_kelvin_says_null(
+    raw, client, project, tmp_path, monkeypatch
+):
+    imported(client, project, shots(tmp_path, "jpg", levels=(60,)))
+    assert groups(client, project)["groups"][0]["white_balance"] is None
+
+    def none(path):
+        raise ValueError("no colour matrix")
+
+    monkeypatch.setattr(develop, "camera_color", none)
+    (tmp_path / "raw").mkdir()
+    imported(client, project, shots(tmp_path / "raw", levels=(90,)))
+    assert [g["white_balance"] for g in groups(client, project)["groups"]] == [None, None]
+
+
+def balance(client, pid, gid, body):
+    return client.post(f"{API}/projects/{pid}/develop/{gid}/white-balance", json=body)
+
+
+def test_kelvin_and_tint_give_the_multipliers_and_save_nothing(raw, client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path, levels=(60,)))
+    before = groups(client, project)["groups"][0]["matching"]
+    got = balance(client, project, run_id, {"kelvin": 5500, "tint": 20})
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert set(body) == {"wb", "kelvin", "tint"} and body["kelvin"] == 5500 and body["tint"] == 20
+    assert body["wb"] == pytest.approx(develop.kelvin_to_wb(CAM, 5500, 20), abs=1e-4)
+    assert groups(client, project)["groups"][0]["matching"] == before
+    shown = {"photo_id": "000001.nef", "recipe": before | {"wb": body["wb"]}}
+    assert preview(client, project, run_id, shown).status_code == 200
+    assert balance(client, project, "run-nope", {"kelvin": 5500, "tint": 0}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kelvin": 1999, "tint": 0},
+        {"kelvin": 15001, "tint": 0},
+        {"kelvin": 5500, "tint": 151},
+        {"kelvin": 5500, "tint": -151},
+        {"kelvin": "warm", "tint": 0},
+        {"kelvin": 5500},
+    ],
+)
+def test_white_balance_refuses_out_of_range(raw, client, project, tmp_path, body):
+    run_id = imported(client, project, shots(tmp_path, levels=(60,)))
+    assert balance(client, project, run_id, body).status_code == 422
+
+
+def pick(client, pid, gid, body):
+    return client.post(f"{API}/projects/{pid}/develop/{gid}/pick-neutral", json=body)
+
+
+def test_white_balance_and_the_picker_refuse_a_reduced_group(client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path, "jpg", levels=(60,)))
+    for got in (
+        balance(client, project, run_id, {"kelvin": 5500, "tint": 0}),
+        pick(client, project, run_id, {"photo_id": "000001.jpeg", "x": 0.5, "y": 0.5}),
+    ):
+        assert got.status_code == 422 and "RAW" in got.json()["detail"]
+
+
+def two_tone(tmp_path):
+    """One photograph: a cast grey on the left, black top right, blown out bottom right."""
+    folder = tmp_path / "shots"
+    folder.mkdir()
+    image = Image.new("RGB", (64, 48), (120, 160, 140))
+    image.paste((0, 0, 0), (32, 0, 64, 24))
+    image.paste((255, 255, 255), (32, 24, 64, 48))
+    image.save(folder / "DSC_0.nef", "JPEG", quality=100, subsampling=0)
+    return folder
+
+
+def test_a_picked_neutral_gives_the_multipliers_that_make_it_grey(raw, client, project, tmp_path):
+    run_id = imported(client, project, two_tone(tmp_path))
+    raw.clear()
+    body = {"photo_id": "000001.nef", "x": 0.2, "y": 0.5}
+    got = pick(client, project, run_id, body)
+    assert got.status_code == 200, got.text
+    r, g, b = develop._SRGB_TO_LINEAR16[[120, 160, 140]].astype(float)
+    wb = got.json()["wb"]
+    assert wb == pytest.approx([g / r, 1.0, g / b], rel=0.02)
+    assert {k: got.json()[k] for k in ("kelvin", "tint")} == kelvin_of(wb)
+    assert pick(client, project, run_id, body).json() == got.json()
+    assert raw == [("000001.nef", "camera", True)]  # read once, then held
+
+
+@pytest.mark.parametrize(
+    "change, status, why",
+    [
+        ({"x": 0.75, "y": 0.2}, 422, "dark"),
+        ({"x": 0.75, "y": 0.8}, 422, "clipped"),
+        ({"x": 1.2}, 422, ""),
+        ({"y": -0.1}, 422, ""),
+        ({"photo_id": "x.nef"}, 404, ""),
+    ],
+)
+def test_the_picker_refuses_what_it_cannot_read(
+    raw, client, project, tmp_path, change, status, why
+):
+    run_id = imported(client, project, two_tone(tmp_path))
+    body = {"photo_id": "000001.nef", "x": 0.2, "y": 0.5} | change
+    got = pick(client, project, run_id, body)
+    assert got.status_code == status and why in str(got.json()["detail"])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"shadows": 2},
+        {"curve": [[0, 0]]},
+        {"curve_b": [[1, 1], [0, 0]]},
+        {"hsl": {"hue": [0, 0]}},
+    ],
+)
+def test_every_route_with_a_recipe_refuses_bad_new_fields(raw, client, project, tmp_path, bad):
+    run_id = imported(client, project, shots(tmp_path, levels=(60,)))
+    for got in (
+        put(client, project, run_id, {"matching": bad}),
+        put(client, project, run_id, {"look": bad}),
+        preview(client, project, run_id, {"photo_id": "000001.nef", "recipe": bad}),
+        client.post(f"{API}/develop/presets", json={"name": "B", "kind": "look", "recipe": bad}),
+    ):
+        assert got.status_code == 422 and next(iter(bad)) in got.json()["detail"], got.text
+
+
+def test_curves_and_hsl_are_saved_and_show_in_the_preview(raw, client, project, tmp_path):
+    folder = folder_of(tmp_path, {"DSC_0.nef": jpeg_bytes((60, 60, 180), (64, 48))})
+    run_id = imported(client, project, folder)
+    mine = plain(
+        Recipe(
+            curve=((0.0, 0.2), (1.0, 1.0)),
+            hsl=develop.HSL(luminance=(0.0,) * 5 + (1.0, 0.0, 0.0)),
+            shadows=0.5,
+        )
+    )
+    got = put(client, project, run_id, {"matching": mine})
+    assert got.status_code == 200 and got.json()["matching"] == mine
+    body = {"photo_id": "000001.nef"}
+    plainly = preview(client, project, run_id, body | {"recipe": NEUTRAL})
+    bright = preview(client, project, run_id, body | {"recipe": mine})
+    assert jpeg_mean(bright.content) > jpeg_mean(plainly.content) + 20
+
+
+def test_a_preset_saved_before_curves_still_loads(client, app):
+    old = {
+        "id": "old-1",
+        "name": "Old",
+        "kind": "look",
+        "recipe": {"recipe": 1, "wb": None, "exposure": 0.5, "grade": [0.0] * 9},
+    }
+    folder = app.state.store.root / ".studio" / "develop-presets"
+    folder.mkdir(parents=True)
+    (folder / "old-1.json").write_text(json.dumps(old))
+    listed = client.get(f"{API}/develop/presets").json()["presets"][-1]
+    assert listed["id"] == "old-1" and listed["recipe"] == plain(Recipe(exposure=0.5))

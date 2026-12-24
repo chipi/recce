@@ -14,8 +14,9 @@
     zero = 0,
     color = 'var(--accent)',
     icon,
+    swatch = false,
     onchange
-  }: { label: string; value: number; min: number; max: number; step?: number; zero?: number; color?: string; icon?: Component; onchange: (v: number) => void } = $props();
+  }: { label: string; value: number; min: number; max: number; step?: number; zero?: number; color?: string; icon?: Component; swatch?: boolean; onchange: (v: number) => void } = $props();
 
   const pos = (v: number) => ((clamp(v, min, max) - min) / (max - min)) * 100;
   const from = $derived(Math.min(pos(zero), pos(value)));
@@ -25,7 +26,7 @@
 
 <div class="slider">
   <label>
-    <span class="name">{#if icon}<span class="glyph" style:color={color}><Icon of={icon} size={15} /></span>{/if}{label}</span>
+    <span class="name">{#if icon}<span class="glyph" style:color={color}><Icon of={icon} size={15} /></span>{/if}{#if swatch}<span class="swatch" style:background={color} aria-hidden="true"></span>{/if}{label}</span>
     <span class="rail">
       <span class="marks" aria-hidden="true">
         <span class="track"></span>
@@ -53,8 +54,9 @@
 <style>
   .name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .glyph { display: inline-flex; flex: none; }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
   .slider { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: var(--sp-1); align-items: center; height: 36px; }
-  label { display: grid; grid-template-columns: 88px minmax(0, 1fr) 44px; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
+  label { display: grid; grid-template-columns: 96px minmax(0, 1fr) 44px; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
   .rail { position: relative; height: 36px; }
   /* Inset by half the handle, so the zero tick and the fill's end sit under its centre. */
   .marks { position: absolute; inset: 0 7px; }

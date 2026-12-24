@@ -200,17 +200,35 @@ export interface GapsDoc {
 
 /** How a light group's photographs are developed; every number 0 leaves it as it is. */
 export interface Recipe {
-  recipe: 1;
+  recipe: 2;
   wb: [number, number, number] | null;
   exposure: number;
   temperature: number;
   tint: number;
   contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
   saturation: number;
   red: number;
   dehaze: number;
   /** Shadows, midtones, highlights, each red, green, blue. */
   grade: number[];
+  /** Tone curves: 2..16 points in 0..1, sorted by x. */
+  curve: CurvePoint[];
+  curve_r: CurvePoint[];
+  curve_g: CurvePoint[];
+  curve_b: CurvePoint[];
+  /** Eight colour bands each: red, orange, yellow, green, aqua, blue, purple, magenta. */
+  hsl: { hue: number[]; saturation: number[]; luminance: number[] };
+}
+
+export type CurvePoint = [number, number];
+
+export interface KelvinTint {
+  kelvin: number;
+  tint: number;
 }
 
 export interface DevelopPreset {
@@ -238,6 +256,8 @@ export interface LightGroup {
   look: Recipe | null;
   samples: DevelopSample[];
   renditions: { matching_mb: number; count: number };
+  /** Null for a `reduced` group: it has no sensor white balance to state in kelvin. */
+  white_balance?: (KelvinTint & { as_shot: KelvinTint; look?: KelvinTint | null }) | null;
 }
 
 export interface DevelopView {
@@ -525,6 +545,12 @@ export const api = {
     request<LightGroup>(`/projects/${id}/develop/${enc(groupId)}`, { method: 'PUT', body: JSON.stringify(edit) }),
   resetLightGroup: (id: string, groupId: string) =>
     request<LightGroup>(`/projects/${id}/develop/${enc(groupId)}/reset`, { method: 'POST' }),
+  /** The multipliers a temperature and tint mean for this group; computes only. */
+  developWhiteBalance: (id: string, groupId: string, body: KelvinTint, signal?: AbortSignal) =>
+    request<KelvinTint & { wb: [number, number, number] }>(`/projects/${id}/develop/${enc(groupId)}/white-balance`, { ...json(body), signal }),
+  /** The multipliers that make the clicked spot grey; `x` and `y` are fractions of the photograph. */
+  developPickNeutral: (id: string, groupId: string, body: { photo_id: string; x: number; y: number }, signal?: AbortSignal) =>
+    request<{ wb: [number, number, number]; kelvin: number | null; tint: number | null }>(`/projects/${id}/develop/${enc(groupId)}/pick-neutral`, { ...json(body), signal }),
   /** A developed photograph as a JPEG; a null recipe gives it as imported. */
   async developPreview(id: string, groupId: string, body: { photo_id: string; recipe: Recipe | null; long_side?: number }, signal?: AbortSignal) {
     const res = await fetch(`${API_BASE}/projects/${id}/develop/${enc(groupId)}/preview`, {

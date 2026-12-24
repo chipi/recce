@@ -134,9 +134,11 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /develop/presets` | | `{"presets": [{"id", "name", "system", "kind", "recipe"}]}`; the system presets, then a person's |
 | `POST /develop/presets` | `{"name", "kind": "matching" or "look", "recipe"}` | The preset, without a white balance; `422` for a recipe that is not one |
 | `DELETE /develop/presets/{id}` | | `{"deleted"}`; `403` for a system preset |
-| `GET /projects/{id}/develop` | | `{"groups": [{"id", "name", "photos", "raw", "reduced", "preset", "matching", "look", "level": {"wb", "exposure"}, "samples": [{"photo_id", "label"}], "renditions": {"matching_mb", "count"}}], "originals_mb"}`; a group is one run and `id` is its run id |
+| `GET /projects/{id}/develop` | | `{"groups": [{"id", "name", "photos", "raw", "reduced", "preset", "matching", "look", "level": {"wb", "exposure"}, "white_balance": {"kelvin", "tint", "as_shot": {"kelvin", "tint"}, "look": {"kelvin", "tint"} or null} or null, "samples": [{"photo_id", "label"}], "renditions": {"matching_mb", "count"}}], "originals_mb"}`; a group is one run and `id` is its run id; `white_balance` is null without RAW |
 | `PUT /projects/{id}/develop/{group_id}` | `{"preset"?, "matching"?, "look"?}` | The group; what is sent is stored as it is, and `preset` is only the name shown; `409` while a full pass runs |
 | `POST /projects/{id}/develop/{group_id}/reset` | | The group as its preset on its level; `409` while a full pass runs |
+| `POST /projects/{id}/develop/{group_id}/white-balance` | `{"kelvin": 2000..15000, "tint": -150..150}` | `{"wb": [r, g, b], "kelvin", "tint"}`; computes only; `422` for a group without RAW or a value out of range |
+| `POST /projects/{id}/develop/{group_id}/pick-neutral` | `{"photo_id", "x": 0..1, "y": 0..1}` | `{"wb": [r, g, b], "kelvin", "tint"}` that make the picked patch neutral; `kelvin` and `tint` are null without a camera matrix; `422` for a photograph that is not RAW and for a clipped or almost black patch |
 | `POST /projects/{id}/develop/{group_id}/preview` | `{"photo_id", "recipe": recipe or null, "long_side"?}` | A JPEG developed by that recipe, nothing saved; null is the photograph as imported; `long_side` defaults to 1400, at most 2400 |
 
 ### contracts/event-stream
@@ -326,6 +328,7 @@ test, **owner captures** are the first real captures after Step 0.
 | [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted; confirmation rule superseded in part by ADR-0002 |
 | [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md) | Confirm each photograph by triangulation at its device pose | Accepted; its 4 px limit superseded by ADR-0003 |
 | [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md) | The confirmation limit is an angle, and skipped photographs are matched later | Accepted |
+| [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; not built yet |
 
 ### Decisions awaiting an ADR
 

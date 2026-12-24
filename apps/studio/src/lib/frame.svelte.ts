@@ -3,6 +3,7 @@
 // a page sets it and the layout draws it.
 import { GAP_KINDS, RUN_TOKENS, gapToken } from './model.ts';
 import type { SceneTheme } from './scene.ts';
+import { parseOpen } from './develop.ts';
 
 export interface Crumb {
   label: string;
@@ -50,6 +51,7 @@ export function clearFrame() {
 const THEME_KEY = 'recce.studio.theme';
 const MOTION_KEY = 'recce.studio.motion';
 const SERVER_KEY = 'recce.studio.server';
+const OPEN_KEY = 'recce.develop.open';
 export type Theme = 'dark' | 'light';
 export type Motion = 'system' | 'reduced';
 
@@ -68,12 +70,18 @@ function write(key: string, value: string) {
   }
 }
 
-export const prefs = $state<{ theme: Theme; motion: Motion; server: string }>({
+export const prefs = $state<{ theme: Theme; motion: Motion; server: string; developOpen: string[] }>({
   theme: read(THEME_KEY) === 'light' ? 'light' : 'dark',
   motion: read(MOTION_KEY) === 'reduced' ? 'reduced' : 'system',
   // The Recce server the full pass and shares go to. Its token is never stored.
-  server: read(SERVER_KEY) ?? ''
+  server: read(SERVER_KEY) ?? '',
+  developOpen: parseOpen(read(OPEN_KEY))
 });
+
+export function toggleSection(id: string) {
+  prefs.developOpen = prefs.developOpen.includes(id) ? prefs.developOpen.filter((s) => s !== id) : [...prefs.developOpen, id];
+  write(OPEN_KEY, JSON.stringify(prefs.developOpen));
+}
 
 export function setServer(address: string) {
   prefs.server = address.trim();

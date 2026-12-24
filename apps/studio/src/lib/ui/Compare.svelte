@@ -2,7 +2,7 @@
   // Two renderings of one photograph, the second clipped by a divider dragged across it.
   import { clamp } from '../develop.ts';
 
-  let { before, after, busy = false }: { before: string; after: string; busy?: boolean } = $props();
+  let { before, after, busy = false, onpick }: { before: string; after: string; busy?: boolean; onpick?: (x: number, y: number) => void } = $props();
   let pct = $state(50);
   let ratio = $state(1.5);
   let dragging = false;
@@ -11,14 +11,22 @@
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     pct = Math.round(clamp(((e.clientX - box.left) / box.width) * 100, 0, 100));
   }
+  // The click as fractions of the photograph, not of the box that holds it.
+  function pick(e: PointerEvent) {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const w = Math.min(box.width, box.height * ratio), h = w / ratio;
+    onpick?.(clamp((e.clientX - box.left - (box.width - w) / 2) / w, 0, 1), clamp((e.clientY - box.top - (box.height - h) / 2) / h, 0, 1));
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions: the range input inside is the keyboard's way -->
 <div
-  class="compare"
+  class={['compare', onpick && 'picking']}
   style:aspect-ratio={ratio}
   style:max-width="calc(70vh * {ratio})"
   onpointerdown={(e) => {
+    if (e.button !== 0) return;
+    if (onpick) return pick(e);
     dragging = true;
     e.currentTarget.setPointerCapture(e.pointerId);
     follow(e);
@@ -41,6 +49,9 @@
     position: relative; width: 100%; margin: 0 auto; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-3);
     background: var(--bg-raised); cursor: ew-resize; touch-action: pan-y; user-select: none;
   }
+  .picking { cursor: crosshair; touch-action: none; border-color: var(--accent); }
+  /* The divider's knob would hide what is under it. */
+  .picking .line { pointer-events: none; opacity: .4; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   /* Operable by keyboard only: the pointer drags the whole photograph. */
   input { position: absolute; left: 0; bottom: 0; width: 100%; opacity: 0; pointer-events: none; margin: 0; }
