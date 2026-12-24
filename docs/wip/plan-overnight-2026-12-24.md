@@ -133,6 +133,8 @@ of the nearest cameras within 90. Offline, the same code both ways:
 
 Gate not met: no-pairs stays 35, disagrees goes up by one. The default stays `centre`. The 35
 unpaired photographs come in runs of consecutive frames (44 to 48, 54 to 57, 88 to 92, 211 to
-220), which points at what the frames show (blank surfaces, motion blur), not at which partners
-were tried; not checked yet. The next step is to look at those frames before step 4 (LightGlue),
-whose dependencies wait on the owner's go to install into the project environment.
+220), and a look at ten of them confirms what they show: dark, blurred close-ups of curtain and sofa
+fabric (44 to 91) and blank white walls, a ceiling corner and a cupboard face (213 to 250).
+Nothing for any matcher to hold, so no partner choice can fix them; the phone could warn about
+such frames while capturing (low texture, blur). Step 4 (LightGlue) waits on the owner's go to
+install its dependencies into the project environment.
