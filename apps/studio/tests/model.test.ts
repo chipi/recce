@@ -36,3 +36,10 @@ test('a photograph turns upright the way the phone was held', () => {
   assert.equal(uprightTurn(quat([-1, 0, 0], [0, 0, 1], [0, 1, 0])), 180);
   assert.equal(uprightTurn({ orientation: null }), 0);
 });
+
+test('a photograph that is already upright is never turned, whatever its pose says', () => {
+  // A photo-only set has no gravity in the preview's frame: here the pose would turn it by 90.
+  const sideways = { orientation: { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 } };
+  assert.notEqual(uprightTurn(sideways), 0);
+  assert.equal(uprightTurn({ ...sideways, upright: true }), 0);
+});

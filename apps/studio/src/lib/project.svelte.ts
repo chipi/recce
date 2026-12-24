@@ -3,7 +3,8 @@
 import { api, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
 import { fromEngine, isMetric, median, stat } from './stats.ts';
-import { fullMeshProduct, heldKey, isConfirmed } from './model.ts';
+import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
+import { drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
 
 export class ProjectStore {
   readonly id: string;
@@ -12,6 +13,8 @@ export class ProjectStore {
   readonly points: PointBuffer = emptyPoints();
   pointsTick = $state(0);
   datasheet = $state<Datasheet | null>(null);
+  /** The full pass's cameras and frame; null without a full pass. */
+  pass = $state.raw<PassView | null>(null);
   name = $state('');
   connected = $state(false);
   loaded = $state(false);
@@ -43,6 +46,17 @@ export class ProjectStore {
     if (this.datasheet?.kind !== 'full') return null;
     return fullMeshProduct(this.datasheet.products)?.path ?? null;
   });
+
+  // What the Live view draws: the preview's, or a photo-only pass's in that pass's frame.
+  readonly ownPass = $derived(ownPass(this.pass));
+  readonly drawnCams = $derived(drawnCameras(this.pass, this.camList));
+  readonly drawnByKey = $derived(new Map(this.drawnCams.map((c) => [camKey(c), c])));
+  readonly drawnPlaced = $derived(this.drawnCams.filter((c) => c.position).length);
+  readonly drawnPoints = $derived.by(() => {
+    void this.pointsTick;
+    return drawnPoints(this.pass, this.points);
+  });
+  readonly gapView = $derived(drawnGaps(this.pass, this.openGaps));
 
   private stopStream: (() => void) | null = null;
   private ctrl = new AbortController();
@@ -115,11 +129,17 @@ export class ProjectStore {
   }
 
   async loadDatasheet() {
+    let sheet: Datasheet | null = null;
+    let pass: PassView | null = null;
     try {
-      this.datasheet = await api.datasheet(this.id, this.ctrl.signal);
+      sheet = await api.datasheet(this.id, this.ctrl.signal);
+      // Both together, so that the pass's mesh is never drawn among the preview's cameras.
+      if (sheet.kind === 'full') pass = await api.passCameras(this.id, this.ctrl.signal).catch(() => null);
     } catch {
-      this.datasheet = null;
+      sheet = null;
     }
+    this.pass = pass;
+    this.datasheet = sheet;
   }
 
   private apply(e: Sequenced) {

@@ -53,6 +53,7 @@ from recon.service import (
     install,
     integrity,
     library_api,
+    pass_cameras,
     renditions,
     thumbnails,
 )
@@ -2026,6 +2027,37 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no datasheet yet")
         return sheet
 
+    @protected.get("/projects/{project_id}/full-pass/cameras")
+    def full_pass_cameras(project_id: str) -> dict:
+        """The latest full pass's cameras and points, in its frame, and the preview's frame
+        mapped onto it."""
+        project = project_of(project_id)
+        rec = project.latest_reconstruction("full", status="done")
+        if rec is None or not (rec / "datasheet.json").is_file():
+            raise HTTPException(404, "no full pass yet")
+        sheet = json.loads((rec / "datasheet.json").read_text())
+        found = {"cameras": [], "points": None}
+        if (rec / "cameras.json").is_file():
+            try:
+                found = pass_cameras.parse((rec / "cameras.json").read_bytes())
+            except ValueError as exc:  # a folder that came in with an archive
+                log.warning("%s: its cameras are not used: %s", rec, exc)
+        photos = {(p["run"], p["id"]): p for p in project.photos()}
+        for cam in found["cameras"]:
+            photo = photos.get((cam["run_id"], cam["photo_id"]))
+            cam["upright"] = photo is not None and not renditions.from_phone(photo)
+        own = pass_cameras.own_frame(sheet)
+        return {
+            "reconstruction": rec.name,
+            "frame": pass_cameras.frame(sheet),
+            "own_frame": own,
+            "cameras": found["cameras"],
+            "points": found["points"],
+            "from_preview": pass_cameras.from_preview(
+                runtime(project).snapshot()["cameras"], found["cameras"], own
+            ),
+        }
+
     def event_stream(source: EventBus, key: str, token: str | None) -> StreamingResponse:
         queue = source.subscribe(key)
 
@@ -2376,11 +2408,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except Exception as exc:  # LibRaw's errors have no common base with OSError
             raise HTTPException(404, "the photograph cannot be read") from exc
         recipe = None if developed is None else developed.parent.parent.name.split("-")[0]
-        name = thumbnails.name_of(Path(photo_id).stem, size, recipe)
-        out = project.path / "recce" / "thumbs" / run_id / name
+        source = developed or renditions.original_path(project, run_id, photo_id)
+        upright = bool(renditions.exif_turn(source)) and not renditions.from_phone(
+            project.photo(run_id, photo_id)
+        )
+        stem = Path(photo_id).stem + ("_up" if upright else "")
+        out = project.path / "recce" / "thumbs" / run_id / thumbnails.name_of(stem, size, recipe)
         if not out.is_file():
-            source = developed or renditions.original_path(project, run_id, photo_id)
-            thumbnails.make(source, out, size)
+            thumbnails.make(source, out, size, upright)
         # The address stays when the recipe changes, so a developed one is asked for again.
         headers = {"Cache-Control": "no-cache"} if developed else None
         return FileResponse(out, media_type="image/jpeg", headers=headers)

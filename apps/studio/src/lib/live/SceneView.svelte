@@ -5,8 +5,9 @@
   import { api } from '../api.ts';
   import { StudioScene, type Layers } from '../scene.ts';
   import { prefs, sceneTheme } from '../frame.svelte.ts';
-  import { gapLabel, gapVar, runVar } from '../model.ts';
+  import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
   import { scaleBar } from '../stats.ts';
+  import { splatStands } from '../pass.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
@@ -46,7 +47,9 @@
   let host: HTMLElement;
   let scene = $state<StudioScene>();
   let metresPerPx = $state(0);
-  let meshShown = $state(false);
+  // The mesh in the view, by its file: a later pass brings another, in a frame of its own.
+  let meshPath = $state<string | null>(null);
+  const meshShown = $derived(meshPath !== null);
   // The view refits as the model doubles, up to 64 photographs; after that it is the person's.
   let fittedAt = 0;
 
@@ -80,7 +83,7 @@
     if (!scene) return;
     const s = store.s;
     // A lookup, not runIndex(): an effect must not write the state it reads.
-    scene.syncCameras(store.camList, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
+    scene.syncCameras(store.drawnCams, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
     // Counted from the state, not from placement events: photographs the images place can
     // arrive all at once through a reset of the model.
     const n = store.placed.length;
@@ -91,7 +94,7 @@
   });
   $effect(() => {
     void store.pointsTick;
-    scene?.syncPoints(store.points);
+    scene?.syncPoints(store.drawnPoints);
   });
 
   // The project's picture for its card on the Projects page (owner, 2026-12-24): taken a moment
@@ -117,13 +120,14 @@
     scene?.setLayers(layers);
   });
   $effect(() => {
-    scene?.setGaps(store.openGaps, selectedGap);
+    scene?.setGaps(store.gapView.gaps, selectedGap);
   });
   $effect(() => {
     scene?.pick(picked);
   });
   $effect(() => {
-    scene?.setFloor(store.s.floorZ);
+    // The preview's floor is a height in the preview's frame.
+    if (!store.ownPass) scene?.setFloor(store.s.floorZ);
   });
   // The timeline's cursor: only the walk up to it. Live, nothing to compute.
   const cursorKeys = $derived(cursor === null ? null : store.s.order.slice(0, cursor));
@@ -186,31 +190,38 @@
   }
   $effect(() => {
     const path = store.fullMeshPath;
-    if (!scene || !path || meshShown) return;
-    meshShown = true;
+    if (!scene || !path || meshPath === path) return;
+    meshPath = path;
     api
       .file(store.id, path)
-      .then((buf) => scene!.setMeshGlb(buf))
+      .then(async (buf) => {
+        await scene!.setSplat(null);
+        await scene!.setMeshGlb(buf);
+      })
       .then(() => {
         shownProduct = products[0]?.kind ?? null;
         takePicture(2500, true);
       })
       .catch((err) => {
-        meshShown = false;
+        meshPath = null;
         store.error = `The full pass mesh did not load: ${(err as Error).message}`;
       });
   });
 
   // A splat reads well only from near where a photograph was taken, so it is looked at from the
-  // photograph the timeline is on. A pass that placed the photographs itself has a frame of its
-  // own, where the preview's poses mean nothing.
+  // photograph the timeline is on, with the camera of the frame the splat was trained in.
   const shownPhoto = $derived.by(() => {
-    if (shownProduct !== 'splat' || !store.datasheet?.mesh?.poses) return null;
+    if (shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return null;
     const walk = cursorKeys ?? store.s.order;
-    for (let i = walk.length - 1; i >= 0; i -= 1) if (store.s.cams[walk[i]]?.position) return walk[i];
-    return null;
+    for (let i = walk.length - 1; i >= 0; i -= 1) if (store.drawnByKey.get(walk[i])?.position) return walk[i];
+    // The preview placed none of them: the pass still did.
+    const last = store.ownPass && store.drawnCams[store.drawnCams.length - 1];
+    return last ? camKey(last) : null;
   });
-  const standAt = (key: string | null) => !!key && !!scene?.viewFromPhoto(key, store.s.frameName.endsWith(' up'));
+  const standAt = (key: string | null) => {
+    const up = store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up');
+    return !!key && !!scene?.viewFromPhoto(key, up);
+  };
   // Only another photograph moves the view: between steps it is the person's to orbit.
   $effect(() => {
     const key = shownPhoto;

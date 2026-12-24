@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import zipfile
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -59,6 +60,9 @@ class FakeServer:
         self.job_state = job_state
         self.mesh = mesh
         self.textured = textured
+        self.sheet: dict | None = None  # None: DATASHEET
+        # What sfm/colmap brought home, made from the job's body; None: no such output.
+        self.cameras: Callable[[dict], bytes] | None = None
 
     def client(self, server: str, token: str) -> httpx.Client:
         return httpx.Client(
@@ -87,6 +91,16 @@ class FakeServer:
             return httpx.Response(200, json={"state": "running", "progress": 0.5})
         return None
 
+    def _extras(self) -> dict[str, str]:
+        """The outputs beyond the mesh and the datasheet."""
+        made = {
+            "mesh_textured": self.textured,
+            "sfm_cameras": None if self.cameras is None else self.cameras(self.jobs[0]),
+        }
+        out = {name: sha(data) for name, data in made.items() if data is not None}
+        self.blobs |= {sha(data): data for data in made.values() if data is not None}
+        return out
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {SERVER_TOKEN}"
         path = request.url.path.removeprefix("/server/v1/")
@@ -110,12 +124,10 @@ class FakeServer:
             if early := self._early_answer():
                 return early
             mesh_sha = sha(self.mesh)
-            sheet = json.dumps(DATASHEET).encode()
+            sheet = json.dumps(self.sheet or DATASHEET).encode()
             self.blobs[mesh_sha], self.blobs[sha(sheet)] = self.mesh, sheet
             outputs = {"mesh": mesh_sha, "datasheet": sha(sheet)}
-            if self.textured is not None:
-                self.blobs[sha(self.textured)] = self.textured
-                outputs["mesh_textured"] = sha(self.textured)
+            outputs |= self._extras()
             return httpx.Response(200, json={"state": "done", "progress": 1, "outputs": outputs})
         if path == "shares":
             self.shares.append(json.loads(request.content))

@@ -1,5 +1,8 @@
 """recon.sfm on a small synthetic scene: the model the dense products start from."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 import synthetic_scene as sc
@@ -144,3 +147,72 @@ def test_the_thread_count_and_image_size_reach_every_colmap_step(tmp_path, monke
             [tmp_path / "a.jpg"] * 3, tmp_path / "m", threads=2, max_image_size=1600
         )
     assert seen == {"extract": 2, "size": 1600, "match": 2, "map": 2}
+
+
+def _reprojection_errors(model: Path, cameras: list[dict]) -> np.ndarray:
+    """Every observation of the model's points, projected through the emitted cameras."""
+    import pycolmap
+
+    rec = pycolmap.Reconstruction(model)
+    by_name = {c["name"]: c for c in cameras}
+    errors = []
+    for img in rec.images.values():
+        c = by_name[img.name]
+        rot, centre = np.array(c["rotation"]), np.array(c["position"])
+        for p in img.points2D:
+            if not p.has_point3D():
+                continue
+            x, y, z = rot.T @ (rec.points3D[p.point3D_id].xyz - centre)
+            uv = np.array([c["fx"] * x / z + c["cx"], c["fy"] * y / z + c["cy"]])
+            errors.append(np.linalg.norm(uv - p.xy))
+    return np.array(errors)
+
+
+def test_the_stage_brings_home_its_cameras_in_the_models_final_frame(tmp_path):
+    from recon.stages import STAGES
+
+    preview = tmp_path / "preview"
+    preview.write_text(json.dumps({"working": {"depth": False}}))
+    inputs = {"preview": preview}
+    for i, az in enumerate(range(0, 100, 10)):
+        image = sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(sc.arc_centre(az)))
+        inputs[f"image/run-1/{i + 1:06d}.jpg"] = image
+    (tmp_path / "out").mkdir()
+    out = STAGES["sfm/colmap"].fn(inputs, {"features": 2000}, tmp_path / "out")
+
+    assert STAGES["sfm/colmap"].output_problems(set(out)) is None
+    doc = json.loads(out["sfm_cameras"].read_text())
+    cameras = doc["cameras"]
+    assert len(cameras) >= 8 and {c["run_id"] for c in cameras} == {"run-1"}
+    for c in cameras:
+        rot = np.array(c["rotation"])
+        assert np.allclose(rot.T @ rot, np.eye(3), atol=1e-6) and np.linalg.det(rot) > 0
+        assert c["photo_id"].endswith(".jpg") and c["model"] == "PINHOLE"
+        assert -rot[:, 1] @ [0, 0, 1] > 0.5  # camera-to-world: its up points up in the z-up frame
+        assert rot[:, 2] @ -np.array(c["position"]) > 0  # and it looks at the model, at the origin
+    c_names = [{**c, "name": f"{int(c['photo_id'][:6]) - 1:06d}.jpg"} for c in cameras]
+    errors = _reprojection_errors(tmp_path / "out" / "model" / "undistorted" / "sparse", c_names)
+    assert len(errors) > 1000
+    print(f"reprojection px: median {np.median(errors):.3f}, p95 {np.percentile(errors, 95):.3f}")
+    assert np.median(errors) < 1.0 and np.percentile(errors, 95) < 2.0
+    points = np.array(doc["points"])
+    assert 200 < len(points) <= 20_000 and points.shape[1] == 6
+    assert points[:, 3:].max() > 0 and points[:, 3:].max() <= 255
+
+
+def test_the_cameras_of_a_model_at_known_poses_are_in_the_poses_frame(tmp_path):
+    shots = []
+    for i, az in enumerate(range(0, 80, 10)):
+        centre = sc.arc_centre(az)
+        rot, trans = sc.look_at(centre)
+        image = sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(centre))
+        shots.append(sfm.Shot(f"{i:06d}.jpg", image, (sc.FOCAL, sc.FOCAL, sc.W / 2, sc.H / 2),
+                              rot, trans))  # fmt: skip
+    sfm.build(shots, tmp_path / "model", features=2000, partners=6)
+    cameras, points = sfm.model_cameras(tmp_path / "model" / "undistorted" / "sparse", 100)
+    assert len(points) == 100
+    by_name = {c["name"]: c for c in cameras}
+    for s in shots:
+        got = by_name[s.name]
+        assert np.linalg.norm(np.array(got["position"]) + s.rotation.T @ s.translation) < 0.05
+        assert np.allclose(np.array(got["rotation"]), s.rotation.T, atol=0.02)

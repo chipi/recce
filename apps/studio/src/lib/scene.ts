@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Camera, Gap } from './api.ts';
 import type { PointBuffer } from './reducer.ts';
 import { camKey, isConfirmed } from './model.ts';
+import { textureCorners } from './pass.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const FOV = 50;
@@ -78,7 +79,7 @@ interface Marker {
 }
 
 const camSig = (c: Camera, run: number) =>
-  `${run}|${isConfirmed(c)}|${c.position?.x},${c.position?.y},${c.position?.z}|${c.orientation?.w}|${c.depth_m}`;
+  `${run}|${isConfirmed(c)}|${c.position?.x},${c.position?.y},${c.position?.z}|${c.orientation?.x},${c.orientation?.w}|${c.depth_m}|${c.intrinsics?.fx}|${c.turn}`;
 
 export class StudioScene {
   private renderer: THREE.WebGLRenderer;
@@ -325,6 +326,8 @@ export class StudioScene {
     if (buf.generation !== this.pointsGeneration) {
       this.count = 0;
       this.pointsGeneration = buf.generation;
+      // An empty buffer returns below: what was drawn must go now.
+      this.points.geometry.setDrawRange(0, 0);
     }
     const n = Math.floor(buf.xyz.length / 3);
     if (n === this.count) return;
@@ -436,7 +439,8 @@ export class StudioScene {
       g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges),
         new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity: 0.85 })));
       const plane = new THREE.BufferGeometry().setFromPoints([c[0], c[1], c[2], c[0], c[2], c[3]]);
-      plane.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2));
+      const uv = textureCorners(cam.turn);
+      plane.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 2, 0, 2, 3].flatMap((i) => uv[i]), 2));
       // See-through until its photograph arrives, so a crowd of cameras does not hide the model.
       const mat = new THREE.MeshBasicMaterial({ color: 0x9aa3b2, side: THREE.DoubleSide, transparent: true, opacity: 0.12 });
       g.add(new THREE.Mesh(plane, mat));
@@ -571,7 +575,7 @@ export class StudioScene {
     );
 
     const quad = new THREE.BufferGeometry().setFromPoints(c);
-    quad.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
+    quad.setAttribute('uv', new THREE.Float32BufferAttribute(textureCorners(cam.turn).flat(), 2));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
     const planeMat = new THREE.MeshBasicMaterial({
       color: edge,

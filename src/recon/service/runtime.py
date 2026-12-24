@@ -77,6 +77,26 @@ class ProjectRuntime:
         self._ends_waiting: list[str] = []
         # Kept in memory only: a bearer token for a Recce server is not written to the project.
         self.server: tuple[str, str] | None = None
+        # (run, photograph) -> what _mark adds to its camera; neither changes once stored.
+        self._marks: dict[tuple[str, str], dict] = {}
+
+    def _mark(self, cam: dict) -> None:
+        """Say of a camera how its photograph stands: `upright` (not a phone's: its thumbnail
+        is already the right way up, whatever the frame) and `turn`, how far that thumbnail is
+        turned clockwise from the pixels this camera's intrinsics are in."""
+        key = (cam.get("run_id"), cam.get("photo_id"))
+        if key not in self._marks:
+            photo = self.project.photo(*key) if all(key) else None
+            if photo is None:
+                return
+            mark: dict = {}
+            if not renditions.from_phone(photo):
+                mark["upright"] = True
+                path = self.project.stored(key[0], photo["record"].get("file") or "")
+                if path is not None and (turn := renditions.exif_turn(path)):
+                    mark["turn"] = turn
+            self._marks[key] = mark
+        cam.update(self._marks[key])
 
     def publish(self, event_type: str, data: dict) -> None:
         self._bus.publish(self.project.id, event_type, data)
@@ -220,6 +240,8 @@ class ProjectRuntime:
             if "latency_s" in data and "latency_ms" not in data:
                 # The preview measures seconds; the UI and the build plan speak milliseconds.
                 data["latency_ms"] = round(data["latency_s"] * 1000, 1)
+            if cam := data.get("camera"):
+                self._mark(cam)
             if event_type == "surface_updated":
                 data["file"] = self._product_path(data["file"])
             if event_type == "gaps_updated" and self._rec_dir is not None:
@@ -464,6 +486,8 @@ class ProjectRuntime:
         for h in snap.get("held") or []:
             held.setdefault((h.get("run_id"), h["photo_id"]), h)
         snap["held"] = list(held.values())
+        for cam in snap.get("cameras") or []:
+            self._mark(cam)
         progress = self._replay_progress
         if progress is not None:
             snap["rebuilding"] = {"done": progress[0], "total": progress[1]}

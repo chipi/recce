@@ -58,6 +58,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{project_id}/gaps"): "phone",
     ("GET", "/api/v1/projects/{project_id}/advice"): "phone",
     ("GET", "/api/v1/projects/{project_id}/datasheet"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/full-pass/cameras"): "phone",
     ("GET", "/api/v1/projects/{project_id}/thumbnail"): "phone",
     ("GET", "/api/v1/projects/{project_id}/photos"): "phone",
     ("GET", "/api/v1/projects/{project_id}/photos/{run_id}/{photo_id}"): "phone",

@@ -227,7 +227,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         sheet.setdefault("provenance", {})["working"] = working
     sheet.update(_made_from(snapshot))
     if sfm:
-        sheet["sfm"] = sfm
+        # A photo-only model names its cameras (make, lens); one at given poses only counts them.
+        sheet["sfm"] = ({"cameras": sfm["images"]} if "images" in sfm else {}) | sfm
     sheet.update(_frame(snapshot, sfm))
     out = workdir / "datasheet.json"
     out.write_text(json.dumps(sheet, indent=2))

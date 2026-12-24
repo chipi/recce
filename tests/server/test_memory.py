@@ -4,6 +4,7 @@
 import io
 import json
 
+import pycolmap
 import pytest
 import scene
 from PIL import Image
@@ -36,6 +37,8 @@ def _run_sfm(tmp_path, monkeypatch, size, cap_gb):
         seen.update(kw)
         (out / "undistorted" / "images").mkdir(parents=True)
         Image.new("RGB", (64, 48)).save(out / "undistorted" / "images" / "0.jpg")
+        (out / "undistorted" / "sparse").mkdir()
+        pycolmap.Reconstruction().write(out / "undistorted" / "sparse")
         return {"images": len(images)}
 
     monkeypatch.setattr(sfm, "build_from_images", build_from_images)

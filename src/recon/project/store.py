@@ -411,6 +411,12 @@ class Project:
             sql = "select 1 from photos where run = ? and id = ?"
             return conn.execute(sql, (run_id, photo_id)).fetchone() is not None
 
+    def photo(self, run_id: str, photo_id: str) -> dict | None:
+        with self.db() as conn:
+            sql = "select * from photos where run = ? and id = ?"
+            row = conn.execute(sql, (run_id, photo_id)).fetchone()
+        return None if row is None else dict(row) | {"record": json.loads(row["record"])}
+
     def log(self, what: str, who: str = "studio", client: str | None = None) -> None:
         with self.db() as conn:
             conn.execute(

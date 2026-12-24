@@ -46,6 +46,26 @@ def upright_size(path: Path) -> tuple[int, int]:
     return (sizes.height, sizes.width) if turned else (sizes.width, sizes.height)
 
 
+# The clockwise turn EXIF orientation asks for. The mirrored ones are no camera's.
+_TURNS = {3: 180, 6: 90, 8: 270}
+
+
+def exif_turn(path: Path) -> int:
+    """How far a stored file's pixels are turned, clockwise, to stand as they were taken."""
+    try:
+        with Image.open(path) as im:
+            return _TURNS.get(im.getexif().get(_ORIENTATION), 0)
+    except (OSError, Image.DecompressionBombError):
+        return 0
+
+
+def from_phone(photo: dict) -> bool:
+    """Whether a catalog photograph is the phone's capture: its intrinsics, pose and depth are in
+    the sensor's pixels, which stay as stored. Any other stands upright wherever it is used."""
+    record = photo["record"]
+    return bool(record.get("pose") or "tracking_state" in record or photo.get("depth_file"))
+
+
 def _state_path(project: Project) -> Path:
     return project.recce_dir / "develop.json"
 

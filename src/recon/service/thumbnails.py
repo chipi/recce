@@ -6,7 +6,7 @@ import io
 import threading
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from recon import limits
 from recon.project.store import atomic_write
@@ -24,14 +24,15 @@ def name_of(stem: str, size: int, recipe: str | None) -> str:
     return f"{name}-{recipe}.jpg" if recipe else f"{name}.jpg"
 
 
-def make(source: Path, out: Path, size: int) -> None:
+def make(source: Path, out: Path, size: int, upright: bool = False) -> None:
+    """`upright` turns the pixels as the file's EXIF orientation says."""
     with _slots:
         if out.is_file():
             return
         limits.check_pixels(source, what="the photograph")
         with Image.open(source) as im:
             im.draft("RGB", (size, size))  # a JPEG is decoded no larger than needed
-            small = im.convert("RGB")
+            small = (ImageOps.exif_transpose(im) if upright else im).convert("RGB")
         small.thumbnail((size, size))
         buf = io.BytesIO()
         small.save(buf, "JPEG", quality=80)

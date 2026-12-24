@@ -966,7 +966,7 @@ class Coordinator:
             self._after_surface(row["job_id"], spec, merged, inputs, params, texture_inputs,
                                 texture_params["poses"])  # fmt: skip
         elif row["stage"] == "sfm/colmap":
-            merged["sfm_stats"] = outputs["sfm_stats"]
+            merged |= {k: outputs[k] for k in ("sfm_stats", "sfm_cameras")}
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )

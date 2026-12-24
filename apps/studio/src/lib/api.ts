@@ -161,6 +161,8 @@ export type Vec3 = [number, number, number];
 // With device poses every photograph stands at the device's pose (ADR-0001); `confirmed` says
 // the tracks triangulated at the device poses confirm it (ADR-0002), `reprojection_px` their
 // median error. `agreement_m` is an offset from the device, set only where the images place it.
+import type { PassView } from './pass.ts';
+
 export interface Camera {
   photo_id: string;
   run_id: string;
@@ -177,6 +179,10 @@ export interface Camera {
   orientation: { x: number; y: number; z: number; w: number } | null;
   direction: 'camera_to_world';
   intrinsics: { fx: number; fy: number; cx: number; cy: number; width: number; height: number };
+  /** Not a phone's photograph: its thumbnail is already the right way up. */
+  upright?: boolean;
+  /** How far the thumbnail is turned clockwise from the pixels `intrinsics` are in. */
+  turn?: number;
 }
 
 export interface EngineStat {
@@ -561,6 +567,7 @@ export const api = {
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
+  passCameras: (id: string, signal?: AbortSignal) => request<PassView>(`/projects/${id}/full-pass/cameras`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
   serverLink: (signal?: AbortSignal) => request<ServerLink>('/server', { signal }),

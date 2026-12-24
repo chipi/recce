@@ -6,6 +6,7 @@ import logging
 import tarfile
 
 import numpy as np
+import pycolmap
 import pytest
 import scene
 import trimesh
@@ -58,6 +59,8 @@ def _sfm_inputs(tmp_path, n=4, posed=3, look=False):
 def _fake_model(out):
     und = out / "undistorted"
     (und / "images").mkdir(parents=True)
+    (und / "sparse").mkdir()
+    pycolmap.Reconstruction().write(und / "sparse")
     _jpeg(und / "images" / "000000.jpg", (200, 30, 30), (2000, 1500))
     return und
 
@@ -307,3 +310,14 @@ def test_the_datasheets_frame_follows_the_upright_the_pass_found():
     arkit = {"name": "arkit", "up": "+z"}
     assert datasheet._frame({"frame": arkit}, {}) == {"frame": arkit}
     assert datasheet._frame({}, found) == {}
+
+
+def test_the_datasheet_counts_the_cameras_of_a_model_that_names_none(tmp_path):
+    stats = tmp_path / "stats"
+    stats.write_text(json.dumps({"images": 7, "sim3_scale": 1.0}))
+    out = STAGES["datasheet/full"].fn({"sfm_stats": stats}, {}, tmp_path)
+    assert json.loads(out["datasheet"].read_text())["sfm"]["cameras"] == 7
+    # A photo-only model names its cameras (make, lens): that list stays.
+    stats.write_text(json.dumps({"images": 7, "cameras": [{"model": "PINHOLE"}]}))
+    out = STAGES["datasheet/full"].fn({"sfm_stats": stats}, {}, tmp_path)
+    assert json.loads(out["datasheet"].read_text())["sfm"]["cameras"] == [{"model": "PINHOLE"}]

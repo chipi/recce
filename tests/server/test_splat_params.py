@@ -81,7 +81,7 @@ def test_each_dense_task_gets_its_own_parameters_and_the_sheet_says_them(server,
         return fn
 
     for name, produced in {
-        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": stats},
+        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": stats, "sfm_cameras": b"{}"},
         "mesh/openmvs": {"mesh_dense_glb": glb.getvalue()},
         "splat/brush": {"splat_ply": b"ply"},
     }.items():
@@ -113,7 +113,7 @@ def test_each_dense_task_gets_its_own_parameters_and_the_sheet_says_them(server,
         given[task["stage"]] = task["params"]
         outputs = {}
         for name, data in {
-            "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": stats},
+            "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": stats, "sfm_cameras": b"{}"},
             "mesh/openmvs": {"mesh_dense_glb": glb.getvalue()},
             "splat/brush": {"splat_ply": b"ply"},
             "datasheet/full": {"datasheet": b"{}"},

@@ -236,12 +236,12 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "4",
+            "5",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
             memory=memory.sfm_colmap,
-            outputs=("sfm_tar", "sfm_stats"),
+            outputs=("sfm_tar", "sfm_stats", "sfm_cameras"),
             params={
                 "poses": _POSES,
                 "features": Param(int, 100, 50_000),
@@ -273,7 +273,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "10",
+            "11",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             outputs=("datasheet",),

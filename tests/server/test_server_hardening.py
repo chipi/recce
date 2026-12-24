@@ -502,7 +502,7 @@ def _run_job(studio, node, agent_id, body):
     made = {
         "mesh/tsdf": ("mesh_ply", "mesh_glb"),
         "mesh/textured": ("texture_stats",),
-        "sfm/colmap": ("sfm_tar", "sfm_stats"),
+        "sfm/colmap": ("sfm_tar", "sfm_stats", "sfm_cameras"),
         "splat/brush": ("splat_ply",),
         "datasheet/full": ("datasheet",),
     }

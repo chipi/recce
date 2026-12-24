@@ -7,8 +7,10 @@ starts when that is none.
 The intrinsics are for the photograph as taken; the working copy is smaller, so they are scaled by
 the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera). Output
 `sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
-`sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar, and
-`sfm_stats` (JSON).
+`sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar,
+`sfm_stats` (JSON), and `sfm_cameras` (JSON): the model's cameras by run and photograph and at
+most 20,000 of its points, in the frame the dense products are made in (recon.sfm.model_cameras
+states the axes).
 """
 
 from __future__ import annotations
@@ -35,6 +37,9 @@ log = logging.getLogger("recon.stages")
 # (matching and look) and the model.
 MAX_TAR_BYTES = 32 * 1024**3
 MAX_TAR_MEMBERS = 4 * limits.PHOTOGRAPHS
+
+# The most sparse points the Studio is sent to draw.
+MAX_CAMERA_POINTS = 20_000
 
 # OpenMVS's sizes for a capture with depth, whose working size is the preview's.
 _DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}}
@@ -68,6 +73,17 @@ def shots(inputs: dict[str, Path], mode: str) -> list[sfm.Shot]:
             )
         )
     return found
+
+
+def _cameras_document(model: Path, names: list[str]) -> dict:
+    """The model's cameras and points for the Studio: a photograph is named by its input,
+    `image/<run>/<id>`, and in the model by its place among `names`."""
+    cameras, points = sfm.model_cameras(model, MAX_CAMERA_POINTS)
+    for camera in cameras:
+        uid = names[int(Path(camera.pop("name")).stem)].removeprefix("image/")
+        run, _, photo = uid.rpartition("/")
+        camera["run_id"], camera["photo_id"] = run, photo
+    return {"cameras": cameras, "points": points}
 
 
 def _fitting(images: list[Path]) -> dict:
@@ -145,7 +161,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         t.add(undistorted, arcname="undistorted")
     out = workdir / "sfm.json"
     out.write_text(json.dumps(result))
-    return {"sfm_tar": tar, "sfm_stats": out}
+    cameras = workdir / "cameras.json"
+    cameras.write_text(json.dumps(_cameras_document(undistorted / "sparse", names)))
+    return {"sfm_tar": tar, "sfm_stats": out, "sfm_cameras": cameras}
 
 
 def unpack(tar: Path, into: Path) -> Path:

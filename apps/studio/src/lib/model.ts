@@ -47,9 +47,13 @@ export function fullMeshProduct(products: Product[] | undefined): Product | null
  * up (+z) falls in the image: towards its top (0), its right (turn 270), its bottom (180) or its
  * left (90). Geometry keeps the frame as it is; only what a person looks at is turned.
  */
-export function uprightTurn(cam: { orientation?: { x: number; y: number; z: number; w: number } | null }): 0 | 90 | 180 | 270 {
+export function uprightTurn(cam: {
+  orientation?: { x: number; y: number; z: number; w: number } | null;
+  upright?: boolean;
+}): 0 | 90 | 180 | 270 {
   const q = cam.orientation;
-  if (!q) return 0;
+  // A photograph that is not the phone's has upright pixels already.
+  if (!q || cam.upright) return 0;
   const { x, y, z, w } = q;
   // The camera's x (image right) and y (image down) axes in the world: rows of R^T, i.e. R's columns.
   const xUp = 2 * (x * z - w * y); // world z of the camera's x axis

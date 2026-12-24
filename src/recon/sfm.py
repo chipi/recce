@@ -75,6 +75,43 @@ def _extraction(features: int, threads: int, max_image_size: int | None):
     return extraction
 
 
+def model_cameras(model: Path, point_cap: int) -> tuple[list[dict], list[list[float]]]:
+    """A written model's cameras, by image name, and at most `point_cap` of its points as
+    `[x, y, z, r, g, b]`, all in the model's frame.
+
+    Each camera has `position` (its centre) and `rotation`, the 3x3 camera-to-world matrix with
+    OpenCV camera axes (x right, y down, z forward): the convention of the preview's cameras on
+    the wire, so the Studio draws both alike."""
+    rec = pycolmap.Reconstruction(model)
+    cameras = []
+    for image_id in sorted(rec.reg_image_ids()):
+        image = rec.image(image_id)
+        camera = rec.cameras[image.camera_id]
+        k = camera.calibration_matrix()
+        cameras.append(
+            {
+                "name": image.name,
+                "position": [float(v) for v in image.projection_center()],
+                "rotation": image.cam_from_world().rotation.matrix().T.tolist(),
+                "width": camera.width,
+                "height": camera.height,
+                "fx": float(k[0, 0]),
+                "fy": float(k[1, 1]),
+                "cx": float(k[0, 2]),
+                "cy": float(k[1, 2]),
+                "model": camera.model.name,
+            }
+        )
+    ids = sorted(rec.points3D)
+    step = max(1, -(-len(ids) // point_cap))  # evenly through the model, never past the cap
+    points = []
+    for i in ids[::step]:
+        point = rec.points3D[i]
+        xyz = [round(float(v), 5) for v in point.xyz]
+        points.append(xyz + [int(v) for v in point.color])
+    return cameras, points
+
+
 def adjust(rec: pycolmap.Reconstruction, poses: bool, threads: int) -> None:
     """Bundle adjustment with the intrinsics fixed; poses refined or held."""
     opts = pycolmap.BundleAdjustmentOptions()

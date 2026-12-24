@@ -1,0 +1,137 @@
+// What the Live view draws of a full pass. A pass of photographs alone solved its own cameras in a
+// frame of its own: its cameras and points replace the preview's, and what only the preview knows
+// is moved over by `from_preview`, or not drawn. A phone's pass shares the preview's frame and
+// draws as the preview does.
+import type { Camera, Gap } from './api.ts';
+import type { PointBuffer } from './reducer.ts';
+
+/** `target = scale * rotation * source + translation`, preview's frame onto the pass's. */
+export interface Similarity {
+  scale: number;
+  rotation: number[][];
+  translation: number[];
+  rms: number;
+  matched: number;
+}
+
+export interface PassCamera {
+  run_id: string;
+  photo_id: string;
+  position: [number, number, number];
+  /** Camera to world, 3x3, OpenCV camera axes as the preview's cameras. */
+  rotation: number[][];
+  width: number;
+  height: number;
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  model: string;
+  upright: boolean;
+}
+
+export interface PassView {
+  reconstruction: string;
+  frame: { name: string; up: string | null };
+  /** Whether the pass solved its cameras in a frame that is not the preview's. */
+  own_frame: boolean;
+  cameras: PassCamera[];
+  /** `[x, y, z, r, g, b]` each. */
+  points: number[][] | null;
+  from_preview: Similarity | null;
+}
+
+/** The pass whose frame the view is in; null when the preview's layers are to be drawn as they are. */
+export const ownPass = (pass: PassView | null) => (pass?.own_frame && pass.cameras.length ? pass : null);
+
+function quaternion(m: number[][]) {
+  // The largest component first, so that no square root is taken of a rounding error.
+  const t = [m[0][0] + m[1][1] + m[2][2], m[0][0], m[1][1], m[2][2]];
+  const big = t.indexOf(Math.max(...t));
+  if (big === 0) {
+    const w = Math.sqrt(1 + t[0]) / 2;
+    return { x: (m[2][1] - m[1][2]) / (4 * w), y: (m[0][2] - m[2][0]) / (4 * w), z: (m[1][0] - m[0][1]) / (4 * w), w };
+  }
+  const i = big - 1;
+  const j = (i + 1) % 3;
+  const k = (i + 2) % 3;
+  const v = [0, 0, 0];
+  v[i] = Math.sqrt(1 + m[i][i] - m[j][j] - m[k][k]) / 2;
+  v[j] = (m[j][i] + m[i][j]) / (4 * v[i]);
+  v[k] = (m[k][i] + m[i][k]) / (4 * v[i]);
+  return { x: v[0], y: v[1], z: v[2], w: (m[k][j] - m[j][k]) / (4 * v[i]) };
+}
+
+export function passCamera(c: PassCamera): Camera {
+  const [x, y, z] = c.position;
+  return {
+    run_id: c.run_id,
+    photo_id: c.photo_id,
+    registered: true,
+    placed_by: 'images',
+    position: { x, y, z },
+    orientation: quaternion(c.rotation),
+    direction: 'camera_to_world',
+    intrinsics: { fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy, width: c.width, height: c.height },
+    upright: c.upright
+  };
+}
+
+function move(t: Similarity, x: number, y: number, z: number): [number, number, number] {
+  return t.rotation.map((r, i) => t.scale * (r[0] * x + r[1] * y + r[2] * z) + t.translation[i]) as [number, number, number];
+}
+
+export function drawnCameras(pass: PassView | null, preview: Camera[]): Camera[] {
+  return ownPass(pass)?.cameras.map(passCamera) ?? preview;
+}
+
+// Counted down, so a buffer made here is never taken for one of the preview's, which count up.
+let generation = 0;
+
+export function drawnPoints(pass: PassView | null, preview: PointBuffer): PointBuffer {
+  const own = ownPass(pass);
+  if (!own) return preview;
+  const xyz: number[] = [];
+  const rgb: number[] = [];
+  if (own.points) {
+    for (const p of own.points) {
+      xyz.push(p[0], p[1], p[2]);
+      rgb.push(p[3], p[4], p[5]);
+    }
+  } else if (own.from_preview) {
+    for (let i = 0; i + 2 < preview.xyz.length; i += 3) {
+      xyz.push(...move(own.from_preview, preview.xyz[i], preview.xyz[i + 1], preview.xyz[i + 2]));
+      rgb.push(preview.rgb[i], preview.rgb[i + 1], preview.rgb[i + 2]);
+    }
+  }
+  generation -= 1;
+  return { xyz, rgb, generation };
+}
+
+export function drawnGaps(pass: PassView | null, gaps: Gap[]): { gaps: Gap[]; hidden: boolean } {
+  const own = ownPass(pass);
+  if (!own) return { gaps, hidden: false };
+  const t = own.from_preview;
+  if (!t) return { gaps: [], hidden: true };
+  return {
+    gaps: gaps.map((g) =>
+      g.region ? { ...g, region: { ...g.region, centre: move(t, ...g.region.centre), radius: g.region.radius * t.scale } } : g
+    ),
+    hidden: false
+  };
+}
+
+/** Whether the splat can be looked at from a photograph: the cameras drawn are in its frame.
+    `poses` is the datasheet's `mesh.poses`, what there is to go by without the pass's answer. */
+export function splatStands(pass: PassView | null, poses: string | null | undefined): boolean {
+  if (!pass) return !!poses;
+  return !pass.own_frame || pass.cameras.length > 0;
+}
+
+/** Texture coordinates of a camera's image corners (top left, top right, bottom right, bottom left)
+    on a thumbnail that is turned `turn` degrees clockwise from the camera's pixels. */
+export function textureCorners(turn = 0): number[][] {
+  const corners = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const k = turn / 90;
+  return corners.map((_, i) => corners[(i + k) % 4]);
+}

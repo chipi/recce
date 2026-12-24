@@ -310,7 +310,7 @@ def test_dense_products_run_after_the_model_and_the_datasheet_waits_for_both(
     from recon.stages import STAGES
 
     fakes = {
-        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}'},
+        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}', "sfm_cameras": b"{}"},
         "mesh/openmvs": {"mesh_dense_glb": b"glTF-dense"},
         "splat/brush": {"splat_ply": b"ply-splat"},
     }
@@ -370,7 +370,7 @@ def test_a_failed_product_cancels_its_sibling_and_hides_the_stash(server, tmp_pa
         raise RuntimeError("no GPU today")
 
     fakes = {
-        "sfm/colmap": _fake_stage({"sfm_tar": b"tar", "sfm_stats": b"{}"}),
+        "sfm/colmap": _fake_stage({"sfm_tar": b"tar", "sfm_stats": b"{}", "sfm_cameras": b"{}"}),
         "mesh/openmvs": boom,
         "splat/brush": _fake_stage({"splat_ply": b"ply"}),
     }
@@ -480,7 +480,8 @@ def test_photographs_without_depth_make_the_dense_products_from_the_images(
     from recon.stages import STAGES
 
     monkeypatch.setitem(STAGES, "sfm/colmap", dataclasses.replace(
-        STAGES["sfm/colmap"], fn=_fake_stage({"sfm_tar": b"tar", "sfm_stats": b"{}"})))  # fmt: skip
+        STAGES["sfm/colmap"], fn=_fake_stage(
+        {"sfm_tar": b"tar", "sfm_stats": b"{}", "sfm_cameras": b"{}"})))  # fmt: skip
     import io
 
     import trimesh
@@ -729,7 +730,7 @@ def test_with_depth_the_products_asked_for_decide_the_stages(server, tmp_path, m
     from recon.stages import STAGES
 
     fakes = {
-        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}'},
+        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}', "sfm_cameras": b"{}"},
         "mesh/openmvs": {"mesh_dense_glb": trimesh_box()},
     }
     for name, produced in fakes.items():
@@ -761,6 +762,7 @@ def test_with_depth_the_products_asked_for_decide_the_stages(server, tmp_path, m
     stages, outputs, kinds = run(["mesh_dense"])
     assert stages == ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
     assert "mesh_dense_glb" in outputs and "mesh" not in outputs
+    assert "sfm_cameras" in outputs  # the pass's cameras come home with its products
     # Nothing asked for is refused.
     body = scene.upload_scene(server)
     body["params"] = {"products": []}

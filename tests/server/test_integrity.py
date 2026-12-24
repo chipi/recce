@@ -137,7 +137,8 @@ def _splat_task(server):
     agent = _register(server)
     job = _post_job(server, body).json()["job_id"]
     sfm = _lease(server, agent).json()["task_id"]
-    assert _complete(server, sfm, agent, _out(server, "sfm_tar", "sfm_stats")).status_code == 200
+    made = _out(server, "sfm_tar", "sfm_stats", "sfm_cameras")
+    assert _complete(server, sfm, agent, made).status_code == 200
     return job, agent, _lease(server, agent).json()["task_id"]
 
 

@@ -39,13 +39,14 @@
   const rows = $derived.by(() => {
     // The points buffer is not reactive; its tick is.
     void store.pointsTick;
+    const points = store.drawnPoints.xyz.length / 3;
     const surface = { key: 'surface' as const, label: fullMesh ? 'Full pass mesh' : "Surface from the phone's depth", swatch: 'var(--sw-surface)', count: s.surface && !fullMesh ? `v${s.surface.version}` : '' };
     return [
     // Without a phone's depth the preview draws no surface: there is no layer to show.
     ...(fullMesh || !store.cameraOnly ? [surface] : []),
-    { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.placed.length) },
-    { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.openGaps.length) },
-    { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: (store.points.xyz.length / 3).toLocaleString() }
+    { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
+    { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) },
+    { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() }
     ];
   });
 </script>
@@ -58,6 +59,7 @@
       <span class={['eye', !r.count && 'push']}><Icon of={layers[r.key] ? Eye : EyeSlash} /></span>
     </button>
   {/each}
+  {#if store.gapView.hidden}<p class="note">Gaps are shown in the preview only</p>{/if}
 </Panel>
 
 <Panel title="Runs" meta={String(runRows.length)}>

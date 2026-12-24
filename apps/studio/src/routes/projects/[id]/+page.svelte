@@ -89,7 +89,8 @@
   });
 
   const s = $derived(store.s);
-  const pickedCam = $derived(store.cam(picked));
+  // A photo-only pass places photographs the preview did not: theirs is the pass's camera.
+  const pickedCam = $derived(store.cam(picked) ?? (picked ? (store.drawnByKey.get(picked) ?? null) : null));
   const name = $derived(store.name || info.name || info.id);
 
   $effect(() => {
@@ -156,7 +157,9 @@
   }
   function showGap(g: Gap) {
     selectedGap = g.id;
-    if (g.region?.centre) view?.lookAt(g.region.centre, g.region.radius);
+    // Where the pin is drawn, which is in the frame of the model shown.
+    const at = store.gapView.gaps.find((x) => x.id === g.id)?.region;
+    if (at) view?.lookAt(at.centre, at.radius);
     if (sheet === 'right' && narrow) sheet = null;
   }
   function nextGap() {

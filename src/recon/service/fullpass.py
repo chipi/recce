@@ -28,7 +28,7 @@ from PIL import Image, ImageOps
 
 from recon import develop, limits
 from recon.project import Project, inventory, library
-from recon.service import renditions
+from recon.service import pass_cameras, renditions
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
 from recon.stages import camera_meta
@@ -61,6 +61,7 @@ _PRODUCT_KINDS = {
     "mesh_dense_glb": ("mesh_dense",),
     "mesh_textured": ("mesh_textured",),
     "splat_ply": ("splat",),
+    "sfm_cameras": (),  # no product of the datasheet's: its hash is what it is checked against
 }
 
 ClientFactory = Callable[[str, str], httpx.Client]
@@ -225,8 +226,7 @@ def _working_image(project: Project, photo: dict, long_side: int, look: bool = F
         log.exception("no rendition of %s/%s", run, pid)
         why = f"no rendition of it could be made: {exc.__class__.__name__}"
         raise UnpreparableError(why) from exc
-    phone = "intrinsics" in record or record.get("pose")
-    camera = None if phone else _camera_of(original)
+    camera = None if renditions.from_phone(photo) else _camera_of(original)
     return _copy(developed or original, long_side, camera)
 
 
@@ -584,6 +584,23 @@ def _checked_product(
     return data
 
 
+def _cameras(
+    project: Project,
+    client: httpx.Client,
+    outputs: dict,
+    datasheet: dict,
+    job_id: str | None,
+) -> dict | None:
+    """The pass's cameras, checked as a product is; None from a server that sends none."""
+    if not outputs.get("sfm_cameras"):
+        return None
+    data = _checked_product(project, client, outputs, "sfm_cameras", datasheet, job_id)
+    try:
+        return pass_cameras.parse(data)
+    except ValueError as exc:
+        raise ServerError(f"the pass's cameras cannot be used: {exc}"[:500]) from exc
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
@@ -604,12 +621,15 @@ def _store_outputs(
         for name in dict.fromkeys([mesh_name, *(k for k in extras if outputs.get(k))])
     }
     mesh = got[mesh_name]
+    cameras = _cameras(project, client, outputs, datasheet, job_id)
     rec_id, folder = project.new_reconstruction("full", RECIPE)
     ext = mesh_extension(mesh)
     products = folder / "products"
     products.mkdir()
     (products / f"mesh.{ext}").write_bytes(mesh)
     (folder / "datasheet.json").write_bytes(datasheet_bytes)
+    if cameras is not None:
+        (folder / "cameras.json").write_bytes(_json_bytes(cameras))
     base = Path("recce") / "reconstructions" / rec_id / "products"
     result = {"reconstruction": rec_id, "mesh": (base / f"mesh.{ext}").as_posix()}
     # The textured mesh, beside the plain one; a share carries it (RC-04 section 3.2).
