@@ -173,10 +173,13 @@ ship pinned inside the agent's package, not as recipes.
 - The MacBook, the same way: a launchd agent offering `datasheet/full`.
 - A living-room full pass split across the two: the X3 textured, the Mac wrote the datasheet,
   3 minutes 11 seconds.
-- The DGX: not paired. It cannot open a connection to the MacBook or the X3 (the tailnet lets it
-  be reached, not reach out), and an agent pulls. A policy change in chipi/infra
-  `tailscale/policy.hujson`, letting it reach the server's port, is the owner's decision. Its
-  clone and `uv` stay in its home folder; pycolmap has no ARM Linux wheel, so it syncs without it.
+- The DGX, after the owner had homelab grant it TCP to the server's port (2026-12-24; port 22 on
+  the MacBook stays closed to it): paired and installed the same way, `MemoryMax` 3 GB,
+  `MemorySwapMax=0`, 2 CPUs, `Nice=15`, linger on, offering `datasheet/full` only. pycolmap has no
+  ARM Linux wheel, so it syncs without it. A living-room pass with the Mac's agent paused: the DGX
+  wrote the datasheet; the X3's stages were cache hits from the earlier pass, so this pass alone
+  does not show the X3 working (the earlier one does). vLLM production and translate healthy
+  before and after; available memory 9 GB before, 10 GB after.
 - Correction to commit "fix(agent): run without pycolmap": its message says stages that need
   pycolmap are not offered where it is missing. No stage declares that need yet; none of today's
   three uses pycolmap.
