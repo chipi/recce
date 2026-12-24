@@ -17,7 +17,7 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `docs/reference/` | Standing reference: primer, tools, datasets, product analysis, the Step 0 close-out, the RC audit |
 | `docs/wip/` | Dated research, reviews and drafts; may be superseded |
 | `docs/LICENSING.md` | The licensing boundary rules |
-| `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, stages, share gateway; `recon studio|server|agent|share` |
+| `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, stages, share gateway; `recon studio|server|agent|share|verify` |
 | `tests/` | Tests for `src/recon` |
 | `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes, one folder each |
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |

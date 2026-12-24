@@ -88,6 +88,23 @@ A step that is not built is shown as such and cannot be switched on.
 
 A project's rows and detail carry `workflow: {id, version, name, latest_version}`.
 
+## Step settings for the node stages (as built)
+
+`recon.workflows` offers these settings; `_RANGES` holds the stages' own ranges, so that a workflow
+that saves is not refused by the server.
+
+| Step | Setting | Default | Range (whole numbers) |
+|---|---|---|---|
+| `fused` | `min_confidence` | 1 | 0 to 2 |
+| `dense` (`_DENSE`) | `resolution_level` | 1 | 0 to 6 |
+| `splat` (`_SPLAT_SETTINGS`) | `splat_resolution` | 1920 | 640 to 4096 |
+| `splat` | `splat_steps` | 15000 | 1000 to 100000 |
+
+They reach a job through `_from_workflow` in `src/recon/service/app.py`: the job's params are the
+`fused` step's settings, the workflow's id and version, the settings of `dense` and of `splat` when
+that step is on (defaults included), and the node targets. The server hands each stage the
+parameters it declares.
+
 ## Develop routes
 
 A light group is one run

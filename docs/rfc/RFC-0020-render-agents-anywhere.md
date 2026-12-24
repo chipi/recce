@@ -108,13 +108,25 @@ tools only as external processes), and the owner's rule that shared machines are
      `version`. An agent refuses a server of another protocol and asks before it gives up its old
      pairing. A node registers the version of each stage it offers and gets no task of a stage at
      another version than the server's; a job's stage that no live node can take reads "waiting for
-     a node" with the reason. The database records a schema number, and an older server refuses a
-     newer one.
+     a node" with the reason. The database records a schema number (4), and an older server refuses
+     a newer one. The stages are at `mesh/tsdf` 4, `mesh/textured` 2, `sfm/colmap` 4,
+     `mesh/openmvs` 2, `splat/brush` 3 and `datasheet/full` 9.
+   - **Declarations.** A stage declares its required and optional outputs and its parameters with
+     their ranges. The server refuses a parameter that no stage takes or one out of range, and a
+     completion with a missing output or an output the stage does not make. A node checks a task's
+     parameters too.
    - **Leases.** `agent_id` is required on every task call. A lapsed lease is collected when jobs or
      nodes are read or work is asked for. A node retries a dropped connection for about two minutes
      and reports a network or node failure as retryable, so the task is queued again, up to three
      attempts; a failure of the stage itself fails the job. A late heartbeat or result counts while
      no other node has the task.
+   - **Attempts.** The server keeps each attempt at a task, and a job's stage being tried again
+     states why. A node that restarts gives back the task it was killed in as retryable, saying
+     that it restarted while running.
+   - **Memory.** The server leases a task only to a node whose cap covers its need, computed from
+     the stage, the photograph count, the working size and the parameters. `sfm/colmap` runs as
+     many threads as the node's memory holds, and fails at once when one does not fit. The figures
+     are in [RC-TA §contracts/agent-stage](../adr/RC-TA.md#contractsagent-stage).
    - **Cache.** `recon server cache --clear [--stage S]` stops the reuse of stored results.
    - **Inputs.** A job carries `look_images` where a light group has a look, for the texture and the
      splat.

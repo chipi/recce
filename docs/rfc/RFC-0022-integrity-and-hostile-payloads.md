@@ -88,6 +88,8 @@ A status is one of:
 | `dropped` | The sender chose not to send it, with a `reason` (the person cancelled) |
 | `omitted` | Held by the receiver but left out of this job, with a `reason` |
 
+*Built (2026-12-24): one more status, `unverified`, for a file held whose sender declared no hash.*
+
 ### 2. Phone to Studio
 
 - **The capture ledger.** The phone appends every item it makes to the run's record, with the
@@ -101,10 +103,14 @@ A status is one of:
   with declared, received and verified counts and the status of every item; while anything is
   `missing` the run does not end and the phone sends those items. The phone keeps the run's folder
   until every item is verified, duplicate or dismissed by the person.
+  *Built (2026-12-24): a photograph that stays damaged is declared `dropped` with the reason
+  `damaged in transit`, and the run ends with it kept on the phone.*
 - **A staged upload** (library, Files, browser) declares its items at the start (index, name,
   bytes); each file is sent with its SHA-256, computed while the body streams; the finish answers
   per item, and stays answerable after it succeeded, so a lost answer is asked for again and not
   taken for a lost upload.
+  *Built (2026-12-24): the phone declares items only for Files sources, since a library photograph's
+  size is unknown until it is opened.*
 - **Durability.** The Studio flushes an original and its catalog row to disk before it answers
   `verified`.
 
@@ -121,6 +127,8 @@ A status is one of:
 - **A full pass** verifies each original as it reads it and stops, naming the files, on a
   mismatch. A photograph it cannot prepare is recorded as `omitted` with its reason, and the pass
   says so before it starts work on the nodes.
+  *Built (2026-12-24): the pass checks every stored file before it sends anything, and more than one
+  and more than 2 % of the photographs omitted stops it.*
 
 ### 4. Studio to server, server to node
 
@@ -134,6 +142,8 @@ A status is one of:
   does not make.
 - **A job's inventory** (inputs and outputs per task) is part of the job's answer. The Studio
   stores it and checks every product it downloads against the datasheet's own list.
+  *Built (2026-12-24): for one version a server also takes a job without `items` and an output without
+  its size, and says so in `warnings`.*
 
 ### 5. What a person sees
 
@@ -142,12 +152,16 @@ A status is one of:
   a number beside its label, and the list behind it.
 - **Datasheet:** an `inputs` block with each original's hash, its working copy's hash, the develop
   recipe and the omitted list, so a product names what it was made from.
+  *Built (2026-12-24): the `inputs` list is what the Studio sends, printed as given; an original's entry
+  also names its look copy where there is one.*
 
 ### 6. Names and paths
 
 - `safe_name(text)` accepts an id or a file name of a stated shape (letters, digits, dot, dash,
   underscore; no separator, no leading dot or dash; a length limit) and is the only way a name
   from a request, a manifest, an archive or a peer becomes part of a path.
+  *Built (2026-12-24): the shape also takes letters of any script, spaces and parentheses, as phones
+  and cameras name files.*
 - `resolve_within(root, relative)` is the only way a stored path is opened: the result must lie
   inside the root after resolving links.
 - A project archive is validated before it is installed: every member name, and every path, id
@@ -170,6 +184,8 @@ token and the body's size before anything is parsed or stored.
 | A preset or sidecar file | 2 MB |
 | Job parameters | Each with a range (a voxel size, a working size, a count) |
 | Per token: open uploads, staged bytes | 4; the free space less a reserve |
+
+*Built (2026-12-24): staged bytes are held to the free space per upload, not added up per token.*
 
 ### 8. Untrusted media in a child process
 
@@ -194,6 +210,20 @@ TLS connection.
 4. Declared inputs and outputs and the blob check (§4).
 5. What a person sees (§5).
 6. Child processes (§8), the Studio first, then the stages.
+
+### What is built (2026-12-24)
+
+The routes, shapes and values as built are in [RC-TA §contracts](../adr/RC-TA.md#contractsengine-api).
+Built means in the tree with tests; the closing evidence below is a separate bar.
+
+| Step | In the tree | Not in the tree |
+|---|---|---|
+| 1. Names, paths, limits, callers | `safe_name`, `resolve_within`, archive validation, key allow-lists, one limits module, the gate, a declared caller for every route on the Studio and the server | Limits per member; an installer offered only over TLS or a pin (§9): the server still serves it over plain HTTP |
+| 2. The phone's ledger, sender hashes, durability | The ledger, verified deletes, damaged photographs kept, the end of a run reconciled, per-file hashes on staged uploads, a repeatable finish, flushed originals | |
+| 3. The inventory and `verify` | The table, the run and job routes, `POST .../verify`, `recon verify`, read-back on import, the check before a full pass | `verify` on a schedule |
+| 4. Declared inputs, outputs, the blob check | Job items and omissions, stage outputs and parameter ranges, replacement of a damaged blob, `recon server scrub`, the job's inventory, checked products | |
+| 5. What a person sees | The phone's end-of-run line, the datasheet's `inputs` block | The Studio's screens: a run's card and a job's page |
+| 6. Child processes | No network or capabilities for the OpenMVS container | Child processes with time and memory limits, in the Studio and in the stages |
 
 ## Alternatives considered
 

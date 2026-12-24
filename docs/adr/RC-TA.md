@@ -4,7 +4,7 @@
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-04 Technical Architecture](../photogrammetry/concept/RC-04-technical-architecture.md) v0.5 ·
 > [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
-> `apps/ios` at the head of 2026-12-23
+> `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24)
 > Anchors · §components/X · §contracts/X · §constraints · §stack · §map
 
 RC-TA says what is true about the architecture now: which components exist, what crosses between
@@ -28,7 +28,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory and the job's node targets, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
-| §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); stages `mesh/tsdf`, `mesh/textured` and `datasheet/full` on cpu, cuda, mps and rocm backends |
+| §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 
 Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
@@ -117,14 +117,14 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
 | `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422` |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
-| `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
-| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
+| `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
+| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)) |
 | `GET /projects/{id}/events` | | Server-sent events, below |
 | `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "not_imported", "unreadable_folders", "message"?}`; the engine reads JPEG, PNG, HEIC and camera RAW from the folder and every folder under it on its own computer (hidden and system folders are passed over, links are not followed), at most 50,000 files; `not_imported` counts those over the limit (`message` says so) and `unreadable_folders` the folders it could not open. It skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. `503` with `Retry-After` while another import runs; `422` for a folder that is the file system's root, the home folder or above it, holds no photograph or cannot be read, or an unknown workflow; a chosen workflow is recorded in each run's header |
 | `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
-| `POST /projects/{id}/uploads` | `{"device"?, "count"?, "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends |
-| `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and `index` (optional, the file's place in the batch) | `{"photo_id", "sha256", "bytes"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `413` over 200 MB, `422` for a file that is not a photograph or past 50,000 files, `507` when the disk is full |
-| `POST /projects/{id}/uploads/{upload_id}/finish?partial=` | | `{"run_id", "photos", "runs", "missing", "refused": [name]}`; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project |
+| `POST /projects/{id}/uploads` | `{"device"?, "count"?, "items"?: [{"index", "name", "bytes"}], "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends; with `items`, `count` is their number; `429` with `Retry-After` while the token has 4 uploads in progress |
+| `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full or too full |
+| `POST /projects/{id}/uploads/{upload_id}/finish?partial=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
@@ -134,11 +134,14 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /server` | | `{"server": null}` |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
 | `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
-| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; `403` when a paired phone names a server |
+| `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory) |
+| `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
+| `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
+| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); without a server in the body the saved or last used one, and `403` when a paired phone names one |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); without a server in the body the saved or last used one; the Studio's own token only |
 | `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when the Studio has no token for it or the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first, with the token of the last full pass or of the saved server, so a restart does not strand a share; `409` when neither is that server, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
@@ -194,28 +197,158 @@ The phone talks only to this API (pair, read the open catalog, start a run, send
 run).
 
 **Who may call what.** There are two kinds of token: the Studio's own (the launch token) and a
-paired phone's. A phone is refused (`403`) where a route reads the machine's disk, changes where
-photographs go, admits or removes devices, or destroys; `401` is a token that is unknown or removed.
-The table is the one in `src/recon/service/auth.py`.
+paired phone's. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
+(no token), `phone` (either token) or `owner` (the Studio's own only). A route that the table does
+not list is the owner's, and a test walks the application's routes against it. `401` is a token
+that is unknown or removed; `403` is a phone at an owner's route. Paths below leave out `/api/v1`
+where they start with `/projects` or a name under it.
 
-| A paired phone may | Only the Studio's own token may |
+| Routes | Anyone | A paired phone too | The Studio's own token only |
+|---|---|---|---|
+| Health and pairing | `GET /health`, `POST /pair` | | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
+| Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}` | | |
+| Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set the picture; export; import an archive |
+| Capture | | Start a run, send photographs, end it; the run's inventory | |
+| Uploads and folder import | | Start an upload, send its files, finish it | `POST /projects/{id}/import`, `GET /import/sources` |
+| Views of a project | | Preview, gaps, advice, datasheet, pictures and thumbnails, product files, model export, events; `GET /events` | |
+| Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
+| Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
+| Workflows | | Read, read one, export | Create, save, import, delete |
+| Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove a catalog |
+| Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Save or forget the server; node pair code, pause, resume, unpair; mark notifications read |
+
+**The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is
+read: it finds the route that answers, checks the token against `ROUTES` and caps the body. An
+address under `/api/` that no route answers needs a token too. A declared `Content-Length` over the
+cap is refused at once, and a body that runs past the cap while it streams is refused there. A
+refusal from the gate closes the connection.
+
+| Status | When |
 |---|---|
-| Read `/projects`, a project, its preview, gaps, advice | Delete, export, import a project |
-| Create a project and a run; send photographs, end a run | Import a folder; list `/import/sources` |
-| Upload files and finish an upload | Save or forget the server (`/server`) |
-| Read events (project and Studio) | Name a server in a full pass or a share |
-| Read `/workflows` and one workflow | Create, save, import, delete workflows |
-| Read `/catalogs` | Create, open, rename, remove catalogs |
-| | Pause, resume, unpair nodes; a node pair code |
-| | Start phone pairing (and its QR); list, remove phones |
-| Preview a develop recipe; read a white balance | Rename, tag, archive a project; set its picture |
-| | Start or cancel a full pass; publish or remove a share |
-| | Save, import, delete develop presets; change or reset a group's recipe |
-| | Mark notifications read |
+| `401` | No token, or an unknown one, at a route that is not public; answered before the body |
+| `403` | A paired phone at an owner's route |
+| `413` | The body is over the route's cap: a photograph, a staged file or a preset import, 200 MiB plus 16 MiB for the rest of the form; a project archive, the free space less the reserve; the end of a run, 33 MB (its ledger); any other body, 8 MiB |
+| `429` | Too many open uploads (`Retry-After: 60`); too many wrong pairing codes (no `Retry-After`) |
+| `507` | The disk is full, or too full for a staged upload |
 
-The guard lists the refused routes; every other route accepts either token. A route added without
-a guard is open to a phone: [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) §9 turns
-that default round.
+**Limits.** `src/recon/limits.py` declares them in one place (MiB and GiB are binary).
+
+| Limit | Value |
+|---|---|
+| One photograph or RAW file | 200 MiB |
+| A request body that is not a file | 8 MiB |
+| Around a photograph in its form (depth, confidence, meta, envelope) | 16 MiB |
+| Pixels in one image, read from its header before decoding | 250 megapixels |
+| Pixels in one depth or confidence map | 16 megapixels, and no more than its photograph has (1,048,576 for a smaller one) |
+| Photographs in one run or one upload | 50,000 |
+| Files in a project archive | 500,000 |
+| A project archive's size unpacked, over packed | 200 to 1 (above 1 MiB unpacked) |
+| A preset file, or the XMP packet inside a photograph | 2 MiB |
+| Uploads in progress per token | 4; one untouched for an hour stops counting |
+| Disk space that nothing arriving may take | 2 GiB |
+
+**Names and paths.** `recon.safe.safe_name` is the way a name from a request, a manifest, an archive
+or a peer becomes part of a path. A name holds letters, digits and combining marks of any script,
+dot, dash, underscore, space and parentheses; it is at most 128 characters and 255 bytes, does not
+start with a dot or a dash, and is not a name Windows reserves. Anything else is refused, not
+rewritten. `recon.safe.resolve_within` opens a stored path only when it lies inside its root after
+links are resolved. A stored record that points outside its project is a missing file: it is logged
+and never opened. Client JSON is copied into a record by an allow-list of keys
+(`service/client_json.py`), and non-finite or absurd numbers are refused.
+
+**A project archive** is validated whole before it is installed (`project/archive.py`), and a
+refused one leaves nothing. Its members have safe paths with no links or special files and make one
+project folder; its size fits the free space less the reserve and the ratio above; its catalog holds
+only the tables and indexes a Studio makes (no triggers, views or virtual tables); every id, folder
+and file name in the catalog and the JSON files is checked.
+
+#### Transfers and their answers
+
+[RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) proposes the model; this is what the
+code does.
+
+- **A photograph.** `meta` may declare `sha256` and `bytes` for the image, and `depth_sha256`,
+  `depth_bytes`, `confidence_sha256` and `confidence_bytes` for the maps. The answer's `files` is
+  `[{"role": "image"|"depth"|"confidence", "bytes", "sha256", "status"}]`, with `status`
+  `verified` (the hash matched a declaration), `unverified` (none declared) or `duplicate`. The
+  top-level `status` is `verified` for a photograph stored by this request, declared or not, and
+  `duplicate` for one already held. A wrong hash or size stores nothing and answers `422` with
+  `detail` `{"code": "hash_mismatch"|"size_mismatch", "role", "expected", "got", "message"}`; a
+  declaration that is not a hash or a size is `422 invalid_declaration` with a `message`. A
+  photograph already held with other maps, or none, is `409` `{"code": "map_conflict", "role",
+  "message"}`. A refused photograph is recorded in the run's inventory.
+- **The end of a run.** `manifest.items` is the sender's ledger: `[{"id", "role", "sha256",
+  "bytes"?, "status"?: "dropped"|"rejected", "reason"?}]`; only an item with a `status` may leave
+  out `sha256`. While an item is missing or damaged, the run stays open and the answer is `409`
+  `{"code": "incomplete", "message", "missing", "mismatch", "unexpected"}`, the lists holding
+  `{"id", "role"}`. Otherwise the answer is `{"ok": true, "inventory": {"declared", "received",
+  "verified", "items": [{"id", "role", "status", "reason"?}]}}`, where `received` and `verified`
+  both count the items held. An ended run answers the same again. Without `items`, the manifest's
+  `sha256` list is compared as before.
+- **A staged upload.** A file whose `sha256` or declared size does not match has not arrived: it is
+  discarded and sent again. The finish answers per item (`verified`, `unverified`, `duplicate`,
+  `rejected`, `mismatch`, `missing`) and is kept on disk for 24 hours, so a lost answer is asked
+  for again, after a restart of the Studio too.
+- **A folder import** reads each copy back and compares it with the source's hash.
+- **Durability.** An original, its depth and confidence maps, their folders and the catalog row
+  that names them are flushed to disk before the answer.
+
+#### The inventory
+
+Each project's catalog holds the table `inventory(scope, scope_id, item_id, role, bytes, sha256,
+source_sha256, status, reason, at)` (`project/inventory.py`). The scope is `run`, `import` or `job`;
+`source_sha256` links a working or look copy to its original. Captures, run ends, uploads, imports
+and full passes write it.
+
+| Status | Means |
+|---|---|
+| `verified` | Held, and its bytes hash to what was declared |
+| `duplicate` | The receiver already holds these bytes |
+| `unverified` | Held, or sent, with nothing that confirms its hash |
+| `missing` | Declared and not there |
+| `mismatch` | The bytes do not hash to the declaration or to the catalog's record |
+| `rejected` | Received and refused, with a `reason` |
+| `dropped` | The sender chose not to send it, with a `reason` |
+| `omitted` | Held, and left out of a job, with a `reason` |
+
+The inventory routes answer `{"scope", "scope_id", "declared", "received", "verified", "rejected",
+"omitted", "missing", "mismatch", "dropped", "unverified", "items": [{"id", "role", "bytes",
+"sha256", "status", "at", "source_sha256"?, "reason"?}]}`; `items=false` leaves out the list, and
+`verified` counts duplicates too. A job's items are keyed `<role>/<run>/<photo>` (`image`, `depth`,
+`confidence`, `look`), an omitted photograph `<run>/<photo>` and a product by its output's name.
+
+**Verify.** `POST /projects/{id}/verify` hashes every stored original, depth map and confidence map
+and answers `{"checked", "ok", "mismatch": [{"run", "id", "role", "expected", "got"}], "missing":
+[{"run", "id", "role"}], "unhashed"}`; `unhashed` counts maps stored before maps were hashed. It
+records the verdict in each run's inventory and publishes `verify_progress {checked, total}` on the
+project's event stream. The answer streams: blank space, which JSON allows, is sent while the files
+are read, and a check that fails still answers `200` with `{"detail"}`. `recon verify <project's
+folder or id> [--catalog DIR]` does the same from a shell and prints the result; it exits `0` when
+all is well, `1` when a file is wrong or gone and `2` when there is no such project.
+
+A staged file that the upload answers `verified` arrived intact and is flushed in the staging
+folder; it is not yet imported into the project.
+
+#### The full pass
+
+`service/fullpass.py`, before and after the job:
+
+1. Every stored file is checked against its hash before anything is sent. A changed one stops the
+   pass, naming the files, and the job's inventory lists them.
+2. A photograph whose working copy cannot be made, or whose original is gone, is **omitted**: it is
+   recorded with its reason, said in the project's history and a notification before the job is
+   posted, and counted in the job's `result.omitted`. More than one omitted **and** more than 2 %
+   (`OMITTED_SHARE`) of the photographs stops the pass. A missing depth or confidence map is
+   recorded as `missing` in the job's inventory; the photograph still goes.
+3. The job declares `inputs.items` (`{"key", "role", "bytes", "sha256", "source_sha256"?}`) and
+   `inputs.omitted` (`{"id", "reason"}`). A blob that the server holds at another size is sent
+   again. At the end, the server's own list of the job's inputs confirms each item.
+4. Every product is downloaded and, where the datasheet lists a hash for its kind, checked against
+   it before a reconstruction is made.
+
+The datasheet's `inputs` block names what the model is made from: `photos` (`run_id`, `photo_id`,
+`sha256`, `working_sha256`, `recipe`, and `look_sha256` where there is a look) and `omitted`
+(`stages/datasheet.py`). It is absent when the Studio sends no list.
 
 **A missing catalog folder.** When the open catalog's folder is missing, `GET /projects`
 is empty and every write and single-project route answers `503`.
@@ -255,21 +388,21 @@ acts only on its own agents. A token from before roles keeps every right until i
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /server` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (2), and an older server refuses a
+line), then the Studios. The database records a schema number (4), and an older server refuses a
 database written by a newer one.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs; `403` for a node that holds no task |
+| `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task. A second upload replaces a stored copy that no longer hashes to its name |
 | `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing; `403` for a node asking for what is not an input of its task, as `GET` |
 | `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}}}` | `{"job_id"}`; `400` for targets of another shape or an unknown stage; a targeted stage waits for its nodes |
-| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?}`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request; `409` when no paired node can run a dense stage |
+| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
 | `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version"}` or `204`; a task goes only to an agent that offers its stage at the server's version, and a task of a targeted stage only to a listed name; `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none; a task goes only to an agent that offers its stage at the server's version, and a task of a targeted stage only to a listed name; `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
-| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"name": "<sha256>"}}` | `{"ok": true}`; the same result sent again is accepted |
+| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}}` | `{"ok": true}`; the same result sent again is accepted; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job |
 | `GET /nodes` | | `{"nodes": [...], "queue": [...], "offered_stages": [...], "live_s"}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's) |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}` |
@@ -282,6 +415,31 @@ A lapsed lease is collected when jobs or nodes are read or work is asked for: th
 again, and fails its job after three attempts. A lapsed lease stays the agent's until another is
 given the task, so a late heartbeat or result counts. A done task's result is reused by cache key
 (input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
+A stored result whose blobs are gone or of another size is not reused.
+
+#### Server limits and checks
+
+Every route declares its caller with `caller(...)` (`server/access.py`): `public`, `owner` (the
+server's own machine), `paired` (any token), `studio` or `node`. `Guard` checks the token and the
+body's size before anything is parsed, and refuses a route that declares nothing (`403`).
+
+| What | Cap (`server/config.py`) |
+|---|---|
+| A JSON body | 8 MiB |
+| A job | 96 MiB |
+| A blob that is an image | 200 MiB |
+| Another blob from a `studio` token | 512 MiB |
+| A blob from a node, or from a token from before roles | 16 GiB |
+| A share's bundle | 200 MiB |
+| Photographs listed by a job | 50,000 |
+
+`recon server scrub` names the stored blobs that no longer hash to their name and exits `1` when it
+finds any; with `--delete` it removes them, and the next job that needs one uploads it again.
+
+**Attempts and restarts.** The server keeps each attempt at a task (node, start, end, how it
+ended). A node that restarts finds the task it left, gives it back as retryable with `restarted
+while running; if this repeats the node is short of memory for this stage`, and the job's stage
+states that in its `reason`.
 
 The server also answers these routes (from `src/recon/server/app.py`), besides the agent build
 under `/install/` (RFC-0020):
@@ -310,9 +468,7 @@ The agent's stage interface (contract 4).
 
 ```python
 # src/recon/stages/__init__.py
-StageFn = Callable[
-    [dict[str, Path], dict, Path], dict[str, Path]
-]  # inputs, params, workdir -> outputs
+StageFn = Callable[[dict[str, Path], dict, Path], dict[str, Path]]  # inputs, params, workdir -> outputs
 
 
 @dataclass(frozen=True)
@@ -321,16 +477,61 @@ class Stage:
     version: str
     backends: tuple[str, ...]
     fn: StageFn
-
-
-STAGES: dict[str, Stage] = {"mesh/tsdf": ..., "mesh/textured": ..., "datasheet/full": ...}
+    archs: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
+    memory_base_gb: float = 0.5
+    memory_per_photo_gb: float = 0.0
+    memory: Callable[[int, int, Mapping], float] | None = None  # photos, long side, params
+    outputs: tuple[str, ...] = ()  # all of these
+    optional: tuple[str, ...] = ()  # any of these, nothing else
+    params: Mapping[str, Param] = field(default_factory=dict)  # type and range
 ```
 
 The build plan placed this interface in `src/recon/agent/stages.py` and typed `Stage` as the
 callable; the code puts the registry in `src/recon/stages/` and `Stage` is the record above.
+`STAGES` is imported by both the server (placement, cache keys, checks of parameters and outputs)
+and the agent (execution).
 
-`STAGES` lives in `src/recon/stages/` and is imported by both the server (placement and cache
-keys) and the agent (execution).
+| Stage | Version | Backends | Tool | Outputs (optional in brackets) | Parameters a job may set |
+|---|---|---|---|---|---|
+| `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
+| `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
+| `sfm/colmap` | 4 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names) |
+| `mesh/openmvs` | 2 | cpu, cuda | OpenMVS | `mesh_dense_glb` | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
+| `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
+| `datasheet/full` | 9 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
+
+`splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
+15,000; `resolution_level` defaults to 1 (densify at half size).
+
+**Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes;
+`stages/memory.py`):
+
+| Stage | Need in GB |
+|---|---|
+| `mesh/tsdf` | 1.0 + 0.004 per photograph |
+| `datasheet/full` | 0.5 |
+| `mesh/textured` | 1.0 + 0.01 per photograph, scaled by area above 1600 px |
+| `sfm/colmap` | (1.4 + 0.01 per photograph + threads x pixels x 320 / 10^9) / 0.85, leased at one thread |
+| `mesh/openmvs` | 4.0 + 0.02 per photograph, scaled by the densified area above 800 px |
+| `splat/brush` | 4.0 + 0.02 per photograph, scaled by the trained area above 1280 px |
+
+`sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
+node's cap (never more than the machine has); when one does not fit, it fails at once and states the
+size that would. The measured figures behind it (2026-12-24, pycolmap 4.2.1, 6 synthetic
+photographs, 1, 2 and 4 threads) are 0.66, 1.24 and 2.37 GB at 1600x1200 and 2.52, 4.81 and 9.27 GB
+at 3200x2400, about 298 B per source pixel per thread. The mapping terms (1.4 and 0.01) are not
+measured, and the other stages' coefficients are rough and measured at one size each.
+
+**The agent.** A node checks a task's parameters against the declarations, the shape of every hash
+before it names a file, and that input names and outputs stay in the task's folder. It keeps
+downloaded blobs up to `--cache-max-gb` (20 by default), dropping the least recently used and never
+the current task's. When it starts to work it removes the task folders and half downloads that an
+earlier run of its own left (a folder that names no process only after 7 days), and reports the
+task in such a folder. The OpenMVS container runs with `--network none`, `--cap-drop ALL`,
+`--security-opt no-new-privileges`, as the agent's user, with the model read-only and one working
+folder writable, under the owner's memory and thread limits; OpenMVS installed on the node runs
+without a container.
 
 ## Constraints
 
@@ -444,3 +645,7 @@ ADR (no RFC) once the first build confirms it:
   and the table of who may call what; folder import reads subfolders. The server API gains token
   roles, the protocol number, stage versions at registration and lease, the lease reaper and
   retryable failures.
+- **2026-12-24.** RFC-0022's build, as far as it goes: the Studio's gate, route table, limits, names
+  and archive checks, the transfer answers, the inventory and `verify`; declared stage outputs and
+  parameters, the server's caps and `scrub`, schema 4, attempts and the restart report, memory-fitted
+  camera stage, and the agent's cache cap and cleanup.

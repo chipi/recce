@@ -170,6 +170,19 @@ final class LedgerQueueTests: XCTestCase {
         XCTAssertEqual(entries(run), ["run.json"])
     }
 
+    /// A file cut short on the way is as damaged as one with a wrong hash: sent again, never rejected.
+    func testAPhotographOfAnotherSizeIsSentAgainNotRejected() async throws {
+        let short = (422, #"{"detail": {"code": "size_mismatch", "role": "image", "message": "the image arrived short"}}"#)
+        LedgerStub.answer { path, _, _ in path.hasSuffix("/photos") ? short : Studio.inventory([]) }
+        let run = begin()
+        queue.enqueue(try files(run, 1))
+        queue.end(runID: run)
+        try await send()
+        XCTAssertEqual(LedgerStub.bodies("/photos").count, 4, "sent, then again three times")
+        XCTAssertEqual(entries(run), ["000001.damaged", "run.json"])
+        XCTAssertEqual(queue.rejected, 0)
+    }
+
     func testAPhotographThatStaysDamagedIsKeptAndSurvivesTheEnd() async throws {
         LedgerStub.answer { path, _, _ in path.hasSuffix("/photos") ? Studio.mismatch : Studio.inventory([]) }
         let run = begin()

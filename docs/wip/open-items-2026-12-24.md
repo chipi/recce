@@ -83,7 +83,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | open |
 | End a run from the Studio: a run that never ends (a lost phone, an import cut off) blocks removing its catalog | open |
 | A workflow that cannot be deleted while a catalog's disk is away: the Studio UI offers no "delete anyway" | open |
-| A paired phone's token may still delete projects and workflows; only catalog changes need the Studio's own token | done: delete, export, import, workflows, the server, nodes and pairing need the Studio's own token. Open: a phone still renames and archives projects, writes develop presets and publishes shares ([review](review-2026-12-24.md), H3) |
+| A paired phone's token may still delete projects and workflows; only catalog changes need the Studio's own token | done: delete, export, import, rename, archive, full passes, shares, develop presets, workflows, the server, nodes and pairing need the Studio's own token ([review](review-2026-12-24.md), H3) |
 | The home lock on Windows (no `fcntl`) | open |
 
 ## Studio UI (owner, 2026-12-24)
@@ -177,8 +177,8 @@ project, and the whole pipeline runs with a workflow behind it.
 | A Library in the Studio (owner, 2026-12-24): every photograph of a project in a grid, as in Lightroom; cull (reject, restore, then delete rejected to the trash; a rejected photograph is left out of every pass and recorded as omitted); act on a selection (open in Develop, set as the picture, its information, its inventory status); the same for a whole run | open: next |
 | A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points; named reference points | open |
 | Scale from markers states its uncertainty; several bars with one held back as a check | open |
-| An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing |
-| Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing; H3 fixed |
+| An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: built except the Studio's screens for the inventory |
+| Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: H1 to H5 and H7 fixed, H8 part, H6 and H9 open |
 | A changed look redoes the camera stage: the look's undistorted images need a stage of their own | open |
 | The working size and the camera model as workflow settings | open |
 

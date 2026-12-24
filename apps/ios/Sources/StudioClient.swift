@@ -5,7 +5,8 @@ enum StudioError: LocalizedError {
     case pinMismatch
     case http(Int, String)
     case transport(String)
-    /// What was sent did not arrive whole (422 `hash_mismatch`, or an answer that does not vouch for it).
+    /// What was sent did not arrive whole (422 `hash_mismatch` or `size_mismatch`, or an answer that does not
+    /// vouch for it).
     case mismatch(String)
 
     var errorDescription: String? {
@@ -316,7 +317,8 @@ struct StudioClient {
         form.addField("meta", value: String(decoding: meta, as: UTF8.self))
         form.finish()
         let data = try await send("projects/\(projectID)/runs/\(runID)/photos", body: form.body,
-                                  contentType: form.contentType, timeout: 120, damaged: ["hash_mismatch"])
+                                  contentType: form.contentType, timeout: 120,
+                                  damaged: ["hash_mismatch", "size_mismatch"])
         return try json(PhotoAck.self, data)
     }
 

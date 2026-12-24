@@ -100,32 +100,40 @@ Intrinsics are ARKit's values as given; the Studio converts the principal point.
 
 **Storage and upload.** Every photograph is written to the phone first, as a folder under Application
 Support (`Recce/queue/<run>/<index>/`), with the run's record beside it (`run.json`: project, acknowledged
-sha256 list, first intrinsics, ended, the ledger and the Studio's inventory). The queue sends the photographs one at a time, oldest run first, and
-retries with a growing delay (1 s up to 30 s) while the Studio is unreachable; nothing is lost to a dropped
-connection or a relaunch. A photograph's folder is deleted once the Studio's answer lists every file sent
-as `verified` or `duplicate` with the phone's own hash; an older Studio lists no files, and then its
-acknowledgement is enough. End never
-waits: the run is marked ended on the phone, and the queue ends it at the Studio once its last photograph is
-there (a refusal of the end other than 404 is not asked again), then deletes the run's folder. A photograph the
-Studio rejects (a 4xx other than 401, 404, 408 and 429) is parked as `.rejected`, and a run that holds one keeps
-its folder, however the run closed, until the rejected photographs are deleted in Settings. A photograph that
-arrives damaged (422 `hash_mismatch`, or an answer that does not match) is sent three more times and then parked
-as `.damaged`; the app never deletes it, and its run's folder stays.
+sha256 list, first intrinsics, ended, the ledger and the Studio's inventory). The queue sends the photographs
+one at a time, oldest run first, and retries with a growing delay (1 s up to 30 s) while the Studio is
+unreachable; nothing is lost to a dropped connection or a relaunch (`Sources/UploadQueue.swift`).
 
-**The ledger and the end of a run** (RFC-0022). The record lists every file made: photograph id
-(`000001.heic`), role (`image`, `depth`, `confidence`), bytes and SHA-256, and why any is not being sent. The end
-sends it as `manifest.items`, beside the `sha256` list an older Studio compares; a damaged or lost file is
-declared `dropped`. A 409 `incomplete` leaves the run open: what the phone still has is sent again and the run
-ended again, at most three times; what is on neither side is declared once as `not on the phone`. A run begun by
-a build without the ledger sends no `items`. When the Studio answers with an inventory, the end-of-run title reads
-"12 captured · 12 confirmed", with any rejected (and the first reason), damaged, still on the phone or lost.
+**The ledger** (`Sources/Ledger.swift`, RFC-0022) lists every file the app made: the photograph's id
+(`000001.heic`), its role (`image`, `depth`, `confidence`), bytes and SHA-256, and why any of it is not being
+sent. A photograph's folder is deleted once the Studio's answer lists every file sent as `verified` or
+`duplicate` with the phone's own hash; an older Studio lists no files, and then its acknowledgement is enough.
 
-Settings, "On this phone", lists every run still on the phone with what it has left to
-send, its rejected and damaged photographs and its size; a run's unsent photographs can be dropped there, and rejected
-ones deleted. Upload **Live** (the default) makes Video wait while more than five frames wait, so the
-Studio's feedback keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames
-whatever the connection. Video stops keeping frames below 300 MB free and the bar warns below 1 GB. Uploads
-run while the app is open; iOS background transfers are later work.
+**What does not go.** A photograph the Studio rejects (a 4xx other than 401, 404, 408 and 429) is parked as
+`.rejected`. One that arrives damaged (422 `hash_mismatch`, or an answer that does not match) is sent three
+more times and then parked as `.damaged`. A run that holds either keeps its folder, however the run closed.
+Only the person removes them, with "Delete rejected photographs" or "Delete damaged photographs" in Settings.
+
+**The end of a run.** End never waits: the run is marked ended on the phone, and the queue ends it at the
+Studio once its last photograph is there, then deletes the run's folder unless it holds parked photographs.
+The end sends the ledger as `manifest.items`, beside the `sha256` list an older Studio compares; a damaged or
+lost file is declared `dropped`, a refused one `rejected`. A 409 `incomplete` leaves the run open: what the
+phone still has is sent again and the run ended again, at most three times; what is on neither side is
+declared once as `not on the phone`. Another refusal of the end, other than 404, is not asked again. A run
+begun by a build without the ledger sends no `items`.
+
+**The end-of-run line.** When the Studio answers with an inventory, the title of the end-of-run screen counts
+photographs: "12 captured · 12 confirmed", followed by any rejected (with the first reason), damaged, still on
+the phone, or on neither the phone nor the Studio. Without an inventory it says what reached the Studio, and
+how many were damaged in transit (`Sources/StartEnd.swift`).
+
+**Settings, "On this phone"** lists every run still on the phone with what it has left to send, its rejected
+and damaged photographs and its size. A run's unsent photographs can be dropped there.
+
+Upload **Live** (the default) makes Video wait while more than five frames wait, so the Studio's feedback
+keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames whatever the connection.
+Video stops keeping frames below 300 MB free and the bar warns below 1 GB. Uploads run while the app is open;
+iOS background transfers are later work.
 
 ## Build
 
