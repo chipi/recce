@@ -468,7 +468,9 @@ The agent's stage interface (contract 4).
 
 ```python
 # src/recon/stages/__init__.py
-StageFn = Callable[[dict[str, Path], dict, Path], dict[str, Path]]  # inputs, params, workdir -> outputs
+StageFn = Callable[
+    [dict[str, Path], dict, Path], dict[str, Path]
+]  # inputs, params, workdir -> outputs
 
 
 @dataclass(frozen=True)
