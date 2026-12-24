@@ -84,3 +84,19 @@ patches where the chosen photograph changes. Chairs and curtains are rough: the 
 At the device poses the room had 25,883 points at 1.46 px. Met: the model loads in COLMAP's format
 (`sparse/0`, `undistorted/`); 20,000 points on the room. Not met: 0.8 px; 20,000 points on the desk.
 Whether the refined poses texture better than the device's is not measured yet.
+
+### Phase 5, first product (2026-12-24, night)
+
+`mesh/textured` runs between `mesh/tsdf` and `datasheet/full` in the recipe `e2e-1`; the Studio's
+full pass asks for medium-confidence depth and keeps `products/mesh_textured.glb` beside the plain
+mesh, which alone goes into a share. One full pass each from the local Studio through a local
+server and render agent:
+
+| Capture | Full pass | Textured mesh | Plain mesh |
+|---|---|---|---|
+| Desk | 17 s | 15.0 MB | 9.7 MB |
+| Living room | 91 s | 29.8 MB | 36.1 MB |
+
+The first pass failed: the agent stores inputs without a file extension and Open3D read an empty
+mesh; fixed with a test. Splats (phase 3) and dense geometry (phase 4) wait on the owner. The
+Studio's pages do not show the textured mesh yet.
