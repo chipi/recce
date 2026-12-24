@@ -31,6 +31,7 @@ def _limits(p: argparse.ArgumentParser) -> None:
     p.add_argument("--stages", help="comma-separated stages to offer (default: all it can run)")
     p.add_argument("--name", help="the name the server shows (default: this machine's)")
     p.add_argument("--cache", type=Path, help="where inputs and outputs are cached")
+    p.add_argument("--docker-context", help="the Docker context containers run in (e.g. dev)")
 
 
 def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.Settings:
@@ -44,6 +45,8 @@ def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.S
         s.name = args.name
     if args.cache:
         s.cache = str(args.cache)
+    if args.docker_context:
+        s.docker_context = args.docker_context
     return s
 
 
@@ -60,6 +63,8 @@ def run(s: settings_mod.Settings) -> None:
             pass
     if s.max_memory_gb:
         os.environ["RECCE_MAX_MEMORY_GB"] = str(s.max_memory_gb)  # for tools run in containers
+    if s.docker_context:
+        os.environ["DOCKER_CONTEXT"] = s.docker_context  # the docker CLI reads it
     machine = probe(s.max_memory_gb)
     client = httpx.Client(
         base_url=s.server.rstrip("/"),

@@ -49,5 +49,26 @@ class BlobStore:
             Path(tmp).unlink(missing_ok=True)
             raise
 
+    async def put_stream(self, sha256: str, chunks) -> None:
+        """Like `put`, from an async iterator of byte chunks, never holding the whole blob."""
+        target = self.path(sha256)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".part-")
+        h = hashlib.sha256()
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                async for chunk in chunks:
+                    h.update(chunk)
+                    fh.write(chunk)
+            if h.hexdigest() != sha256:
+                raise HashMismatchError(f"bytes do not hash to {sha256}")
+            if target.is_file():
+                Path(tmp).unlink()
+            else:
+                os.replace(tmp, target)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
     def get(self, sha256: str) -> bytes:
         return self.path(sha256).read_bytes()

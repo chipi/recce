@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import trimesh
@@ -24,6 +25,16 @@ _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
 _IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
 
 
+def _own_peak_bytes() -> float:
+    """This process's peak resident memory (bytes on macOS, KiB on Linux from getrusage)."""
+    try:
+        import resource
+    except ImportError:  # Windows
+        return 0.0
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return float(peak if sys.platform == "darwin" else peak * 1024)
+
+
 def _runner(model: Path) -> tuple[list[str], str]:
     """The command prefix that runs an OpenMVS program, and the model's path as it sees it."""
     if shutil.which("DensifyPointCloud"):
@@ -35,7 +46,9 @@ def _runner(model: Path) -> tuple[list[str], str]:
     # owner's limits are passed to Docker itself (RFC-0020).
     limits = []
     if os.environ.get("RECCE_MAX_MEMORY_GB"):
-        cap = f"{int(float(os.environ['RECCE_MAX_MEMORY_GB']) * 1e9)}b"
+        # The agent's own peak memory counts against the same cap; the container gets the rest.
+        rest = max(1e9, float(os.environ["RECCE_MAX_MEMORY_GB"]) * 1e9 - _own_peak_bytes())
+        cap = f"{int(rest)}b"
         limits += ["--memory", cap, "--memory-swap", cap]
     if os.environ.get("RECCE_THREADS"):
         limits += ["--cpus", os.environ["RECCE_THREADS"]]

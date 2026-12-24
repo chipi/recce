@@ -70,24 +70,41 @@ class Agent:
         log.info("registered %s as %s: stages %s", self.name, self.agent_id, self.offered())
         return self.agent_id
 
+    CHUNK = 1 << 20  # blobs stream through in 1 MB pieces; a model can be hundreds of MB
+
+    @classmethod
+    def _sha256_of(cls, path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            while chunk := f.read(cls.CHUNK):
+                h.update(chunk)
+        return h.hexdigest()
+
     def fetch(self, sha256: str) -> Path:
         path = self.cache / sha256
-        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
+        if path.is_file() and self._sha256_of(path) == sha256:
             return path
-        r = self.client.get(f"{API}/blobs/{sha256}")
-        r.raise_for_status()
-        if hashlib.sha256(r.content).hexdigest() != sha256:
-            raise OSError(f"server sent bytes that do not hash to {sha256}")
         tmp = path.with_suffix(f".part-{os.getpid()}-{threading.get_ident()}")
-        tmp.write_bytes(r.content)
-        os.replace(tmp, path)
+        h = hashlib.sha256()
+        try:
+            with self.client.stream("GET", f"{API}/blobs/{sha256}") as r:
+                r.raise_for_status()
+                with tmp.open("wb") as f:
+                    for chunk in r.iter_bytes(self.CHUNK):
+                        h.update(chunk)
+                        f.write(chunk)
+            if h.hexdigest() != sha256:
+                raise OSError(f"server sent bytes that do not hash to {sha256}")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
         return path
 
     def upload(self, path: Path) -> str:
-        data = path.read_bytes()
-        sha = hashlib.sha256(data).hexdigest()
+        sha = self._sha256_of(path)
         if self.client.head(f"{API}/blobs/{sha}").status_code != 200:
-            self.client.put(f"{API}/blobs/{sha}", content=data).raise_for_status()
+            with path.open("rb") as f:
+                self.client.put(f"{API}/blobs/{sha}", content=f).raise_for_status()
         return sha
 
     def run_once(self) -> bool:

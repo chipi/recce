@@ -24,6 +24,9 @@ class Settings:
     threads: int | None = None
     stages: list[str] = field(default_factory=list)  # empty: every stage this machine can run
     cache: str = ""
+    # The Docker context tools run in; on the Mac mini this must be its dev engine ("dev"), never
+    # the production socket (the owner's rule for that machine).
+    docker_context: str = ""
 
 
 def config_path() -> Path:

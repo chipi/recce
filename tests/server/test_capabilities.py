@@ -149,6 +149,17 @@ def test_openmvs_in_a_container_gets_the_agents_caps(tmp_path, monkeypatch):
     monkeypatch.setenv("RECCE_THREADS", "2")
     prefix, _ = mesh_openmvs._runner(tmp_path)
     assert prefix[:2] == ["docker", "run"]
-    assert "--memory" in prefix and prefix[prefix.index("--memory") + 1] == "3000000000b"
-    assert prefix[prefix.index("--memory-swap") + 1] == "3000000000b"
+    monkeypatch.setattr(mesh_openmvs, "_own_peak_bytes", lambda: 0.5e9)
+    prefix, _ = mesh_openmvs._runner(tmp_path)
+    # The agent's own half gigabyte comes off the owner's 3 GB.
+    assert "--memory" in prefix and prefix[prefix.index("--memory") + 1] == "2500000000b"
+    assert prefix[prefix.index("--memory-swap") + 1] == "2500000000b"
     assert prefix[prefix.index("--cpus") + 1] == "2"
+
+
+def test_the_docker_context_is_stored_and_read_back(tmp_path):
+    from recon.agent import settings
+
+    path = tmp_path / "agent.toml"
+    settings.save(settings.Settings(server="http://x", docker_context="dev"), path)
+    assert settings.load(path).docker_context == "dev"

@@ -134,8 +134,9 @@ The advisor's review of step 1 (2026-12-24): fan-out and fan-in correct; fixed s
 product now cancels its queued sibling and the job's outputs hide the datasheet's stash; the
 refusal counts only agents seen in the last three minutes (`last_seen`, set on every lease
 request); a non-list `products` is a 400, not a 500; `mesh/openmvs` no longer asks for pycolmap.
-Left: `scripts/colmap_run.py` still has its own copy of `recon.sfm`'s steps; `recon.sfm` has no
-test on a small synthetic scene; agents fetch and upload whole blobs in memory (hundreds of MB for
-the living room's model); a container's cap is the owner's cap again on top of the agent's own
-process, so together they can reach twice it; `docker` runs on the default context, which on the
-Mac mini would be the production engine (an agent there must set `DOCKER_CONTEXT=dev`).
+Then fixed, the rest of that review: `scripts/colmap_run.py` calls `recon.sfm` (its own copy and
+`--refine-only` are gone); `recon.sfm` has a test on the synthetic corner (eight views, refined,
+back within 5 cm of the given centres, under 2 s); agents and the server stream blobs in 1 MB
+pieces instead of holding them; a container's memory cap is the owner's cap less the agent's own
+peak; and `recon agent pair|install --docker-context dev` keeps an agent on the Mac mini off the
+production engine.

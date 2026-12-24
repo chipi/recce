@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..share.access import (
@@ -215,7 +216,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if not is_sha256(sha256):
             raise HTTPException(400, "not a lower-case hex sha256")
         try:
-            store.put(sha256, await request.body())
+            await store.put_stream(sha256, request.stream())
         except HashMismatchError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(status_code=201)
@@ -228,7 +229,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def get_blob(sha256: str) -> Response:
         if not store.has(sha256):
             raise HTTPException(404, "no such blob")
-        return Response(store.get(sha256), media_type="application/octet-stream")
+        return FileResponse(store.path(sha256), media_type="application/octet-stream")
 
     # Jobs
 
