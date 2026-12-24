@@ -50,7 +50,10 @@ def recipe_stages(spec: dict) -> tuple[str, ...]:
     """The stages a job runs, in order, from the products it asked for."""
     dense = [DENSE_PRODUCTS[p] for p in spec.get("products", ()) if p in DENSE_PRODUCTS]
     sfm = ("sfm/colmap",) if dense else ()
-    return ("mesh/tsdf", "mesh/textured", *sfm, *dense, "datasheet/full")
+    # Without depth there is no surface to fuse: the photographs alone, then the dense products.
+    has_depth = (spec.get("counts") or {}).get("depth_maps", 1)
+    lidar = ("mesh/tsdf", "mesh/textured") if has_depth else ()
+    return (*lidar, *sfm, *dense, "datasheet/full")
 
 
 _STAGE_STATE = {
@@ -277,7 +280,24 @@ class Coordinator:
                 "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
                 (job_id, spec["kind"], spec["recipe"], json.dumps(spec), "queued", "{}", None, now),
             )
-            self._add_task(job_id, 0, RECIPE_E2E1_STAGES[0], mesh_inputs, params)
+            first = recipe_stages(spec)[0]
+            if first == "sfm/colmap":
+                sfm_inputs = {
+                    k: v
+                    for k, v in mesh_inputs.items()
+                    if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
+                }
+                # The datasheet's base: no surface, the preview's snapshot if there is one.
+                base = {"inputs": {k: v for k, v in sfm_inputs.items() if k == "preview"},
+                        "params": {"job_id": job_id, "counts": spec.get("counts", {}),
+                                   "fusion": None}}  # fmt: skip
+                self._db.execute(
+                    "UPDATE jobs SET outputs=? WHERE job_id=?",
+                    (json.dumps({"_datasheet": base}), job_id),
+                )
+                self._add_task(job_id, 0, "sfm/colmap", sfm_inputs, {"poses": "prior"})
+            else:
+                self._add_task(job_id, 0, first, mesh_inputs, params)
         return job_id
 
     def _add_task(self, job_id: str, seq: int, stage: str, inputs: dict, params: dict) -> None:
@@ -518,14 +538,16 @@ class Coordinator:
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )
-            for seq, stage in enumerate(recipe_stages(spec)[3:-1], start=3):
+            stages = recipe_stages(spec)
+            for stage in (s for s in stages if s in DENSE_PRODUCTS.values()):
+                seq = stages.index(stage)
                 self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, {})
         elif row["stage"] in DENSE_PRODUCTS.values():
             merged |= {k: v for k, v in outputs.items()}
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )
-            wanted = recipe_stages(spec)[3:-1]
+            wanted = [s for s in recipe_stages(spec) if s in DENSE_PRODUCTS.values()]
             finished = {
                 r["stage"]
                 for r in self._db.execute(

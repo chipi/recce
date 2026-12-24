@@ -423,3 +423,46 @@ def test_nodes_show_state_task_and_queue_and_can_be_paused_and_unpaired(tmp_path
     assert studio.delete(f"{B}/nodes/{x3['id']}").status_code == 200
     assert node.post(f"{B}/tasks/lease", json={"agent_id": agent}).status_code == 401
     assert studio.get(f"{B}/nodes").json()["nodes"] == []
+
+
+def test_photographs_without_depth_make_the_dense_products_from_the_images(
+    server, tmp_path, monkeypatch
+):
+    """An action camera or a DSLR: no depth, no poses. The job starts at the model from the
+    photographs, makes the dense mesh, and the datasheet says the size is unknown."""
+    import dataclasses
+
+    from recon.stages import STAGES
+
+    monkeypatch.setitem(STAGES, "sfm/colmap", dataclasses.replace(
+        STAGES["sfm/colmap"], fn=_fake_stage({"sfm_tar": b"tar", "sfm_stats": b"{}"})))  # fmt: skip
+    import io
+
+    import trimesh
+
+    glb = io.BytesIO()
+    trimesh.creation.box().export(glb, file_type="glb")
+    monkeypatch.setitem(STAGES, "mesh/openmvs", dataclasses.replace(
+        STAGES["mesh/openmvs"], fn=_fake_stage({"mesh_dense_glb": glb.getvalue()})))  # fmt: skip
+    import numpy as np
+
+    image = scene.put(server, scene.png(128, np.uint8))
+    photos = [{"photo_id": f"{i:06d}.jpg", "sha256": image} for i in range(4)]
+    body = {"kind": "full_pass", "recipe": "e2e-1", "inputs": {"working_images": photos}}
+    every = ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
+    agent.register()
+
+    textured = {**body, "params": {"products": ["mesh_textured"]}}
+    assert server.post(f"{B}/jobs", json=textured).status_code == 400
+    job = server.post(f"{B}/jobs", json=body).json()["job_id"]  # mesh_dense by default
+    assert [s["stage"] for s in _stages(server, job)] == every
+    while agent.run_once():
+        pass
+    done = server.get(f"{B}/jobs/{job}").json()
+    assert done["state"] == "done" and "mesh_dense_glb" in done["outputs"]
+    sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
+    assert sheet["scale"]["state"] == "arbitrary" and sheet["mesh"]["triangles"] == 12
+    assert [p["kind"] for p in sheet["products"]] == ["mesh_dense"]
+    assert any("photographs alone" in limit for limit in sheet["limits"])

@@ -18,6 +18,12 @@
     { id: 'mesh_dense', label: 'Dense mesh', note: 'OpenMVS: sharp where photographs overlap; holes on blank surfaces.' },
     { id: 'splat', label: 'Splat', note: 'Brush: looks like the photographs near where you stood; needs a GPU node.' }
   ];
+  // Photographs with depth (a phone's LiDAR) can make the textured mesh; others are built from
+  // the photographs alone, so the dense mesh leads.
+  const hasDepth = $derived(store.camList.some((c) => c.depth_m && c.depth_m > 0));
+  $effect(() => {
+    if (open && !hasDepth && !extras.includes('mesh_dense')) extras = [...extras, 'mesh_dense'];
+  });
   function toggle(id: string) {
     extras = extras.includes(id) ? extras.filter((x) => x !== id) : [...extras, id];
   }
@@ -44,7 +50,8 @@
     e.preventDefault();
     error = '';
     try {
-      const products = ['mesh_textured', ...extras.filter((p) => missing(p).length === 0)];
+      const extra = extras.filter((p) => missing(p).length === 0);
+      const products = hasDepth ? ['mesh_textured', ...extra] : extra.length ? extra : ['mesh_dense'];
       if (!saved) setServer(server);
       const { job_id } = saved
         ? await api.fullPass(store.id, '', '', products)
@@ -101,7 +108,11 @@
       {/if}
       <fieldset class="products">
         <legend>Products</legend>
-        <label class="check"><input type="checkbox" checked disabled /> Textured mesh <span class="faint">always: the LiDAR surface painted from the photographs</span></label>
+        {#if hasDepth}
+          <label class="check"><input type="checkbox" checked disabled /> Textured mesh <span class="faint">always: the LiDAR surface painted from the photographs</span></label>
+        {:else}
+          <p class="note">These photographs carry no depth (an action camera, a DSLR): the model is built from the photographs alone, and its size is unknown until a known distance sets it.</p>
+        {/if}
         {#each optional as p (p.id)}
           {@render product(p)}
         {/each}

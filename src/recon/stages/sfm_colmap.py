@@ -38,10 +38,16 @@ def shots(inputs: dict[str, Path], mode: str) -> list[sfm.Shot]:
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    features = int(params.get("features", 8000))
     found = shots(inputs, params.get("poses", "prior"))
-    if len(found) < 3:
-        raise ValueError(f"sfm/colmap needs three photographs with poses, found {len(found)}")
-    result = sfm.build(found, workdir / "model", features=int(params.get("features", 8000)))
+    images = [inputs[n] for n in sorted(inputs) if n.startswith("image/")]
+    if len(found) >= 3 and len(found) * 2 >= len(images):
+        result = sfm.build(found, workdir / "model", features=features)
+    elif len(images) >= 3:
+        # Photographs without poses (an action camera, a DSLR): from the images alone.
+        result = sfm.build_from_images(images, workdir / "model", features=features)
+    else:
+        raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
     tar = workdir / "sfm.tar"
     with tarfile.open(tar, "w") as t:
         t.add(workdir / "model" / "undistorted", arcname="undistorted")

@@ -111,7 +111,7 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
     for p in photos:
         run = runs.setdefault(p["run"], project.run(p["run"]))
         rec = p["record"]
-        if "intrinsics" not in rec:  # an imported photograph: no depth either, nothing to fuse
+        if "intrinsics" not in rec:  # an imported photograph: no intrinsics or pose of its own
             continue
         key = {"photo_id": p["id"], "run_id": p["run"]}
         # The photograph's hash is an identity here; the photograph itself never leaves.
@@ -140,19 +140,21 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
         "confidence": [],
         "working_images": [],
     }
-    with_depth = [p for p in photos if p["depth_file"]]
-    for i, p in enumerate(with_depth):
+    # Every photograph travels as a working copy; depth only where the camera had it. A capture
+    # without depth (an action camera, a DSLR) is built from the photographs alone.
+    for i, p in enumerate(photos):
         rdir = project.run_dir(p["run"])
         key = {"photo_id": p["id"], "run_id": p["run"]}
-        sha = put_blob(client, (rdir / p["depth_file"]).read_bytes())
-        inputs["depth"].append({**key, "sha256": sha})
-        if p["confidence_file"]:
-            sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
-            inputs["confidence"].append({**key, "sha256": sha})
+        if p["depth_file"]:
+            sha = put_blob(client, (rdir / p["depth_file"]).read_bytes())
+            inputs["depth"].append({**key, "sha256": sha})
+            if p["confidence_file"]:
+                sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
+                inputs["confidence"].append({**key, "sha256": sha})
         working = working_copy(rdir / p["record"]["file"])
         if working is not None:
             inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
-        publish("running", UPLOAD_SHARE * (i + 1) / len(with_depth))
+        publish("running", UPLOAD_SHARE * (i + 1) / len(photos))
     inputs["preview"] = put_blob(client, _json_bytes(snapshot))
     return inputs
 
@@ -172,13 +174,17 @@ def run_full_pass(
     `on_started` gets the server's job id once the job exists, to be recorded: a Studio that
     restarts follows it again with `follow_job` instead of losing it."""
     inputs = job_inputs(project, client, snapshot, publish)
+    wanted = list(products or ["mesh_textured"])
+    if not inputs["depth"]:
+        # No depth, no fused surface: the dense mesh stands in for the textured one.
+        wanted = [p for p in wanted if p != "mesh_textured"] or ["mesh_dense"]
     resp = client.post(
         "jobs",
         json={
             "kind": "full_pass",
             "inputs": inputs,
             "recipe": RECIPE,
-            "params": {**FUSION_PARAMS, "products": products or ["mesh_textured"]},
+            "params": {**FUSION_PARAMS, "products": wanted},
         },
     )
     if resp.status_code not in (200, 201, 202):

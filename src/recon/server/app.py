@@ -126,9 +126,9 @@ def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, st
     inline one is stored here). Depth, confidence and working images are `[{photo_id, sha256}]`.
     """
     named = _document_inputs(inputs, store) | _photo_inputs(inputs)
-    if not inputs.get("depth"):
-        raise ValueError("inputs.depth is empty: the mesh is fused from depth")
-    if "preview" not in named and "poses" not in named:
+    if not inputs.get("depth") and not inputs.get("working_images"):
+        raise ValueError("inputs need depth or photographs: there is nothing to build from")
+    if inputs.get("depth") and "preview" not in named and "poses" not in named:
         raise ValueError("inputs need a preview or poses: depth alone has no camera")
     bad = sorted(h for h in named.values() if not is_sha256(h))
     if bad:
@@ -137,8 +137,8 @@ def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, st
     if missing:
         raise ValueError(f"blobs not uploaded: {missing}")
     counts = {
-        "photos": len(inputs["depth"]),
-        "depth_maps": len(inputs["depth"]),
+        "photos": max(len(inputs.get("depth", [])), len(inputs.get("working_images", []))),
+        "depth_maps": len(inputs.get("depth", [])),
         "confidence_maps": len(inputs.get("confidence", [])),
         "working_images": len(inputs.get("working_images", [])),
     }
@@ -246,12 +246,21 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         params = dict(body.params)
-        products = params.pop("products", ["mesh_textured"])
+        # Photographs without depth (an action camera, a DSLR) make the dense products only.
+        has_depth = bool(body.inputs.get("depth"))
+        products = params.pop("products", ["mesh_textured"] if has_depth else ["mesh_dense"])
         if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
             raise HTTPException(400, "params.products must be a list of product names")
         unknown = sorted(set(products) - set(PRODUCTS))
         if unknown:
             raise HTTPException(400, f"params.products: unknown {unknown}; known {list(PRODUCTS)}")
+        if not has_depth:
+            if "mesh_textured" in products:
+                raise HTTPException(
+                    400, "the textured mesh is fused from depth; these photographs have none"
+                )
+            if not products:
+                raise HTTPException(400, "without depth, ask for mesh_dense or splat")
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         try:
             return {"job_id": coord.create_job(spec, mesh_inputs, params)}

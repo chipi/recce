@@ -172,3 +172,66 @@ def build(
         "pairs": len(pair_list),
         "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
     }
+
+
+def build_from_images(
+    images: list[Path], out: Path, features: int = 8000, sequential_over: int = 150
+) -> dict:
+    """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the camera,
+    one per image size, and every pose; the scale is its own. Exhaustive matching up to
+    `sequential_over` photographs, sequential with a 20-frame overlap beyond. Writes
+    `out/undistorted` like `build`; returns its stats."""
+    hw = compute.current()
+    folder = out / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    # One folder per image size, so each camera (body and lens) gets its own intrinsics.
+    for i, src in enumerate(images):
+        with Image.open(src) as im:
+            rgb = im.convert("RGB")
+        target = folder / f"{rgb.width}x{rgb.height}" / f"{i:06d}.jpg"
+        target.parent.mkdir(exist_ok=True)
+        if not target.exists():
+            rgb.save(target, quality=95)
+    db_path = out / "database.db"
+    db_path.unlink(missing_ok=True)
+    reader = pycolmap.ImageReaderOptions()
+    reader.camera_model = "SIMPLE_RADIAL"
+    extraction = pycolmap.FeatureExtractionOptions()
+    extraction.sift.max_num_features = features
+    extraction.num_threads = hw.threads
+    pycolmap.extract_features(
+        db_path, folder, camera_mode=pycolmap.CameraMode.PER_FOLDER,
+        reader_options=reader, extraction_options=extraction, device=hw.device,
+    )  # fmt: skip
+    matching = pycolmap.FeatureMatchingOptions()
+    matching.num_threads = hw.threads
+    if len(images) <= sequential_over:
+        pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
+    else:
+        pairing = pycolmap.SequentialPairingOptions()
+        pairing.overlap = 20
+        pycolmap.match_sequential(
+            db_path, matching_options=matching, pairing_options=pairing, device=hw.device
+        )
+    mapped = out / "mapped"
+    shutil.rmtree(mapped, ignore_errors=True)
+    mapped.mkdir()
+    models = pycolmap.incremental_mapping(db_path, folder, mapped)
+    if not models:
+        raise ValueError("no model: the photographs did not match each other")
+    rec = max(models.values(), key=lambda r: r.num_reg_images())
+    sparse = out / "sparse" / "0"
+    shutil.rmtree(out / "sparse", ignore_errors=True)
+    sparse.mkdir(parents=True)
+    rec.write(sparse)
+    shutil.rmtree(out / "undistorted", ignore_errors=True)
+    pycolmap.undistort_images(out / "undistorted", sparse, folder)
+    text = out / "undistorted" / "sparse_txt"
+    text.mkdir(exist_ok=True)
+    pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
+    cams = [
+        {"model": c.model.name, "params": [round(p, 2) for p in c.params]}
+        for c in rec.cameras.values()
+    ]
+    return {**stats(rec), "photos": len(images), "models": len(models), "cameras": cams,
+            "scale": "arbitrary"}  # fmt: skip

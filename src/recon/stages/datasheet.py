@@ -25,22 +25,36 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+_SOURCE_LIMIT = {
+    True: "Built from the photographs alone: the size is unknown until a known distance or a "
+    "marker sets it, and surfaces without texture are missing.",
+    False: "The mesh is fused from the phone's depth maps; where depth was missing or low "
+    "confidence the surface is absent.",
+}
+
+
+def _surface(inputs: dict[str, Path]) -> trimesh.Trimesh:
+    """The fused surface, or without depth the dense mesh. Cached inputs have no file
+    extension, so the format is named instead of guessed."""
+    if "mesh_ply" in inputs:
+        return trimesh.load(inputs["mesh_ply"], file_type="ply", process=False)
+    if "mesh_dense_glb" in inputs:
+        return trimesh.load(inputs["mesh_dense_glb"], file_type="glb", force="mesh")
+    return trimesh.Trimesh()
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
-    state = snapshot.get("scale_state", "arbitrary")
-    # Cached inputs have no file extension, so the format is named instead of guessed.
-    mesh = trimesh.load(inputs["mesh_ply"], file_type="ply", process=False)
-    verts = np.asarray(mesh.vertices)
     counts = params.get("counts", {})
-    fusion = params.get("fusion", {})
+    fusion = params.get("fusion") or {}
+    from_photos = "mesh_ply" not in inputs  # no depth: the photographs alone
+    state = "arbitrary" if from_photos else snapshot.get("scale_state", "arbitrary")
+    mesh = _surface(inputs)
+    verts = np.asarray(mesh.vertices) if len(mesh.vertices) else np.zeros((1, 3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
     metric = state.startswith("metric") or state == "scaled-by-markers"
-    limits = [
-        "Coverage was not computed in this pass.",
-        "The mesh is fused from the phone's depth maps; where depth was missing or low "
-        "confidence the surface is absent.",
-    ]
+    limits = ["Coverage was not computed in this pass.", _SOURCE_LIMIT[from_photos]]
     if state != "arbitrary":
         limits.append("No accuracy check: no reference or check points were given.")
 
@@ -61,7 +75,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             "poses": fusion.get("poses"),
             "min_confidence": fusion.get("min_confidence"),
         },
-        "products": [
+        "products": []
+        if from_photos
+        else [
             {"kind": "mesh", "file": "products/mesh.glb", "sha256": _sha256(inputs["mesh_glb"])},
             {
                 "kind": "mesh_ply",

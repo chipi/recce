@@ -426,3 +426,25 @@ def test_a_restarted_studio_follows_its_running_job_again(tmp_path, fake):
         assert job["state"] == "done" and job["result"]["mesh"].endswith("mesh.ply")
         lost = c.get(f"{API}/projects/{pid}/jobs/{orphan}").json()
         assert lost["state"] == "failed" and "restarted" in lost["error"]
+
+
+def test_without_depth_the_dense_mesh_stands_in_for_the_textured_one(monkeypatch, tmp_path):
+    from recon.service import fullpass as fp
+
+    posted = {}
+
+    def no_depth(project, client, snapshot, publish):
+        return {"intrinsics": "x", "poses": "y", "depth": [], "confidence": [],
+                "working_images": [{"photo_id": "a.jpg", "sha256": "z"}]}  # fmt: skip
+
+    class Client:
+        def post(self, path, json):
+            posted.update(json)
+            return httpx.Response(500)
+
+    monkeypatch.setattr(fp, "job_inputs", no_depth)
+    for asked, sent in ((["mesh_textured"], ["mesh_dense"]),
+                        (["mesh_textured", "splat"], ["splat"])):  # fmt: skip
+        with pytest.raises(fp.ServerError):
+            fp.run_full_pass(None, Client(), {}, lambda *a: None, products=asked)  # type: ignore[arg-type]
+        assert posted["params"]["products"] == sent
