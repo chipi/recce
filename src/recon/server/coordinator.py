@@ -48,6 +48,9 @@ SCHEMA_VERSION = 4
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
 FUSION_MIN_CONFIDENCE_DEFAULT = 2
+# The job's parameters that reach sfm/colmap, which else takes what the server sets.
+SFM_JOB_PARAMS = ("match_minutes",)
+_MAX_STATS_BYTES = 16 * 1024**2
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 # Products a full pass can make beyond the textured mesh, and the stage that renders each; both
 # start from the shared COLMAP model (plan-products-and-nodes-2026-12-24).
@@ -117,8 +120,10 @@ class Coordinator:
         lease_s: int = 60,
         max_attempts: int = 3,
         blob_size: Callable[[str], int | None] | None = None,
+        blob_read: Callable[[str], bytes] | None = None,
     ) -> None:
         self._blob_size = blob_size
+        self._blob_read = blob_read
         self._clock = clock
         self.lease_s = lease_s
         self.max_attempts = max_attempts
@@ -470,7 +475,8 @@ class Coordinator:
                     "UPDATE jobs SET outputs=? WHERE job_id=?",
                     (json.dumps({"_datasheet": base}), job_id),
                 )
-                self._add_task(job_id, 0, "sfm/colmap", sfm_inputs, {"poses": "prior"})
+                own = {k: params[k] for k in SFM_JOB_PARAMS if k in params}
+                self._add_task(job_id, 0, "sfm/colmap", sfm_inputs, {"poses": "prior"} | own)
             else:
                 own = {k: v for k, v in params.items() if k in STAGES[first].params}
                 self._add_task(job_id, 0, first, mesh_inputs, own)
@@ -612,6 +618,11 @@ class Coordinator:
                 stage |= {"state": "waiting for a node", "reason": reason}
             if said := before.get(stage["stage"]):
                 stage["reason"] = "; ".join(filter(None, (stage.get("reason"), said)))
+        if warnings := self._stage_warnings(tasks):
+            out["warnings"] = list(warnings.values())
+            for stage in out["stages"]:
+                if said := warnings.get(stage["stage"]):
+                    stage["warning"] = said
         if row["error"]:
             out["error"] = row["error"]
         if row["inventory"]:  # none for a job made before it was kept
@@ -826,6 +837,23 @@ class Coordinator:
             self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
         return self.lease_s
 
+    def _stage_warnings(self, tasks: list[sqlite3.Row]) -> dict[str, str]:
+        """What a finished stage says is short of its purpose: `warning` in its `sfm_stats`."""
+        found: dict[str, str] = {}
+        for task in tasks:
+            if task["stage"] != "sfm/colmap" or task["state"] != "done" or not self._blob_read:
+                continue
+            try:
+                sha = json.loads(task["outputs"])["sfm_stats"]
+                if (self._blob_size(sha) or 0) > _MAX_STATS_BYTES:
+                    continue
+                said = json.loads(self._blob_read(sha)).get("warning")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue  # the answer about the job must not fail for a node's odd output
+            if isinstance(said, str) and said:
+                found[task["stage"]] = "".join(c for c in said if c.isprintable())[:500]
+        return found
+
     def complete(
         self,
         task_id: str,
@@ -1036,7 +1064,8 @@ class Coordinator:
         if "sfm/colmap" in stages:
             sfm_inputs = self._sfm_inputs(spec, source_inputs)
             seq = stages.index("sfm/colmap")
-            self._add_task(job_id, seq, "sfm/colmap", sfm_inputs, {"poses": poses})
+            own = {k: v for k, v in spec.get("params", {}).items() if k in SFM_JOB_PARAMS}
+            self._add_task(job_id, seq, "sfm/colmap", sfm_inputs, {"poses": poses} | own)
         else:
             self._add_datasheet(job_id)
 

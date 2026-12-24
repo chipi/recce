@@ -236,7 +236,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "5",
+            "6",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
@@ -246,6 +246,7 @@ STAGES: dict[str, Stage] = {
                 "poses": _POSES,
                 "features": Param(int, 100, 50_000),
                 "camera_model": Param(str, choices=CAMERA_MODELS),
+                "match_minutes": Param(int, 1, 720),
             },
         ),
         Stage(
@@ -273,7 +274,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "11",
+            "12",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             outputs=("datasheet",),

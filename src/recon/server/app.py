@@ -35,6 +35,7 @@ from .config import ServerConfig
 from .coordinator import (
     DENSE_PRODUCTS,
     PRODUCTS,
+    SFM_JOB_PARAMS,
     Coordinator,
     ForbiddenError,
     JobError,
@@ -356,6 +357,15 @@ def _products(params: dict, has_depth: bool) -> list[str]:
     return products
 
 
+def _taken_params(stages: tuple[str, ...]) -> set[str]:
+    """The job's parameters its stages use: a job that starts at the fusion hands its own on to
+    it, and every job to its dense products and, for `SFM_JOB_PARAMS`, to the camera model."""
+    taken = set(STAGES[stages[0]].params) if stages[0] != "sfm/colmap" else set()
+    for stage in set(stages) & set(DENSE_PRODUCTS.values()):
+        taken |= set(STAGES[stage].params)
+    return taken | (set(SFM_JOB_PARAMS) if "sfm/colmap" in stages else set())
+
+
 def create_app(  # noqa: C901 -- one closure holds the route table
     config: ServerConfig | None = None, clock: Callable[[], float] = time.time
 ) -> FastAPI:
@@ -364,7 +374,12 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     bundles_dir = cfg.bundles_dir or cfg.root / "bundles"
     store = BlobStore(cfg.root / "blobs")
     coord = Coordinator(
-        cfg.root / "server.sqlite", clock, cfg.lease_s, cfg.max_attempts, store.size
+        cfg.root / "server.sqlite",
+        clock,
+        cfg.lease_s,
+        cfg.max_attempts,
+        store.size,
+        store.get,
     )
     pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
 
@@ -525,11 +540,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if side := _long_side(mesh_inputs, store):
             spec["long_side"] = side
         stages = recipe_stages(spec)
-        # A job that starts at the fusion hands its parameters on to it, and every job to its
-        # dense products.
-        taken = set(STAGES[stages[0]].params) if stages[0] != "sfm/colmap" else set()
-        for stage in set(stages) & set(DENSE_PRODUCTS.values()):
-            taken |= set(STAGES[stage].params)
+        taken = _taken_params(stages)
         warnings += [f"params.{n} is not used by this job" for n in params if n not in taken]
         try:
             job_id = coord.create_job(spec, mesh_inputs, params, inventory)

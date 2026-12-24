@@ -18,7 +18,7 @@ import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
-from recon import markers
+from recon import markers, sfm_pairs
 from recon.preview import compute
 from recon.stages import camera_meta, memory
 
@@ -444,6 +444,128 @@ def _scale_by_markers(out: Path) -> dict | None:
     return got
 
 
+# A second mapping round continues the largest model and takes a photograph with fewer points in
+# common than the first round asks for; it is kept only if the fit stays this close.
+RELAXED_MIN_INLIERS = 15
+RELAXED_WORSE_PX = 0.15
+# Why a photograph is not in the model: fewer keypoints than this say nothing, and fewer verified
+# matches with one placed photograph than COLMAP's `abs_pose_min_num_inliers` cannot place it.
+FEW_FEATURES = 100
+PLACEABLE_INLIERS = 30
+
+
+def _match(
+    db_path: Path,
+    names: list[str],
+    out: Path,
+    kind: str | None,
+    threads: int,
+    hw,
+    features: int,
+    minutes: float,
+    allowed_gb: float | None,
+) -> dict:
+    """Match the photographs `names` (in capture order) as `kind` says, or as `recon.sfm_pairs`
+    decides for them."""
+    matching = pycolmap.FeatureMatchingOptions()
+    # A second search along each pair's geometry: on a kitchen's plain fronts and speckled stone it
+    # placed 134 of 149 photographs in one piece where the first search placed 108 in two. Its
+    # memory goes with keypoints squared (recon.stages.memory), so it gets threads of its own.
+    guided = threads
+    if allowed_gb:
+        db = pycolmap.Database.open(db_path)
+        counts = [db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()]
+        db.close()
+        guided = memory.guided_threads(allowed_gb, len(names), counts, threads)
+    matching.guided_matching = guided > 0
+    matching.num_threads = threads = guided or threads
+    said = {"guided": matching.guided_matching, "threads": threads}
+    kind = kind or sfm_pairs.strategy(len(names), threads, features, minutes)
+    if kind == "exhaustive":
+        pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
+        return {"strategy": kind, "pairs": len(names) * (len(names) - 1) // 2} | said
+    pairs = {(names[i], names[j]) for i, j in sfm_pairs.sequential_pairs(len(names))}
+    tree = out / "vocabulary.bin"
+    closed = sfm_pairs.build_vocabulary(db_path, tree, threads)
+    if closed:
+        pairs |= sfm_pairs.retrieval_pairs(db_path, tree, threads=threads)
+    (out / "pairs.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(pairs)))
+    pairing = pycolmap.ImportedPairingOptions()
+    pairing.match_list_path = str(out / "pairs.txt")
+    pycolmap.match_image_pairs(
+        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
+    )
+    return {"strategy": kind, "pairs": len(pairs), "loop_closure": closed} | said
+
+
+def _inliers(db_path: Path) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    """Each photograph's keypoints, and its verified matches with each other one."""
+    db = pycolmap.Database.open(db_path)
+    try:
+        names = {i.image_id: i.name for i in db.read_all_images()}
+        keypoints = {n: db.num_keypoints_for_image(i) for i, n in names.items()}
+        found: dict[str, dict[str, int]] = {n: {} for n in names.values()}
+        # The counts alone: every pair's inlier matches of a large set do not fit in memory.
+        for pair_id, count in zip(*db.read_two_view_geometry_num_inliers(), strict=True):
+            a, b = (names[i] for i in pycolmap.pair_id_to_image_pair(pair_id))
+            found[a][b] = found[b][a] = count
+    finally:
+        db.close()
+    return keypoints, found
+
+
+def _registered(rec: pycolmap.Reconstruction) -> set[str]:
+    return {rec.image(i).name for i in rec.reg_image_ids()}
+
+
+def _extend(
+    rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
+) -> pycolmap.Reconstruction:
+    """`rec` continued with relaxed registration (the photographs of other pieces that share
+    points with it join it); `rec` itself when nothing joins or the fit gets worse."""
+    given, made = out / "extend_from", out / "extended"
+    for path in (given, made):
+        shutil.rmtree(path, ignore_errors=True)
+        path.mkdir()
+    rec.write(given)
+    options = _pipeline(threads)
+    options.multiple_models = False
+    options.mapper.abs_pose_min_num_inliers = RELAXED_MIN_INLIERS
+    options.mapper.max_reg_trials = 5
+    models = pycolmap.incremental_mapping(db_path, folder, made, options=options, input_path=given)
+    better = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
+    if better is None or better.num_reg_images() <= rec.num_reg_images():
+        return rec
+    limit = rec.compute_mean_reprojection_error() + RELAXED_WORSE_PX
+    return better if better.compute_mean_reprojection_error() <= limit else rec
+
+
+def placement(
+    names: list[str],
+    main: set[str],
+    others: list[set[str]],
+    keypoints: dict[str, int],
+    inliers: dict[str, dict[str, int]],
+) -> list[dict]:
+    """The photographs outside the main model, each with why: `no features`, `too few matches`
+    with every placed one, `separate piece` (in a model of its own) or `not positioned`."""
+    found = []
+    for name in names:
+        if name in main:
+            continue
+        best = max((n for other, n in inliers.get(name, {}).items() if other in main), default=0)
+        if keypoints.get(name, 0) < FEW_FEATURES:
+            why = "no features"
+        elif any(name in other for other in others):
+            why = "separate piece"
+        elif best < PLACEABLE_INLIERS:
+            why = "too few matches"
+        else:
+            why = "not positioned"
+        found.append({"name": name, "why": why, "best_inliers": best})
+    return found
+
+
 def _camera_groups(images: list[Path], folder: Path) -> list[dict]:
     """The photographs written upright into `folder` (000000.jpg onwards, in the order given,
     which sequential matching pairs by), grouped by camera: make, model, lens, focal length and
@@ -496,17 +618,22 @@ def build_from_images(
     images: list[Path],
     out: Path,
     features: int = 8000,
-    sequential_over: int = 150,
+    match_minutes: float = sfm_pairs.MATCH_MINUTES,
+    matching: str | None = None,
     camera_model: str | None = None,
     looks: list[Path | None] | None = None,
     threads: int | None = None,
     max_image_size: int | None = None,
+    allowed_gb: float | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
-    names one) and every pose; the scale is its own. Exhaustive matching up to `sequential_over`
-    photographs, sequential with a 20-frame overlap beyond. `looks` are the same photographs
-    developed for texture and splat. Writes `out/undistorted` like `build`; returns its stats."""
+    names one) and every pose; the scale is its own. `images` are in capture order. Every pair is
+    matched while that fits `match_minutes`, else by order and retrieval (recon.sfm_pairs;
+    `matching` forces one); `allowed_gb` is the memory guided matching must fit. The largest model
+    is the pass's; `models`, `unplaced` and `registered` say what is not in it. `looks` are the
+    same photographs developed for texture and splat. Writes `out/undistorted` like `build`;
+    returns its stats."""
     hw = compute.current()
     threads = threads or hw.threads
     folder = out / "images"
@@ -524,23 +651,29 @@ def build_from_images(
             db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
             reader_options=reader, extraction_options=extraction, device=hw.device,
         )  # fmt: skip
-    matching = pycolmap.FeatureMatchingOptions()
-    matching.num_threads = threads
-    if len(images) <= sequential_over:
-        pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
-    else:
-        pairing = pycolmap.SequentialPairingOptions()
-        pairing.overlap = 20
-        pycolmap.match_sequential(
-            db_path, matching_options=matching, pairing_options=pairing, device=hw.device
-        )
+    names = [f"{i:06d}.jpg" for i in range(len(images))]
+    matched = _match(
+        db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb
+    )
     mapped = out / "mapped"
     shutil.rmtree(mapped, ignore_errors=True)
     mapped.mkdir()
     models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads))
     if not models:
         raise ValueError("no model: the photographs did not match each other")
-    rec = max(models.values(), key=lambda r: r.num_reg_images())
+    pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
+    rec = pieces[0]
+    if rec.num_reg_images() < len(images):
+        rec = _extend(rec, db_path, folder, out, threads)
+    main = _registered(rec)
+    # A piece the main model has since taken in is no longer a piece of its own.
+    others = [p for p in pieces[1:] if _registered(p) - main]
+    unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path))
+    found = [
+        {"images": p.num_reg_images(), "points": p.num_points3D(),
+         "registered": sorted(_registered(p))}
+        for p in (rec, *others)
+    ]  # fmt: skip
     upright = _make_upright(rec)
     sparse = out / "sparse" / "0"
     shutil.rmtree(out / "sparse", ignore_errors=True)
@@ -567,7 +700,11 @@ def build_from_images(
     return {
         **stats(rec),
         "photos": len(images),
-        "models": len(models),
+        "registered": len(main),
+        "unregistered": len(unplaced),
+        "models": found,
+        "unplaced": unplaced,
+        "matching": matched,
         "cameras": _cameras_of(rec, groups),
         "upright": upright,
         **({"look_images": looked} if looked else {}),

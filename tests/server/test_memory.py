@@ -110,3 +110,15 @@ def test_area_bound_stages_need_more_at_a_larger_working_size():
         assert stage.memory_gb(100, 3200) > stage.memory_gb(100, 1600), name
     splat = STAGES["splat/brush"]
     assert splat.memory_gb(100, 3200, {"splat_resolution": 3200}) > splat.memory_gb(100, 3200)
+
+
+def test_guided_matching_takes_only_the_threads_its_keypoints_allow():
+    """Guided matching peaked at 13.3 GB on 8 threads for one kitchen, against 0.8 GB unguided."""
+    from recon.stages import memory
+
+    rich = [19_800, 19_700, 12_900, 12_700, *[4_000] * 145]
+    # The largest pair alone is 6.6 GB; a 24 GB node holds three such threads, a 64 GB one eight.
+    assert memory.guided_threads(24, 149, rich, 8) == 3
+    assert memory.guided_threads(64, 149, rich, 8) == 8
+    assert memory.guided_threads(10, 149, rich, 8) == 0
+    assert memory.guided_threads(10, 149, [8_000] * 149, 8) == 5

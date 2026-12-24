@@ -59,9 +59,18 @@ def _equivalent_focal(detail: dict, size: tuple[int, int]) -> float | None:
     return round(focal * density / unit * _DIAGONAL_35MM / math.hypot(*size), 2)
 
 
+def _taken(detail: dict) -> str | None:
+    """When the photograph was taken, as EXIF writes it, with the fraction of a second."""
+    said = _text(detail.get(_TAG.DateTimeOriginal))
+    if not said:
+        return None
+    part = _text(detail.get(_TAG.SubsecTimeOriginal))
+    return f"{said}.{part}" if part else said
+
+
 def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
-    """`make`, `model`, `lens`, `focal_mm`, `f35` (each None when unsaid) and `original`, the
-    long and short side as taken."""
+    """`make`, `model`, `lens`, `focal_mm`, `f35` (each None when unsaid), `original`, the
+    long and short side as taken, and `taken` where the file says when."""
     exif, detail, size = {}, {}, original_size
     # An unreadable header leaves the camera unknown; a RAW container may raise anything.
     with contextlib.suppress(Exception), Image.open(path) as im:
@@ -72,7 +81,9 @@ def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
     if carried.startswith(_PREFIX):
         return json.loads(carried.removeprefix(_PREFIX))
     size = size or (0, 0)
+    taken = _taken(detail)
     return {
+        **({"taken": taken} if taken else {}),
         "make": _text(exif.get(_TAG.Make)),
         "model": _text(exif.get(_TAG.Model)),
         "lens": _text(detail.get(_TAG.LensModel)),

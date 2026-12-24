@@ -29,6 +29,9 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Below this share of its photographs placed, a pass says so before anything else.
+LOW_SHARE = 0.8
+
 _SOURCE_LIMIT = {
     True: "Built from the photographs alone: the size is unknown until a known distance or a "
     "marker sets it, and surfaces without texture are missing.",
@@ -113,6 +116,24 @@ def _sfm_limits(sfm: dict) -> list[str]:
     return limits
 
 
+def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
+    """The share of the photographs placed and the separate pieces; a low share leads `limits`."""
+    photos, registered = registration["photos"], registration["registered"]
+    pieces = len(sfm.get("models") or []) if isinstance(sfm.get("models"), list) else 0
+    if not (photos and pieces):
+        return
+    share = registered / photos
+    registration |= {"share": round(share, 3), "pieces": pieces}
+    if share >= LOW_SHARE:
+        return
+    apart = f" They fall into {pieces} separate pieces." if pieces > 1 else ""
+    limits.insert(
+        0,
+        f"Only {registered} of {photos} photographs could be placed: the others did not connect"
+        f" to them. The model covers what those {registered} saw.{apart}",
+    )
+
+
 def _frame(snapshot: dict, sfm: dict) -> dict:
     """The datasheet's `frame`. The preview's own frame has no up for a set without a phone's
     gravity; when the pass turned the model upright, up is +z, whatever the preview knew."""
@@ -179,6 +200,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         "limits": limits,
     }
     sheet["limits"] += _sfm_limits(sfm)
+    if from_photos:
+        _placement(sfm, sheet["registration"], sheet["limits"])
     texture: dict = {}
     if "texture_stats" in inputs:
         texture = json.loads(inputs["texture_stats"].read_text())

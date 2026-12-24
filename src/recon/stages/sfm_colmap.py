@@ -6,6 +6,9 @@ It runs on as many threads as the node's memory holds (recon.stages.memory), and
 starts when that is none.
 The intrinsics are for the photograph as taken; the working copy is smaller, so they are scaled by
 the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera). Output
+`match_minutes` (30) is the time exhaustive matching may take before the set is matched by order
+and retrieval instead. `sfm_stats` says which photographs are not in the model and, below
+`LOW_SHARE` of them placed, carries a `warning`. Output
 `sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
 `sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar,
 `sfm_stats` (JSON), and `sfm_cameras` (JSON): the model's cameras by run and photograph and at
@@ -24,11 +27,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import limits, sfm
+from recon import limits, sfm, sfm_pairs
 from recon.agent.capabilities import total_memory_gb
 from recon.preview import compute
 
-from . import CAMERA_MODELS, memory
+from . import CAMERA_MODELS, camera_meta, memory
+from .datasheet import LOW_SHARE
 from .mesh_tsdf import _by_photo, _load, _pose_and_intrinsics, world_to_cam
 
 log = logging.getLogger("recon.stages")
@@ -86,6 +90,33 @@ def _cameras_document(model: Path, names: list[str]) -> dict:
     return {"cameras": cameras, "points": points}
 
 
+def _in_capture_order(inputs: dict[str, Path], names: list[str]) -> list[str]:
+    """The photographs as they were taken: sequential matching pairs by this order."""
+    times = [camera_meta.read(inputs[n]).get("taken") for n in names]
+    return [names[i] for i in sfm_pairs.capture_order(times)]
+
+
+def _by_photo_id(result: dict, names: list[str]) -> None:
+    """The model's file names in `result` as the photographs' `<run>/<id>`, and the plain
+    sentence about those that are not in the model."""
+
+    def photo(name: str) -> str:
+        return names[int(Path(name).stem)].removeprefix("image/")
+
+    for piece in result.get("models", []):
+        piece["registered"] = [photo(n) for n in piece["registered"]]
+    for entry in result.get("unplaced", []):
+        entry["photo"] = photo(entry.pop("name"))
+    if (left := result.get("unregistered")) and result["registered"] < LOW_SHARE * result["photos"]:
+        result["warning"] = f"{left} of {result['photos']} photographs were not placed"
+
+
+def _allowed_gb() -> float:
+    """What this node may use: the owner's cap, never more than the machine has; 0: unknown."""
+    cap = float(os.environ.get("RECCE_MAX_MEMORY_GB") or 0)
+    return min((gb for gb in (cap, total_memory_gb()) if gb > 0), default=0)
+
+
 def _fitting(images: list[Path]) -> dict:
     """`threads` and `max_image_size` for these photographs on this node."""
     pixels, long_side = 0.0, 0
@@ -95,9 +126,7 @@ def _fitting(images: list[Path]) -> dict:
             long_side = max(long_side, side)
             pixels = max(pixels, im.width * im.height * (side / max(im.size)) ** 2)
     threads = compute.current().threads
-    # The owner's cap, and never more than the machine has; 0: neither is known.
-    cap = float(os.environ.get("RECCE_MAX_MEMORY_GB") or 0)
-    allowed = min((gb for gb in (cap, total_memory_gb()) if gb > 0), default=0)
+    allowed = _allowed_gb()
     if allowed and images:
         fit = memory.sfm_threads(allowed, len(images), pixels, threads)
         if not fit:
@@ -133,6 +162,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             result["without_poses"] = left
     elif len(images) >= 3:
         # Photographs without poses (an action camera, a DSLR): from the images alone.
+        names = _in_capture_order(inputs, names)
+        images = [inputs[n] for n in names]
         looks = [inputs.get("look/" + n.removeprefix("image/")) for n in names]
         # The preview document can name one too, and it did not pass the job's parameter check.
         camera_model = params.get("camera_model") or working.get("camera_model")
@@ -144,8 +175,11 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             features=features,
             camera_model=camera_model,
             looks=looks,
+            match_minutes=params.get("match_minutes", sfm_pairs.MATCH_MINUTES),
+            allowed_gb=_allowed_gb() or None,
             **fitting,
         )
+        _by_photo_id(result, names)
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
     undistorted = workdir / "model" / "undistorted"

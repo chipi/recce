@@ -13,7 +13,7 @@ import trimesh
 from PIL import Image
 
 from recon import sfm, surface
-from recon.stages import STAGES, external, mesh_openmvs, splat_brush
+from recon.stages import STAGES, ParamError, external, mesh_openmvs, splat_brush
 
 
 def test_a_pixel_hanging_in_mid_air_is_dropped_at_high_confidence():
@@ -321,3 +321,47 @@ def test_the_datasheet_counts_the_cameras_of_a_model_that_names_none(tmp_path):
     stats.write_text(json.dumps({"images": 7, "cameras": [{"model": "PINHOLE"}]}))
     out = STAGES["datasheet/full"].fn({"sfm_stats": stats}, {}, tmp_path)
     assert json.loads(out["datasheet"].read_text())["sfm"]["cameras"] == [{"model": "PINHOLE"}]
+
+
+def test_the_camera_stage_orders_by_capture_time_and_says_what_it_left_out(tmp_path, monkeypatch):
+    from PIL import ExifTags
+
+    seen: dict = {}
+
+    def build_from_images(images, out, **kw):
+        _fake_model(out)
+        seen["images"], seen["minutes"] = images, kw["match_minutes"]
+        return {
+            "images": 1,
+            "photos": 3,
+            "registered": 1,
+            "unregistered": 2,
+            "models": [{"images": 1, "points": 5, "registered": ["000000.jpg"]}],
+            "unplaced": [{"name": "000002.jpg", "why": "too few matches", "best_inliers": 3}],
+        }
+
+    monkeypatch.setattr(sfm, "build_from_images", build_from_images)
+    inputs = {"preview": tmp_path / "preview"}
+    inputs["preview"].write_text(json.dumps({"working": {"depth": False}}))
+    # Named in the reverse of the order they were taken in.
+    for name, second in (("a", 30), ("b", 20), ("c", 10)):
+        exif = Image.Exif()
+        exif[ExifTags.IFD.Exif] = {ExifTags.Base.DateTimeOriginal: f"2026:12:24 22:39:{second}"}
+        path = tmp_path / f"{name}.jpg"
+        Image.new("RGB", (64, 48)).save(path, exif=exif)
+        inputs[f"image/r/{name}"] = path
+    (tmp_path / "out").mkdir()
+    out = STAGES["sfm/colmap"].fn(inputs, {"match_minutes": 5}, tmp_path / "out")
+    assert [p.stem for p in seen["images"]] == ["c", "b", "a"] and seen["minutes"] == 5
+    stats = json.loads(out["sfm_stats"].read_text())
+    assert stats["models"][0]["registered"] == ["r/c"]
+    assert stats["unplaced"] == [{"photo": "r/a", "why": "too few matches", "best_inliers": 3}]
+    assert stats["warning"] == "2 of 3 photographs were not placed"
+
+
+def test_the_matching_budget_is_a_declared_parameter():
+    stage = STAGES["sfm/colmap"]
+    stage.check_params({"match_minutes": 30, "poses": "prior"})
+    for bad in (0, 721, 1.5, "30"):
+        with pytest.raises(ParamError):
+            stage.check_params({"match_minutes": bad})

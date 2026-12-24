@@ -4,7 +4,7 @@ GB are 10^9 bytes, sides are a photograph's long side in pixels."""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 # sfm/colmap was OOM-killed twice on 2026-12-24 (3200 px, 16 threads, a 24 GB cap). Measured that
 # day with pycolmap 4.2.1's SIFT at first_octave -1, 6 synthetic photographs, peak footprint for
@@ -12,11 +12,22 @@ from collections.abc import Mapping
 # is about 298 B per source pixel per extraction thread (321 at one thread, the rest included),
 # under 0.25 GB besides, and under 0.1 GB for matching six.
 #
+# Unguided matching needs far less than extraction and does not grow with the pairs: 11,026
+# exhaustive pairs of 149 photographs, with mapping after them, peaked at 0.8 GB on 8 threads; the
+# retrieval path's vocabulary is under 0.1 MB a photograph. Both are within the fixed part below.
+#
+# Guided matching is another matter: each thread holds a score for every keypoint of one photograph
+# against every keypoint of the other. Measured 2026-12-24 on synthetic descriptors, 4,000 to 20,000
+# keypoints, 1 to 8 threads: 16 to 17 bytes a score, so 1.1 GB a thread at 8,000 keypoints and 6.5
+# GB at 20,000 (a richly textured photograph has 2.5 times `features`: one per orientation). The
+# same kitchen's exhaustive run peaked at 13.3 GB on 8 threads. `guided_threads` sizes it.
+#
 #   GB = 1.4 + 0.01 * photographs + threads * pixels * 320 / 1e9, within 0.85 of what is allowed
 #
 # 320 and 0.85 are the safety factor (1.26 over 298). The 1.4 and 0.01 are for mapping, bundle
 # adjustment and undistortion of a real set: not measured.
 SIFT_BYTES_PER_PIXEL = 320
+GUIDED_BYTES_PER_SCORE = 17
 SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
 SFM_BASE_GB = 1.4
 SFM_PER_PHOTO_GB = 0.01
@@ -50,6 +61,23 @@ def sfm_side_that_fits(allowed_gb: float, photos: int) -> int:
     """The largest long side (to 100 px) one thread fits at; 0 when there is none."""
     room = max(0.0, USABLE * allowed_gb - _sfm_fixed_gb(photos))
     return int(math.sqrt(room * 1e9 / SIFT_BYTES_PER_PIXEL / ASPECT) // 100 * 100)
+
+
+def guided_threads(
+    allowed_gb: float, photos: int, keypoints: Sequence[int], configured: int
+) -> int:
+    """The guided matching threads that fit, at most `configured`, even when each is on one of the
+    largest pairs; 0 when not even one is. `keypoints` are the photographs' counts."""
+    room = (USABLE * allowed_gb - _sfm_fixed_gb(photos)) * 1e9 / GUIDED_BYTES_PER_SCORE
+    top = sorted(keypoints, reverse=True)[: configured + 1]
+    largest = sorted((a * b for i, a in enumerate(top) for b in top[i + 1 :]), reverse=True)
+    threads = 0
+    for scores in largest[:configured]:
+        room -= scores
+        if room < 0:
+            break
+        threads += 1
+    return threads
 
 
 def _area(side: float, measured_at: float) -> float:

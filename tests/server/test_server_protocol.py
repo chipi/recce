@@ -773,3 +773,49 @@ def trimesh_box() -> bytes:
     import trimesh
 
     return trimesh.creation.box().export(file_type="glb")
+
+
+def test_a_job_says_what_a_finished_stage_left_out_and_takes_the_matching_budget(
+    server, tmp_path, monkeypatch
+):
+    """A pass that placed 31 of 155 photographs read as a plain success (2026-12-24)."""
+    import dataclasses
+    import io
+
+    import numpy as np
+    import trimesh
+
+    from recon.stages import STAGES
+
+    said = "124 of 155 photographs were not placed"
+    glb = io.BytesIO()
+    trimesh.creation.box().export(glb, file_type="glb")
+    fakes = {
+        "sfm/colmap": {
+            "sfm_tar": b"tar",
+            "sfm_stats": json.dumps({"warning": said}).encode(),
+            "sfm_cameras": b"{}",
+        },
+        "mesh/openmvs": {"mesh_dense_glb": glb.getvalue()},
+    }
+    for name, produced in fakes.items():
+        fake = dataclasses.replace(STAGES[name], fn=_fake_stage(produced))
+        monkeypatch.setitem(STAGES, name, fake)
+    image = scene.put(server, scene.png(128, np.uint8))
+    photos = [{"photo_id": f"{i:06d}.jpg", "sha256": image} for i in range(4)]
+    body = {"kind": "full_pass", "recipe": "e2e-1", "inputs": {"working_images": photos}}
+    every = ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
+    agent.register()
+    answer = server.post(f"{B}/jobs", json={**body, "params": {"match_minutes": 45}}).json()
+    assert not any("match_minutes" in w for w in answer.get("warnings", []))
+    lease = server.app.state.coordinator._db.execute(
+        "SELECT params FROM tasks WHERE stage='sfm/colmap'"
+    ).fetchone()
+    assert json.loads(lease["params"])["match_minutes"] == 45
+    while agent.run_once():
+        pass
+    done = server.get(f"{B}/jobs/{answer['job_id']}").json()
+    assert done["state"] == "done" and done["warnings"] == [said]
+    assert [s.get("warning") for s in done["stages"]] == [said, None, None]
