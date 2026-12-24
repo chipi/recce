@@ -349,3 +349,48 @@ def test_the_advice_route_answers_for_a_project_and_checks_the_kind(fclient, fil
     assert got.status_code == 200 and {"kind", "summary", "items"} <= set(got.json())
     assert fclient.get(f"{API}/projects/{filled}/advice?kind=drone").json()["kind"] == "drone"
     assert fclient.get(f"{API}/projects/{filled}/advice?kind=submarine").status_code == 422
+
+
+def test_the_saved_server_and_its_nodes(tmp_path):
+    """The Studio keeps one Recce server (mode 600) and relays the node view and its actions."""
+    import os
+
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/server/v1/")
+        seen.append((request.method, path))
+        if path == "health":
+            return httpx.Response(200, json={"ok": True, "name": "dev-server"})
+        if path == "nodes":
+            node = {"id": "abc", "name": "x3", "state": "idle"}
+            view = {"nodes": [node], "queue": [], "offered_stages": ["mesh/tsdf"]}
+            return httpx.Response(200, json=view)
+        if path in ("nodes/abc/pause", "nodes/abc/resume"):
+            return httpx.Response(200, json={"node": "abc"})
+        if path == "nodes/abc" and request.method == "DELETE":
+            return httpx.Response(200, json={"unpaired": True})
+        return httpx.Response(404)
+
+    stand_in = "not-a-real-token"
+
+    def factory(server, token):
+        assert token == stand_in
+        return httpx.Client(transport=httpx.MockTransport(handle), base_url=server + "/server/v1/")
+
+    app = make_app(tmp_path, server_client_factory=factory)
+    with TestClient(app, headers=AUTH) as c:
+        assert c.get(f"{API}/server").json() == {"server": None}
+        assert c.get(f"{API}/nodes").status_code == 409
+        body = {"server": "http://srv:8711/", "token": stand_in}
+        saved = c.post(f"{API}/server", json=body).json()
+        assert saved == {"server": "http://srv:8711", "reachable": True, "name": "dev-server"}
+        stored = tmp_path / "projects" / ".studio" / "server.json"
+        if not stored.exists():
+            stored = next(tmp_path.rglob("server.json"))
+        assert oct(os.stat(stored).st_mode & 0o777) == "0o600"
+        assert c.get(f"{API}/nodes").json()["nodes"][0]["name"] == "x3"
+        assert c.post(f"{API}/nodes/abc/pause").status_code == 200
+        assert c.post(f"{API}/nodes/abc/reboot").status_code == 404
+        assert c.delete(f"{API}/nodes/abc").json() == {"unpaired": True}
+        assert ("POST", "nodes/abc/pause") in seen and ("DELETE", "nodes/abc") in seen

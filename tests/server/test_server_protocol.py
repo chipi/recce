@@ -372,3 +372,48 @@ def test_only_agents_seen_lately_make_a_dense_product_possible(server, clock):
     assert server.post(f"{B}/jobs", json=body).status_code == 200
     clock.now += 3600  # the GPU node has not asked for work in an hour
     assert server.post(f"{B}/jobs", json=body).status_code == 409
+
+
+def test_nodes_show_state_task_and_queue_and_can_be_paused_and_unpaired(tmp_path, clock):
+    """The Studio's node view: one entry per pairing, its state, what it runs, the queue."""
+    from fastapi.testclient import TestClient
+
+    from recon.server.app import create_app
+    from recon.server.config import ServerConfig
+
+    app = create_app(ServerConfig(root=tmp_path / "s", bundles_dir=tmp_path / "b"), clock)
+    studio, node = TestClient(app), TestClient(app)
+    for client, name in ((studio, "studio"), (node, "x3")):
+        code = client.post(f"{B}/pairing/start").json()["code"]
+        token = client.post(f"{B}/pair", json={"code": code, "client_name": name}).json()["token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+    agent = node.post(
+        f"{B}/agents/register",
+        json={"name": "x3", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 8,
+              "machine": {"os": "linux", "arch": "x86_64", "cores": 32}},
+    ).json()["agent_id"]  # fmt: skip
+    body = scene.upload_scene(studio)
+    studio.post(f"{B}/jobs", json=body)
+
+    view = studio.get(f"{B}/nodes").json()
+    (x3,) = view["nodes"]
+    assert x3["name"] == "x3" and x3["state"] == "idle" and x3["machine"]["cores"] == 32
+    assert view["queue"][0]["stage"] == "mesh/tsdf" and view["queue"][0]["can_run"] == ["x3"]
+    assert view["offered_stages"] == ["mesh/tsdf"]
+
+    node.post(f"{B}/tasks/lease", json={"agent_id": agent})
+    busy = studio.get(f"{B}/nodes").json()["nodes"][0]
+    assert busy["state"] == "busy" and busy["task"]["stage"] == "mesh/tsdf"
+
+    assert studio.post(f"{B}/nodes/{x3['id']}/pause").status_code == 200
+    assert studio.get(f"{B}/nodes").json()["nodes"][0]["state"] == "paused"
+    studio.post(f"{B}/jobs", json=body)
+    assert node.post(f"{B}/tasks/lease", json={"agent_id": agent}).status_code == 204
+    studio.post(f"{B}/nodes/{x3['id']}/resume")
+
+    clock.now += 600  # silent for ten minutes
+    assert studio.get(f"{B}/nodes").json()["nodes"][0]["state"] == "offline"
+
+    assert studio.delete(f"{B}/nodes/{x3['id']}").status_code == 200
+    assert node.post(f"{B}/tasks/lease", json={"agent_id": agent}).status_code == 401
+    assert studio.get(f"{B}/nodes").json()["nodes"] == []

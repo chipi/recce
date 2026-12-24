@@ -53,6 +53,8 @@ class RegisterBody(BaseModel):
     backends: list[str] = Field(default_factory=lambda: ["cpu"])
     memory_gb: float | None = None
     stages: list[str]
+    # What the machine reported (OS, architecture, cores, memory, tools, version), for the Studio.
+    machine: dict[str, Any] = Field(default_factory=dict)
 
 
 class LeaseBody(BaseModel):
@@ -265,10 +267,44 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     # Agents and tasks
 
+    def _token_sha(request: Request) -> str:
+        return _hash_token(request.headers.get("authorization", "").partition(" ")[2])
+
     @app.post(f"{base}/agents/register", dependencies=auth)
-    def register(body: RegisterBody) -> dict:
+    def register(body: RegisterBody, request: Request) -> dict:
         return {"agent_id": coord.register_agent(
-            body.name, body.backends, body.memory_gb, body.stages)}  # fmt: skip
+            body.name, body.backends, body.memory_gb, body.stages, body.machine,
+            _token_sha(request))}  # fmt: skip
+
+    # Nodes: what the Studio shows and steers. A node is one pairing; pausing and unpairing reach
+    # it the next time it asks for work, as nothing reaches into a node (RFC-0020).
+
+    @app.get(f"{base}/nodes", dependencies=auth)
+    def nodes() -> dict:
+        listed = coord.nodes()
+        offered = sorted({s for n in listed if n["state"] in ("idle", "busy") for s in n["stages"]})
+        return {"nodes": listed, "queue": coord.queue(), "offered_stages": offered,
+                "live_s": coord.LIVE_S}  # fmt: skip
+
+    @app.post(f"{base}/nodes/{{node_id}}/pause", dependencies=auth)
+    def pause_node(node_id: str) -> dict:
+        if not coord.set_paused(node_id, True):
+            raise HTTPException(404, "no such node")
+        return {"node": node_id, "paused": True}
+
+    @app.post(f"{base}/nodes/{{node_id}}/resume", dependencies=auth)
+    def resume_node(node_id: str) -> dict:
+        if not coord.set_paused(node_id, False):
+            raise HTTPException(404, "no such node")
+        return {"node": node_id, "paused": False}
+
+    @app.delete(f"{base}/nodes/{{node_id}}", dependencies=auth)
+    def unpair_node(node_id: str, request: Request) -> dict:
+        if node_id == _token_sha(request)[:12]:
+            raise HTTPException(409, "a client cannot unpair itself")
+        if not coord.unpair(node_id):
+            raise HTTPException(404, "no such node")
+        return {"node": node_id, "unpaired": True}
 
     @app.post(f"{base}/tasks/lease", dependencies=auth, response_model=None)
     def lease(body: LeaseBody) -> Response | dict:

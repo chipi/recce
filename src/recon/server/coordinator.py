@@ -93,13 +93,22 @@ class Coordinator:
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(agents)")}
         if "last_seen" not in columns:
             self._db.execute("ALTER TABLE agents ADD COLUMN last_seen REAL")
+        # Added 2026-12-24 for the Studio's node view: which pairing an agent runs under (a node is
+        # one pairing; its agent registers again on every start) and what the machine reported.
+        for column in ("token_sha256 TEXT", "machine TEXT"):
+            if column.split()[0] not in columns:
+                self._db.execute(f"ALTER TABLE agents ADD COLUMN {column}")
+        token_columns = {r["name"] for r in self._db.execute("PRAGMA table_info(tokens)")}
+        if "paused" not in token_columns:
+            self._db.execute("ALTER TABLE tokens ADD COLUMN paused INTEGER DEFAULT 0")
 
     # tokens
 
     def add_token(self, token_sha256: str, client_name: str) -> None:
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO tokens VALUES (?,?,?)", (token_sha256, client_name, self._clock())
+                "INSERT INTO tokens (token_sha256, client_name, created_at) VALUES (?,?,?)",
+                (token_sha256, client_name, self._clock()),
             )
 
     def has_token(self, token_sha256: str) -> bool:
@@ -112,13 +121,19 @@ class Coordinator:
     # agents
 
     def register_agent(
-        self, name: str, backends: list[str], memory_gb: float | None, stages: list[str]
+        self,
+        name: str,
+        backends: list[str],
+        memory_gb: float | None,
+        stages: list[str],
+        machine: dict | None = None,
+        token_sha256: str | None = None,
     ) -> str:
         agent_id = _new_id("agt")
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO agents (agent_id, name, backends, memory_gb, stages, registered_at,"
-                " last_seen) VALUES (?,?,?,?,?,?,?)",
+                " last_seen, token_sha256, machine) VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     agent_id,
                     name,
@@ -127,9 +142,111 @@ class Coordinator:
                     json.dumps(stages),
                     self._clock(),
                     self._clock(),
+                    token_sha256,
+                    json.dumps(machine or {}),
                 ),
             )
         return agent_id
+
+    # nodes: a node is one pairing (token); the Studio shows and steers them (RFC-0020)
+
+    def _node_rows(self) -> list[sqlite3.Row]:
+        """Each pairing's latest agent registration."""
+        return self._db.execute(
+            "SELECT a.*, t.client_name, t.paused, t.created_at AS paired_at FROM agents a"
+            " JOIN tokens t ON t.token_sha256 = a.token_sha256"
+            " WHERE a.registered_at = (SELECT MAX(b.registered_at) FROM agents b"
+            "   WHERE b.token_sha256 = a.token_sha256)"
+            " ORDER BY t.created_at"
+        ).fetchall()
+
+    def nodes(self) -> list[dict[str, Any]]:
+        now = self._clock()
+        out = []
+        with self._lock:
+            for row in self._node_rows():
+                sha = row["token_sha256"]
+                ids = [r["agent_id"] for r in self._db.execute(
+                    "SELECT agent_id FROM agents WHERE token_sha256=?", (sha,))]  # fmt: skip
+                marks = ",".join("?" * len(ids))
+                running = self._db.execute(
+                    f"SELECT task_id, job_id, stage, created_at, attempts FROM tasks"  # noqa: S608
+                    f" WHERE state='leased' AND lease_expires>=? AND agent_id IN ({marks})",
+                    (now, *ids),
+                ).fetchone()
+                counts = dict(self._db.execute(
+                    f"SELECT state, COUNT(*) FROM tasks WHERE agent_id IN ({marks})"  # noqa: S608
+                    " GROUP BY state", ids).fetchall())  # fmt: skip
+                seen = row["last_seen"] or row["registered_at"]
+                online = now - seen <= self.LIVE_S
+                state = (
+                    "offline" if not online
+                    else "paused" if row["paused"]
+                    else "busy" if running
+                    else "idle"
+                )  # fmt: skip
+                out.append({
+                    "id": sha[:12],
+                    "name": row["name"],
+                    "paired_as": row["client_name"],
+                    "state": state,
+                    "last_seen_s": round(now - seen, 1),
+                    "paired_at": row["paired_at"],
+                    "started_at": row["registered_at"],
+                    "stages": json.loads(row["stages"]),
+                    "backends": json.loads(row["backends"]),
+                    "memory_gb": row["memory_gb"],
+                    "machine": json.loads(row["machine"] or "{}"),
+                    "task": dict(running) if running else None,
+                    "done": counts.get("done", 0),
+                    "failed": counts.get("failed", 0),
+                })  # fmt: skip
+        return out
+
+    def queue(self) -> list[dict[str, Any]]:
+        """Tasks waiting, oldest first, with the nodes that could take each now."""
+        nodes = [n for n in self.nodes() if n["state"] in ("idle", "busy")]
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
+                " WHERE t.state='queued' AND j.state != 'failed' ORDER BY t.created_at, t.seq"
+            ).fetchall()
+            out = []
+            for row in rows:
+                need = self._need_gb(row)
+                able = [
+                    n["name"] for n in nodes
+                    if row["stage"] in n["stages"]
+                    and (n["memory_gb"] is None or need <= n["memory_gb"])
+                ]  # fmt: skip
+                out.append({"job_id": row["job_id"], "stage": row["stage"],
+                            "waiting_s": round(self._clock() - row["created_at"], 1),
+                            "need_gb": need, "can_run": able})  # fmt: skip
+        return out
+
+    def _token_of(self, node_id: str) -> str | None:
+        rows = self._db.execute(
+            "SELECT token_sha256 FROM tokens WHERE substr(token_sha256, 1, 12) = ?", (node_id,)
+        ).fetchall()
+        return rows[0]["token_sha256"] if len(rows) == 1 else None
+
+    def set_paused(self, node_id: str, paused: bool) -> bool:
+        """A paused node finishes the task it holds and takes no new one."""
+        with self._lock, self._db:
+            sha = self._token_of(node_id)
+            if sha is None:
+                return False
+            self._db.execute("UPDATE tokens SET paused=? WHERE token_sha256=?", (int(paused), sha))
+            return True
+
+    def unpair(self, node_id: str) -> bool:
+        """The node's token stops working; it shows as offline and then drops from the list."""
+        with self._lock, self._db:
+            sha = self._token_of(node_id)
+            if sha is None:
+                return False
+            self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (sha,))
+            return True
 
     # jobs
 
@@ -238,6 +355,12 @@ class Coordinator:
             backends = set(json.loads(agent["backends"]))
             now = self._clock()
             self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
+            if agent["token_sha256"]:
+                paused = self._db.execute(
+                    "SELECT paused FROM tokens WHERE token_sha256=?", (agent["token_sha256"],)
+                ).fetchone()
+                if paused is not None and paused["paused"]:
+                    return None
             rows = self._db.execute(
                 "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
                 " WHERE j.state != 'failed'"

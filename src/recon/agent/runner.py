@@ -63,6 +63,7 @@ class Agent:
                 "backends": list(self.machine.backends) if self.machine else ["cpu"],
                 "memory_gb": self.machine.memory_gb if self.machine else None,
                 "stages": self.offered(),
+                "machine": self._machine_report(),
             },
         )
         r.raise_for_status()
@@ -79,6 +80,21 @@ class Agent:
             while chunk := f.read(cls.CHUNK):
                 h.update(chunk)
         return h.hexdigest()
+
+    def _machine_report(self) -> dict:
+        from .. import __version__
+        from .capabilities import total_memory_gb
+
+        m = self.machine
+        report = {
+            "host": platform.node(),
+            "version": __version__,
+            "python": platform.python_version(),
+        }
+        if m is not None:
+            report |= {"os": m.os, "arch": m.arch, "cores": m.cores, "tools": list(m.tools),
+                       "memory_total_gb": round(total_memory_gb(), 1)}  # fmt: skip
+        return report
 
     def fetch(self, sha256: str) -> Path:
         path = self.cache / sha256

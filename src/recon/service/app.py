@@ -32,6 +32,7 @@ from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
+from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
 from recon.service.calibration import intrinsics_from_exif
@@ -698,6 +699,78 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt = runtime(project_of(project_id))
         seq = bus.last_seq(project_id)
         return {**rt.gaps(), "seq": seq}
+
+    # The Recce server and its render nodes (recon.service.nodes)
+
+    class ServerBody(BaseModel):
+        server: str
+        token: str
+
+    def server_client() -> httpx.Client:
+        saved = nodes_mod.load(store.root)
+        if saved is None:
+            raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
+        return client_factory(saved["server"], saved["token"])
+
+    def relay(call: Callable[[httpx.Client], httpx.Response]) -> dict:
+        client = server_client()
+        try:
+            r = call(client)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"the Recce server did not answer: {exc}") from exc
+        finally:
+            client.close()
+        if r.status_code >= 400:
+            raise HTTPException(r.status_code, r.text[:300])
+        return r.json()
+
+    @protected.get("/server")
+    def server_saved() -> dict:
+        saved = nodes_mod.load(store.root)
+        if saved is None:
+            return {"server": None}
+        try:
+            health = relay(lambda c: c.get("health"))
+        except HTTPException as exc:
+            return {"server": saved["server"], "reachable": False, "error": exc.detail}
+        return {"server": saved["server"], "reachable": True, "name": health.get("name")}
+
+    @protected.post("/server")
+    def server_save(body: ServerBody) -> dict:
+        if not body.server.startswith(("http://", "https://")):
+            raise HTTPException(422, "server must be an http(s) URL")
+        nodes_mod.save(store.root, body.server, body.token)
+        return server_saved()
+
+    @protected.delete("/server")
+    def server_forget() -> dict:
+        nodes_mod.forget(store.root)
+        return {"server": None}
+
+    @protected.get("/nodes")
+    def nodes_list() -> dict:
+        return relay(lambda c: c.get("nodes"))
+
+    @protected.post("/nodes/{node_id}/{action}")
+    def node_action(node_id: str, action: str) -> dict:
+        if action not in ("pause", "resume"):
+            raise HTTPException(404, "action must be pause or resume")
+        return relay(lambda c: c.post(f"nodes/{node_id}/{action}"))
+
+    @protected.delete("/nodes/{node_id}")
+    def node_unpair(node_id: str) -> dict:
+        return relay(lambda c: c.delete(f"nodes/{node_id}"))
+
+    @protected.post("/nodes/pair-code")
+    def node_pair_code() -> dict:
+        saved = nodes_mod.load(store.root)
+        if saved is None:
+            raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
+        try:
+            code = nodes_mod.pair_code(saved["server"])
+        except nodes_mod.NoServerError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {**code, "server": saved["server"]}
 
     @protected.get("/projects/{project_id}/advice")
     def capture_advice(project_id: str, kind: str | None = None) -> dict:
