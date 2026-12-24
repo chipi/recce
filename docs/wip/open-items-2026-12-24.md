@@ -54,6 +54,23 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | Two projects' jobs at once: spread over nodes, queued on one; checked on the real nodes | doing (tested on the server) |
 | A session of a different place detected ("new place?"); sessions aligned; ARKit's world map kept between sessions | open |
 
+## Import flows and the phone (owner, 2026-12-24; the milestone)
+
+The milestone: the owner shoots RAW on the iPhone, sends the photographs from the phone app into a
+project, and the whole pipeline runs with a workflow behind it.
+
+| Item | Status |
+|---|---|
+| Phone app: send photographs from the phone's library (ProRAW included) into a project, with a workflow | open |
+| Phone app: send photographs from Files, so a card reader on the phone works (the files are never on the phone) | open |
+| Studio import: browse to a folder on the Studio's machine: local disk, a card in a reader | exists for listed roots; check the browsing and RAW |
+| Studio import: a camera attached by cable, found like a card | open (a camera does not mount as a disk; needs the system's camera access) |
+| Studio import: from the browser's own computer, when the Studio runs on another machine | open |
+| Phone feedback, a few and no clutter: warn on a blurred frame; ask for a second height during the walk | open |
+| Phone feedback: small previews of the photographs just taken; the model building on the phone | later |
+| Phone: record video and take frames | later (with the frames step) |
+| A new build on the owner's phone; the X3 Studio updated; instructions for the RAW test | open |
+
 ## Robustness and observability
 
 | Item | Status |
