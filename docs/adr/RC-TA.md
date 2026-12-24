@@ -77,8 +77,8 @@ engine's Python interface, is internal and stays in the
   default) or `preview` (registered poses, the prior for held photographs).
 - **The recipe `e2e-1`** is `mesh/tsdf`, then `mesh/textured` (the fused mesh decimated and
   painted from the working images, with the poses it was fused with), then `datasheet/full`. The
-  textured mesh carries crops of the photographs: the Studio keeps it as the product
-  `mesh_textured`, and the share bundle keeps the plain mesh.
+  Studio keeps it as the product `mesh_textured`, and a share carries it in place of the plain
+  mesh (its textures are crops of the photographs without EXIF; RC-04 section 3.2).
 - **A stage's version is in its cache key** (RC-03 §1): `Stage(name, version, backends, fn)`.
 - **The share bundle is data only:** `mesh.glb` and `about.json`, built from RC-04 §3.2's
   allow-list; the gateway serves one fixed viewer page of its own at `/s/{share_id}/`. A share id

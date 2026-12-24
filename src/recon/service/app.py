@@ -876,7 +876,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if server is None:
             raise HTTPException(409, "no Recce server known: run a full pass or send server")
         rec = project.latest_reconstruction("full", status="done")
-        mesh = share_mod.mesh_path(rec / "products") if rec else None
+        mesh = share_mod.share_mesh_path(rec / "products") if rec else None
         sheet = rt.full_datasheet()
         if rec is None or mesh is None or sheet is None:
             raise HTTPException(409, "no finished full reconstruction to share")

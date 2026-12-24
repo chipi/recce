@@ -216,8 +216,7 @@ def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
     (folder / "datasheet.json").write_bytes(datasheet_bytes)
     base = Path("recce") / "reconstructions" / rec_id / "products"
     result = {"reconstruction": rec_id, "mesh": (base / f"mesh.{ext}").as_posix()}
-    # The textured mesh carries crops of the photographs; it stays a product here and the share
-    # bundle keeps the plain mesh (RC-04 section 3.2: no photographs).
+    # The textured mesh, beside the plain one; a share carries it (RC-04 section 3.2).
     if outputs.get("mesh_textured"):
         (products / "mesh_textured.glb").write_bytes(get_blob(client, outputs["mesh_textured"]))
         result["mesh_textured"] = (base / "mesh_textured.glb").as_posix()

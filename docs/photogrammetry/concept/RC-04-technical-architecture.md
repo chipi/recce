@@ -237,7 +237,9 @@ account, so the share gateway is the one part of the system meant for the open i
 - **The bundle is built from an allow-list** *(proposed)*: the chosen products reduced for the
   web (a mesh, a splat), the presentation's camera path, and the "About this model" card's fields
   from the datasheet (scale statement, coverage, accuracy, limits with photo ids replaced by
-  numbers). Photographs go only if the person adds them, with their EXIF stripped. The
+  numbers). The mesh is the textured one when the full pass made it *(owner, 2026-12-24)*: its
+  textures are crops of the photographs, re-encoded without EXIF. Whole photographs go only if the
+  person adds them, with their EXIF stripped. The
   georeference is left out unless the person opts in. File names, paths and notes never go.
 - **Two kinds** *(owner, 2026-12-22)*: **anonymous** and **protected**. What makes them hold:
   - an unguessable link: at least 128 random bits in the path, and the gateway never lists

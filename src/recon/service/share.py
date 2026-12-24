@@ -1,8 +1,10 @@
 """The share bundle: a zip of data only, `mesh.glb` and `about.json`.
 
 RC-04 section 3.2's allow-list: the mesh and the About card's fields from the datasheet (scale
-statement, coverage, accuracy, limits with photo ids replaced by numbers). No photographs, no
-georeference, no file names, paths, notes or EXIF. The share gateway owns the viewer page and loads
+statement, coverage, accuracy, limits with photo ids replaced by numbers). The mesh is the textured
+one when the full pass made it (owner, 2026-12-24): its textures are crops of the photographs,
+re-encoded without EXIF. No whole photographs, no georeference, no file names, paths, notes or
+EXIF. The share gateway owns the viewer page and loads
 these two files into it.
 """
 
@@ -77,6 +79,12 @@ def mesh_path(products: Path) -> Path | None:
         if p.is_file():
             return p
     return None
+
+
+def share_mesh_path(products: Path) -> Path | None:
+    """The mesh a share carries: the textured GLB when there is one, else the plain mesh."""
+    textured = products / "mesh_textured.glb"
+    return textured if textured.is_file() else mesh_path(products)
 
 
 def mesh_extension(data: bytes) -> str:

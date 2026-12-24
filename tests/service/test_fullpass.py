@@ -329,7 +329,7 @@ def test_an_unexpected_error_fails_the_job_rather_than_leaving_it_running(tmp_pa
         assert job["state"] == "failed" and "database is locked" in job["error"]
 
 
-def test_a_textured_mesh_is_kept_as_a_product_and_never_shared(fclient, filled, fake):
+def test_a_textured_mesh_is_kept_as_a_product_and_shared(fclient, filled, fake):
     fake.textured = b"glTF" + b"\0" * 60  # stands in for a GLB carrying crops of the photographs
     job = wait_for(fclient, filled, start(fclient, filled))
     textured = job["result"]["mesh_textured"]
@@ -341,4 +341,4 @@ def test_a_textured_mesh_is_kept_as_a_product_and_never_shared(fclient, filled, 
     resp = fclient.post(f"{API}/projects/{filled}/shares", json={"kind": "anonymous"})
     assert resp.status_code == 200, resp.text
     bundle = zipfile.ZipFile(io.BytesIO(fake.blobs[fake.shares[0]["bundle"]]))
-    assert bundle.read("mesh.glb") != fake.textured
+    assert bundle.read("mesh.glb") == fake.textured
