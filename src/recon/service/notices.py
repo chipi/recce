@@ -1,8 +1,8 @@
 """The Studio's notifications: what happened that the person should know, kept and shown in the UI.
 
-One JSON line per notice in `.studio/notices.jsonl` under the projects folder; the newest
-`KEEP` are kept. A notice has a kind (job_done, job_failed, node_offline, node_back, ...), a level
-(info, success, warning, error), a title, an optional detail and link, and whether it was read.
+One JSON line per notice in `notices.jsonl` in the Studio's home; the newest `KEEP` are kept. A
+notice has a kind (job_done, job_failed, node_offline, node_back, ...), a level (info, success,
+warning, error), a title, an optional detail and link, and whether it was read.
 In the Studio only: nothing is pushed to a phone (owner, 2026-12-24).
 """
 
@@ -20,8 +20,8 @@ log = logging.getLogger("recon.service")
 
 
 class Notices:
-    def __init__(self, root: Path, clock=time.time) -> None:
-        self.path = root / ".studio" / "notices.jsonl"
+    def __init__(self, home: Path, clock=time.time) -> None:
+        self.path = home / "notices.jsonl"
         self.clock = clock
         self._lock = threading.Lock()
 

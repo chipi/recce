@@ -75,10 +75,10 @@ def recipe_from(data: dict) -> Recipe:
 
 
 class PresetStore:
-    """The system presets, and a person's under `.studio/develop-presets/`."""
+    """The system presets, and a person's under `develop-presets/` in the Studio's home."""
 
-    def __init__(self, root: Path) -> None:
-        self.folder = root / ".studio" / "develop-presets"
+    def __init__(self, home: Path) -> None:
+        self.folder = home / "develop-presets"
 
     def _own(self) -> list[dict]:
         out = []

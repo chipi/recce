@@ -22,6 +22,10 @@
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import FlowArrow from 'phosphor-svelte/lib/FlowArrowIcon';
   import Notifications from '#lib/Notifications.svelte';
+  import CatalogMenu from '#lib/CatalogMenu.svelte';
+  import { catalogs, followCatalogs } from '#lib/catalogs.svelte.ts';
+  import Banner from '#lib/ui/Banner.svelte';
+  import { untrack } from 'svelte';
   import CaretRight from 'phosphor-svelte/lib/CaretRightIcon';
 
   let { children } = $props();
@@ -66,8 +70,23 @@
     auth.prompt = true;
   }
   // A refusal anywhere opens the prompt with the current token in it.
+  // The open catalog changed, here or elsewhere: a project page shows a project that is no longer there.
+  let seenCatalog = '';
+  $effect(() => {
+    const open = catalogs.view?.open ?? '';
+    const was = seenCatalog;
+    seenCatalog = open;
+    if (was && open && was !== open && page.url.pathname.startsWith('/projects/')) void goto('/');
+  });
+
   $effect(() => {
     if (auth.prompt) draft = auth.token;
+  });
+
+  // Once for the whole app; again with another token.
+  $effect(() => {
+    void auth.token;
+    return untrack(followCatalogs);
   });
 
   function onKey(e: KeyboardEvent) {
@@ -108,6 +127,7 @@
 <div class="shell">
   <header class="top">
     <a class="brand" href="/" aria-label="Recce Studio, projects"><i></i><span>Recce</span></a>
+    {#if frame.crumbs.length}<CatalogMenu />{/if}
     <nav class={['crumbs', !frame.crumbs.length && 'menubar']} aria-label="Where you are">
       {#if frame.crumbs.length}
         {#each frame.crumbs as c, i (i)}
@@ -115,8 +135,9 @@
           {#if c.href}<a href={c.href} class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</a>{:else}<b class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</b>{/if}
         {/each}
       {:else}
-        {#each nav as n (n.href)}
+        {#each nav as n, i (n.href)}
           <a href={n.href} class={['nav', path === n.href && 'on']} aria-current={path === n.href ? 'page' : undefined}><Icon of={n.icon} on={path === n.href} /><span class="navlabel">{n.label}</span></a>
+          {#if i === 0}<CatalogMenu />{/if}
         {/each}
       {/if}
     </nav>
@@ -184,6 +205,9 @@
     </div>
   </header>
   <main>{@render children()}</main>
+  {#if catalogs.refused}
+    <Banner floating ondismiss={() => (catalogs.refused = '')}>{catalogs.refused}</Banner>
+  {/if}
 </div>
 
 {#if paletteOpen}
@@ -281,5 +305,10 @@
     .top { flex-wrap: wrap; min-height: 48px; }
     .tabs { order: 1; flex: 1 0 100%; justify-content: space-between; overflow-x: auto; margin-bottom: var(--sp-2); }
     .tabs a { padding: 0 var(--sp-2); }
+  }
+  /* The bar's icons stay on one row down to a 390 px phone. */
+  @media (max-width: 440px) {
+    .top { gap: var(--sp-1); }
+    .crumbs.menubar { gap: 2px; }
   }
 </style>

@@ -70,7 +70,7 @@ struct SettingsView: View {
                     ForEach(stored) { r in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(r.projectName).font(.subheadline.weight(.semibold))
-                            Text("\(r.id) · \(r.waiting) to send · \(r.rejected) rejected · " + ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)
+                            Text("\(r.id) · \(r.waiting) \(r.held.map { "· \($0)" } ?? "to send") · \(r.rejected) rejected · " + ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)
                                  + (r.ended ? " · ended" : " · in progress"))
                                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                         }
@@ -130,7 +130,7 @@ struct ProjectPicker: View {
         NavigationStack {
             List {
                 // The few projects changed last; the rest are a tap away (owner, 2026-12-24).
-                Section("Recent") {
+                Section(app.catalog?.name ?? "Recent") {
                     ForEach(ProjectSummary.recent(app.projects)) { project in
                         ProjectRow(project: project, chosen: project.id == app.project?.id) { choose(project) }
                     }
@@ -146,7 +146,7 @@ struct ProjectPicker: View {
                         NavigationLink("Other projects") { AllProjects(onChoose: choose) }
                     }
                 }
-                if let message = app.message { Section { MessageLine(text: message) } }
+                if let message = app.message ?? app.catalogNotice { Section { MessageLine(text: message) } }
             }
             .navigationTitle("Project")
             .toolbar { Button("Done") { dismiss() } }

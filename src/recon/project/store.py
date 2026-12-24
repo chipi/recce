@@ -97,7 +97,7 @@ def _import_summary(header: str | None) -> dict:
     return {"import": found} if isinstance(found, dict) else {}
 
 
-def _workflow_ref(found: object) -> dict:
+def workflow_ref(found: object) -> dict:
     if (
         isinstance(found, dict)
         and isinstance(found.get("id"), str)
@@ -105,6 +105,10 @@ def _workflow_ref(found: object) -> dict:
     ):
         return {"id": found["id"], "version": found["version"]}
     return dict(DEFAULT_WORKFLOW)
+
+
+class MissingCatalogError(ProjectError):
+    """The projects folder is not there; nothing is made in its place."""
 
 
 class Project:
@@ -118,7 +122,7 @@ class Project:
         # project without deleting it.
         self.tags: list[str] = list(meta.get("tags") or [])
         self.archived: bool = bool(meta.get("archived", False))
-        self.workflow: dict = _workflow_ref(meta.get("workflow"))
+        self.workflow: dict = workflow_ref(meta.get("workflow"))
         self._lock = threading.Lock()
         self._migrate()
 
@@ -242,7 +246,7 @@ class Project:
         if archived is not None:
             meta["archived"] = self.archived = archived
         if workflow is not None:
-            meta["workflow"] = self.workflow = _workflow_ref(workflow)
+            meta["workflow"] = self.workflow = workflow_ref(workflow)
             self.log(f"workflow: {workflow['id']} version {workflow['version']}")
         atomic_write(path, json.dumps(meta, indent=2).encode())
         self.log(f"catalog: name={self.name!r} tags={self.tags} archived={self.archived}")
@@ -582,6 +586,11 @@ class Project:
             ).fetchall()
         return [{**self._job_row(r), "server_job": r["server_job"]} for r in rows]
 
+    def open_runs(self) -> list[str]:
+        with self.db() as conn:
+            rows = conn.execute("select id from runs where ended_at is null").fetchall()
+        return [r["id"] for r in rows]
+
     def running_job(self) -> str | None:
         with self.db() as conn:
             row = conn.execute(
@@ -644,13 +653,16 @@ class Project:
 
 
 class ProjectStore:
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, create: bool = True) -> None:
         self.root = root or projects_root()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
     def list(self) -> list[Project]:
         out = []
+        if not self.root.is_dir():  # a catalog's disk taken out while it is open
+            return out
         for child in sorted(self.root.iterdir()):
             if child.name.startswith(".") or not (child / "recce" / "project.json").is_file():
                 continue
@@ -699,9 +711,14 @@ class ProjectStore:
                 z.write(path, arc.as_posix())
         return out
 
+    def _check_there(self) -> None:
+        if not self.root.is_dir():
+            raise MissingCatalogError(f"{self.root} is not there")
+
     def import_archive(self, archive: Path) -> Project:
         """A project exported by a Studio, as a new project here: a fresh id if this Studio has
         that one already; the folder name gets a suffix if it is taken."""
+        self._check_there()
         staging = self.root / f".importing-{new_id('imp')}"
         staging.mkdir()
         try:
@@ -736,6 +753,7 @@ class ProjectStore:
         name = name.strip()
         if not name or len(name) > 200:
             raise ProjectError("name must be 1 to 200 characters")
+        self._check_there()
         pid = new_id("prj")
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "project"
         # Made whole in a hidden folder, which list() skips, then renamed into place: a request
@@ -752,7 +770,7 @@ class ProjectStore:
             "purpose": "measurement",
             "stays_home": True,
             "default_workflow": None,
-            "workflow": _workflow_ref(workflow),
+            "workflow": workflow_ref(workflow),
             "frame": {"id": None, "georeference": None},
         }
         (staging / "recce" / "project.json").write_text(json.dumps(meta, indent=2))

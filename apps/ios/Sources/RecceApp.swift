@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct RecceApp: App {
     @StateObject private var app = AppState()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(app)
                 .onOpenURL { app.open($0) }
+                .onChange(of: scenePhase) { _, phase in if phase == .active { app.cameToForeground() } }
                 .task {
                     #if DEBUG
                     // `simctl launch <device> <bundle> -pairURL 'recce://pair?…'` pairs without the system's open prompt.
@@ -45,7 +47,7 @@ struct RootView: View {
             case .splash: SplashView()
             case .pair: PairView()
             case .start: StartView()
-            case .capture: CaptureView(live: app.live, capture: app.capture)
+            case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
             case .end: EndRunView()
             }
         }

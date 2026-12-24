@@ -1,8 +1,8 @@
 """The Studio's link to its Recce server: the saved connection, and the render nodes through it.
 
-The Studio keeps one server (address and token) in `.studio/server.json` under the projects
-folder, readable by its owner only, so a full pass needs no token typed and the Nodes page can show
-and steer the server's render nodes (RFC-0020). Nothing here reaches a node: pausing, resuming and
+The Studio keeps one server (address and token) in `server.json` in its home, readable by its
+owner only, so a full pass needs no token typed and the Nodes page can show and steer the server's
+render nodes (RFC-0020). Nothing here reaches a node: pausing, resuming and
 unpairing go to the server, and a node learns of them the next time it asks for work.
 """
 
@@ -20,12 +20,12 @@ class NoServerError(Exception):
     """No Recce server is saved yet."""
 
 
-def path(root: Path) -> Path:
-    return root / ".studio" / "server.json"
+def path(home: Path) -> Path:
+    return home / "server.json"
 
 
-def load(root: Path) -> dict | None:
-    p = path(root)
+def load(home: Path) -> dict | None:
+    p = path(home)
     if not p.is_file():
         return None
     try:
@@ -35,16 +35,16 @@ def load(root: Path) -> dict | None:
     return data if data.get("server") and data.get("token") else None
 
 
-def save(root: Path, server: str, token: str) -> None:
-    p = path(root)
+def save(home: Path, server: str, token: str) -> None:
+    p = path(home)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump({"server": server.rstrip("/"), "token": token}, f)
 
 
-def forget(root: Path) -> None:
-    path(root).unlink(missing_ok=True)
+def forget(home: Path) -> None:
+    path(home).unlink(missing_ok=True)
 
 
 def loopback(server: str) -> str:

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { catalogs, openName } from '#lib/catalogs.svelte.ts';
+  import Books from 'phosphor-svelte/lib/BooksIcon';
   import { api, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
   import { defaultWorkflowId } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
@@ -69,14 +71,18 @@
     }, 'Import');
   }
 
+  // An answer for the catalog that was open before must not replace the new one's.
+  let asked = 0;
   async function load() {
+    const turn = ++asked;
     error = '';
     try {
-      rows = await api.projects();
+      const got = await api.projects();
+      if (turn === asked) rows = got;
     } catch (e) {
-      error = (e as Error).message;
+      if (turn === asked) error = (e as Error).message;
     } finally {
-      loaded = true;
+      if (turn === asked) loaded = true;
     }
   }
   async function loadWorkflows() {
@@ -92,6 +98,21 @@
     void auth.token;
     load();
     void loadWorkflows();
+  });
+  let seen = catalogs.generation;
+  $effect(() => {
+    if (catalogs.generation === seen) return;
+    seen = catalogs.generation;
+    untrack(() => {
+      rows = [];
+      loaded = false;
+      tag = null;
+      menu = null;
+      dialog = null;
+      for (const c of caches.values()) c.dispose();
+      caches.clear();
+      void load();
+    });
   });
   // One cache per project: each card shows that project's latest photograph.
   const caches = new Map<string, ThumbCache>();
@@ -149,6 +170,11 @@
 </script>
 
 <Page wide title="Projects" lede="Each project holds the photographs of one place, every run of them, and what Recce made from them.">
+  {#snippet context()}
+    {#if openName()}
+      <a class="catalog" href="/settings#catalogs" title="Catalogs and storage"><Icon of={Books} size={14} />Catalog: {openName()}</a>
+    {/if}
+  {/snippet}
   {#snippet actions()}
     <label class="search">
       <Icon of={MagnifyingGlass} />
@@ -292,6 +318,7 @@
 </Page>
 
 <style>
+  .catalog { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: start; font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .search { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-dim); }
   .filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
   .filters .seg { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; }

@@ -685,7 +685,7 @@ def test_a_preset_saved_before_curves_still_loads(client, app):
         "kind": "look",
         "recipe": {"recipe": 1, "wb": None, "exposure": 0.5, "grade": [0.0] * 9},
     }
-    folder = app.state.store.root / ".studio" / "develop-presets"
+    folder = app.state.catalogs.home / "develop-presets"
     folder.mkdir(parents=True)
     (folder / "old-1.json").write_text(json.dumps(old))
     listed = client.get(f"{API}/develop/presets").json()["presets"][-1]

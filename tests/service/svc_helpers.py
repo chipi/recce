@@ -94,6 +94,8 @@ def make_app(tmp_path: Path, **kw):
         return sessions[-1]
 
     kw.setdefault("preview_factory", factory)
+    kw.setdefault("home", tmp_path / "home")
+    assert kw["home"].is_relative_to(tmp_path), "a test's Studio home stays in its tmp folder"
     app = create_app(projects_dir=tmp_path / "projects", launch_token=TOKEN, **kw)
     app.state.sessions = sessions
     return app
@@ -164,15 +166,14 @@ class LiveServer:
         self.thread.join(10)
 
 
-def collect_events(url: str, want: int, timeout: float = 10.0):
+def collect_events(url: str, want: int, timeout: float = 10.0, headers: dict | None = None):
     """Start reading an event stream; returns (list, ready, done) filled by a thread."""
     events: list[tuple[str, dict]] = []
     ready, done = threading.Event(), threading.Event()
 
     def read() -> None:
         etype = None
-        headers = {"Authorization": f"Bearer {TOKEN}"}
-        with httpx.stream("GET", url, headers=headers, timeout=timeout) as resp:
+        with httpx.stream("GET", url, headers=headers or AUTH, timeout=timeout) as resp:
             for line in resp.iter_lines():
                 if line.startswith(": connected"):
                     ready.set()

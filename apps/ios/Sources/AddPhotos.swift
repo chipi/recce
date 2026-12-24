@@ -115,9 +115,12 @@ struct AddPhotosView: View {
                 message = "This phone is not paired with a Studio."
                 return
             }
-            guard let project = await app.projectForPhotographs() else { return }
-            projectName = project.name
-            await sending.send(sources, to: project.id, client: client, device: UIDevice.current.name, workflow: workflow)
+            await app.holdingCatalog {
+                guard let project = await app.projectForPhotographs() else { return }
+                projectName = project.name
+                await sending.send(sources, to: project.id, client: client, device: UIDevice.current.name,
+                                   workflow: workflow)
+            }
         }
     }
 }

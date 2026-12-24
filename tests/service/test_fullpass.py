@@ -413,9 +413,7 @@ def test_the_saved_server_and_its_nodes(tmp_path):
         body = {"server": "http://srv:8711/", "token": stand_in}
         saved = c.post(f"{API}/server", json=body).json()
         assert saved == {"server": "http://srv:8711", "reachable": True, "name": "dev-server"}
-        stored = tmp_path / "projects" / ".studio" / "server.json"
-        if not stored.exists():
-            stored = next(tmp_path.rglob("server.json"))
+        stored = tmp_path / "home" / "server.json"
         assert oct(os.stat(stored).st_mode & 0o777) == "0o600"
         assert c.get(f"{API}/nodes").json()["nodes"][0]["name"] == "x3"
         assert c.post(f"{API}/nodes/abc/pause").status_code == 200

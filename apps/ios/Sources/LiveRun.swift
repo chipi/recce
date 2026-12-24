@@ -74,26 +74,16 @@ final class LiveRun: ObservableObject {
         stop()
         status = [:]; gaps = []; newlyHeld = []; indexOf = [:]; early = [:]
         task = Task { [weak self] in
-            var delay: UInt64 = 1
-            while !Task.isCancelled {
-                do {
+            await EventStream.follow(
+                open: { try await client.eventLines(projectID: projectID) },
+                connected: {
                     // Subscribe first, then read the list: a gaps_updated in between is not lost.
-                    let lines = try await client.eventLines(projectID: projectID).lines
                     self?.connected = true
                     try? await self?.reloadGaps(client: client, projectID: projectID)
                     try? await self?.reloadPlaced(client: client, projectID: projectID, runID: runID)
-                    delay = 1
-                    var parser = EventParser()
-                    for try await line in lines {
-                        if let (event, data) = parser.feed(line) { self?.handle(event, data, runID: runID) }
-                    }
-                } catch {
-                    Self.log.error("event stream: \(error.localizedDescription, privacy: .public)")
-                }
-                self?.connected = false
-                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-                delay = min(delay * 2, 30)
-            }
+                },
+                event: { self?.handle($0, $1, runID: runID) },
+                disconnected: { self?.connected = false })
         }
     }
 
@@ -174,6 +164,39 @@ final class LiveRun: ObservableObject {
             setGaps(obj["gaps"])
         default:
             break
+        }
+    }
+}
+
+/// Follows one of the Studio's event streams until cancelled, reconnecting with a growing delay.
+@MainActor
+enum EventStream {
+    private static let log = Logger(subsystem: "io.github.chipi.recce.capture", category: "events")
+
+    /// `endsWhenMissing` gives up on a 404: a Studio that has no such stream.
+    static func follow(open: @MainActor () async throws -> URLSession.AsyncBytes,
+                       endsWhenMissing: Bool = false,
+                       connected: @MainActor () async -> Void,
+                       event: @MainActor (String, String) async -> Void,
+                       disconnected: @MainActor () -> Void = {}) async {
+        var delay: UInt64 = 1
+        while !Task.isCancelled {
+            do {
+                let lines = try await open().lines
+                await connected()
+                delay = 1
+                var parser = EventParser()
+                for try await line in lines {
+                    if let (name, data) = parser.feed(line) { await event(name, data) }
+                }
+            } catch StudioError.http(404, _) where endsWhenMissing {
+                return
+            } catch {
+                log.error("event stream: \(error.localizedDescription, privacy: .public)")
+            }
+            disconnected()
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            delay = min(delay * 2, 30)
         }
     }
 }

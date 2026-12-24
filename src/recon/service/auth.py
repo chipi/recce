@@ -91,9 +91,13 @@ class Auth:
     def valid(self, token: str | None) -> bool:
         if not token:
             return False
-        if self.launch_token and hmac.compare_digest(token, self.launch_token):
-            return True
-        return _digest(token) in self._tokens
+        return self.is_launch(token) or _digest(token) in self._tokens
+
+    def is_launch(self, token: str | None) -> bool:
+        """The Studio's own token, not a paired phone's."""
+        if not token or not self.launch_token:
+            return False
+        return hmac.compare_digest(token, self.launch_token)
 
     def _save(self) -> None:
         self._file.parent.mkdir(parents=True, exist_ok=True)

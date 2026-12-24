@@ -46,7 +46,10 @@ def test_the_list_carries_the_catalogue_and_who_uses_what(client, project):
     assert set(body["catalogue"]) == {"phases", "steps"}
     assert body["workflows"][0]["id"] == "iphone"
     row = body["workflows"][0]
-    assert set(row) == {"id", "name", "system", "version", "description", "used_by"}
+    assert set(row) == {
+        "id", "name", "system", "version", "description", "used_by", "used_elsewhere",
+    }  # fmt: skip
+    assert row["used_elsewhere"] == 0
     assert row["used_by"] == {"1": [{"id": project, "name": "Test place"}]}
     assert body["workflows"][1]["used_by"] == {}
 

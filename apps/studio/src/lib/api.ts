@@ -118,6 +118,16 @@ export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
 export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
 export type Advice = { kind: CaptureKind; summary: string; items: AdviceItem[]; photos: number };
 
+/** A catalog of projects (ADR-0004); the figures are null while measured or when the folder is missing. */
+export type Disk = { free_bytes: number; total_bytes: number };
+export type Catalog = { id: string; name: string; path: string; exists: boolean; open: boolean; projects: number | null; bytes: number | null; disk: Disk | null };
+export type CatalogsView = { open: string; catalogs: Catalog[] };
+export type CatalogParts = { originals: number | null; results: number | null; caches: number | null; catalog: number | null };
+export type StorageView = {
+  home: { path: string; bytes: number | null; disk: Disk | null };
+  catalog: { id: string; name: string; path: string; bytes: number | null; disk: Disk | null; parts: CatalogParts | null };
+};
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
   if (init.body) headers['Content-Type'] = 'application/json';
@@ -409,7 +419,22 @@ export type Sequenced = StudioEvent & { seq?: number };
 const enc = encodeURIComponent;
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
+/** For routes whose answer is not read: it may be empty. */
+async function send(path: string, init: RequestInit): Promise<void> {
+  const headers: Record<string, string> = { ...authHeaders(), ...(init.body ? { 'Content-Type': 'application/json' } : {}) };
+  const res = await fetch(API_BASE + path, { ...init, headers });
+  if (!res.ok) await fail(res);
+}
+
 export const api = {
+  catalogs: (signal?: AbortSignal) => request<CatalogsView>('/catalogs', { signal }),
+  createCatalog: (name: string, path?: string) => request<CatalogsView>('/catalogs', json({ name, path })),
+  openCatalog: (id: string) => request<CatalogsView>(`/catalogs/${enc(id)}/open`, { method: 'POST' }),
+  renameCatalog: (id: string, name: string) => send(`/catalogs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  /** Takes it off the list; with `confirm` (its name) its folder is deleted too. */
+  removeCatalog: (id: string, confirm?: string) =>
+    send(`/catalogs/${enc(id)}${confirm === undefined ? '' : `?delete_files=true&confirm=${enc(confirm)}`}`, { method: 'DELETE' }),
+  storage: (signal?: AbortSignal) => request<StorageView>('/storage', { signal }),
   health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),
   pairingStart: () => request<PairingStart>('/pairing/start', { method: 'POST' }),
   // The QR needs the bearer token, which an <img src> cannot send: fetch it and show a blob URL.
@@ -599,6 +624,15 @@ export function subscribe(
   projectId: string,
   handlers: { event: (e: Sequenced) => void; state: (connected: boolean) => void }
 ): () => void {
+  return stream(`/projects/${projectId}/events`, handlers);
+}
+
+/** The Studio's own events, not a project's. */
+export function subscribeStudio(handlers: { event: (e: { type: string; data: unknown }) => void; state: (connected: boolean) => void }): () => void {
+  return stream('/events', handlers);
+}
+
+function stream<E>(path: string, handlers: { event: (e: E) => void; state: (connected: boolean) => void }): () => void {
   let stopped = false;
   let conn: AbortController | null = null;
 
@@ -613,7 +647,7 @@ export function subscribe(
       };
       try {
         feed();
-        const res = await fetch(`${API_BASE}/projects/${projectId}/events`, {
+        const res = await fetch(API_BASE + path, {
           headers: { ...authHeaders(), Accept: 'text/event-stream' },
           signal: conn.signal
         });
@@ -631,7 +665,7 @@ export function subscribe(
           buf = rest;
           for (const f of frames) {
             const parsed = parseFrame(f);
-            if (parsed) handlers.event(parsed as Sequenced);
+            if (parsed) handlers.event(parsed as E);
           }
         }
       } catch {

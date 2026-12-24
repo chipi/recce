@@ -72,3 +72,12 @@ backed-up one (owner, 2026-12-24).
   must not be lost; results cost compute to make again; caches cost nothing.
 - The routes gain `/catalogs` (list, create, open, rename, move, remove) and `/storage`; a
   project's routes stay as they are and answer for the open catalog.
+
+## Amendment (2026-12-24)
+
+- The default catalog is the folder the Studio has always used (`$RECCE_PROJECTS_DIR`, else
+  `~/Recce`), not `$RECCE_DATA_DIR/projects`.
+- One Studio process serves a home, enforced by a lock.
+- Only the Studio's own token changes catalogs.
+- `--projects-dir` seeds the list and does not change the open catalog.
+- Moving a catalog comes with the storage locations (phase B).

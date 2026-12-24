@@ -290,10 +290,11 @@ def _text(value: object, what: str, limit: int, empty: bool = False) -> str:
 
 
 class WorkflowStore:
-    """System workflows from the package, a person's from `.studio/workflows/`, every version."""
+    """System workflows from the package, a person's from `workflows/` in the Studio's home, every
+    version."""
 
-    def __init__(self, root: Path, presets: Callable[[], Iterable[str]] = tuple) -> None:
-        self.folder = root / ".studio" / "workflows"
+    def __init__(self, home: Path, presets: Callable[[], Iterable[str]] = tuple) -> None:
+        self.folder = home / "workflows"
         self._presets = presets  # a person's develop presets, beside the system ones
         self._lock = threading.RLock()
 

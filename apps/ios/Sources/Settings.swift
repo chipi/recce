@@ -22,6 +22,7 @@ enum Prefs {
     static let schemeKey = "studioScheme"
     static let runKey = "activeRun"
     static let projectKey = "lastProject"
+    static let catalogKey = "openCatalog"
     static let uploadLaterKey = "uploadLater"
 
     /// Upload later: Video keeps frames whatever the queue holds; the phone stores them until they are sent.

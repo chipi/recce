@@ -19,7 +19,8 @@ struct StartView: View {
                         Circle().fill(Ink.truth).frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.studioName ?? "Studio").font(.headline)
-                            Text(app.address).font(.footnote.monospaced()).foregroundStyle(Ink.dim).lineLimit(1)
+                            Text([app.address, app.catalog?.name].compactMap { $0 }.joined(separator: " · "))
+                                .font(.footnote.monospaced()).foregroundStyle(Ink.dim).lineLimit(1)
                         }
                     }
                 }
@@ -42,13 +43,13 @@ struct StartView: View {
                 .padding(.top, 16)
                 Text("Video: a frame every 15 cm or 10° · up to \(rate, specifier: "%g") a second")
                     .font(.footnote).foregroundStyle(Ink.dim).frame(maxWidth: .infinity)
-                Button { adding = true } label: {
+                Button { app.catalogNotice = nil; adding = true } label: {
                     Text("Add photographs").font(.headline).frame(maxWidth: .infinity).frame(height: 54)
                         .background(Color(red: 0.106, green: 0.125, blue: 0.161), in: Capsule())
                 }
                 .disabled(app.busy)
                 .padding(.top, 8)
-                MessageLine(text: app.message)
+                MessageLine(text: app.message ?? app.catalogNotice)
             }
             .padding(.horizontal, 20)
             .padding(.top, 24)
@@ -103,8 +104,7 @@ struct EndRunView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("RUN ENDED · \(s?.runID ?? "")").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
-                Text(s.map { $0.sending > 0 ? "Sending to the Studio" : $0.reached == $0.taken ? "All photographs reached the Studio" : "\($0.reached) of \($0.taken) reached the Studio" } ?? "")
-                    .font(.title.weight(.heavy))
+                if let s { EndTitle(queue: app.queue, summary: s) }
                 SendingLine(queue: app.queue)
                 HStack(spacing: 10) {
                     stat("\(s?.taken ?? 0)", "taken")
@@ -173,7 +173,8 @@ struct EndRunView: View {
                     .padding(14)
                     .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 18))
                 }
-                if let s, !s.gaps.isEmpty {
+                // Not once the Studio has opened a catalog without this project.
+                if let s, !s.gaps.isEmpty, s.projectID == app.project?.id {
                     Button {
                         Task { await app.startCapture(guided: true) }
                     } label: {
@@ -206,6 +207,23 @@ struct EndRunView: View {
     }
 }
 
+private struct EndTitle: View {
+    @ObservedObject var queue: UploadQueue
+    let summary: AppState.RunSummary
+
+    var body: some View {
+        Text(title).font(.title.weight(.heavy))
+    }
+
+    private var title: String {
+        if summary.sending > 0 {
+            return queue.heldNote(runID: summary.runID) == nil ? "Sending to the Studio" : "Photographs stay on the phone"
+        }
+        return summary.reached == summary.taken ? "All photographs reached the Studio"
+            : "\(summary.reached) of \(summary.taken) reached the Studio"
+    }
+}
+
 /// While the queue still holds photographs of ended runs: how many, and what happens next.
 struct SendingLine: View {
     @ObservedObject var queue: UploadQueue
@@ -213,8 +231,9 @@ struct SendingLine: View {
     var body: some View {
         if queue.waitingElsewhere > 0 {
             HStack(spacing: 8) {
-                ProgressView().tint(.white)
-                Text("\(queue.waitingElsewhere) still on the phone · the run ends at the Studio when they arrive")
+                if queue.heldElsewhere == nil { ProgressView().tint(.white) }
+                Text("\(queue.waitingElsewhere) still on the phone · "
+                     + (queue.heldElsewhere ?? "the run ends at the Studio when they arrive"))
                     .font(.footnote).foregroundStyle(Ink.dim)
             }
         }

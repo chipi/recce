@@ -63,7 +63,7 @@ def test_paired_token_survives_a_restart(tmp_path):
     with TestClient(app, headers=AUTH) as c:
         code = c.post(f"{API}/pairing/start").json()["code"]
         token = TestClient(app).post(f"{API}/pair", json={"code": code}).json()["token"]
-    stored = (tmp_path / "projects" / ".studio" / "tokens.json").read_text()
+    stored = (tmp_path / "home" / "tokens.json").read_text()
     assert token not in stored  # only the hash is kept
     restarted = TestClient(make_app(tmp_path))
     ok = restarted.get(f"{API}/projects", headers={"Authorization": f"Bearer {token}"})

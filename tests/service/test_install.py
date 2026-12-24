@@ -59,7 +59,7 @@ def test_the_curl_pin_and_the_line():
 
 def test_a_pairing_code_comes_with_the_install_line(tmp_path, dist, monkeypatch):
     app = make_app(tmp_path, agent_dist=dist, hosts=lambda: ["10.0.0.2"], port=8710)
-    nodes.save(tmp_path / "projects", "http://s:8711", "tok")
+    nodes.save(tmp_path / "home", "http://s:8711", "tok")
     monkeypatch.setattr(nodes, "pair_code", lambda server: {"code": "123456", "expires_in_s": 600})
     with TestClient(app, headers=AUTH) as c:
         got = c.post("/api/v1/nodes/pair-code").json()
@@ -87,7 +87,7 @@ def test_the_pairing_answer_adds_the_servers_line_when_it_has_the_same_build(
     tmp_path, dist, monkeypatch
 ):
     app = make_app(tmp_path, agent_dist=dist, hosts=lambda: ["10.0.0.2"], port=8710)
-    nodes.save(tmp_path / "projects", "http://s:8711", "tok")
+    nodes.save(tmp_path / "home", "http://s:8711", "tok")
     monkeypatch.setattr(nodes, "pair_code", lambda server: {"code": "123456", "expires_in_s": 600})
     monkeypatch.setattr(install, "server_build", lambda server: "abc123")
     with TestClient(app, headers=AUTH) as c:

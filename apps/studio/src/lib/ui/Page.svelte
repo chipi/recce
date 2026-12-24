@@ -2,12 +2,13 @@
   // A document page in the frame (library, report, jobs, shares, import, settings): a heading
   // with its one-line purpose, actions at the right, then the content at a reading width.
   import type { Snippet } from 'svelte';
-  let { title, lede, actions, children, wide = false, full = false }: { title: string; lede?: string; actions?: Snippet; children: Snippet; wide?: boolean; full?: boolean } = $props();
+  let { title, lede, context, actions, children, wide = false, full = false }: { title: string; lede?: string; context?: Snippet; actions?: Snippet; children: Snippet; wide?: boolean; full?: boolean } = $props();
 </script>
 
 <div class={['page', wide && 'wide', full && 'full']}>
   <header>
     <div class="titles">
+      {@render context?.()}
       <h1>{title}</h1>
       {#if lede}<p class="note">{lede}</p>{/if}
     </div>

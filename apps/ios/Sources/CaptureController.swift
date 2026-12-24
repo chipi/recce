@@ -272,6 +272,12 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     static let keepAfterMetres: Float = 0.15
     static let keepAfterDegrees: Float = 10
     static let maxWaiting = 5
+
+    /// Live upload waits for the Studio to catch up. A held run is not catching up: its photographs stay
+    /// on the phone, so the capture goes on.
+    nonisolated static func mayTake(later: Bool, waiting: Int, held: Bool) -> Bool {
+        later || held || waiting <= maxWaiting
+    }
     static let switchToLaterAfter = 15
     static let warnBelowBytes: Int64 = 1_000_000_000
     static let stopBelowBytes: Int64 = 300_000_000
@@ -306,7 +312,8 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             Prefs.uploadLater = true
             note = "The upload fell behind: frames are stored on the phone and sent when they can be."
         }
-        guard Prefs.uploadLater || app.queue.waiting <= Self.maxWaiting else { pacing = "waiting for upload"; return }
+        guard Self.mayTake(later: Prefs.uploadLater, waiting: app.queue.waiting, held: app.queue.heldCurrent != nil)
+        else { pacing = "waiting for upload"; return }
         guard frame.timestamp - lastKeptAt >= 1 / Prefs.autoRate else { return }
         if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }
         pacing = nil

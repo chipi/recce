@@ -144,3 +144,17 @@ def test_the_qr_route_does_not_extend_the_code(tmp_path):
         assert c.get(f"{API}/pairing/qr").status_code == 200
         now[0] += 51
         assert c.post(f"{API}/pair", json={"code": code}).status_code == 403
+
+
+def test_the_certificate_and_the_catalog_list_live_in_the_home(monkeypatch, tmp_path):
+    _run_cli(monkeypatch, tmp_path, ["--host", ANY, "--home", str(tmp_path / "elsewhere")])
+    assert (tmp_path / "elsewhere" / "tls" / "key.pem").is_file()
+    listed = json.loads((tmp_path / "elsewhere" / "catalogs.json").read_text())
+    assert [c["path"] for c in listed["catalogs"]] == [str(tmp_path / "p")]
+    assert not (tmp_path / "p" / ".studio").exists()
+
+
+def test_a_studio_from_before_the_home_keeps_its_certificate(monkeypatch, tmp_path):
+    pin = tls.load_or_create(tmp_path / "p" / ".studio" / "tls", HOSTS).pin
+    _run_cli(monkeypatch, tmp_path, ["--host", ANY, "--home", str(tmp_path / "moved")])
+    assert tls.load_or_create(tmp_path / "moved" / "tls", HOSTS).pin == pin

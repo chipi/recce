@@ -46,6 +46,10 @@ final class AppState: ObservableObject {
     @Published var address: String
     @Published var studioName: String?
     @Published var projects: [ProjectSummary] = []
+    /// The catalog the Studio has open, as last read; nil from a Studio without catalogs.
+    @Published private(set) var catalog: OpenCatalog?
+    /// Says that the Studio opened another catalog, until the next action.
+    @Published var catalogNotice: String?
     @Published private(set) var run: RunState?
     @Published var message: String?
     @Published var busy = false
@@ -53,6 +57,9 @@ final class AppState: ObservableObject {
     @Published var pinToCompare: String?
 
     let queue = UploadQueue()
+    private var hold = CatalogHold()
+    private var catalogEvents: Task<Void, Never>?
+    private var lastSync: Task<Void, Error>?
     private(set) var token: String?
     private(set) var scheme: String
     private let pinning: PinningDelegate
@@ -70,8 +77,11 @@ final class AppState: ObservableObject {
         }
         if let data = UserDefaults.standard.data(forKey: Prefs.projectKey),
            let saved = try? JSONDecoder().decode(ProjectSummary.self, from: data) { project = saved }
+        catalog = UserDefaults.standard.data(forKey: Prefs.catalogKey)
+            .flatMap { try? JSONDecoder().decode(OpenCatalog.self, from: $0) }
         let saved = UserDefaults.standard.data(forKey: Prefs.runKey).flatMap { try? JSONDecoder().decode(RunState.self, from: $0) }
         Self.migrate(saved)
+        queue.openCatalog(catalog?.id)  // the one a later read is compared with
         queue.load(client: token == nil ? nil : client)
         guard token != nil else { return }
         afterSplash = .start
@@ -81,6 +91,7 @@ final class AppState: ObservableObject {
             queue.resume(runID: saved.runID)
             live.start(client: client, projectID: saved.projectID, runID: saved.runID)
         }
+        followCatalog()
     }
 
     var client: StudioClient? {
@@ -169,7 +180,7 @@ final class AppState: ObservableObject {
     private func paired(_ result: PairResult, address: String, scheme: String, pin: String?) {
         Keychain.save(token: result.token)
         if let pin { Keychain.save(pin, as: Keychain.pinAccount) } else { Keychain.delete(Keychain.pinAccount) }
-        if result.studioName != studioName || address != self.address { project = nil; UserDefaults.standard.removeObject(forKey: Prefs.projectKey) }
+        if result.studioName != studioName || address != self.address { forgetProject(); forgetCatalog() }
         pinning.pin = pin
         token = result.token
         self.scheme = scheme
@@ -179,6 +190,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(result.studioName, forKey: Prefs.studioNameKey)
         if let client { queue.updateClient(client) }
         stage = run == nil ? .start : .capture
+        followCatalog()
     }
 
     func splashDone() {
@@ -187,15 +199,23 @@ final class AppState: ObservableObject {
     }
 
     func choose(_ p: ProjectSummary) {
+        catalogNotice = nil
+        remember(p)
+    }
+
+    private func remember(_ p: ProjectSummary) {
         project = p
         if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Prefs.projectKey) }
     }
 
     /// Starts a run in the chosen project, or in a new one named for today when none is chosen.
     func startCapture(guided: Bool = false) async {
-        guard let project = await projectForPhotographs() else { return }
-        self.guided = guided
-        await startRun(in: project, withDepth: CaptureController.depthSupported)
+        catalogNotice = nil
+        await holdingCatalog {
+            guard let project = await projectForPhotographs() else { return }
+            self.guided = guided
+            await startRun(in: project, withDepth: CaptureController.depthSupported)
+        }
     }
 
     /// The chosen project, or a new one named for today when none is chosen.
@@ -212,39 +232,129 @@ final class AppState: ObservableObject {
 
     /// Re-reads the chosen project, so its photograph count is current; silent when the Studio is away.
     func refreshProject() async {
-        guard let client, let all = try? await client.projects(), let now = all.first(where: { $0.id == project?.id })
-        else { return }
-        choose(now)
+        try? await syncCatalog()
+    }
+
+    /// Reads which catalog the Studio has open, then its projects; one read at a time, in the order asked.
+    private func syncCatalog() async throws {
+        let previous = lastSync
+        let next = Task {
+            _ = await previous?.result
+            try await readCatalog()
+        }
+        lastSync = next
+        try await next.value
+    }
+
+    private func readCatalog() async throws {
+        guard let client, token != nil else { return }
+        let applies = hold.mayApply(capturing: run != nil)
+        let open = try await client.catalogs()
+        guard client.base == self.client?.base, client.token == token else { return }
+        // Told even while the reload waits: a change is when the upload queue tries held runs again.
+        queue.openCatalog(open?.id)
+        guard applies else { return }
+        let list = try await client.projects()
+        // Another Studio, or a capture started, while the answer was on its way.
+        guard client.base == self.client?.base, client.token == token, hold.mayApply(capturing: run != nil) else { return }
+        let was = catalog
+        setCatalog(open)
+        projects = list
+        if OpenCatalog.dropsProject(project?.id, was: was?.id, now: open?.id, listed: list.map(\.id)) {
+            forgetProject()
+        } else if let now = list.first(where: { $0.id == project?.id }) {
+            remember(now)
+        }
+        if let was, let open, was.id != open.id { catalogNotice = "The Studio opened \(open.name)" }
+    }
+
+    /// Runs work that sends or takes photographs: a catalog reload waits for it.
+    func holdingCatalog(_ work: () async -> Void) async {
+        hold.begin()
+        await work()
+        hold.end()
+        applyOwedCatalog()
+    }
+
+    private func applyOwedCatalog() {
+        if hold.owed { Task { try? await syncCatalog() } }
+    }
+
+    /// Follows the Studio's event stream; each (re)connection reads the catalog again.
+    private func followCatalog() {
+        catalogEvents?.cancel()
+        guard let client, token != nil else { return }
+        catalogEvents = Task { [weak self] in
+            await EventStream.follow(
+                open: { try await client.eventLines() },
+                endsWhenMissing: true,
+                connected: { try? await self?.syncCatalog() },
+                event: { name, data in
+                    if OpenCatalog.opened(event: name, data: data) != nil { try? await self?.syncCatalog() }
+                })
+        }
+    }
+
+    /// iOS drops the stream while the app is away.
+    func cameToForeground() {
+        queue.retryHeld()
+        followCatalog()
+        Task { try? await syncCatalog() }
+    }
+
+    private func setCatalog(_ new: OpenCatalog?) {
+        catalog = new
+        if let new, let data = try? JSONEncoder().encode(new) {
+            UserDefaults.standard.set(data, forKey: Prefs.catalogKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Prefs.catalogKey)
+        }
+    }
+
+    private func forgetCatalog() {
+        setCatalog(nil)
+        catalogNotice = nil
+        projects = []
+    }
+
+    private func forgetProject() {
+        project = nil
+        UserDefaults.standard.removeObject(forKey: Prefs.projectKey)
     }
 
     func unpair() {
         live.stop()
+        catalogEvents?.cancel()
+        forgetCatalog()
         Keychain.delete()
         token = nil
         stage = .pair
     }
 
     func loadProjects() async {
-        guard let client else { return }
-        await attempt { projects = try await client.projects() }
+        await attempt { try await syncCatalog() }
     }
 
     func createProject(named name: String) async {
         guard let client else { return }
+        catalogNotice = nil
         await attempt {
             _ = try await client.createProject(name: name)
-            projects = try await client.projects()
+            try await syncCatalog()
         }
     }
 
     func startRun(in project: ProjectSummary, withDepth: Bool) async {
         guard let client else { return }
+        let lastKnown = catalog
         await attempt {
-            let id = try await client.startRun(
+            let made = try await client.startRun(
                 projectID: project.id, device: UIDevice.current.name, header: RunHeader(withDepth: withDepth))
+            let id = made.runId, into = made.catalog ?? lastKnown
             run = RunState(projectID: project.id, projectName: project.name, runID: id, withDepth: withDepth)
             persist()
-            queue.begin(RunRecord(projectID: project.id, projectName: project.name, runID: id, startedAt: Date()))
+            queue.begin(RunRecord(projectID: project.id, projectName: project.name, runID: id, startedAt: Date(),
+                                  catalogID: into?.id, catalogName: into?.name))
             capture.newRun(keepCoverage: guided)
             live.start(client: client, projectID: project.id, runID: id)
             stage = .capture
@@ -320,5 +430,6 @@ final class AppState: ObservableObject {
         persist()
         guided = false
         stage = .end
+        applyOwedCatalog()
     }
 }

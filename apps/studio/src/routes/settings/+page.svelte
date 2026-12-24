@@ -1,12 +1,14 @@
 <script lang="ts">
   // Settings: how the Studio looks and moves, which engine and Recce server it talks to, and what
-  // ships inside it. Everything here stays in this browser.
+  // ships inside it, all kept in this browser; above them the catalogs, which the Studio keeps.
   import { onMount } from 'svelte';
   import { api } from '#lib/api.ts';
   import { auth, setToken } from '#lib/auth.svelte.ts';
   import { prefs, setMotion, setServer, setTheme } from '#lib/frame.svelte.ts';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
+  import CatalogSettings from '#lib/CatalogSettings.svelte';
+  import { catalogs } from '#lib/catalogs.svelte.ts';
 
   let health = $state<{ ok: boolean; version: string } | null>(null);
   let healthError = $state('');
@@ -34,7 +36,13 @@
   ];
 </script>
 
-<Page title="Settings" lede="Kept in this browser only; another browser or computer starts from the defaults.">
+<Page
+  title="Settings"
+  lede={catalogs.view
+    ? 'Catalogs belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
+    : 'Kept in this browser only; another browser or computer starts from the defaults.'}
+>
+  {#if catalogs.view}<CatalogSettings />{/if}
   <div class="grid">
     <Panel title="Appearance">
       <div class="opt">

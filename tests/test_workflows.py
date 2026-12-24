@@ -123,7 +123,7 @@ def test_store_creates_saves_versions_and_deletes(tmp_path):
     made = store.create("My Reef!")
     assert made["id"].startswith("my-reef-") and made["version"] == 1
     assert made["system"] is False and made["based_on"] is None
-    assert (tmp_path / ".studio" / "workflows" / f"{made['id']}.json").is_file()
+    assert (tmp_path / "workflows" / f"{made['id']}.json").is_file()
 
     same = store.save(made["id"], {"fused": {"on": True, "settings": {}, "nodes": None}})
     assert same["version"] == 1, "identical steps, name and description make no new version"
@@ -195,9 +195,7 @@ def test_an_import_never_becomes_or_overwrites_a_system_workflow(tmp_path, wid):
     made = store.import_document(doc)
     assert made["id"] != wid and made["system"] is False
     assert store.get("iphone")["name"] != "Mine"
-    assert [p.name for p in (tmp_path / ".studio" / "workflows").iterdir()] == [
-        f"{made['id']}.json"
-    ]
+    assert [p.name for p in (tmp_path / "workflows").iterdir()] == [f"{made['id']}.json"]
 
 
 @pytest.mark.parametrize(

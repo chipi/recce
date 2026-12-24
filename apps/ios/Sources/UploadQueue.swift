@@ -58,6 +58,11 @@ struct RunRecord: Codable, Equatable {
     var ended = false
     var acknowledged: [String] = []   // sha256 of each photograph the Studio confirmed, in order
     var firstIntrinsics: IntrinsicsRecord?
+    /// The catalog the run's project is in, and its name; nil from older builds and older Studios.
+    var catalogID: String?
+    var catalogName: String?
+    /// The Studio refused to end the run while photographs were still here: it is not asked again.
+    var endRefused: Bool?
 
     static func url(runID: String) -> URL { QueuedPhoto.root(runID: runID).appendingPathComponent("run.json") }
 
@@ -80,6 +85,8 @@ struct StoredRun: Identifiable, Equatable {
     let waiting: Int
     let rejected: Int
     let bytes: Int64
+    /// Why nothing of the run is being sent or ended for now; nil when nothing holds it.
+    let held: String?
 }
 
 /// Sends queued photographs one at a time, oldest run first, retrying with a growing delay while the
@@ -87,6 +94,10 @@ struct StoredRun: Identifiable, Equatable {
 /// then their folder is deleted. A run ended on the phone is ended at the Studio once its last photograph
 /// is there, and its folder goes. A photograph the Studio rejects is parked (`.rejected`) until the person
 /// deletes it in Settings.
+///
+/// A run is held when the Studio answers 404 to one of its photographs or its end: the Studio answers for the
+/// catalog it has open, and for the runs that were open when it left one. Nothing of a held run is parked or
+/// deleted, and it is tried again when the open catalog changes, on re-pairing, at launch and in the foreground.
 @MainActor
 final class UploadQueue: ObservableObject {
     @Published private(set) var waiting = 0
@@ -96,6 +107,10 @@ final class UploadQueue: ObservableObject {
     @Published private(set) var pairingLost = false
     /// Waiting photographs of runs other than the current one.
     @Published private(set) var waitingElsewhere = 0
+    /// Why none of those is being sent, when all of them are held.
+    @Published private(set) var heldElsewhere: String?
+    /// What the capture screen says while the current run is held.
+    @Published private(set) var heldCurrent: String?
 
     /// Called on the main actor with the photograph and the Studio's acknowledgement.
     var onAck: ((QueuedPhoto, PhotoAck) -> Void)?
@@ -108,6 +123,11 @@ final class UploadQueue: ObservableObject {
     private var records: [String: RunRecord] = [:]
     private var task: Task<Void, Never>?
     private var generation = 0
+    /// Nil when unknown, or with a Studio without catalogs.
+    private var openCatalogID: String?
+    private var held: Set<String> = []
+    /// Counts the retries, so a 404 that one of them overtook does not hold the run.
+    private var retries = 0
 
     /// Loads every run a previous launch left, oldest first, and starts sending.
     func load(client: StudioClient?) {
@@ -117,8 +137,7 @@ final class UploadQueue: ObservableObject {
             .sorted { $0.startedAt < $1.startedAt }
         records = Dictionary(uniqueKeysWithValues: runs.map { ($0.runID, $0) })
         items = runs.flatMap { QueuedPhoto.pending(runID: $0.runID) }
-        counts()
-        pump()
+        retryHeld()
     }
 
     func begin(_ record: RunRecord) {
@@ -138,6 +157,51 @@ final class UploadQueue: ObservableObject {
 
     func record(_ runID: String) -> RunRecord? { records[runID] }
 
+    var isSending: Bool { task != nil }
+
+    /// The catalog the Studio has open, told on every read; held runs are tried again only when it changed.
+    func openCatalog(_ id: String?) {
+        guard id != openCatalogID else { return }
+        openCatalogID = id
+        retryHeld()
+    }
+
+    /// One more request for each held run.
+    func retryHeld() {
+        held = []
+        retries += 1
+        counts()
+        pump()
+    }
+
+    private func hold(_ runID: String, unlessRetriedSince asked: Int) {
+        if asked == retries { held.insert(runID) }
+        counts()
+    }
+
+    static func heldWording(catalogID: String?, catalogName: String?, open: String?) -> String {
+        if let catalogID, let open, catalogID != open, let catalogName { return "waits for the Studio to open \(catalogName)" }
+        return notFoundWording
+    }
+
+    private static let notFoundWording = "waits: the Studio does not find it"
+
+    /// Why nothing of the run is being sent or ended; nil when nothing holds it.
+    func heldNote(runID: String) -> String? {
+        guard let r = records[runID], held.contains(runID), r.endRefused != true else { return nil }
+        return Self.heldWording(catalogID: r.catalogID, catalogName: r.catalogName, open: openCatalogID)
+    }
+
+    private func captureNote(_ r: RunRecord) -> String {
+        let changed = r.catalogID != nil && openCatalogID != nil && r.catalogID != openCatalogID
+        return (changed ? "The Studio changed catalog" : "Not found by the Studio") + ": photographs stay on the phone"
+    }
+
+    private static func holdsPhotographs(runID: String) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: QueuedPhoto.root(runID: runID).path)) ?? []
+        return names.contains { $0.hasSuffix(".rejected") } || !QueuedPhoto.pending(runID: runID).isEmpty
+    }
+
     func noteIntrinsics(_ k: IntrinsicsRecord, runID: String) {
         guard var r = records[runID], r.firstIntrinsics == nil else { return }
         r.firstIntrinsics = k
@@ -148,7 +212,7 @@ final class UploadQueue: ObservableObject {
     func updateClient(_ client: StudioClient) {
         self.client = client
         pairingLost = false
-        pump()
+        retryHeld()
     }
 
     func enqueue(_ photo: QueuedPhoto) {
@@ -187,6 +251,7 @@ final class UploadQueue: ObservableObject {
             }
         }
         rejected = 0
+        for r in records.values where r.endRefused == true && !Self.holdsPhotographs(runID: r.runID) { finish(r) }
     }
 
     /// Every run on the phone with its waiting and rejected photographs and its size.
@@ -201,7 +266,8 @@ final class UploadQueue: ObservableObject {
             }
             return StoredRun(id: r.runID, projectName: r.projectName, ended: r.ended,
                              waiting: items.filter { $0.runID == r.runID }.count,
-                             rejected: names.filter { $0.hasSuffix(".rejected") }.count, bytes: bytes)
+                             rejected: names.filter { $0.hasSuffix(".rejected") }.count, bytes: bytes,
+                             held: heldNote(runID: r.runID))
         }
     }
 
@@ -214,6 +280,12 @@ final class UploadQueue: ObservableObject {
     private func counts() {
         waiting = items.filter { $0.runID == currentRunID }.count
         waitingElsewhere = items.count - waiting
+        let others = Set(items.map(\.runID)).subtracting([currentRunID].compactMap { $0 })
+        let notes = others.map { heldNote(runID: $0) }
+        let distinct = Set(notes.compactMap { $0 })
+        if distinct.isEmpty || notes.contains(nil) { heldElsewhere = nil }
+        else { heldElsewhere = distinct.count == 1 ? distinct.first : Self.notFoundWording }
+        heldCurrent = currentRunID.flatMap { records[$0] }.flatMap { held.contains($0.runID) ? captureNote($0) : nil }
     }
 
     private func pump() {
@@ -226,14 +298,15 @@ final class UploadQueue: ObservableObject {
     private func run(generation mine: Int) async {
         var delay = 1.0
         while let client, !Task.isCancelled {
-            if let photo = items.first {
+            if let photo = items.first(where: { !held.contains($0.runID) }) {
                 guard let r = records[photo.runID] else {
-                    items.removeFirst(); counts(); continue
+                    items.removeAll { $0 == photo }; counts(); continue
                 }
+                let asked = retries
                 do {
                     let ack = try await client.uploadPhoto(projectID: r.projectID, runID: r.runID, photo: photo)
                     if Task.isCancelled { break }
-                    items.removeFirst()
+                    items.removeAll { $0 == photo }
                     try? FileManager.default.removeItem(at: photo.dir)
                     var rec = records[photo.runID] ?? r
                     if !rec.acknowledged.contains(ack.sha256) { rec.acknowledged.append(ack.sha256) }
@@ -244,8 +317,12 @@ final class UploadQueue: ObservableObject {
                     lastError = nil
                     delay = 1.0
                     onAck?(photo, ack)
+                } catch let err as StudioError where err.isNotFound {
+                    // Says nothing about the photograph: the run is not where the Studio looks now.
+                    hold(r.runID, unlessRetriedSince: asked)
+                    lastError = "\(err.localizedDescription) The photographs stay on the phone."
                 } catch let err as StudioError where err.isPermanent {
-                    items.removeFirst()
+                    items.removeAll { $0 == photo }
                     if photo.runID == currentRunID { rejected += 1 }
                     counts()
                     lastError = "Photograph \(photo.index) rejected. \(err.localizedDescription)"
@@ -267,8 +344,12 @@ final class UploadQueue: ObservableObject {
             // Nothing left to send: end the runs that are over on the phone.
             let pendingRuns = Set(items.map(\.runID))
             guard let r = records.values.sorted(by: { $0.startedAt < $1.startedAt })
-                .first(where: { rec in rec.ended && !pendingRuns.contains(rec.runID) && rec.runID != currentRunID })
+                .first(where: { rec in
+                    rec.ended && rec.endRefused != true && !held.contains(rec.runID) && !pendingRuns.contains(rec.runID)
+                        && rec.runID != currentRunID
+                })
             else { break }
+            let asked = retries
             do {
                 var cameras: [String: Any] = [:]
                 if let k = r.firstIntrinsics {
@@ -278,9 +359,20 @@ final class UploadQueue: ObservableObject {
                 try await client.endRun(projectID: r.projectID, runID: r.runID, sha256: r.acknowledged, cameras: cameras)
                 finish(r)
             } catch let err as StudioError where err.isPermanent {
-                // The Studio will not end it (already ended, or the list differs): keep nothing more of it.
                 lastError = "Run \(r.runID) could not be ended: \(err.localizedDescription)"
-                finish(r)
+                // The Studio will not end it (already ended, or the list differs). Photographs still here
+                // are never deleted for that.
+                if err.isNotFound {
+                    // Sent in full but not ended: it is ended once the Studio finds it.
+                    hold(r.runID, unlessRetriedSince: asked)
+                } else if !Self.holdsPhotographs(runID: r.runID) {
+                    finish(r)
+                } else {
+                    var kept = r
+                    kept.endRefused = true
+                    records[r.runID] = kept
+                    kept.save()
+                }
             } catch {
                 if Task.isCancelled { break }
                 lastError = "\(error.localizedDescription) Retrying in \(Int(delay)) s."

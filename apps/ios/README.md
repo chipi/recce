@@ -47,6 +47,20 @@ takes its stamps back (`Sources/CoverageVeil.swift`).
 gap's centre is in the Studio's world, ARKit's turned z up, so the app turns it back: (x, y, z) becomes
 (x, z, -y).
 
+**The catalog follows the Studio** (`Sources/Catalogs.swift`, ADR-0004). The app reads `GET /catalogs` when it
+pairs, comes to the front and before it lists projects, and follows `GET /events` for `catalog_opened`. The open
+catalog's name heads the project list and sits beside the Studio's address; the phone never switches catalogs. A
+chosen project that the new catalog does not list is cleared. While a capture runs or photographs are being added,
+the reload waits. A Studio without `/catalogs` shows no catalog.
+
+**A run is held only when the Studio answers 404** to one of its photographs or its end
+(`Sources/UploadQueue.swift`). Until then it is sent, whichever catalog is open: the Studio accepts the runs that
+were open when it switched. A held run keeps everything on the phone, and each is tried once more when the open
+catalog changes, after pairing again, at launch and when the app comes to the front. The capture screen, the
+end-of-run screen and "On this phone" say that it waits. The catalog a run records, from the answer to its start,
+only words that: "waits for the Studio to open (name)". A run whose end the Studio refuses for another reason
+keeps its rejected photographs on the phone until they are deleted in Settings.
+
 **One ARKit world per app session.** The capture session pauses between runs and is never reset, so "Capture
 the gaps" draws the Studio's gaps where they are in the room. A relaunch starts a new world: gaps from an
 earlier launch are listed but cannot be placed correctly (saving ARKit's world map is later work).

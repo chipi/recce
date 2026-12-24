@@ -7,9 +7,11 @@ import json
 import logging
 import shutil
 import socket
+import sqlite3
 import threading
 import time
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,7 +39,8 @@ from recon import export as model_export_mod
 from recon import workflows as wf
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
-from recon.service import develop_api, install, renditions
+from recon.service import catalogs_api, develop_api, install, renditions
+from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
@@ -54,6 +57,7 @@ from recon.service.fullpass import (
     put_blob,
     run_full_pass,
 )
+from recon.service.home import CatalogError, Catalogs, is_project, same_folder, studio_home
 from recon.service.importing import (
     IMPORT_SUFFIXES,
     NO_CALIBRATION,
@@ -444,6 +448,16 @@ def finish_run(
     rt.submit_end(run["id"])
 
 
+class OpenStore:
+    """The open catalog's ProjectStore: what the routes hold, so a switch is one assignment."""
+
+    def __init__(self, current: ProjectStore) -> None:
+        self.current = current
+
+    def __getattr__(self, name: str):
+        return getattr(self.current, name)
+
+
 def create_app(  # noqa: C901 - a route table in one closure over the app's state
     preview_factory: PreviewFactory | None = None,
     projects_dir: Path | None = None,
@@ -459,12 +473,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     tls: TlsIdentity | None = None,
     hosts: Callable[[], list[str]] | None = None,
     agent_dist: Path | None = None,
+    home: Path | None = None,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
-    store = ProjectStore(projects_dir)
-    presets = develop_api.PresetStore(store.root)
-    workflows = wf.WorkflowStore(store.root, presets=presets.own_ids)
-    auth = Auth(store.root / ".studio" / "tokens.json", launch_token, clock)
+    catalogs = Catalogs(home or studio_home())
+    store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
+    presets = develop_api.PresetStore(catalogs.home)
+    workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
+    auth = Auth(catalogs.home / "tokens.json", launch_token, clock)
     bus = EventBus()
     factory = preview_factory or default_preview_factory
     client_factory = server_client_factory or default_client_factory
@@ -472,19 +488,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
-    notices = Notices(store.root, clock)
+    notices = Notices(catalogs.home, clock)
+    # By project folder, not id: two catalogs may hold copies of one project.
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
+    # Held while the open catalog changes and while work that pins it starts.
+    switch_lock = threading.RLock()
+    # (project, run) still open when its catalog was left: a capture finishes where it started.
+    carried: dict[tuple[str, str], Path] = {}
+    studio_bus = EventBus()
+    # The catalog folders an archive is being imported into.
+    archiving: list[Path] = []
 
     app = FastAPI(title="Recce Studio engine", version=__version__)
     app.state.auth = auth
     app.state.store = store
+    app.state.catalogs = catalogs
 
     def runtime(project: Project) -> ProjectRuntime:
+        key = str(project.path)
         with runtimes_lock:
-            if project.id not in runtimes:
-                runtimes[project.id] = ProjectRuntime(project, factory, bus)
-            return runtimes[project.id]
+            if key not in runtimes:
+                runtimes[key] = ProjectRuntime(project, factory, bus)
+            return runtimes[key]
 
     def drain(project_id: str) -> None:
         """Wait until every queued photograph has been through the preview (tests, full pass)."""
@@ -492,6 +518,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app.state.drain = drain
     app.state.runtime = runtime
+    app.state.runtimes = runtimes
     app.state.bus = bus
 
     def bearer(request: Request) -> str | None:
@@ -507,11 +534,33 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 401, "bearer token required", headers={"WWW-Authenticate": "Bearer"}
             )
 
+    def require_owner(request: Request) -> None:
+        if not auth.is_launch(bearer(request)):
+            raise HTTPException(403, "only the Studio itself changes catalogs")
+
+    def require_folder() -> None:
+        # 503, not a 4xx: the phone drops what a 4xx refuses, and this ends when the disk is back.
+        if not store.root.is_dir():
+            raise HTTPException(
+                503, f"{catalogs.open.name}: its folder is not there: connect the disk"
+            )
+
     def project_of(project_id: str) -> Project:
         try:
             return store.get(project_id)
         except ProjectError as exc:
+            require_folder()
             raise HTTPException(404, str(exc)) from exc
+
+    def capture_project(project_id: str, run_id: str) -> Project:
+        left = carried.get((project_id, run_id))
+        if left is not None and is_project(left):
+            return Project(left)
+        return project_of(project_id)
+
+    def open_catalog_id() -> dict:
+        found = catalogs.open
+        return {"id": found.id, "name": found.name}
 
     def run_of(project: Project, run_id: str) -> dict:
         try:
@@ -537,6 +586,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "scheme": scheme,
             "studio_name": name,
             "pair_url": build_pair_url(code, name, fingerprint, host_ports),
+            "catalog": open_catalog_id(),
         }
 
     @protected.post("/pairing/start")
@@ -558,7 +608,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return JSONResponse({"detail": "too many wrong codes; wait a minute"}, 429)
         if token is None:
             raise HTTPException(403, "the code is wrong, expired or already used")
-        return {"token": token, "studio_name": name, "fingerprint": fingerprint, "scheme": scheme}
+        return {
+            "token": token,
+            "studio_name": name,
+            "fingerprint": fingerprint,
+            "scheme": scheme,
+            "catalog": open_catalog_id(),
+        }
 
     @protected.get("/projects")
     def list_projects() -> list[dict]:
@@ -594,10 +650,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if project.running_job():
             raise HTTPException(409, "a full pass is running for this project")
         with runtimes_lock:
-            rt = runtimes.pop(project.id, None)
+            rt = runtimes.pop(str(project.path), None)
         if rt is not None:
             rt.shutdown()
-        moved = store.remove(project.id)
+        moved = ProjectStore(project.path.parent).remove(project.id)
         return {"deleted": project.id, "kept_in": str(moved)}
 
     # Scale markers to print (recon.markers): each sheet a fresh pair of IDs, so sheets in one
@@ -605,7 +661,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/markers/sheet.pdf")
     def marker_sheet(first: int | None = None) -> Response:
         if first is None:
-            counter = store.root / ".studio" / "marker-sheets"
+            counter = catalogs.home / "marker-sheets"
             counter.parent.mkdir(parents=True, exist_ok=True)
             used = int(counter.read_text() or 0) if counter.is_file() else 0
             first = (2 * used) % 50
@@ -686,7 +742,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             size_mm=size_mm, base=base, bed_mm=bed, fill=fill, wall_mm=wall_mm
         )
         data, report = model_export_mod.export(source, project.path.name, asked, spec)
-        out_dir = store.root / ".exports"
+        out_dir = project.path.parent / ".exports"
         out_dir.mkdir(exist_ok=True)
         out = out_dir / f"{project.path.name}-model.zip"
         atomic_write(out, data)
@@ -701,31 +757,43 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}/export")
     def project_export(project_id: str, results: bool = True) -> FileResponse:
         project = project_of(project_id)
-        out_dir = store.root / ".exports"
+        out_dir = project.path.parent / ".exports"
         out_dir.mkdir(exist_ok=True)
         out = out_dir / f"{project.path.name}.recce.zip"
-        store.export(project.id, out, results=results)
+        ProjectStore(project.path.parent).export(project.id, out, results=results)
         return FileResponse(out, media_type="application/zip", filename=out.name)
 
     @protected.post("/projects/import-archive")
     async def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
-        tmp = store.root / ".exports" / f"upload-{new_id('imp')}.zip"
-        tmp.parent.mkdir(exist_ok=True)
+        into = await asyncio.to_thread(archive_begins)
         try:
-            with tmp.open("wb") as out:
-                while chunk := await file.read(1 << 20):
-                    out.write(chunk)
+            tmp = into.root / ".exports" / f"upload-{new_id('imp')}.zip"
+            tmp.parent.mkdir(exist_ok=True)
             try:
-                project = await asyncio.to_thread(store.import_archive, tmp)
-            except (ProjectError, zipfile.BadZipFile) as exc:
-                raise HTTPException(422, str(exc)) from exc
+                with tmp.open("wb") as out:
+                    while chunk := await file.read(1 << 20):
+                        out.write(chunk)
+                try:
+                    project = await asyncio.to_thread(into.import_archive, tmp)
+                except (ProjectError, zipfile.BadZipFile) as exc:
+                    raise HTTPException(422, str(exc)) from exc
+            finally:
+                tmp.unlink(missing_ok=True)
         finally:
-            tmp.unlink(missing_ok=True)
+            archiving.remove(into.root)
         return _described(workflows, project.summary())
+
+    def archive_begins() -> ProjectStore:
+        with switch_lock:
+            require_folder()
+            into = store.current  # the catalog open when the archive was sent
+            archiving.append(into.root)
+            return into
 
     @protected.post("/projects")
     def create_project(body: ProjectBody) -> dict:
         chosen = _chosen(workflows, body.workflow)
+        require_folder()
         try:
             return {"id": store.create(body.name, chosen).id}
         except ProjectError as exc:
@@ -733,6 +801,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.post("/projects/{project_id}/runs")
     def create_run(project_id: str, body: RunBody) -> dict:
+        # A run made while the catalog changes would be missed by the switch's list of open runs.
+        with switch_lock:
+            return start_run(project_id, body)
+
+    def start_run(project_id: str, body: RunBody) -> dict:
         project = project_of(project_id)
         if body.kind != "capture_set":
             raise HTTPException(422, "only kind 'capture_set' is supported")
@@ -753,7 +826,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             client=body.device,
         )
         runtime(project).submit_start(run_id, header)
-        return {"run_id": run_id}
+        return {"run_id": run_id, "catalog": open_catalog_id()}
 
     @protected.post("/projects/{project_id}/runs/{run_id}/photos", status_code=202)
     def upload_photo(
@@ -764,7 +837,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         depth: UploadFile | None = File(None),  # noqa: B008
         confidence: UploadFile | None = File(None),  # noqa: B008
     ) -> dict:
-        project = project_of(project_id)
+        project = capture_project(project_id, run_id)
         run = run_of(project, run_id)
         if run["ended_at"]:
             raise HTTPException(409, "the run has ended")
@@ -779,7 +852,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.post("/projects/{project_id}/runs/{run_id}/end")
     def end_run(project_id: str, run_id: str, body: EndBody | None = None) -> dict:
-        project = project_of(project_id)
+        project = capture_project(project_id, run_id)
         run = run_of(project, run_id)
         if run["ended_at"]:
             return {"ok": True}
@@ -922,9 +995,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         folder of uploaded copies to remove when the import ends."""
         folder = origin.get("folder") or origin["source"]
         groups = group_runs(files, {p: capture_time(p) for p in files})
-        rt = runtime(project)
-        if not rt.import_lock.acquire(blocking=False):
-            raise HTTPException(409, "an import is already running for this project")
+        with switch_lock:
+            rt = runtime(project)
+            if not rt.import_lock.acquire(blocking=False):
+                raise HTTPException(409, "an import is already running for this project")
 
         def work(made: list[tuple[str, list[Path]]]) -> None:
             try:
@@ -973,6 +1047,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             entry = uploads.get(upload_id)
         if entry is None or entry["project"] != project_id:
             raise HTTPException(404, "no such upload")
+        if not entry["folder"].is_dir() and not entry["path"].parent.is_dir():
+            raise HTTPException(503, "the catalog's folder is not there: connect the disk")
         return entry
 
     @protected.post("/projects/{project_id}/uploads")
@@ -980,11 +1056,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project = project_of(project_id)
         chosen = _chosen(workflows, body.workflow)
         upload_id = new_id("upl")
-        folder = store.root / ".uploads" / upload_id
+        folder = project.path.parent / ".uploads" / upload_id
         folder.mkdir(parents=True)
         with uploads_lock:
             uploads[upload_id] = {
-                "project": project.id, "folder": folder, "workflow": chosen,
+                "project": project.id, "path": project.path, "folder": folder, "workflow": chosen,
                 "device": body.device.strip()[:60] or "upload", "names": {},
             }  # fmt: skip
         return {"run_id": upload_id}
@@ -1014,7 +1090,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.post("/projects/{project_id}/uploads/{upload_id}/finish")
     def upload_finish(project_id: str, upload_id: str) -> dict:
         entry = upload_of(project_id, upload_id)
-        project = project_of(project_id)
+        if not is_project(entry["path"]):
+            raise HTTPException(404, f"no project {project_id}")
+        project = Project(entry["path"])
         files = sorted(entry["folder"] / n for n in entry["names"])
         if not files:
             raise HTTPException(422, "the upload holds no photographs")
@@ -1047,6 +1125,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # Workflows (recon.workflows): the system set and a person's own.
 
     def used_by() -> dict[str, dict[str, list[dict]]]:
+        """The open catalog's projects by workflow and version: ids are unique only within one."""
         out: dict[str, dict[str, list[dict]]] = {}
         for p in store.list():
             versions = out.setdefault(p.workflow["id"], {})
@@ -1064,12 +1143,25 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/workflows")
     def workflow_list() -> dict:
+        """The workflows are the Studio's; `used_by` counts the open catalog's projects."""
         uses = used_by()
+        elsewhere: Counter[str] = Counter()
+        for catalog in catalogs.all():
+            if catalog.id == catalogs.open_id:
+                continue
+            try:
+                elsewhere.update(wid for _, wid in home_mod.recorded_workflows(catalog.path))
+            except OSError:  # not counted; deleting says so
+                pass
         keys = ("id", "name", "system", "version", "description")
         return {
             "catalogue": wf.catalogue(presets.own_ids()),
             "workflows": [
-                {**{k: w[k] for k in keys}, "used_by": uses.get(w["id"], {})}
+                {
+                    **{k: w[k] for k in keys},
+                    "used_by": uses.get(w["id"], {}),
+                    "used_elsewhere": elsewhere[w["id"]],
+                }
                 for w in workflows.latest()
             ],
         }
@@ -1104,17 +1196,31 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return one_workflow(workflow_id)
 
     @protected.delete("/workflows/{workflow_id}")
-    def workflow_delete(workflow_id: str) -> dict:
+    def workflow_delete(workflow_id: str, force: bool = False) -> dict:
         with _workflow_errors():
             if not workflows.get(workflow_id)["system"]:
-                using = [p.name for p in store.list() if p.workflow["id"] == workflow_id]
-                if using:
-                    raise HTTPException(
-                        409,
-                        f"the workflow is used by {', '.join(using)}: move them to another first",
-                    )
+                check_unused(workflow_id, force)
             workflows.delete(workflow_id)
         return {"deleted": workflow_id}
+
+    def check_unused(workflow_id: str, force: bool) -> None:
+        """Refuses while a project of any catalog records this workflow. `force` passes over the
+        catalogs that are not there, never over a use that is found."""
+        using, unchecked = [], []
+        for catalog in catalogs.all():
+            try:
+                found = home_mod.recorded_workflows(catalog.path)
+            except OSError:
+                why = "cannot be read" if catalog.path.is_dir() else "is not there"
+                unchecked.append(f"cannot check {catalog.name}: its folder {why}")
+                continue
+            using += [f"{n} (catalog {catalog.name})" for n, wid in found if wid == workflow_id]
+        if using:
+            raise HTTPException(
+                409, f"the workflow is used by {', '.join(using)}: move them to another first"
+            )
+        if unchecked and not force:
+            raise HTTPException(409, "; ".join(unchecked))
 
     @protected.get("/workflows/{workflow_id}/export")
     def workflow_export(workflow_id: str, version: int | None = None) -> Response:
@@ -1134,7 +1240,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         token: str
 
     def server_client() -> httpx.Client:
-        saved = nodes_mod.load(store.root)
+        saved = nodes_mod.load(catalogs.home)
         if saved is None:
             raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
         return client_factory(saved["server"], saved["token"])
@@ -1153,7 +1259,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/server")
     def server_saved() -> dict:
-        saved = nodes_mod.load(store.root)
+        saved = nodes_mod.load(catalogs.home)
         if saved is None:
             return {"server": None}
         try:
@@ -1166,12 +1272,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def server_save(body: ServerBody) -> dict:
         if not body.server.startswith(("http://", "https://")):
             raise HTTPException(422, "server must be an http(s) URL")
-        nodes_mod.save(store.root, body.server, body.token)
+        nodes_mod.save(catalogs.home, body.server, body.token)
         return server_saved()
 
     @protected.delete("/server")
     def server_forget() -> dict:
-        nodes_mod.forget(store.root)
+        nodes_mod.forget(catalogs.home)
         return {"server": None}
 
     @protected.get("/nodes")
@@ -1191,7 +1297,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.post("/nodes/pair-code")
     def node_pair_code(request: Request) -> dict:
-        saved = nodes_mod.load(store.root)
+        saved = nodes_mod.load(catalogs.home)
         if saved is None:
             raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
         try:
@@ -1245,10 +1351,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no datasheet yet")
         return sheet
 
-    @api.get("/projects/{project_id}/events", dependencies=[Depends(require_auth)])
-    async def events(project_id: str) -> StreamingResponse:
-        project_of(project_id)
-        queue = bus.subscribe(project_id)
+    def event_stream(source: EventBus, key: str) -> StreamingResponse:
+        queue = source.subscribe(key)
 
         async def stream():
             try:
@@ -1259,13 +1363,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     except TimeoutError:
                         yield ": keepalive\n\n"
             finally:
-                bus.unsubscribe(project_id, queue)
+                source.unsubscribe(key, queue)
 
         return StreamingResponse(
             stream(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @api.get("/projects/{project_id}/events", dependencies=[Depends(require_auth)])
+    async def events(project_id: str) -> StreamingResponse:
+        project_of(project_id)
+        return event_stream(bus, project_id)
+
+    @api.get("/events", dependencies=[Depends(require_auth)])
+    async def studio_events() -> StreamingResponse:
+        return event_stream(studio_bus, "studio")
 
     running: dict[str, jobs_mod.JobControl] = {}
 
@@ -1361,9 +1474,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.post("/projects/{project_id}/full-pass")
     def full_pass(project_id: str, body: FullPassBody) -> dict:
+        with switch_lock:
+            return start_full_pass(project_id, body)
+
+    def start_full_pass(project_id: str, body: FullPassBody) -> dict:
         project = project_of(project_id)
         if not body.server and not body.server_token:
-            saved = nodes_mod.load(store.root)
+            saved = nodes_mod.load(catalogs.home)
             if saved is None:
                 raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
             link = {"server": saved["server"], "server_token": saved["token"]}
@@ -1416,7 +1533,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if state in ("queued", "running"):
             try:
                 state = jobs_mod.cancel(project, runtime(project), job, running.get(job_id),
-                                        nodes_mod.load(store.root), client_factory)  # fmt: skip
+                                        nodes_mod.load(catalogs.home), client_factory)  # fmt: skip
             except ServerError as exc:
                 raise HTTPException(502, str(exc)) from exc
         return {"job_id": job_id, "state": state}
@@ -1576,6 +1693,95 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no such file")
         return FileResponse(target)
 
+    def left_open(rt: ProjectRuntime) -> bool:
+        """Whether a runtime still has a capture, an upload or an import coming to it."""
+        path = rt.project.path
+        with uploads_lock:
+            uploading = any(u["path"] == path for u in uploads.values())
+        try:
+            capturing = bool(rt.project.open_runs())
+        except sqlite3.Error:  # its folder is no longer there
+            return False
+        return uploading or capturing or rt.import_lock.locked()
+
+    def close(rt: ProjectRuntime) -> None:
+        # What is queued for the preview lands first.
+        rt.drain()
+        rt.shutdown()
+
+    def close_idle_runtimes() -> None:
+        with runtimes_lock:
+            idle = [key for key, rt in runtimes.items() if not left_open(rt)]
+            closing = [runtimes.pop(key) for key in idle]
+        for rt in closing:
+            threading.Thread(target=close, args=(rt,), name="close-project", daemon=True).start()
+
+    def open_catalog(catalog_id: str) -> None:
+        with switch_lock:
+            target = catalogs.get(catalog_id)
+            if target.id == catalogs.open_id:
+                return
+            if not target.path.is_dir():
+                raise CatalogError(f"{target.path} is not there: is its disk connected?")
+            if store.root in archiving:
+                raise CatalogError("an import is running: open another catalog when it ends")
+            projects = store.list()
+            for project in projects:
+                rt = runtimes.get(str(project.path))
+                work = "a full pass" if project.running_job() else None
+                if work is None and rt is not None and rt.import_lock.locked():
+                    work = "an import"
+                if work:
+                    raise CatalogError(
+                        f"{work} is running for {project.name}: open another catalog when it ends"
+                    )
+            for project in projects:
+                carried.update({(project.id, run): project.path for run in project.open_runs()})
+            opened = ProjectStore(target.path, create=False)
+            catalogs.set_open(target.id)
+            store.current = opened
+            close_idle_runtimes()
+            try:
+                resume_jobs()
+            except Exception:  # a broken project must not undo the switch
+                log.exception("resuming unfinished jobs failed")
+            studio_bus.publish("studio", "catalog_opened", open_catalog_id())
+
+    def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> None:
+        with switch_lock:
+            folder = catalogs.get(catalog_id).path
+            with runtimes_lock:
+                inside = {k: rt for k, rt in runtimes.items() if rt.project.path.parent == folder}
+            if delete_files and any(rt.import_lock.locked() for rt in inside.values()):
+                raise CatalogError("an import is still running in this catalog")
+            if catalog_id != catalogs.open_id:  # remove() refuses the open one itself
+                check_idle(folder, delete_files)
+            catalogs.remove(catalog_id, delete_files, confirm)
+            if not delete_files:
+                return
+            with runtimes_lock:
+                for key, rt in inside.items():
+                    runtimes.pop(key, None)
+                    rt.shutdown()
+
+    def check_idle(folder: Path, delete_files: bool) -> None:
+        """Refuses while something may still be written into a catalog that was left."""
+        for project in ProjectStore(folder, create=False).list():
+            try:
+                still_open = project.open_runs()
+            except sqlite3.Error as exc:
+                raise CatalogError(f"cannot check {project.name}: {exc}") from exc
+            if still_open:
+                raise CatalogError(f"a run is still open for {project.name}: end it first")
+        if not delete_files:
+            return
+        if any(same_folder(root, folder) for root in archiving):
+            raise CatalogError("an import is still running in this catalog")
+        with uploads_lock:
+            if any(same_folder(u["path"].parent, folder) for u in uploads.values()):
+                raise CatalogError("an upload into this catalog is not finished")
+
+    catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets)
 
     api.include_router(protected)
@@ -1586,7 +1792,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     # Render nodes going offline or coming back become notices while a server is saved.
     def node_list() -> list[dict]:
-        saved = nodes_mod.load(store.root)
+        saved = nodes_mod.load(catalogs.home)
         if saved is None:
             raise nodes_mod.NoServerError("no server")
         client = client_factory(saved["server"], saved["token"])
@@ -1605,10 +1811,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # A Studio that restarts mid-pass follows its unfinished jobs again through the saved server;
     # one it cannot follow fails with the reason instead of showing "running" for ever.
     def resume_jobs() -> None:
-        saved = nodes_mod.load(store.root)
+        saved = nodes_mod.load(catalogs.home)
         for project in store.list():
             for job in project.unfinished_jobs():
-                if job["kind"] != "full_pass":
+                if job["kind"] != "full_pass" or job["job_id"] in running:
                     continue
                 if not job.get("server_job") or saved is None or saved["server"] != job["server"]:
                     project.update_job(

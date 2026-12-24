@@ -23,7 +23,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | Anchor | Component | Responsibility | Code | Status, 2026-12-23 |
 |---|---|---|---|---|
 | §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken | `apps/ios/` | Built. Pairs with a typed address and a six-digit code over plain HTTP; no QR, no TLS |
-| §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
+| §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and backend only, not cost or privacy; the web module is not built |
@@ -100,13 +100,20 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /health` | | `{"ok": true, "version": "..."}` |
-| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=..."}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
+| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
-| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null}`; single use |
+| `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
+| `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}}`; `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again) |
+| `POST /catalogs` | `{"name", "path"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters |
+| `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, or when the folder is missing |
+| `PATCH /catalogs/{id}` | `{"name"}` | As `GET /catalogs` |
+| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; `409` for the open one, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
+| `GET /storage` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts": {"originals", "results", "caches", "catalog"}}}` for the open catalog; `bytes` and `parts` are null while they are counted or when the folder is missing |
+| `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null, "workflow": {"id", "version", "name", "latest_version"}}]`; `name` and `latest_version` are null when the workflow no longer exists |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
-| `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`); the workflow defaults to `iphone`, an unknown one is `422` |
-| `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id"}` |
+| `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422` |
+| `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
@@ -124,11 +131,11 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
-| `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}}]}` |
+| `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
 | `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes` |
 | `POST /workflows` | `{"name", "from"?: {"id", "version"?}}` | The new workflow, a duplicate when `from` is given |
 | `PUT /workflows/{id}` | `{"name"?, "description"?, "steps"}` | The workflow as a new version, or the same one when nothing changes; `403` for a system workflow, `422` for steps that do not fit the catalogue |
-| `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects while any uses it |
+| `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects of any catalog that use it, or a catalog whose folder is missing (`?force=true` passes over the missing ones) |
 | `GET /workflows/{id}/export` | | The workflow as a JSON attachment |
 | `POST /workflows/import` | multipart: `file` | The workflow, under a new id when its own is taken; never a system workflow |
 | `GET /develop/presets` | | `{"presets": [{"id", "name", "system", "kind", "recipe"}]}`; the system presets, then a person's |
@@ -169,7 +176,30 @@ poses. Cameras carry `placed_by` (`device` or `images`), `depth_m` and `reprojec
 snapshot carries `surface`, `floor_z`, `latency` and `unaligned`, the photographs without a device
 pose whose model is in a frame of its own and is not drawn.
 
-The phone talks only to this API (pair, start a run, send photos, end the run).
+`GET /events` is the Studio's own stream and carries `catalog_opened {id, name}`.
+
+The phone talks only to this API (pair, read the open catalog, start a run, send photos, end the
+run).
+
+**Who changes catalogs.** `POST`, `PATCH` and `DELETE` under `/catalogs` take only the Studio's
+own token; a paired phone's gets `403`. When the open catalog's folder is missing, `GET /projects`
+is empty and every write and single-project route answers `503`.
+
+**The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
+answers for the open catalog. Four routes also answer for a catalog left behind, so that work in
+progress finishes where it started: the photographs and the end of a run that was open at the
+switch, and the files and the finish of an upload started before it. A restart of the Studio ends
+this.
+
+**Where a Studio keeps things.** The Studio's home (`--home`, `$RECCE_STUDIO_HOME`, default
+`~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `server.json`, `workflows/`,
+`develop-presets/`, `notices.jsonl`, `marker-sheets` and `catalogs.json`. A catalog's folder holds
+its projects, `.trash`, `.exports` and `.uploads`. One Studio process serves a home, held by a
+lock. The first start of a home takes the projects
+folder (`--projects-dir`, else `$RECCE_PROJECTS_DIR`, default `~/Recce`) as the catalog "Default"
+and copies the files listed above from its `.studio/`, leaving the old ones. Later,
+`--projects-dir` adds the catalog in that folder when new; the Studio opens the one last open. A
+missing catalog folder is never made again.
 
 ### contracts/server-api
 
@@ -328,7 +358,7 @@ test, **owner captures** are the first real captures after Step 0.
 | [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted; confirmation rule superseded in part by ADR-0002 |
 | [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md) | Confirm each photograph by triangulation at its device pose | Accepted; its 4 px limit superseded by ADR-0003 |
 | [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md) | The confirmation limit is an angle, and skipped photographs are matched later | Accepted |
-| [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; not built yet |
+| [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home and several catalogs built, storage locations not |
 
 ### Decisions awaiting an ADR
 
@@ -349,3 +379,5 @@ ADR (no RFC) once the first build confirms it:
   contracts 2 to 4 moved here from the build plan, as they stood on main, with the build plan's
   amendments that bear on them folded in as "Rules that hold across the contracts"; constraints
   and stack from RC-04 v0.5; the map lists the nineteen RFCs opened from RC-04 §12.
+- **2026-12-24.** The engine API gains catalogs, storage and the Studio's event stream; the
+  Studio's state moves from the projects folder to its home (ADR-0004, first phase).

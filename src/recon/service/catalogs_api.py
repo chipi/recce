@@ -1,0 +1,213 @@
+"""The catalog and storage routes: the list, what each catalog holds and the room on its disk."""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from recon.service import home
+from recon.service.home import Catalog, Catalogs
+
+log = logging.getLogger("recon.service")
+
+# How long one answer waits for a count, and how long a count stands before it is made again.
+SIZE_WAIT_S = 2.0
+SIZE_TTL_S = 30.0
+PARTS = ("originals", "results", "caches", "catalog")
+
+
+def _part(rel: tuple[str, ...]) -> str:
+    """Which part of a catalog a file is, by its path inside the catalog folder."""
+    if rel[0] in (".uploads", ".exports"):
+        return "caches"
+    if rel[0] == ".trash":
+        rel = rel[1:]
+    inside = rel[1:]
+    # runs/<run>/<folder>/<file>: the photographs and depth maps; beside them, the run's records.
+    if inside[:1] == ("runs",) and len(inside) > 3:
+        return "originals"
+    if inside[:2] == ("recce", "reconstructions"):
+        return "results"
+    if inside[:2] in (("recce", "renditions"), ("recce", "thumbs")):
+        return "caches"
+    return "catalog"
+
+
+def measure(folder: Path) -> dict[str, int]:
+    """The bytes of each part under `folder`; links are not followed."""
+    parts = dict.fromkeys(PARTS, 0)
+    for where, _, files in os.walk(folder):
+        rel = Path(where).relative_to(folder).parts
+        for name in files:
+            try:
+                size = os.lstat(os.path.join(where, name)).st_size
+            except OSError:  # gone since it was listed
+                continue
+            parts[_part((*rel, name))] += size
+    return parts
+
+
+class FolderSizes:
+    """Counts made on their own threads: a large catalog never holds an answer up for long."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: dict[Path, tuple[float, dict[str, int]]] = {}
+        self._counting: dict[Path, threading.Thread] = {}
+
+    def get(self, folder: Path, deadline: float) -> dict[str, int] | None:
+        """The last count, made anew when old; None while the first is still running."""
+        with self._lock:
+            held = self._held.get(folder)
+            if held and time.monotonic() - held[0] < SIZE_TTL_S:
+                return held[1]
+            thread = self._counting.get(folder)
+            if thread is None:
+                thread = self._counting[folder] = threading.Thread(
+                    target=self._count, args=(folder,), name="folder-size", daemon=True
+                )
+                thread.start()
+        thread.join(max(0.0, deadline - time.monotonic()))
+        with self._lock:
+            held = self._held.get(folder)
+        return held[1] if held else None
+
+    def _count(self, folder: Path) -> None:
+        try:
+            parts = measure(folder)
+            with self._lock:
+                self._held[folder] = (time.monotonic(), parts)
+        except Exception:
+            log.exception("counting %s failed", folder)
+        finally:
+            with self._lock:
+                self._counting.pop(folder, None)
+
+
+def _disk(folder: Path) -> dict | None:
+    try:
+        usage = shutil.disk_usage(folder)
+    except OSError:
+        return None
+    return {"free_bytes": usage.free, "total_bytes": usage.total}
+
+
+def _projects(folder: Path) -> int | None:
+    try:
+        return sum(1 for p in folder.iterdir() if not p.name.startswith(".") and home.is_project(p))
+    except OSError:
+        return None
+
+
+@contextmanager
+def _catalog_errors() -> Iterator[None]:
+    try:
+        yield
+    except home.UnknownCatalogError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except home.InvalidCatalogError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except home.CatalogError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+class NewCatalog(BaseModel):
+    name: str
+    path: str | None = None
+
+
+class CatalogName(BaseModel):
+    name: str
+
+
+def add_routes(
+    router: APIRouter,
+    catalogs: Catalogs,
+    open_catalog: Callable[[str], None],
+    remove_catalog: Callable[[str, bool, str], None],
+    owner_only: Callable[..., None],
+) -> None:
+    sizes = FolderSizes()
+    owner = [Depends(owner_only)]
+
+    def row(catalog: Catalog, deadline: float) -> dict:
+        exists = catalog.path.is_dir()
+        parts = sizes.get(catalog.path, deadline) if exists else None
+        return {
+            "id": catalog.id,
+            "name": catalog.name,
+            "path": str(catalog.path),
+            "exists": exists,
+            "open": catalog.id == catalogs.open_id,
+            "projects": _projects(catalog.path) if exists else None,
+            "bytes": None if parts is None else sum(parts.values()),
+            "disk": _disk(catalog.path) if exists else None,
+        }
+
+    def listing() -> dict:
+        # One wait shared by all of them, not one each.
+        deadline = time.monotonic() + SIZE_WAIT_S
+        rows = [row(c, deadline) for c in catalogs.all()]
+        return {"open": catalogs.open_id, "catalogs": rows}
+
+    @router.get("/catalogs")
+    def catalog_list() -> dict:
+        with _catalog_errors():
+            return listing()
+
+    @router.post("/catalogs", dependencies=owner)
+    def catalog_create(body: NewCatalog) -> dict:
+        with _catalog_errors():
+            catalogs.create(body.name, body.path)
+            return listing()
+
+    @router.post("/catalogs/{catalog_id}/open", dependencies=owner)
+    def catalog_open(catalog_id: str) -> dict:
+        with _catalog_errors():
+            open_catalog(catalog_id)
+            return listing()
+
+    @router.patch("/catalogs/{catalog_id}", dependencies=owner)
+    def catalog_rename(catalog_id: str, body: CatalogName) -> dict:
+        with _catalog_errors():
+            catalogs.rename(catalog_id, body.name)
+            return listing()
+
+    @router.delete("/catalogs/{catalog_id}", dependencies=owner)
+    def catalog_remove(catalog_id: str, delete_files: bool = False, confirm: str = "") -> dict:
+        with _catalog_errors():
+            remove_catalog(catalog_id, delete_files, confirm)
+            return listing()
+
+    @router.get("/storage")
+    def storage() -> dict:
+        deadline = time.monotonic() + SIZE_WAIT_S
+        with _catalog_errors():
+            catalog = catalogs.open
+        exists = catalog.path.is_dir()
+        own = sizes.get(catalogs.home, deadline)
+        parts = sizes.get(catalog.path, deadline) if exists else None
+        return {
+            "home": {
+                "path": str(catalogs.home),
+                "bytes": None if own is None else sum(own.values()),
+                "disk": _disk(catalogs.home),
+            },
+            "catalog": {
+                "id": catalog.id,
+                "name": catalog.name,
+                "path": str(catalog.path),
+                "bytes": None if parts is None else sum(parts.values()),
+                "disk": _disk(catalog.path) if exists else None,
+                "parts": parts,
+            },
+        }

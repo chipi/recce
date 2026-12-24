@@ -11,8 +11,8 @@ from pathlib import Path
 import uvicorn
 
 from recon.preview import compute
-from recon.project import ProjectStore
 from recon.service.app import create_app
+from recon.service.home import CatalogError, Catalogs, lock_home, studio_home
 from recon.service.importing import default_source_roots
 from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.serving import HttpsListener
@@ -34,7 +34,19 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m recon.service", description=__doc__)
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to let a phone reach it")
     ap.add_argument("--port", type=int, default=8710)
-    ap.add_argument("--projects-dir", type=Path, help="default: $RECCE_PROJECTS_DIR or ~/Recce")
+    ap.add_argument(
+        "--projects-dir",
+        type=Path,
+        help="at first start, the folder of the default catalog (default: $RECCE_PROJECTS_DIR or "
+        "~/Recce); later, a catalog added to the list when new. It never changes which catalog is "
+        "open: the one last open stays",
+    )
+    ap.add_argument(
+        "--home",
+        type=Path,
+        help="the Studio's own folder: certificate, pairings, workflows, the catalog list "
+        "(default: $RECCE_STUDIO_HOME or ~/.local/share/recce/studio); one Studio per home",
+    )
     ap.add_argument("--name", help="the Studio's name, shown to a phone when it pairs")
     ap.add_argument("--token", help="the launch token (default: $RECCE_STUDIO_TOKEN or random)")
     ap.add_argument("--pair", action="store_true", help="print a pairing code at startup")
@@ -72,6 +84,29 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     logging.basicConfig(level=logging.INFO)
+    home = (args.home or studio_home()).expanduser().absolute()
+    try:
+        # Before anything reads the home.
+        lock = lock_home(home, args.port)
+    except (CatalogError, OSError) as exc:
+        print(f"recon studio: {exc}", file=sys.stderr)
+        return 2
+    with lock:
+        return _serve(args, home, hw)
+
+
+def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
+    catalogs = Catalogs(home)
+    try:
+        # Before the certificate is read: the first start moves it into the home.
+        opened = catalogs.start(args.projects_dir)
+    except (CatalogError, OSError) as exc:
+        print(f"recon studio: {exc}", file=sys.stderr)
+        return 2
+    for warning in catalogs.warnings:
+        print(f"recon studio: warning: {warning}", file=sys.stderr)
+    missing = "" if opened.path.is_dir() else " (its folder is not there: connect the disk)"
+    print(f"Catalog: {opened.name} at {opened.path}{missing}", file=sys.stderr)
     token = args.token or os.environ.get("RECCE_STUDIO_TOKEN") or secrets.token_urlsafe(24)
     use_tls = not args.no_tls and not is_loopback_host(args.host)
     identity = None
@@ -82,12 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         if not bind_ips:
             print("recon studio: no network address to serve HTTPS on", file=sys.stderr)
             return 2
-        state_dir = ProjectStore(args.projects_dir).root / ".studio" / "tls"
         identity = load_or_create(
-            state_dir, [*hosts, socket.gethostname()], args.name or "Recce Studio"
+            home / "tls", [*hosts, socket.gethostname()], args.name or "Recce Studio"
         )
     app = create_app(
         projects_dir=args.projects_dir,
+        home=home,
         launch_token=token,
         studio_name=args.name,
         bind_host=args.host,

@@ -79,6 +79,12 @@ project, and the whole pipeline runs with a workflow behind it.
 | Change a location, and move what is there to it, safely (copy, verify, switch, then remove) | open |
 | Separate locations for what differs in size and speed: originals (large, written once), renditions and other caches (large, can be made again: a fast scratch disk), reconstructions and products (large), the catalog and settings (small: a fast and backed-up disk), upload staging, exports | open: design first |
 | Clean up abandoned uploads in staging | open |
+| Catalogs, phase A ([ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md), [the contract](plan-catalogs-2026-12-24.md)): the Studio home, several catalogs with one open, Settings with sizes and free space, the phone following the Studio's open catalog | done; open: seen on a real phone, and the phone app against a real Studio after a switch |
+| Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | open |
+| End a run from the Studio: a run that never ends (a lost phone, an import cut off) blocks removing its catalog | open |
+| A workflow that cannot be deleted while a catalog's disk is away: the Studio UI offers no "delete anyway" | open |
+| A paired phone's token may still delete projects and workflows; only catalog changes need the Studio's own token | open: decide what a phone may do |
+| The home lock on Windows (no `fcntl`) | open |
 
 ## Studio UI (owner, 2026-12-24)
 
@@ -154,6 +160,13 @@ project, and the whole pipeline runs with a workflow behind it.
 |---|---|
 | Workflows: the model, seven shipped ones, a person's own with versions, the page and editor, node targets, project and import pickers | done; open: the editor's actions clicked through in a browser, a targeted job on real nodes, switching fused mesh and texture off with depth |
 | An ADR for workflows; RFC-0013 (recipe selection) brought in line | open |
+
+## Shared render nodes (owner, 2026-12-24)
+
+| Item | Status |
+|---|---|
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | open: an RFC first |
+| A server hands a task only to a node whose version of that stage matches | open |
 
 ## Later
 

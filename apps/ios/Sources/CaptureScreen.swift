@@ -31,6 +31,7 @@ struct CaptureView: View {
     @StateObject private var holder = ARViewHolder()
     @StateObject private var guide = GapGuide()
     @ObservedObject private var live: LiveRun
+    @ObservedObject private var queue: UploadQueue
     @State private var recording = false
     @State private var photoMode = false
     @State private var recStart = Date()
@@ -39,8 +40,9 @@ struct CaptureView: View {
     @State private var keyShown = false
     @State private var keyToken = UUID()
 
-    init(live: LiveRun, capture: CaptureController) {
+    init(live: LiveRun, capture: CaptureController, queue: UploadQueue) {
         _live = ObservedObject(wrappedValue: live)
+        _queue = ObservedObject(wrappedValue: queue)
         _capture = ObservedObject(wrappedValue: capture)
     }
 
@@ -115,12 +117,16 @@ struct CaptureView: View {
         }
     }
 
-    /// One line under the top bar: "Slower", else the height hint, else the Studio's next gap.
+    /// One line under the top bar: "Slower", else that the run is held, else the height hint, else the
+    /// Studio's next gap.
     @ViewBuilder private var hintLine: some View {
         let gap = app.guided ? nil : live.gaps.first
-        if capture.hint != nil || gap != nil {
+        let held = capture.hint == .slower ? nil : queue.heldCurrent
+        if capture.hint != nil || held != nil || gap != nil {
             HStack(spacing: 8) {
-                if let hint = capture.hint {
+                if let held {
+                    Text(held).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn).minimumScaleFactor(0.75)
+                } else if let hint = capture.hint {
                     Text(hint.text).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
                 } else if let gap {
                     Text("NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2).foregroundStyle(Ink.new)

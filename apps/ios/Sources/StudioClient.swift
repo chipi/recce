@@ -21,6 +21,11 @@ enum StudioError: LocalizedError {
         return (400..<500).contains(status) && ![401, 408, 429].contains(status)
     }
 
+    var isNotFound: Bool {
+        if case .http(404, _) = self { return true }
+        return false
+    }
+
     var isAuth: Bool {
         if case .http(401, _) = self { return true }
         return false
@@ -54,6 +59,12 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
 struct PhotoAck: Decodable {
     let photoId: String
     let sha256: String
+}
+
+/// The run the Studio made, and the catalog it made it in; an older Studio does not say.
+struct StartedRun: Decodable {
+    let runId: String
+    var catalog: OpenCatalog?
 }
 
 struct WorkflowChoice: Decodable, Identifiable, Equatable {
@@ -137,9 +148,25 @@ struct StudioClient {
         try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
-    /// The project's event stream (`text/event-stream`), line by line, on this client's pinned session.
-    func eventLines(projectID: String) async throws -> URLSession.AsyncBytes {
-        var req = URLRequest(url: base.appendingPathComponent("projects/\(projectID)/events"), timeoutInterval: 60)
+    /// The catalog the Studio has open; nil from a Studio without catalogs.
+    func catalogs() async throws -> OpenCatalog? {
+        struct List: Decodable {
+            let open: String?
+            let catalogs: [OpenCatalog]
+        }
+        do {
+            let list = try json(List.self, try await send("catalogs", method: "GET"))
+            return list.catalogs.first { $0.id == list.open }
+        } catch StudioError.http(404, _) {
+            return nil
+        }
+    }
+
+    /// An event stream (`text/event-stream`), line by line, on this client's pinned session: a project's, or
+    /// without one the Studio's own.
+    func eventLines(projectID: String? = nil) async throws -> URLSession.AsyncBytes {
+        let path = projectID.map { "projects/\($0)/events" } ?? "events"
+        var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 60)
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, resp): (URLSession.AsyncBytes, URLResponse)
@@ -183,12 +210,11 @@ struct StudioClient {
         return try json(Made.self, try await send("projects", body: body, contentType: "application/json")).id
     }
 
-    func startRun(projectID: String, device: String, header: RunHeader) async throws -> String {
+    func startRun(projectID: String, device: String, header: RunHeader) async throws -> StartedRun {
         let manifest = try JSONSerialization.jsonObject(with: CaptureConvert.encodeJSON(header))
         let body = try jsonBody(["kind": "capture_set", "device": device, "manifest": manifest])
-        struct Made: Decodable { let runId: String }
         let data = try await send("projects/\(projectID)/runs", body: body, contentType: "application/json")
-        return try json(Made.self, data).runId
+        return try json(StartedRun.self, data)
     }
 
     func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto) async throws -> PhotoAck {
