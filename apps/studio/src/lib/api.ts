@@ -63,6 +63,10 @@ export type QueuedTask = { job_id: string; stage: string; waiting_s: number; nee
 export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[] };
 export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
 
+/** A notice the Studio keeps (recon.service.notices). */
+export type Notice = { id: string; at: number; kind: string; level: 'info' | 'success' | 'warning' | 'error'; title: string; detail: string; link: string; read: boolean };
+export type NoticeList = { notices: Notice[]; unread: number };
+
 /** What to change in the next capture (recon.advice). */
 export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
 export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
@@ -301,6 +305,8 @@ export const api = {
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
+  notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
+  readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
   serverLink: (signal?: AbortSignal) => request<ServerLink>('/server', { signal }),
   saveServer: (server: string, token: string) => request<ServerLink>('/server', json({ server, token })),
   forgetServer: () => request<ServerLink>('/server', { method: 'DELETE' }),

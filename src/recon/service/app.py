@@ -55,6 +55,7 @@ from recon.service.importing import (
     list_sources,
 )
 from recon.service.network import plan_addresses
+from recon.service.notices import Notices, watch_nodes
 from recon.service.pairing import build_pair_url, qr_svg
 from recon.service.preview_api import (
     PreviewFactory,
@@ -375,6 +376,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
+    notices = Notices(store.root, clock)
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
 
@@ -774,6 +776,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, str(exc)) from exc
         return {**code, "server": saved["server"]}
 
+    @protected.get("/notifications")
+    def notifications(limit: int = 50) -> dict:
+        return notices.list(limit)
+
+    class ReadBody(BaseModel):
+        ids: list[str] | None = None  # none: all
+
+    @protected.post("/notifications/read")
+    def notifications_read(body: ReadBody) -> dict:
+        return {"marked": notices.mark_read(body.ids), **notices.list(0)}
+
     @protected.get("/projects/{project_id}/advice")
     def capture_advice(project_id: str, kind: str | None = None) -> dict:
         """What to change in the next capture (recon.advice), for the Studio and the phone."""
@@ -862,9 +875,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 )
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
+            made = [k for k in ("mesh_textured", "mesh_dense", "splat") if result.get(k)]
+            notices.add(
+                "job_done",
+                "success",
+                f"Full pass of {project.name} is done",
+                "Products: " + (", ".join(made) or "mesh"),
+                f"/projects/{project.id}",
+            )
         except (ServerError, httpx.HTTPError, OSError, KeyError, ValueError) as exc:
             log.warning("full pass %s failed: %r", job_id, exc)
             publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
+            notices.add("job_failed", "error", f"Full pass of {project.name} failed",
+                        (str(exc) or exc.__class__.__name__)[:300],
+                        f"/projects/{project.id}/jobs")  # fmt: skip
         except Exception as exc:
             # Anything else, such as a locked catalog, would end the thread with the job still
             # "running" for ever; the job fails with the reason and the traceback is logged.
@@ -1060,6 +1084,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.include_router(api)
     if ui_dir is not None:
         mount_ui(app, ui_dir)
+
+    # Render nodes going offline or coming back become notices while a server is saved.
+    def node_list() -> list[dict]:
+        saved = nodes_mod.load(store.root)
+        if saved is None:
+            raise nodes_mod.NoServerError("no server")
+        client = client_factory(saved["server"], saved["token"])
+        try:
+            return client.get("nodes").json()["nodes"]
+        finally:
+            client.close()
+
+    app.state.notices = notices
+    app.state.node_watch_stop = threading.Event()
+    threading.Thread(
+        target=watch_nodes, args=(notices, node_list, app.state.node_watch_stop),
+        name="node-watch", daemon=True,
+    ).start()  # fmt: skip
 
     # A Studio that restarts mid-pass follows its unfinished jobs again through the saved server;
     # one it cannot follow fails with the reason instead of showing "running" for ever.

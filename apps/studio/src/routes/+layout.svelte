@@ -20,6 +20,7 @@
   import Folders from 'phosphor-svelte/lib/FoldersIcon';
   import Gear from 'phosphor-svelte/lib/GearIcon';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
+  import Notifications from '#lib/Notifications.svelte';
   import CaretRight from 'phosphor-svelte/lib/CaretRightIcon';
 
   let { children } = $props();
@@ -135,6 +136,7 @@
     {#if frame.crumbs.length}
       <a class="iconbtn pair" href="/pairing" aria-label="Pair a phone" title="Pair a phone"><Icon of={DeviceMobile} /></a>
     {/if}
+    <Notifications />
     <button
       class="iconbtn"
       onclick={() => setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}
