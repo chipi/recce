@@ -50,8 +50,11 @@ struct AddPhotosView: View {
             sources = items.enumerated().map { PhotoSource.library($1, number: $0 + 1) }
         }
         .task { workflows = (try? await app.client?.workflows()) ?? [] }
-        .onChange(of: sending.phase) { _, phase in UIApplication.shared.isIdleTimerDisabled = phase == .sending }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: sending.phase) { _, phase in
+            UIApplication.shared.isIdleTimerDisabled = phase == .sending
+            phase == .sending ? Self.askForTime() : Self.giveTimeBack()
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Self.giveTimeBack() }
     }
 
     @ViewBuilder private var choose: some View {
@@ -90,6 +93,8 @@ struct AddPhotosView: View {
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             MessageLine(text: sending.problems.last)
+        } footer: {
+            Text("Keep Recce open while it sends.")
         }
         Section {
             Button(sending.cancelled ? "Stopping after this file" : "Cancel", role: .destructive) { sending.cancel() }
@@ -126,6 +131,26 @@ struct AddPhotosView: View {
     }
 }
 
+// MARK: Time in the background
+
+extension AddPhotosView {
+    /// iOS stops an app seconds after it leaves the front. Asking for time lets the file on its way finish
+    /// (about half a minute); the send goes on when the app is in front again. A send that survives the app
+    /// being closed needs the system's background uploader, which this is not.
+    @MainActor private static var borrowed: UIBackgroundTaskIdentifier = .invalid
+
+    @MainActor static func askForTime() {
+        guard borrowed == .invalid else { return }
+        borrowed = UIApplication.shared.beginBackgroundTask(withName: "Sending photographs") { giveTimeBack() }
+    }
+
+    @MainActor static func giveTimeBack() {
+        guard borrowed != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(borrowed)
+        borrowed = .invalid
+    }
+}
+
 // MARK: The photo library
 
 extension PhotoSource {
@@ -133,7 +158,7 @@ extension PhotoSource {
     static func library(_ item: PhotosPickerItem, number: Int) -> PhotoSource {
         PhotoSource(label: "Photograph \(number)") {
             let type = PickedName.type(from: item.supportedContentTypes)
-            guard let copy = try await PickedName.load(item, as: type) else { throw CocoaError(.fileReadUnknown) }
+            let copy = try await PickedName.load(item, as: type, number: number)
             let folder = copy.deletingLastPathComponent()
             return OutgoingFile(url: copy,
                                 filename: PickedName.filename(original: copy.lastPathComponent, type: type, number: number)) {
@@ -160,20 +185,70 @@ enum PickedName {
         return (stem.isEmpty ? String(format: "photo-%03d", number) : stem) + "." + ext
     }
 
+    /// The ways to ask the picker for an item of this type, most exact first. The picker hands a file over
+    /// only for the type asked by its own name: a ProRAW original is `com.adobe.raw-image`, and asking for
+    /// "a RAW image" in general returned nothing on a phone (2026-12-24). The last way is the item's bytes.
+    static func ways(for type: UTType?) -> [Way] {
+        guard let type else { return [.anyImage, .data] }
+        var out: [Way] = []
+        if type == Self.dng { out.append(.dng) }
+        if type.conforms(to: .rawImage) { out.append(.raw) }
+        if type.conforms(to: .heic) { out.append(.heic) }
+        if type.conforms(to: .heif) { out.append(.heif) }
+        if type.conforms(to: .jpeg) { out.append(.jpeg) }
+        if type.conforms(to: .png) { out.append(.png) }
+        if type.conforms(to: .tiff) { out.append(.tiff) }
+        return out + [.anyImage, .data]
+    }
+
+    enum Way: Equatable { case dng, raw, heic, heif, jpeg, png, tiff, anyImage, data }
+
+    static let dng = UTType("com.adobe.raw-image") ?? .rawImage
+
+    /// A copy of the item's file in the scratch folder, by the first way that gives one.
+    static func load(_ item: PhotosPickerItem, as type: UTType?, number: Int) async throws -> URL {
+        var last = "the picker gave no file"
+        for way in ways(for: type) {
+            do {
+                if let url = try await file(item, by: way, type: type, number: number) { return url }
+            } catch {
+                last = error.localizedDescription
+            }
+        }
+        throw Unreadable(type: type?.preferredFilenameExtension?.uppercased() ?? type?.identifier ?? "unknown type",
+                         reason: last)
+    }
+
+    struct Unreadable: LocalizedError {
+        let type: String
+        let reason: String
+        var errorDescription: String? { "\(type): \(reason)" }
+    }
+
     /// `Transferable` names its content type statically, so there is one importer per format.
-    static func load(_ item: PhotosPickerItem, as type: UTType?) async throws -> URL? {
-        guard let type else { return try await item.loadTransferable(type: Picked<AnyImage>.self)?.url }
-        if type.conforms(to: .rawImage) { return try await item.loadTransferable(type: Picked<Raw>.self)?.url }
-        if type.conforms(to: .heic) { return try await item.loadTransferable(type: Picked<HEIC>.self)?.url }
-        if type.conforms(to: .heif) { return try await item.loadTransferable(type: Picked<HEIF>.self)?.url }
-        if type.conforms(to: .jpeg) { return try await item.loadTransferable(type: Picked<JPEG>.self)?.url }
-        if type.conforms(to: .png) { return try await item.loadTransferable(type: Picked<PNG>.self)?.url }
-        if type.conforms(to: .tiff) { return try await item.loadTransferable(type: Picked<TIFF>.self)?.url }
-        return try await item.loadTransferable(type: Picked<AnyImage>.self)?.url
+    private static func file(_ item: PhotosPickerItem, by way: Way, type: UTType?, number: Int) async throws -> URL? {
+        switch way {
+        case .dng: return try await item.loadTransferable(type: Picked<DNG>.self)?.url
+        case .raw: return try await item.loadTransferable(type: Picked<Raw>.self)?.url
+        case .heic: return try await item.loadTransferable(type: Picked<HEIC>.self)?.url
+        case .heif: return try await item.loadTransferable(type: Picked<HEIF>.self)?.url
+        case .jpeg: return try await item.loadTransferable(type: Picked<JPEG>.self)?.url
+        case .png: return try await item.loadTransferable(type: Picked<PNG>.self)?.url
+        case .tiff: return try await item.loadTransferable(type: Picked<TIFF>.self)?.url
+        case .anyImage: return try await item.loadTransferable(type: Picked<AnyImage>.self)?.url
+        case .data:
+            guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { return nil }
+            let folder = PhotoSending.scratch.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent(filename(original: nil, type: type, number: number))
+            try data.write(to: copy)
+            return copy
+        }
     }
 }
 
 protocol PickedKind { static var type: UTType { get } }
+enum DNG: PickedKind { static var type: UTType { PickedName.dng } }
 enum Raw: PickedKind { static var type: UTType { .rawImage } }
 enum HEIC: PickedKind { static var type: UTType { .heic } }
 enum HEIF: PickedKind { static var type: UTType { .heif } }

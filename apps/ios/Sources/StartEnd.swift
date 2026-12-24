@@ -19,8 +19,17 @@ struct StartView: View {
                         Circle().fill(Ink.truth).frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.studioName ?? "Studio").font(.headline)
-                            Text([app.address, app.catalog?.name].compactMap { $0 }.joined(separator: " · "))
-                                .font(.footnote.monospaced()).foregroundStyle(Ink.dim).lineLimit(1)
+                            // The catalog is what the person needs to know; the address gives way to it.
+                            HStack(spacing: 0) {
+                                if let catalog = app.catalog?.name {
+                                    Text(catalog).font(.footnote.weight(.semibold)).foregroundStyle(Ink.dim)
+                                        .lineLimit(1).layoutPriority(1)
+                                    Text(" · ").font(.footnote).foregroundStyle(Ink.dim).layoutPriority(1)
+                                }
+                                Text(app.address ?? "").font(.footnote.monospaced()).foregroundStyle(Ink.dim)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }

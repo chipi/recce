@@ -30,6 +30,22 @@ final class UploadBodyTests: XCTestCase {
 }
 
 final class PickedNameTests: XCTestCase {
+    /// The picker gives a file only for the type asked by its own name: a ProRAW original was "not read"
+    /// on a phone when asked for as a RAW image in general.
+    func testAProRAWOriginalIsAskedForByItsOwnTypeFirstAndItsBytesLast() {
+        let ways = PickedName.ways(for: PickedName.dng)
+        XCTAssertEqual(ways.first, .dng)
+        XCTAssertEqual(ways, [.dng, .raw, .anyImage, .data])
+        XCTAssertEqual(PickedName.ways(for: .heic), [.heic, .anyImage, .data])
+        XCTAssertEqual(PickedName.ways(for: .jpeg), [.jpeg, .anyImage, .data])
+        XCTAssertEqual(PickedName.ways(for: nil), [.anyImage, .data])
+    }
+
+    func testWhatCouldNotBeReadSaysItsTypeAndWhy() {
+        let failed = PickedName.Unreadable(type: "DNG", reason: "the picker gave no file")
+        XCTAssertEqual(failed.localizedDescription, "DNG: the picker gave no file")
+    }
+
     private let dng = UTType("com.adobe.raw-image")!
 
     func testRawWinsOverTheRenderedPicture() {

@@ -194,7 +194,9 @@ final class PhotoSending: ObservableObject {
                                      boundary: boundary, to: body)
             }.value
         } catch {
-            problems.append("\(source.label) could not be read.")
+            // The reason is said: on a phone there is nowhere else to read it.
+            let why = (error as? PickedName.Unreadable).map { " (\($0.localizedDescription))" } ?? ""
+            problems.append("\(source.label) could not be read\(why).")
             lose(index, .init(why: .unreadable, name: source.label))
             return
         }
