@@ -102,10 +102,10 @@ def systemd_unit(settings: Settings, config: Path) -> str:
             f"CPUQuota={settings.threads * 100}%",
         ]
     if settings.max_memory_gb:
-        cap_mb = int(settings.max_memory_gb * 1000)
+        cap = int(settings.max_memory_gb * 1e9)  # bytes: systemd reads M and G as powers of two
         lines += [
-            f"MemoryHigh={int(cap_mb * 0.9)}M",
-            f"MemoryMax={cap_mb}M",
+            f"MemoryHigh={int(cap * 0.9)}",
+            f"MemoryMax={cap}",
             "MemorySwapMax=0",
             "OOMPolicy=kill",
         ]

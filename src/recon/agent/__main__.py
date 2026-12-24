@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import platform
 import socket
 import subprocess
@@ -50,9 +51,13 @@ def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
     if s.threads:
-        from recon.preview import compute
+        os.environ["RECCE_THREADS"] = os.environ["OMP_NUM_THREADS"] = str(s.threads)
+        try:  # pycolmap has no wheel for every platform (none for ARM Linux); stages that
+            from recon.preview import compute  # need it are then simply not run here
 
-        compute.configure(s.threads)
+            compute.configure(s.threads)
+        except ImportError:
+            pass
     machine = probe(s.max_memory_gb)
     client = httpx.Client(
         base_url=s.server.rstrip("/"),
