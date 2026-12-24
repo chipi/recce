@@ -52,6 +52,44 @@ def k_of(rec: dict, scale: float = 1.0) -> np.ndarray:
     )
 
 
+def colmap_poses(sparse: Path) -> dict[str, np.ndarray]:
+    """World-to-camera per photograph stem from a COLMAP model (scripts/colmap_run.py writes it in
+    the phone's frame)."""
+    import pycolmap
+
+    rec = pycolmap.Reconstruction(sparse)
+    out = {}
+    for image in rec.images.values():
+        t = np.eye(4)
+        t[:3, :] = image.cam_from_world().matrix()
+        out[Path(image.name).stem] = t
+    return out
+
+
+def disagreement(vertices: np.ndarray, colours: np.ndarray, views: list) -> float:
+    """Median over vertices seen by two or more photographs of the spread (std, 0..1) of their
+    colours there, after each photograph's gain and offset are fitted to the fused colours: how
+    well the photographs agree on the surface, so how well the poses place them."""
+    sums = np.zeros((len(vertices), 3))
+    squares = np.zeros((len(vertices), 3))
+    n = np.zeros(len(vertices))
+    for view in views:
+        uv, seen = texture._project(view, vertices)
+        if seen.sum() < 50:
+            continue
+        rgb = np.asarray(view.image)
+        sample = texture._sample(rgb, uv[seen])
+        fit = texture.colour_fit(sample, colours[seen])
+        sample = np.clip(sample * fit[0] + fit[1], 0, 1)
+        sums[seen] += sample
+        squares[seen] += sample**2
+        n[seen] += 1
+    many = n >= 2
+    mean = sums[many] / n[many, None]
+    spread = np.sqrt(np.maximum(squares[many] / n[many, None] - mean**2, 0)).mean(axis=1)
+    return round(float(np.median(spread)), 4)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("run", type=Path)
@@ -62,11 +100,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--image-scale", type=float, default=0.5, help="photograph scale for the texture"
     )
+    ap.add_argument("--colmap", type=Path, help="fuse and texture at this COLMAP model's poses")
     ap.add_argument("--target-faces", type=int, default=0, help="decimate the mesh to this first")
     args = ap.parse_args(argv)
     folder, out = args.run.expanduser(), args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
     records, convention = load(folder)
+    refined = colmap_poses(args.colmap.expanduser()) if args.colmap else {}
+
+    def pose_of(rec: dict) -> np.ndarray:
+        return refined.get(Path(rec["file"]).stem, world_to_cam(rec, convention))
+
     started = time.monotonic()
 
     fused = surface.Surface(voxel=args.voxel, coloured=True)
@@ -84,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             "width": k["width"],
             "height": k["height"],
         }
-        fused.integrate(rec["file"], masked, intr, world_to_cam(rec, convention), rgb)
+        fused.integrate(rec["file"], masked, intr, pose_of(rec), rgb)
     mesh = fused.extract(args.min_weight)
     fused_faces = len(mesh.triangles)
     if args.target_faces and len(mesh.triangles) > args.target_faces:
@@ -102,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
                 key=Path(rec["file"]).stem,
                 image=Image.open(folder / rec["file"]).convert("RGB"),
                 k=k_of(rec),
-                world_to_cam=world_to_cam(rec, convention),
+                world_to_cam=pose_of(rec),
                 depth_m=depth,
             )
         )
@@ -116,7 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     scene.apply_transform(surface.ZUP_TO_YUP)
     scene.export(out / "mesh_textured.glb")
+    colours = np.asarray(mesh.vertex_colors)
     result = {
+        "poses": "colmap" if refined else "device",
+        "refined_views": sum(Path(r["file"]).stem in refined for r in records),
+        "disagreement": disagreement(np.asarray(mesh.vertices), colours, views),
         "fused_faces": fused_faces,
         "triangles": len(mesh.triangles),
         "glb_mb": round((out / "mesh_textured.glb").stat().st_size / 1e6, 1),

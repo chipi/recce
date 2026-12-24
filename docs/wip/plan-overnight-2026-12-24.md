@@ -100,3 +100,20 @@ server and render agent:
 The first pass failed: the agent stores inputs without a file extension and Open3D read an empty
 mesh; fixed with a test. Splats (phase 3) and dense geometry (phase 4) wait on the owner. The
 Studio's pages do not show the textured mesh yet.
+
+### Refined poses for the texture (2026-12-24, night)
+
+`scripts/texture_run.py --colmap <sparse/0>` fuses and textures at phase 2's refined poses. The
+measure is the median spread of the photographs' colours at surface points two or more see, after
+each photograph's gain and offset are fitted to that run's own fused colours (0..1, lower agrees
+better):
+
+| Capture | Phone's poses | Refined poses | Change |
+|---|---|---|---|
+| Desk, 150,000 faces | 0.0500 | 0.0470 | 6% better |
+| Living room, 400,000 faces | 0.0609 | 0.0593 | 2.6% better |
+
+Close-ups of the desk are mixed: a box label reads better with refined poses, a print on a case
+reads worse. 3 to 6% does not pay for the COLMAP model (18 minutes on the living room, mostly
+feature extraction); the full pass keeps the phone's poses. The measure is ours, a single number,
+and not a standard one.
