@@ -1,7 +1,7 @@
 // The project's state as the event stream builds it: a pure reducer over a plain object, so it
 // runs under node in tests and inside a $state proxy in the app. The scene is not touched here;
 // it follows the state.
-import type { Camera, Gap, GapsDoc, JobStage, JobState, Sequenced, Snapshot } from './api.ts';
+import type { Camera, Gap, GapsDoc, JobStage, JobState, Rebuild, Sequenced, Snapshot } from './api.ts';
 import { camKey, heldKey } from './model.ts';
 
 export interface Held {
@@ -44,6 +44,7 @@ export interface ProjectState {
   latGaps: number[];
   engineLatency: Snapshot['latency'] | null;
   job: JobView | null;
+  rebuilding: Rebuild | null;
 }
 
 /** Matched points: large, append-only between resets, so they live outside the reactive state. */
@@ -84,7 +85,8 @@ export function emptyState(): ProjectState {
     latPlaced: [],
     latGaps: [],
     engineLatency: null,
-    job: null
+    job: null,
+    rebuilding: null
   };
 }
 
@@ -136,6 +138,7 @@ export function applySnapshot(s: ProjectState, p: PointBuffer, snap: Snapshot) {
   s.scaleState = snap.scale_state;
   s.frameName = snap.frame.up ? `${snap.frame.name}, ${snap.frame.up} up` : snap.frame.name;
   s.engineLatency = snap.latency ?? null;
+  s.rebuilding = snap.rebuilding ?? null;
   s.cams = {};
   s.order = [];
   s.runs = [];
@@ -207,6 +210,9 @@ export function applyEvent(s: ProjectState, p: PointBuffer, e: Sequenced): Effec
       s.gaps = e.data.gaps;
       s.leftOut = e.data.left_out ?? {};
       if (typeof e.data.latency_ms === 'number') s.latGaps.push(e.data.latency_ms);
+      return {};
+    case 'preview_rebuild':
+      s.rebuilding = e.data.done < e.data.total ? e.data : null;
       return {};
     case 'run_ended':
       s.runsEnded += 1;

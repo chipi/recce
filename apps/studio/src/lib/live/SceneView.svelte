@@ -250,7 +250,7 @@
     </div>
   </div>
 
-  {#if store.loaded && !s.received && stored > 0 && !store.error && !meshShown}
+  {#if store.loaded && !s.received && !s.rebuilding && stored > 0 && !store.error && !meshShown}
     <EmptyState overlay icon={Images} title="{stored} photographs, none placed">
       <p>The project holds photographs the preview cannot place: imported ones whose EXIF gives no focal length, so their lens is unknown. They are stored and listed on the Import page.</p>
       <p class="faint">A capture from the phone places each photograph as it arrives.</p>
@@ -259,7 +259,7 @@
         <a class="btn" href="/pairing">Pair a phone</a>
       {/snippet}
     </EmptyState>
-  {:else if store.loaded && !s.received && !store.error}
+  {:else if store.loaded && !s.received && !s.rebuilding && !store.error}
     <EmptyState overlay icon={DeviceMobile} title="No photographs yet">
       <p>Pair the phone and start a capture: each photograph appears here as it arrives, placed by the phone at once, and the gap list says what to shoot next.</p>
       <p class="faint">Or bring photographs you already have from the Import page.</p>

@@ -68,7 +68,7 @@ def colmap_poses(sparse: Path) -> dict[str, np.ndarray]:
 
 def disagreement(vertices: np.ndarray, colours: np.ndarray, views: list) -> float:
     """Median over vertices seen by two or more photographs of the spread (std, 0..1) of their
-    colours there, after each photograph's gain and offset are fitted to the fused colours: how
+    colours there, after each photograph's gain is fitted to the fused colours: how
     well the photographs agree on the surface, so how well the poses place them."""
     sums = np.zeros((len(vertices), 3))
     squares = np.zeros((len(vertices), 3))
@@ -79,8 +79,7 @@ def disagreement(vertices: np.ndarray, colours: np.ndarray, views: list) -> floa
             continue
         rgb = np.asarray(view.image)
         sample = texture._sample(rgb, uv[seen])
-        fit = texture.colour_fit(sample, colours[seen])
-        sample = np.clip(sample * fit[0] + fit[1], 0, 1)
+        sample = np.clip(sample * texture.colour_gain(sample, colours[seen]), 0, 1)
         sums[seen] += sample
         squares[seen] += sample**2
         n[seen] += 1

@@ -1,7 +1,8 @@
 """mesh/textured: texture the fused mesh with the working photographs (recon.texture).
 
 Inputs by name: `mesh_ply` (from mesh/tsdf), and the inputs mesh/tsdf fused from: `preview`,
-`poses`, `intrinsics`, `depth/<id>`, `image/<id>`. The intrinsics are for the photograph as taken;
+`poses`, `intrinsics`, `depth/<id>`, `image/<id>`; and `look/<id>`, which paints the texture in
+place of `image/<id>` where there is one. The intrinsics are for the photograph as taken;
 the working copy is smaller, so they are scaled by the ratio of widths. A photograph whose working
 copy has another aspect ratio, or that has no pose, is left out. The depth map serves only the
 occlusion check, unmasked.
@@ -42,7 +43,7 @@ def _views(inputs: dict[str, Path], mode: str) -> tuple[list[texture.View], list
             skipped.append(pid)
             continue
         pose, intr = found
-        image = Image.open(inputs[name]).convert("RGB")
+        image = Image.open(inputs.get(f"look/{pid}", inputs[name])).convert("RGB")
         s = image.width / intr["width"]
         if abs(image.height - intr["height"] * s) > 2:
             skipped.append(pid)
@@ -80,12 +81,16 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     target = int(params.get("target_faces", DEFAULT_TARGET_FACES))
     if target and fused_faces > target:
         mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target)
+    looks = sum(f"look/{v.key}" in inputs for v in views)
+    image_scale = float(params.get("image_scale", DEFAULT_IMAGE_SCALE))
     scene, stats = texture.textured_scene(
         np.asarray(mesh.vertices),
         np.asarray(mesh.triangles),
         np.asarray(mesh.vertex_colors) if mesh.has_vertex_colors() else None,
         views,
-        image_scale=float(params.get("image_scale", DEFAULT_IMAGE_SCALE)),
+        image_scale=image_scale,
+        # The correction pulls towards the vertex colours, which are the matching ones.
+        colour_correct=not looks,
     )
     scene.apply_transform(surface.ZUP_TO_YUP)
     glb = workdir / "mesh_textured.glb"
@@ -95,6 +100,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             {
                 "textured": True,
                 "poses": mode,
+                "image_scale": image_scale,
+                **({"look_images": looks} if looks else {}),
                 "fused_faces": fused_faces,
                 **stats,
                 "skipped": len(skipped),

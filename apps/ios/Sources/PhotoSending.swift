@@ -38,9 +38,11 @@ enum UploadBody {
             + "Content-Type: \(mime)\r\n\r\n").utf8)
     }
 
-    static func write(source: URL, filename: String, boundary: String, to body: URL) throws {
+    /// `index` is the file's place in the batch, from 1, so the Studio can say which are missing.
+    static func write(source: URL, filename: String, index: Int, boundary: String, to body: URL) throws {
         try FileManager.default.createDirectory(at: body.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try header(filename: filename, boundary: boundary).write(to: body)
+        let place = "--\(boundary)\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n\(index)\r\n"
+        try (Data(place.utf8) + header(filename: filename, boundary: boundary)).write(to: body)
         let out = try FileHandle(forWritingTo: body)
         defer { try? out.close() }
         try out.seekToEnd()
@@ -81,10 +83,15 @@ final class PhotoSending: ObservableObject {
     @Published private(set) var bytes: Int64 = 0
     @Published private(set) var filename = ""
     @Published private(set) var cancelled = false
-    /// What went wrong, in plain words; the first is the one that matters.
+    /// What went wrong while sending, in plain words.
     @Published private(set) var problems: [String] = []
+    @Published private(set) var report = UploadReport()
 
     private let delays: [TimeInterval]
+    /// The waits before each look at the running import.
+    private let checks: [TimeInterval]
+    /// Places in the batch, from 1, the Studio has acknowledged.
+    private var acknowledged: Set<Int> = []
 
     /// Files a dead launch left behind are under here too; each send clears it.
     nonisolated static var scratch: URL {
@@ -92,17 +99,17 @@ final class PhotoSending: ObservableObject {
             .appendingPathComponent("Recce/upload", isDirectory: true)
     }
 
-    init(delays: [TimeInterval] = [1, 3, 9]) { self.delays = delays }
+    init(delays: [TimeInterval] = [1, 3, 9], checks: [TimeInterval] = Array(repeating: 1, count: 60)) {
+        self.delays = delays
+        self.checks = checks
+    }
 
     nonisolated static func progress(sent: Int, total: Int, bytes: Int64) -> String {
         "\(sent) of \(total) · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    nonisolated static func outcome(sent: Int, total: Int, project: String) -> String {
-        if sent == 0 { return "No photographs were sent" }
-        let count = sent == total ? "\(sent)" : "\(sent) of \(total)"
-        return "\(count) photograph\(total == 1 ? "" : "s") sent to \(project)"
-    }
+    func headline(project: String) -> String { report.headline(project: project) }
+    var detail: String? { report.detail }
 
     func cancel() { cancelled = true }
 
@@ -111,6 +118,8 @@ final class PhotoSending: ObservableObject {
         guard phase != .sending else { return }
         phase = .sending
         sent = 0; bytes = 0; total = sources.count; filename = ""; cancelled = false; problems = []
+        acknowledged = []
+        report = UploadReport(total: sources.count)
         try? FileManager.default.removeItem(at: Self.scratch)
 
         let runID: String
@@ -123,24 +132,31 @@ final class PhotoSending: ObservableObject {
             return
         }
 
-        for source in sources {
-            if cancelled { break }
-            guard await one(source, projectID: projectID, runID: runID, client: client) else { break }
+        let batch = Batch(sources: sources, projectID: projectID, runID: runID, client: client)
+        for index in stride(from: 1, through: sources.count, by: 1) {
+            if cancelled || report.message != nil || report.gone {
+                let why: UploadReport.Why = report.message == nil ? .cancelled : .stopped
+                report.notSent += (index...sources.count).map { _ in .init(why: why) }
+                break
+            }
+            await one(index, of: batch)
         }
 
-        do {
-            try await retrying(stopOnCancel: false) {
-                try await client.finishUpload(projectID: projectID, runID: runID)
-            }
-        } catch {
-            problems.append("The Studio did not close the upload. " + Self.words(for: error))
-        }
+        let finished = report.gone ? nil : await finish(batch)
         filename = ""
         phase = .done
+        if let finished { await count(finished, of: batch) }
     }
 
-    /// False when there is no point trying the next file: the Studio is away or no longer knows the phone.
-    private func one(_ source: PhotoSource, projectID: String, runID: String, client: StudioClient) async -> Bool {
+    private struct Batch {
+        let sources: [PhotoSource]
+        let projectID: String
+        let runID: String
+        let client: StudioClient
+    }
+
+    private func one(_ index: Int, of batch: Batch) async {
+        let source = batch.sources[index - 1]
         let body = Self.scratch.appendingPathComponent("body-\(UUID().uuidString)")
         let boundary = "recce-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(at: body) }
@@ -151,32 +167,140 @@ final class PhotoSending: ObservableObject {
             name = file.filename
             filename = name
             try await Task.detached(priority: .userInitiated) {
-                try UploadBody.write(source: file.url, filename: file.filename, boundary: boundary, to: body)
+                try UploadBody.write(source: file.url, filename: file.filename, index: index,
+                                     boundary: boundary, to: body)
             }.value
         } catch {
             problems.append("\(source.label) could not be read.")
-            return true
+            lose(index, .init(why: .unreadable, name: source.label))
+            return
         }
         do {
             let ack = try await retrying(stopOnCancel: true) {
-                try await client.uploadFile(projectID: projectID, runID: runID, body: body,
-                                            contentType: UploadBody.contentType(boundary: boundary))
+                try await batch.client.uploadFile(projectID: batch.projectID, runID: batch.runID, body: body,
+                                                  contentType: UploadBody.contentType(boundary: boundary))
             }
-            sent += 1
-            bytes += ack.bytes
-            return true
-        } catch let error as StudioError {
-            if error.isPermanent, case .http(_, let detail) = error {
-                problems.append("The Studio refused \(name): \(detail)")
-                return true
+            if acknowledged.insert(index).inserted {
+                sent += 1
+                bytes += ack.bytes
             }
-            problems.append(Self.words(for: error))
-            if case .http(let status, _) = error { return status != 401 }
-            return false
         } catch {
-            problems.append(Self.words(for: error))
-            return false
+            let studio = error as? StudioError ?? .transport(error.localizedDescription)
+            if cancelled && !studio.isPermanent && !studio.isAuth {
+                lose(index, .init(why: .cancelled))
+                return
+            }
+            switch FileVerdict.of(studio, name: name) {
+            case .skip(let why):
+                if case .http(_, let detail) = studio, studio.isPermanent {
+                    problems.append("The Studio refused \(name): \(detail)")
+                } else {
+                    problems.append(Self.words(for: studio))
+                }
+                lose(index, .init(why: why, name: name))
+            case .stop(let message):
+                problems.append(Self.words(for: studio))
+                report.message = message
+                lose(index, .init(why: .stopped))
+            case .gone:
+                problems.append(UploadReport.goneMessage)
+                report.gone = true
+            }
         }
+    }
+
+    private func lose(_ index: Int, _ item: UploadReport.NotSent) {
+        acknowledged.remove(index)
+        sent = acknowledged.count
+        report.notSent.append(item)
+    }
+
+    /// Closes the upload, sending once more what the Studio says did not arrive. Nil when nothing is confirmed.
+    private func finish(_ batch: Batch) async -> UploadFinished? {
+        do {
+            var reply = try await close(batch, partial: acknowledged.count < batch.sources.count)
+            if case .missing(let indices) = reply {
+                for index in indices where batch.sources.indices.contains(index - 1) {
+                    if cancelled || report.message != nil || report.gone { break }
+                    await one(index, of: batch)
+                }
+                if report.gone { return nil }
+                // A resend that failed is already counted; the finish then takes what there is.
+                reply = try await close(batch, partial: !report.notSent.isEmpty)
+                if case .missing(let still) = reply {
+                    for index in still where acknowledged.contains(index) {
+                        lose(index, .init(why: .missing, name: batch.sources[index - 1].label))
+                    }
+                    reply = try await close(batch, partial: true)
+                }
+            }
+            guard case .finished(let finished) = reply else { return nil }
+            account(for: finished)
+            return finished
+        } catch StudioError.http(404, _) {
+            report.gone = true
+        } catch StudioError.http(422, _) where acknowledged.isEmpty {
+            // Nothing arrived, so there is nothing to import.
+        } catch {
+            report.closeFailed = true
+            if report.message == nil {
+                report.message = "The Studio did not close the upload. " + Self.words(for: error)
+            }
+        }
+        return nil
+    }
+
+    private func close(_ batch: Batch, partial: Bool) async throws -> FinishReply {
+        try await retrying(stopOnCancel: false) {
+            try await batch.client.finishUpload(projectID: batch.projectID, runID: batch.runID, partial: partial)
+        }
+    }
+
+    /// Takes the Studio's word over the phone's own tally.
+    private func account(for finished: UploadFinished) {
+        report.received = finished.photos
+        let known = Set(report.notSent.compactMap(\.name))
+        let unheard = (finished.refused ?? []).filter { !known.contains($0) }
+        report.notSent += unheard.map { .init(why: .refused("by the Studio"), name: $0) }
+        let refused = report.notSent.filter {
+            switch $0.why {
+            case .tooLarge, .notPhotograph, .refused: return true
+            default: return false
+            }
+        }.count
+        let unexplained = (finished.missing ?? 0) - (report.notSent.count - refused)
+        if unexplained > 0 { report.notSent += (1...unexplained).map { _ in .init(why: .missing) } }
+    }
+
+    /// Waits for the import's runs to end and reports their counts.
+    private func count(_ finished: UploadFinished, of batch: Batch) async {
+        let wanted = Set((finished.runs ?? []).map(\.runId))
+        for wait in wanted.isEmpty ? [] : checks {
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+            let runs: [ImportRun]
+            do {
+                runs = try await batch.client.importRuns(projectID: batch.projectID)
+            } catch StudioError.http(404, _) {
+                break
+            } catch {
+                continue
+            }
+            let ours = runs.filter { wanted.contains($0.runId) }
+            guard ours.count == wanted.count,
+                  ours.allSatisfy({ $0.endedAt != nil && $0.import?.stored != nil }) else { continue }
+            var total = UploadReport.Imported()
+            for counts in ours.compactMap(\.import) {
+                total.stored += counts.stored ?? 0
+                total.duplicates += counts.duplicates ?? 0
+                total.unreadable += counts.unreadable ?? 0
+                total.failed += counts.failed ?? 0
+                total.unreadableNames += counts.unreadableNames ?? []
+                total.failedNames += counts.failedNames ?? []
+            }
+            report.imported = .counted(total)
+            return
+        }
+        report.imported = .unconfirmed
     }
 
     /// Up to three more tries for what can pass: a lost connection or a busy Studio.
@@ -193,8 +317,9 @@ final class PhotoSending: ObservableObject {
     }
 
     nonisolated static func words(for error: Error) -> String {
-        if let studio = error as? StudioError, studio.isAuth {
-            return "This phone is no longer paired with the Studio. Pair it again."
+        if let studio = error as? StudioError {
+            if studio.isAuth { return "This phone is no longer paired with the Studio. Pair it again." }
+            if studio.isNotFound { return UploadReport.goneMessage }
         }
         return error.localizedDescription
     }

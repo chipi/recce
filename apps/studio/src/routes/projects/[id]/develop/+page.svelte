@@ -1,17 +1,18 @@
 <script lang="ts">
-  // Develop: per light group, the neutral rendition geometry reads and an optional look for the
-  // texture, compared with the photograph as imported.
+  // Develop: per light group, the neutral rendition geometry reads (white balance and exposure) and
+  // an optional look for the texture, compared with the photograph as imported.
   import { onMount, tick } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { api, type PhotoInfo, type DevelopPreset, type DevelopSample, type DevelopView, type KelvinTint, type LightGroup, type Recipe } from '#lib/api.ts';
+  import { api, type Balance, type PhotoInfo, type DevelopPreset, type DevelopSample, type DevelopView, type KelvinTint, type LightGroup, type Recipe } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame, prefs, toggleSection } from '#lib/frame.svelte.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import {
     CHANNELS, CURVE_CHANNELS, HSL_BANDS, HSL_MODES, KELVIN, POSITIONS, RANGE_NAMES, SHIFT_SLIDERS, STARTING_POINTS, TINT, TONE_SLIDERS,
-    applyPreset, asPreset, basicsSummary, changes, curveSummary, formatSize, formatTint, formatValue, gradeIndex, gradeSummary, groupLevel,
-    hslSummary, identityCurve, isIdentity, kelvinToPosition, matchingPreset, positionToKelvin, presetsFor, rangeChanged, sameRecipe,
-    startingPoint, withDefaults, withGrade, withHsl, type CurveKey, type Draft, type HslMode, type Rendition
+    applyPreset, asPreset, basicsSummary, changes, curveSummary, formatSize, formatTint, formatValue, gradeIndex, gradeSummary,
+    hslSummary, identityCurve, isIdentity, kelvinToPosition, matchingPreset, measuredExposure, positionToKelvin, presetLight, rangeChanged,
+    sameRecipe, startingPoint, withDefaults, withGrade, withHsl, withRecipe, type CurveKey, type Draft, type HslMode,
+    type Rendition
   } from '#lib/develop.ts';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
@@ -93,15 +94,15 @@
   });
   const asSaved = (g: LightGroup): Draft => ({ matching: withDefaults(g.matching), look: g.look ? withDefaults(g.look) : null });
   const draft = $derived(group ? (drafts[group.id] ?? asSaved(group)) : null);
-  const editing = $derived<Rendition>(rend === 'look' && draft?.look ? 'look' : 'matching');
-  const recipe = $derived(draft ? (editing === 'look' ? draft.look! : draft.matching) : null);
-  const levelOf = (g: LightGroup) => groupLevel(presets, g.preset, withDefaults(g.matching));
-  const level = $derived(group ? levelOf(group) : 0);
-  const chips = $derived(presetsFor(presets, editing));
-  const active = $derived(recipe ? matchingPreset(recipe, chips, level, editing === 'matching' ? group?.preset : '') : null);
+  // Without a look of its own, the look shows matching; the first change makes one.
+  const recipeOf = (d: Draft, which: Rendition) => (which === 'look' ? (d.look ?? d.matching) : d.matching);
+  const recipe = $derived(draft ? recipeOf(draft, rend) : null);
+  // What exposure counts as unchanged: the group's measured one, and for a look the group's.
+  const level = $derived(!group || !draft ? 0 : rend === 'look' ? draft.matching.exposure : measuredExposure(group));
+  const active = $derived(recipe && draft ? matchingPreset(recipe, presets, draft.matching.exposure, group?.preset) : null);
   const dirty = $derived(!!group && !!drafts[group.id]);
   const asShotInfo = $derived(group?.white_balance ?? null);
-  const lookOnly = (why: string) => (editing === 'look' ? '' : rend === 'matching' ? why : 'Turn on a separate look for the texture to use this');
+  const lookOnly = (why: string) => (rend === 'look' ? '' : why);
   const COLOUR_WHY = 'Grading changes features; it applies to the look';
   const isOpen = (id: string) => prefs.developOpen.includes(id);
 
@@ -111,14 +112,14 @@
 
   // Temperature and tint: the server turns them into the recipe's multipliers. `known` remembers
   // what each set of multipliers means, since the recipe holds only those.
-  let known = $state<Record<string, KelvinTint>>({});
+  let known = $state<Record<string, Balance>>({});
   let pending = $state<Record<string, KelvinTint>>({});
   const jobs = new Map<string, { timer: ReturnType<typeof setTimeout>; ctrl: AbortController; run: () => Promise<void> }>();
   const wbKey = (gid: string, wb: number[]) => `${gid}|${wb.map((v) => v.toFixed(4)).join(',')}`;
 
-  const balance = $derived.by((): KelvinTint | null => {
+  const balance = $derived.by((): Balance | null => {
     if (!group || !recipe || !asShotInfo) return null;
-    const waiting = pending[`${group.id}|${editing}`];
+    const waiting = pending[`${group.id}|${rend}`];
     if (waiting) return waiting;
     if (!recipe.wb) return asShotInfo.as_shot;
     const found = known[wbKey(group.id, recipe.wb)];
@@ -128,9 +129,12 @@
     // A look saved with its own white balance carries its own Kelvin and tint.
     return asShotInfo.look && same(group.look?.wb) ? asShotInfo.look : null;
   });
-  const startAt = $derived(asShotInfo ? startingPoint(balance, asShotInfo.as_shot) : 'custom');
+  // The multipliers say more than Kelvin and tint can: shown as they are, until a slider is moved.
+  const beyond = $derived(!!balance?.out_of_range);
+  const startAt = $derived(asShotInfo && !beyond ? startingPoint(balance, asShotInfo.as_shot) : 'custom');
   const wbSummary = $derived.by(() => {
     if (!recipe) return '';
+    if (beyond) return 'custom multipliers';
     if (asShotInfo) return balance ? `${Math.round(balance.kelvin)} K · ${formatTint(balance.tint)}` : 'custom';
     if (recipe.temperature || recipe.tint) return `${formatValue(recipe.temperature)} · ${formatValue(recipe.tint)}`;
     return recipe.wb ? 'picked neutral' : 'as shot';
@@ -140,11 +144,10 @@
     const g = view?.groups.find((x) => x.id === gid);
     return g ? (drafts[gid] ?? asSaved(g)) : null;
   }
-  function putBalance(gid: string, which: Rendition, wb: [number, number, number] | null, means: KelvinTint | null) {
+  function putBalance(gid: string, which: Rendition, wb: [number, number, number] | null, means: Balance | null) {
     if (wb && means) known[wbKey(gid, wb)] = means;
     const d = draftOf(gid);
-    const r = d?.[which];
-    if (d && r) setDraft({ ...d, [which]: { ...r, wb } }, gid);
+    if (d) setDraft(withRecipe(d, which, { ...recipeOf(d, which), wb }), gid);
   }
   function cancelBalance(match: string) {
     for (const [key, job] of jobs) {
@@ -157,7 +160,7 @@
   }
   function setBalance(next: Partial<KelvinTint>) {
     if (!group || !asShotInfo) return;
-    const gid = group.id, which = editing, key = `${gid}|${which}`;
+    const gid = group.id, which = rend, key = `${gid}|${which}`;
     const base = balance ?? asShotInfo;
     const target = { kelvin: next.kelvin ?? base.kelvin, tint: next.tint ?? base.tint };
     cancelBalance(key);
@@ -198,13 +201,13 @@
   async function pickNeutral(x: number, y: number) {
     armed = false;
     if (!group || !shown) return;
-    const gid = group.id, which = editing, reduced = !asShotInfo;
+    const gid = group.id, which = rend, reduced = !asShotInfo;
     const photoId = shown.key.slice(gid.length + 1);
     cancelBalance(`${gid}|${which}`);
     saved = '';
     try {
       const got = await api.developPickNeutral(info.id, gid, { photo_id: photoId, x, y }, life.signal);
-      putBalance(gid, which, got.wb, got.kelvin === null || got.tint === null ? null : { kelvin: got.kelvin, tint: got.tint });
+      putBalance(gid, which, got.wb, got.kelvin === null || got.tint === null ? null : { ...got, kelvin: got.kelvin, tint: got.tint });
     } catch (e) {
       if (life.signal.aborted) return;
       if (reduced && (e as { status?: number }).status === 422) noPicker[gid] = true;
@@ -220,10 +223,10 @@
   const subtitle = $derived(rend === 'matching' ? 'what COLMAP and the dense stages read' : 'what the texture and the splat are painted from');
   const help = $derived(
     rend === 'matching'
-      ? 'Kept neutral and the same for every photograph of the group. No sharpening, no grading: they move features and cause seams.'
+      ? 'One white balance and one exposure for every photograph of the group. Presets, tones and colour are a look: they never change what geometry reads.'
       : draft?.look
         ? 'Changes colour on the model only. Change it later and Recce paints the texture again; the geometry stays.'
-        : 'Off: the texture is painted from the matching rendition. Nothing extra is stored or computed.'
+        : 'Off: the texture is painted from the matching rendition. Choose a preset or change a setting to make a look.'
   );
 
   $effect(() => {
@@ -346,7 +349,14 @@
     if (sameRecipe(next.matching, g.matching) && sameRecipe(next.look, g.look)) delete drafts[g.id];
     else drafts[g.id] = next;
   }
-  const setRecipe = (next: Recipe) => draft && setDraft({ ...draft, [editing]: next });
+  const setRecipe = (next: Recipe) => draft && setDraft(withRecipe(draft, rend, next));
+  function choosePreset(p: DevelopPreset) {
+    if (!draft) return;
+    setRecipe(applyPreset(p.recipe, draft.matching, draft.matching.exposure));
+    const light = presetLight(p);
+    if (light && asShotInfo) setBalance(light);
+    else if (light) saved = `“${p.name}” states its white balance in Kelvin, which applies to RAW photographs only.`;
+  }
   const toggleLook = (on: boolean) => group && draft && setDraft({ ...draft, look: on ? withDefaults(group.look ?? draft.matching) : null });
 
   function discard() {
@@ -381,7 +391,7 @@
       await Promise.all([...jobs].filter(([key]) => key.startsWith(`${g.id}|`)).map(([, job]) => (clearTimeout(job.timer), job.run())));
       const d = draftOf(g.id);
       if (!d || !drafts[g.id]) return;
-      replace(await api.saveLightGroup(info.id, g.id, changes(asSaved(g), d, presets, levelOf(g), g.preset)));
+      replace(await api.saveLightGroup(info.id, g.id, changes(asSaved(g), d, presets, g.preset)));
       saved = 'Saved. Renditions are made again on the next full pass or preview.';
     }, 'The settings were not saved');
 
@@ -396,10 +406,10 @@
   }
 
   function savePreset() {
-    if (!recipe) return;
+    if (!recipe || !draft) return;
     const name = prompt('Name of the preset')?.trim();
     if (!name) return;
-    const body = { name, kind: editing, recipe: asPreset(recipe, level) };
+    const body = { name, kind: 'look' as const, recipe: asPreset(recipe, draft.matching.exposure) };
     void guarded(async () => {
       presets = [...presets, await api.saveDevelopPreset(body)];
     }, 'The preset was not saved');
@@ -413,9 +423,9 @@
     input.value = '';
     if (!file || !recipe) return;
     void guarded(async () => {
-      const { preset, report } = await api.importDevelopPreset(file, editing);
+      const { preset, report } = await api.importDevelopPreset(file, 'look');
       presets = [...presets, preset];
-      setRecipe(applyPreset(preset.recipe, recipe!, level));
+      choosePreset(preset);
       const parts = [`Loaded “${preset.name}”: ${report.read.join(', ') || 'no settings we use'}.`];
       if (report.approximate.length) parts.push(`Approximate: ${report.approximate.join(', ')}.`);
       if (report.skipped.length) parts.push(`Not carried over: ${report.skipped.join(', ')}.`);
@@ -537,14 +547,14 @@
             {#if group.reduced}<p class="note">JPEG or frames: what the camera clipped or compressed stays lost.</p>{/if}
           </section>
 
-          <Section title="Preset" icon={MagicWand} color="var(--phase-geometry)" summary={active?.name ?? 'custom'} open={isOpen('preset')} ontoggle={() => toggleSection('preset')}>
+          <Section title="Preset" icon={MagicWand} color="var(--phase-geometry)" summary={active?.name ?? 'custom'} reason={lookOnly('A preset is a look; choose Look to use one')} open={isOpen('preset')} ontoggle={() => toggleSection('preset')}>
             <Segmented
               label="Preset"
-              options={chips.filter((p) => p.system).map((p) => ({ id: p.id, label: SHORT[p.id] ?? p.name, title: p.name }))}
-              more={chips.filter((p) => !p.system).map((p) => ({ id: p.id, label: p.name }))}
+              options={presets.filter((p) => p.system).map((p) => ({ id: p.id, label: SHORT[p.id] ?? p.name, title: p.name }))}
+              more={presets.filter((p) => !p.system).map((p) => ({ id: p.id, label: p.name }))}
               moreLabel="Yours"
               value={active?.id ?? null}
-              onchange={(id) => { const p = chips.find((x) => x.id === id); if (p) setRecipe(applyPreset(p.recipe, recipe, level)); }}
+              onchange={(id) => { const p = presets.find((x) => x.id === id); if (p) choosePreset(p); }}
             />
             {#if !active}
               <span class="faint presetname">Custom: no preset matches these settings</span>
@@ -568,18 +578,21 @@
               </select>
               <FieldSlider
                 label="Temperature" icon={Thermometer} color="var(--new-ink)" track="var(--grad-temperature)"
-                value={balance ? Math.round(balance.kelvin) : null} min={KELVIN.min} max={KELVIN.max} step={KELVIN.step}
+                value={balance && !beyond ? Math.round(balance.kelvin) : null} min={KELVIN.min} max={KELVIN.max} step={KELVIN.step}
                 position={kelvinToPosition(balance?.kelvin ?? asShotInfo.as_shot.kelvin)} positions={{ min: 0, max: POSITIONS }}
                 valueAt={positionToKelvin} onchange={(kelvin) => setBalance({ kelvin })}
               />
               <FieldSlider
                 label="Tint" icon={Drop} color="var(--phase-colour)" track="var(--grad-tint)"
-                value={balance ? Math.round(balance.tint) : null} min={TINT.min} max={TINT.max} step={TINT.step}
+                value={balance && !beyond ? Math.round(balance.tint) : null} min={TINT.min} max={TINT.max} step={TINT.step}
                 position={balance?.tint ?? asShotInfo.as_shot.tint} positions={TINT}
                 valueAt={(v) => v} onchange={(tint) => setBalance({ tint })}
               />
             {/if}
-            {#if !asShotInfo || recipe.temperature || recipe.tint}
+            {#if beyond}
+              <p class="note">These multipliers are beyond what temperature and tint can say. Moving either slider replaces them.</p>
+            {/if}
+            {#if (!asShotInfo && (group.reduced || rend === 'look')) || recipe.temperature || recipe.tint}
               <!-- On RAW these show only when a preset or an imported file set a shift. -->
               {#each SHIFT_SLIDERS as s (s.key)}
                 <Slider label={asShotInfo ? (s.key === 'tint' ? 'Tint shift' : 'Temp. shift') : s.label} icon={ICONS[s.key]} color={TINTS[s.key]} min={s.min} max={s.max} value={recipe[s.key]} onchange={(v) => setRecipe({ ...recipe, [s.key]: v })} />
@@ -597,9 +610,10 @@
           </Section>
 
           <Section title="Basics" icon={SlidersHorizontal} color="var(--warn-ink)" summary={basicsSummary(recipe, level)} open={isOpen('basics')} ontoggle={() => toggleSection('basics')}>
-            {#each TONE_SLIDERS as s (s.key)}
+            {#each TONE_SLIDERS.filter((t) => rend === 'look' || t.key === 'exposure') as s (s.key)}
               <Slider label={s.label} icon={ICONS[s.key]} color={TINTS[s.key]} min={s.min} max={s.max} value={recipe[s.key]} onchange={(v) => setRecipe({ ...recipe, [s.key]: v })} />
             {/each}
+            {#if rend === 'matching'}<p class="note">The other tones change what geometry reads; they apply to the look.</p>{/if}
           </Section>
 
           <Section title="Tone curve" icon={BezierCurve} color="var(--phase-input)" summary={curveSummary(recipe)} reason={lookOnly('Curves change features; they apply to the look')} open={isOpen('curve')} ontoggle={() => toggleSection('curve')}>

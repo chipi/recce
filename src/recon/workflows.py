@@ -41,10 +41,10 @@ def _step(phase, sid, name, sub, kind, runs_on, stage=None, built=True, on=False
     return public, kind == "always" or on
 
 
-_DEVELOP = tuple(
-    {"key": key, "label": label, "type": "choice", "choices": list(develop.PRESETS),
-     "default": default}
-    for key, label, default in (("preset", "Preset", "neutral"), ("look", "Look", None))
+# One setting: a preset is a look. What geometry reads is never a workflow's choice.
+_DEVELOP = (
+    {"key": "look", "label": "Look", "type": "choice", "choices": list(develop.PRESETS),
+     "default": None},
 )  # fmt: skip
 _PAIRS = (
     {"key": "pairs", "label": "Pairs", "type": "choice", "choices": ["auto"], "default": "auto"},
@@ -166,6 +166,12 @@ def _resolved(sid: str, given: object) -> dict:
     settings = given.get("settings", {})
     if not isinstance(settings, dict):
         raise WorkflowError(f"{sid}.settings must be an object")
+    if sid == "develop" and "preset" in settings:
+        # Workflows written while the step had a preset beside its look: the preset was the look.
+        settings = dict(settings)
+        old = settings.pop("preset")
+        if old not in (None, "neutral") and settings.get("look") is None:
+            settings["look"] = old
     known = {s["key"]: s for s in step["settings"]}
     if unknown := sorted(set(settings) - set(known)):
         raise WorkflowError(f"step {sid}: unknown setting {unknown}")
@@ -232,8 +238,8 @@ _NO_DEPTH = {
 _SPLAT = {"splat": {"on": True}}
 
 
-def _preset(name: str) -> dict:
-    return {"develop": {"on": True, "settings": {"preset": name}}}
+def _develop(**settings: str) -> dict:
+    return {"develop": {"on": True, "settings": settings}}
 
 
 SYSTEM_WORKFLOWS = [
@@ -243,11 +249,11 @@ SYSTEM_WORKFLOWS = [
     _system("action", "Action camera", "Wide-angle stills from an action camera.",
             **_NO_DEPTH, **_SPLAT),
     _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT,
-            **_preset("neutral")),
+            **_develop()),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
-            **_NO_DEPTH, **_SPLAT, **_preset("underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
-            **_NO_DEPTH, **_SPLAT, **_preset("underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights")),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}

@@ -61,7 +61,7 @@ struct RunRecord: Codable, Equatable {
     /// The catalog the run's project is in, and its name; nil from older builds and older Studios.
     var catalogID: String?
     var catalogName: String?
-    /// The Studio refused to end the run while photographs were still here: it is not asked again.
+    /// The run is closed (ended, or its end refused) while photographs were still here: it is not asked again.
     var endRefused: Bool?
 
     static func url(runID: String) -> URL { QueuedPhoto.root(runID: runID).appendingPathComponent("run.json") }
@@ -357,7 +357,7 @@ final class UploadQueue: ObservableObject {
                                        "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy] as [String: Any]
                 }
                 try await client.endRun(projectID: r.projectID, runID: r.runID, sha256: r.acknowledged, cameras: cameras)
-                finish(r)
+                close(r)
             } catch let err as StudioError where err.isPermanent {
                 lastError = "Run \(r.runID) could not be ended: \(err.localizedDescription)"
                 // The Studio will not end it (already ended, or the list differs). Photographs still here
@@ -365,13 +365,8 @@ final class UploadQueue: ObservableObject {
                 if err.isNotFound {
                     // Sent in full but not ended: it is ended once the Studio finds it.
                     hold(r.runID, unlessRetriedSince: asked)
-                } else if !Self.holdsPhotographs(runID: r.runID) {
-                    finish(r)
                 } else {
-                    var kept = r
-                    kept.endRefused = true
-                    records[r.runID] = kept
-                    kept.save()
+                    close(r)
                 }
             } catch {
                 if Task.isCancelled { break }
@@ -383,7 +378,18 @@ final class UploadQueue: ObservableObject {
         if generation == mine { task = nil }
     }
 
-    /// The run is ended at the Studio: its folder goes, rejected photographs with it.
+    /// Nothing more is asked of the Studio for this run. Photographs still here (the ones it refused) are
+    /// the only copies: the folder stays, and is not asked about again, until the person deletes them.
+    private func close(_ r: RunRecord) {
+        guard Self.holdsPhotographs(runID: r.runID) else { return finish(r) }
+        var kept = r
+        kept.endRefused = true
+        records[r.runID] = kept
+        kept.save()
+        counts()
+    }
+
+    /// The run's folder goes: nothing of it is left on the phone.
     private func finish(_ r: RunRecord) {
         records[r.runID] = nil
         try? FileManager.default.removeItem(at: QueuedPhoto.root(runID: r.runID))

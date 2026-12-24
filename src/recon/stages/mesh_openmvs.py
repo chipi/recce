@@ -1,9 +1,11 @@
 """mesh/openmvs: a dense, textured mesh from the photographs by OpenMVS (AGPL, external process).
 
-Inputs: `sfm_tar`. Params: `resolution_level` (1: half size). Output `mesh_dense_glb` (the texture
-embedded). OpenMVS runs as programs on PATH or from the node's container image
-(`recce/openmvs:develop`), never imported (docs/LICENSING.md). The desk took about 5 minutes on
-the X3 (overnight plan, phase 4): sharp where photographs agree, holes on blank surfaces.
+Inputs: `sfm_tar`; the geometry is made from its matching photographs, the texture from its look
+photographs when it has them. Params: `resolution_level` (1: densify at half size) and
+`max_resolution` (else the model's). Output `mesh_dense_glb` (the texture embedded). OpenMVS runs as
+programs on PATH or from the node's container image (`recce/openmvs:develop`), never imported
+(docs/LICENSING.md). The desk took about 5 minutes on the X3 (overnight plan, phase 4): sharp where
+photographs agree, holes on blank surfaces.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import trimesh
 from recon.agent.capabilities import OPENMVS_IMAGE, tool_path
 
 from . import external
-from .sfm_colmap import unpack
+from .sfm_colmap import sizes, unpack, use_look
 
 # In the image, the programs and the libraries they load (OpenMVS's and vcpkg's).
 _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
@@ -70,10 +72,14 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     prefix, w = _runner(model)
     bin_ = f"{_IMAGE_BIN}/" if prefix else ""
     mvs = f"{w}/mvs"
-    level = str(int(params.get("resolution_level", 1)))
+    settings = sizes(model, "mesh_dense") | params
+    level = str(int(settings.get("resolution_level", 1)))
+    # OpenMVS has a cap of its own (2,560 px), which would apply at level 0.
+    cap = settings.get("max_resolution")
+    capped = [] if cap is None else ["--max-resolution", str(int(cap))]
     steps = [
         ["InterfaceCOLMAP", "-i", w, "-o", f"{mvs}/scene.mvs", "--image-folder", f"{w}/images"],
-        ["DensifyPointCloud", f"{mvs}/scene.mvs", "--resolution-level", level, "-w", mvs],
+        ["DensifyPointCloud", f"{mvs}/scene.mvs", "--resolution-level", level, *capped, "-w", mvs],
         ["ReconstructMesh", f"{mvs}/scene_dense.mvs", "-w", mvs],
         ["TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/scene_dense_mesh.ply",
          "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", "-w", mvs],
@@ -82,6 +88,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         shutil.rmtree(model / "sparse")
         shutil.copytree(model / "sparse_txt", model / "sparse")
     for argv in steps:
+        if argv[0] == "TextureMesh":
+            use_look(model)
         cmd, container = [*prefix, bin_ + argv[0], *argv[1:]], None
         if prefix:  # named, so that a cancelled task can remove it
             container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"

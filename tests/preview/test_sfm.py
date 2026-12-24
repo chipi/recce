@@ -74,7 +74,8 @@ def test_the_vertical_comes_from_level_camera_axes():
         x = np.cross(fwd, [0, 0, 1])
         x /= np.linalg.norm(x)
         rotations.append(np.stack([x, np.cross(fwd, x), fwd]))
-    turn = sfm.upright_rotation(rotations)
+    turn, info = sfm.upright_rotation(rotations)
+    assert info["determined"] and info["method"] == "level camera axes"
     assert np.allclose(turn, np.eye(3), atol=1e-6)
 
 

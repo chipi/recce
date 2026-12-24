@@ -1,3 +1,4 @@
+import hashlib
 import sys
 from pathlib import Path
 
@@ -27,7 +28,7 @@ def server(tmp_path, clock):
     cfg = ServerConfig(root=tmp_path / "server", bundles_dir=tmp_path / "bundles")
     app = create_app(cfg, clock)
     client = TestClient(app, base_url="http://testserver")
-    code = client.post("/server/v1/pairing/start").json()["code"]
-    token = client.post("/server/v1/pair", json={"code": code, "client_name": "t"}).json()["token"]
-    client.headers["Authorization"] = f"Bearer {token}"
+    bearer = "a-token-from-before-roles"
+    app.state.coordinator.add_token(hashlib.sha256(bearer.encode()).hexdigest(), "t")
+    client.headers["Authorization"] = f"Bearer {bearer}"
     return client

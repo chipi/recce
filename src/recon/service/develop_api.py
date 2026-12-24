@@ -1,5 +1,8 @@
 """The develop step in the Studio: presets, light groups and the panel's routes (plan: workflows
-and develop). The renditions themselves are recon.service.renditions."""
+and develop). The renditions themselves are recon.service.renditions.
+
+A preset is a look: a group's matching recipe holds its white balance and one exposure, and
+everything else goes to the look."""
 
 from __future__ import annotations
 
@@ -87,7 +90,7 @@ class PresetStore:
                 doc = json.loads(path.read_text())
                 # A file from before a field existed gives it at its neutral value.
                 doc["recipe"] = Recipe.from_dict(doc["recipe"]).to_dict()
-                out.append({k: doc[k] for k in ("id", "name", "kind", "recipe")})
+                out.append({k: doc[k] for k in ("id", "name", "recipe")} | {"kind": "look"})
             except (OSError, ValueError, KeyError, TypeError):
                 continue  # a damaged file hides one preset, it does not fail the listing
         return sorted(out, key=lambda p: (p["name"].lower(), p["id"]))
@@ -101,7 +104,7 @@ class PresetStore:
                 "id": pid,
                 "name": SYSTEM_NAMES[pid],
                 "system": True,
-                "kind": "matching",
+                "kind": "look",
                 "recipe": recipe.to_dict(),
             }
             for pid, recipe in develop.PRESETS.items()
@@ -112,13 +115,13 @@ class PresetStore:
         found = next((p for p in self.all() if p["id"] == pid), None)
         return Recipe.from_dict(found["recipe"]) if found else None
 
-    def create(self, name: str, kind: str, recipe: Recipe) -> dict:
+    def create(self, name: str, recipe: Recipe) -> dict:
         recipe = replace(recipe, wb=None)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
         doc = {
             "id": new_id(slug or "preset"),
             "name": name,
-            "kind": kind,
+            "kind": "look",
             "recipe": recipe.to_dict(),
         }
         atomic_write(self.folder / f"{doc['id']}.json", json.dumps(doc, indent=2).encode())
@@ -146,25 +149,59 @@ def _readable(path: Path) -> bool:
 NO_LEVEL = {"wb": None, "exposure": 0.0}
 
 
-def measure(paths: list[Path], base: Recipe) -> dict:
-    """A group's level: the white balance and the EV to middle grey that go under any preset.
-    RAW is measured; other photographs stay as they are under a neutral preset."""
+def measure(paths: list[Path]) -> dict:
+    """A group's level: the white balance and the one exposure its matching rendition takes,
+    under any look. RAW is measured; other photographs stay as they are."""
     paths = [p for p in paths if _readable(p)]
-    if not paths or (base == Recipe() and not any(develop.is_raw(p) for p in paths)):
+    if not any(develop.is_raw(p) for p in paths):
         return dict(NO_LEVEL)
     try:
-        found = develop.group_recipe(paths, base)
-    except Exception:  # a photograph that cannot be measured leaves the preset as it is
+        found = develop.group_recipe(paths)
+    except Exception:  # a photograph that cannot be measured leaves the group as it is
         log.exception("measuring a light group failed")
         return dict(NO_LEVEL)
     wb = None if found.wb is None else list(found.wb)
-    return {"wb": wb, "exposure": round(found.exposure - base.exposure, 3)}
+    return {"wb": wb, "exposure": found.exposure}
 
 
-def levelled(preset: Recipe, level: dict) -> Recipe:
-    """A preset on a group: its exposure is relative, its white balance the group's."""
+def _resolved(recipe: Recipe, matrix: np.ndarray | None) -> Recipe:
+    """A recipe's absolute white balance as this camera's multipliers. Without a camera matrix
+    (no sensor data) it cannot apply, and goes."""
+    if recipe.light is None:
+        return recipe
+    if matrix is None:
+        return replace(recipe, light=None)
+    wb = develop.kelvin_to_wb(matrix, *recipe.light)
+    return replace(recipe, wb=tuple(round(v, 4) for v in wb), light=None)
+
+
+def matched(level: dict) -> Recipe:
     wb = None if level["wb"] is None else tuple(level["wb"])
-    return replace(preset, wb=wb, exposure=round(preset.exposure + level["exposure"], 3))
+    return Recipe(wb=wb, exposure=level["exposure"])
+
+
+def look_of(preset: Recipe, matching: Recipe, matrix: np.ndarray | None) -> Recipe | None:
+    """A preset on a group, as its look: the preset's exposure is on top of the group's, its
+    white balance the group's unless it states one. None for a preset that changes nothing."""
+    if preset == Recipe():
+        return None
+    exposure = round(preset.exposure + matching.exposure, 3)
+    return _resolved(replace(preset, wb=matching.wb, exposure=exposure), matrix)
+
+
+def _matrix(path: Path) -> np.ndarray | None:
+    try:
+        return develop.camera_color(path)[0]
+    except Exception:  # LibRaw's errors have no common base with OSError
+        log.warning("no colour matrix of %s", path)
+        return None
+
+
+def _migrate(project: Project, run_id: str) -> None:
+    """Keep a group stored before matching was neutral in its current form."""
+    entry = renditions.load_groups(project).get(run_id)
+    if entry is not None and (moved := develop.migrate_entry(entry)) is not entry:
+        renditions.save_group(project, run_id, moved)
 
 
 def _level(project: Project, run_id: str) -> dict:
@@ -182,7 +219,7 @@ def _workflow_presets(
         return "neutral", None
     if not step["on"]:
         return "neutral", None
-    return step["settings"]["preset"], step["settings"]["look"]
+    return "neutral", step["settings"]["look"]
 
 
 def _entry(preset: str, matching: Recipe, look: Recipe | None, level: dict) -> dict:
@@ -204,27 +241,19 @@ def import_group(
     """Set an imported run's recipes from its workflow, before its photographs are read."""
     try:
         preset, look = _workflow_presets(workflows, project, run_id)
-        base = presets.get(preset)
+        chosen = look or preset
+        base = presets.get(chosen)
         if base is None:
-            project.log(f"develop: there is no preset {preset}; {run_id} is neutral")
-            preset, base = "neutral", Recipe()
-        _from_preset(project, run_id, preset, base, measure(files, base), look, presets)
+            project.log(f"develop: there is no preset {chosen}; {run_id} has no look")
+            chosen, base = "neutral", Recipe()
+        level = measure(files)
+        raws = [p for p in files if develop.is_raw(p)]
+        matrix = _matrix(raws[len(raws) // 2]) if raws and base.light else None
+        matching = matched(level)
+        entry = _entry(chosen, matching, look_of(base, matching, matrix), level)
+        renditions.save_group(project, run_id, entry)
     except Exception:  # recipes are not the import: without them the run is neutral
         log.exception("setting the develop recipes of %s failed", run_id)
-
-
-def _from_preset(
-    project: Project,
-    run_id: str,
-    preset: str,
-    base: Recipe,
-    level: dict,
-    look_id: str | None,
-    presets: PresetStore,
-) -> None:
-    look = presets.get(look_id) if look_id else None
-    looked = None if look is None else levelled(look, level)
-    renditions.save_group(project, run_id, _entry(preset, levelled(base, level), looked, level))
 
 
 def _luminances(project: Project, photos: list[dict]) -> dict[str, float]:
@@ -295,8 +324,13 @@ def _color(project: Project, run_id: str, photo_id: str) -> tuple | None:
 
 
 def _kelvin(matrix: np.ndarray, wb: tuple | list) -> dict:
+    """Multipliers as Kelvin and tint. Beyond what those say, `out_of_range` and the
+    multipliers themselves, the numbers being only the nearest they reach."""
     kelvin, tint = develop.wb_to_kelvin(matrix, tuple(wb))
-    return {"kelvin": round(kelvin), "tint": round(tint, 1)}
+    out = {"kelvin": round(kelvin), "tint": round(tint, 1)}
+    if not develop.representable(matrix, tuple(wb)):
+        out |= {"out_of_range": True, "wb": [round(v, 4) for v in wb]}
+    return out
 
 
 def _white_balance(
@@ -320,6 +354,7 @@ def _white_balance(
 
 
 def group_out(project: Project, run_id: str, photos: list[dict]) -> dict:
+    _migrate(project, run_id)
     preset, matching, look = renditions.group(project, run_id)
     raw = any(develop.is_raw(Path(p["id"])) for p in photos)
     level = _level(project, run_id)
@@ -362,9 +397,9 @@ class _Linears:
             return made
 
 
-def _linear_at(source: Path, wb: tuple | None, long_side: int) -> np.ndarray:
+def _linear_at(source: Path, wb: tuple | None, long_side: int, red: float) -> np.ndarray:
     half = develop.is_raw(source) and max(renditions.upright_size(source)) >= 2 * long_side
-    lin = develop.linear(source, wb, half)
+    lin = develop.linear(source, wb, half, **({"red": red} if red else {}))
     scale = long_side / max(lin.shape[:2])
     if scale >= 1:
         return lin
@@ -429,6 +464,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
         if project.running_job():
             raise HTTPException(409, "a full pass is running: its recipes stay until it ends")
 
+    def group_matrix(project: Project, group_id: str, photos: list[dict]) -> np.ndarray | None:
+        reference = _reference(photos, _samples(project, photos))
+        color = None if reference is None else _color(project, group_id, reference)
+        return None if color is None else color[0]
+
     def originals(project: Project, photos: list[dict]) -> list[Path]:
         return [renditions.original_path(project, p["run"], p["id"]) for p in photos]
 
@@ -443,7 +483,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             raise HTTPException(422, f"name must be 1 to {wf.MAX_NAME_CHARS} characters")
         if body.kind not in renditions.KINDS:
             raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
-        return presets.create(name, body.kind, recipe_from(body.recipe))
+        return presets.create(name, recipe_from(body.recipe))
 
     @router.post("/develop/presets/import")
     async def preset_import(file: UploadFile = File(...), kind: str = "look") -> dict:  # noqa: B008
@@ -456,7 +496,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         except develop_import.NoSettingsError as exc:
             raise HTTPException(422, str(exc)) from exc
         name = develop_import.name_for(file.filename or "")
-        return {"preset": presets.create(name, kind, recipe), "report": report}
+        return {"preset": presets.create(name, recipe), "report": report}
 
     @router.delete("/develop/presets/{preset_id}")
     def preset_delete(preset_id: str) -> dict:
@@ -487,17 +527,31 @@ def add_routes(  # noqa: C901 - a route table in one closure
             raise HTTPException(422, "matching cannot be null")
         matching = None if body.matching is None else recipe_from(body.matching)
         look = None if body.look is None else recipe_from(body.look)
+        reduced = not any(develop.is_raw(Path(p["id"])) for p in photos)
+        if matching is not None and matching != matching.neutral_part(reduced):
+            raise HTTPException(
+                422,
+                "matching takes white balance and exposure only: anything else would change "
+                "what geometry reads and belongs in look",
+            )
+        _migrate(project, group_id)
         preset, held, held_look = renditions.group(project, group_id)
+        matching = matching or held
+        base = None
         if body.preset is not None:
-            if presets.get(body.preset) is None:
+            base = presets.get(body.preset)
+            if base is None:
                 raise HTTPException(422, f"there is no preset {body.preset}")
             preset = body.preset
-        entry = _entry(
-            preset,
-            matching or held,
-            look if "look" in given else held_look,
-            _level(project, group_id),
-        )
+        wanted = look if "look" in given else held_look if base is None else base
+        matrix = None
+        if wanted is not None and wanted.light is not None:
+            matrix = group_matrix(project, group_id, photos)
+        if "look" in given:
+            look = None if look is None else _resolved(look, matrix)
+        else:
+            look = held_look if base is None else look_of(base, matching, matrix)
+        entry = _entry(preset, matching, look, _level(project, group_id))
         renditions.save_group(project, group_id, entry)
         renditions.prune(project)
         project.log(f"develop: {group_id} changed, preset {preset}")
@@ -513,9 +567,14 @@ def add_routes(  # noqa: C901 - a route table in one closure
             base = presets.get(preset)
             if base is None:
                 preset, base = "neutral", Recipe()
-            look = _workflow_presets(workflows, project, group_id)[1]
+            suggested = _workflow_presets(workflows, project, group_id)[1]
+            if base == Recipe() and suggested and presets.get(suggested):
+                preset, base = suggested, presets.get(suggested)
             level = _level(project, group_id)
-            _from_preset(project, group_id, preset, base, level, look, presets)
+            matching = matched(level)
+            matrix = group_matrix(project, group_id, photos) if base.light else None
+            entry = _entry(preset, matching, look_of(base, matching, matrix), level)
+            renditions.save_group(project, group_id, entry)
             renditions.prune(project)
             project.log(f"develop: {group_id} reset to the preset {preset}")
         return group_out(project, group_id, photos)
@@ -593,11 +652,12 @@ def add_routes(  # noqa: C901 - a route table in one closure
                 image.thumbnail((side, side), Image.Resampling.LANCZOS)
             else:
                 recipe = recipe or Recipe()
+                red = recipe.red if develop.is_raw(source) else 0.0
                 lin = linears.get(
-                    (photo["sha256"], recipe.wb, side),
-                    lambda: _linear_at(source, recipe.wb, side),
+                    (photo["sha256"], recipe.wb, red, side),
+                    lambda: _linear_at(source, recipe.wb, side, red),
                 )
-                image = Image.fromarray(develop.apply(lin, recipe))
+                image = Image.fromarray(develop.apply(lin, recipe, red_in_linear=bool(red)))
         except Exception as exc:  # LibRaw's errors have no common base with OSError
             log.warning("no preview of %s: %r", source, exc)
             raise HTTPException(422, "the photograph cannot be read") from exc

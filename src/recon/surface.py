@@ -59,27 +59,28 @@ MEDIUM_CONFIDENCE_MAX_MM = 3000
 
 
 def drop_flying_pixels(depth_mm: np.ndarray, step_mm: int = FLYING_PIXEL_MM) -> np.ndarray:
-    """Zero the pixels on a depth edge: a 4-neighbour more than `step_mm` nearer or farther."""
+    """Zero the pixels on a depth edge: a 4-neighbour more than `step_mm` nearer or farther. A
+    neighbour with no depth is no edge."""
     d = depth_mm.astype(np.int32)
     edge = np.zeros(d.shape, bool)
-    for shifted in (d[1:, :] - d[:-1, :], d[:, 1:] - d[:, :-1]):
-        big = np.abs(shifted) > step_mm
-        if shifted.shape[0] != d.shape[0]:
-            edge[1:, :] |= big
-            edge[:-1, :] |= big
-        else:
-            edge[:, 1:] |= big
-            edge[:, :-1] |= big
+    down = (np.abs(d[1:, :] - d[:-1, :]) > step_mm) & (d[1:, :] > 0) & (d[:-1, :] > 0)
+    right = (np.abs(d[:, 1:] - d[:, :-1]) > step_mm) & (d[:, 1:] > 0) & (d[:, :-1] > 0)
+    edge[1:, :] |= down
+    edge[:-1, :] |= down
+    edge[:, 1:] |= right
+    edge[:, :-1] |= right
     return np.where(edge, 0, depth_mm).astype(np.uint16)
 
 
 def masked_depth(depth_mm: np.ndarray, confidence: np.ndarray | None, min_conf: int) -> np.ndarray:
-    """Depth in millimetres with low-confidence pixels zeroed; confidence is resized to fit.
+    """Depth in millimetres without flying pixels (`drop_flying_pixels`, at every confidence) and
+    with low-confidence pixels zeroed; confidence is resized to fit.
 
-    With `min_conf` 1, medium-confidence pixels count only within `MEDIUM_CONFIDENCE_MAX_MM`, and
-    flying pixels at depth edges are dropped (`drop_flying_pixels`)."""
+    With `min_conf` 1, medium-confidence pixels count only within `MEDIUM_CONFIDENCE_MAX_MM`."""
     if depth_mm.dtype != np.uint16:
         raise ValueError("depth must be 16-bit, in millimetres")
+    # Edges are found before the confidence mask, whose holes would hide them.
+    depth_mm = drop_flying_pixels(depth_mm)
     if confidence is None or min_conf <= 0:
         return depth_mm
     if confidence.shape != depth_mm.shape:
@@ -89,7 +90,6 @@ def masked_depth(depth_mm: np.ndarray, confidence: np.ndarray | None, min_conf: 
     keep = confidence >= min_conf
     if min_conf <= 1:
         keep &= (confidence >= 2) | (depth_mm <= MEDIUM_CONFIDENCE_MAX_MM)
-        return drop_flying_pixels(np.where(keep, depth_mm, 0).astype(np.uint16))
     return np.where(keep, depth_mm, 0).astype(np.uint16)
 
 

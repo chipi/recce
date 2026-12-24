@@ -12,15 +12,55 @@ import tempfile
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 
+from .. import SERVER_PROTOCOL, __version__
 from ..stages import STAGES, external
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
 API = "/server/v1"
+# A dropped connection is retried, not fatal (the delays of the Studio's client,
+# recon.service.fullpass): about two minutes in all.
+RETRY_DELAYS = (1, 2, 4, 8, 15, 30, 30, 30)
+
+
+class ServerMismatchError(Exception):
+    """The server speaks another protocol than this agent."""
+
+
+class TransferError(Exception):
+    """A blob did not get here or back: the network or this node, not the stage."""
+
+
+def mismatch(protocol: object) -> str | None:
+    """Why a server of this protocol cannot be worked with; None when it can."""
+    if protocol == SERVER_PROTOCOL:
+        return None
+    if isinstance(protocol, int) and protocol > SERVER_PROTOCOL:
+        return (
+            f"the server is newer than this agent (protocol {protocol}, this agent speaks"
+            f" {SERVER_PROTOCOL}): update the agent with the install line from the Studio"
+        )
+    return (
+        f"the server is older than this agent (it does not speak protocol {SERVER_PROTOCOL}):"
+        " update the server first"
+    )
+
+
+def _retried(call: Callable[[], httpx.Response], what: str) -> httpx.Response:
+    """`call` again after a network error: only for calls that may safely reach the server
+    twice."""
+    for delay in RETRY_DELAYS:
+        try:
+            return call()
+        except httpx.TransportError as exc:
+            log.warning("%s: %s; again in %s s", what, exc, delay)
+            time.sleep(delay)
+    return call()
 
 
 def default_cache_dir() -> Path:
@@ -67,13 +107,19 @@ class Agent:
         return names
 
     def register(self) -> str:
+        health = self.client.get(f"{API}/health")
+        health.raise_for_status()
+        if why := mismatch(health.json().get("protocol")):
+            raise ServerMismatchError(why)
+        offered = self.offered()
         r = self.client.post(
             f"{API}/agents/register",
             json={
                 "name": self.name,
                 "backends": list(self.machine.backends) if self.machine else ["cpu"],
                 "memory_gb": self.machine.memory_gb if self.machine else None,
-                "stages": self.offered(),
+                "stages": offered,
+                "versions": {name: STAGES[name].version for name in offered},
                 "machine": self._machine_report(),
             },
         )
@@ -93,7 +139,6 @@ class Agent:
         return h.hexdigest()
 
     def _machine_report(self) -> dict:
-        from .. import __version__
         from .capabilities import total_memory_gb
 
         m = self.machine
@@ -112,6 +157,10 @@ class Agent:
         path = self.cache / sha256
         if path.is_file() and self._sha256_of(path) == sha256:
             return path
+        _retried(lambda: self._download(sha256, path), f"GET blob {sha256[:12]}")
+        return path
+
+    def _download(self, sha256: str, path: Path) -> httpx.Response:
         tmp = path.with_suffix(f".part-{os.getpid()}-{threading.get_ident()}")
         h = hashlib.sha256()
         try:
@@ -126,13 +175,18 @@ class Agent:
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
-        return path
+        return r
 
     def upload(self, path: Path) -> str:
         sha = self._sha256_of(path)
-        if self.client.head(f"{API}/blobs/{sha}").status_code != 200:
-            with path.open("rb") as f:
-                self.client.put(f"{API}/blobs/{sha}", content=f).raise_for_status()
+        url = f"{API}/blobs/{sha}"
+
+        def put() -> httpx.Response:
+            with path.open("rb") as f:  # from the start, on every try
+                return self.client.put(url, content=f)
+
+        if _retried(lambda: self.client.head(url), f"HEAD blob {sha[:12]}").status_code != 200:
+            _retried(put, f"PUT blob {sha[:12]}").raise_for_status()
         return sha
 
     def run_once(self) -> bool:
@@ -151,14 +205,14 @@ class Agent:
             daemon=True,
         )
         beat.start()
+        done = f"{API}/tasks/{task['task_id']}/complete"
         try:
+            self._check_version(task)
             with external.stoppable(lost):
                 outputs = self._execute(task)
-            stop.set()
-            self.client.post(
-                f"{API}/tasks/{task['task_id']}/complete",
-                json={"agent_id": self.agent_id, "outputs": outputs},
-            ).raise_for_status()
+            # The heartbeat goes on until the result is in, however long that takes.
+            body = {"agent_id": self.agent_id, "outputs": outputs}
+            _retried(lambda: self.client.post(done, json=body), "complete").raise_for_status()
         except Exception as exc:
             stop.set()
             if lost.is_set():
@@ -166,25 +220,55 @@ class Agent:
                 log.info("task %s stopped and its result discarded", task["task_id"])
                 return True
             log.error("task %s failed: %s", task["task_id"], traceback.format_exc())
-            self.client.post(
-                f"{API}/tasks/{task['task_id']}/fail",
-                json={"agent_id": self.agent_id, "error": f"{type(exc).__name__}: {exc}"},
-            )
+            self._report_failure(task["task_id"], exc)
         finally:
             stop.set()
             beat.join(timeout=5)
         return True
 
+    def _check_version(self, task: dict) -> None:
+        stage = STAGES.get(task["stage"])
+        if stage is not None and task.get("version") != stage.version:
+            raise TransferError(
+                f"this agent has {task['stage']} at version {stage.version}, the server asks for"
+                f" {task.get('version')}"
+            )
+
+    def _report_failure(self, task_id: str, exc: Exception) -> None:
+        body = {
+            "agent_id": self.agent_id,
+            "error": f"{type(exc).__name__}: {exc}",
+            # The stage's own exception is a real failure; the network and the node are not.
+            "retryable": isinstance(exc, TransferError | httpx.HTTPError),
+        }
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                self.client.post(f"{API}/tasks/{task_id}/fail", json=body)
+                return
+            except (httpx.ConnectError, httpx.ConnectTimeout):  # it never arrived
+                if delay is None:
+                    break
+                time.sleep(delay)
+            except httpx.HTTPError:
+                break
+        log.warning("could not report %s; its lease will lapse and it is offered again", task_id)
+
     def _execute(self, task: dict) -> dict[str, str]:
         stage = STAGES.get(task["stage"])
         if stage is None:
             raise KeyError(f"agent has no stage {task['stage']!r}")
-        inputs = {name: self.fetch(sha) for name, sha in task["inputs"].items()}
+        try:
+            inputs = {name: self.fetch(sha) for name, sha in task["inputs"].items()}
+        except (httpx.HTTPError, OSError) as exc:
+            raise TransferError(f"fetching inputs: {type(exc).__name__}: {exc}") from exc
         with tempfile.TemporaryDirectory(prefix="recce-task-", dir=self.cache.parent) as tmp:
             external.check()
             produced = stage.fn(inputs, task["params"], Path(tmp))
             external.check()
-            return {name: self.upload(path) for name, path in produced.items()}
+            try:
+                return {name: self.upload(path) for name, path in produced.items()}
+            except (httpx.HTTPError, OSError) as exc:
+                raise TransferError(f"uploading outputs: {type(exc).__name__}: {exc}") from exc
 
     def _heartbeat(
         self, task_id: str, lease_s: int, stop: threading.Event, lost: threading.Event
@@ -216,9 +300,12 @@ class Agent:
                 if down:
                     log.info("server reachable again")
                 wait, down = self.poll_s, False
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, ServerMismatchError) as exc:
                 if not down:
-                    log.warning("server unreachable: %s; retrying with backoff", exc)
+                    if isinstance(exc, ServerMismatchError):
+                        log.error("%s", exc)
+                    else:
+                        log.warning("server unreachable: %s; retrying with backoff", exc)
                 wait, down = min(wait * 2, self.MAX_BACKOFF_S), True
                 self.agent_id = None  # a restarted server may not know this agent
             if max_idle_s is not None and time.monotonic() - idle_since > max_idle_s:

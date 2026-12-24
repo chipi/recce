@@ -323,3 +323,40 @@ def test_marker_sheets_are_pdfs_with_fresh_ids(client):
     assert "recce-markers-0.pdf" in first.headers["content-disposition"]
     assert "recce-markers-2.pdf" in second.headers["content-disposition"]
     assert client.get("/api/v1/markers/sheet.pdf?first=3").status_code == 422
+
+
+def _linked(tmp_path, health: dict, nodes_status: int = 200):
+    fake = FakeServer()
+    inner = fake.handle
+
+    def handle(request):
+        if request.url.path == "/server/v1/health":
+            return httpx.Response(200, json=health)
+        if request.url.path == "/server/v1/nodes":
+            return httpx.Response(nodes_status, json={"nodes": [], "queue": []})
+        return inner(request)
+
+    fake.handle = handle
+    app = make_app(tmp_path, server_client_factory=fake.client)
+    with TestClient(app, headers=AUTH) as c:
+        return c.post(f"{API}/server", json={"server": SERVER, "token": "t"}).json()
+
+
+def test_a_server_of_this_studios_protocol_links_without_a_warning(tmp_path):
+    import recon
+
+    link = _linked(tmp_path, {"ok": True, "name": "s", "protocol": recon.SERVER_PROTOCOL})
+    assert link["reachable"] is True and "warning" not in link
+
+
+@pytest.mark.parametrize(("protocol", "word"), [(None, "older"), (1, "older"), (99, "newer")])
+def test_a_server_of_another_protocol_is_said_so(tmp_path, protocol, word):
+    health = {"ok": True, "name": "s"} | ({} if protocol is None else {"protocol": protocol})
+    assert word in _linked(tmp_path, health)["warning"]
+
+
+def test_a_render_nodes_token_is_said_so(tmp_path):
+    import recon
+
+    link = _linked(tmp_path, {"ok": True, "protocol": recon.SERVER_PROTOCOL}, nodes_status=403)
+    assert "render node" in link["warning"] and "--studio" in link["warning"]

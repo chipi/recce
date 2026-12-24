@@ -11,6 +11,7 @@
   let link = $state<ServerLink | null>(null);
   let nodes = $state<NodesView | null>(null);
   let failed = $state('');
+  let refused = $state('');
   let editing = $state(false);
   let address = $state('');
   let token = $state('');
@@ -49,7 +50,12 @@
   }
 
   async function forget() {
-    await api.forgetServer();
+    refused = '';
+    try {
+      await api.forgetServer();
+    } catch (e) {
+      refused = (e as Error).message;
+    }
     await load();
   }
 
@@ -102,6 +108,7 @@
         <button class="btn" onclick={() => { address = link?.server ?? ''; editing = true; }}>Link another server</button>
         <button class="btn" onclick={forget}>Forget this server</button>
       </div>
+      {#if refused}<p class="err" role="alert">{refused}</p>{/if}
     {/if}
     <p class="note">The Studio keeps the address and the token; every browser of this Studio uses the same server.</p>
   </div>

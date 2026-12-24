@@ -51,9 +51,10 @@ def _state_path(project: Project) -> Path:
 
 def load_groups(project: Project) -> dict[str, dict]:
     try:
-        return json.loads(_state_path(project).read_text())["groups"]
+        groups = json.loads(_state_path(project).read_text())["groups"]
     except FileNotFoundError:
         return {}
+    return {run_id: develop.migrate_entry(entry) for run_id, entry in groups.items()}
 
 
 def save_group(project: Project, run_id: str, entry: dict | None) -> None:
@@ -130,8 +131,7 @@ def _render(source: Path, recipe: Recipe, long_side: int | None, out: Path) -> N
     half = full is not None and max(full) >= 2 * long_side
     # A JPEG's rendition keeps the stored orientation and its tag, so that everything reading it
     # treats it as it treats the original: intrinsics and depth are in those pixels.
-    lin = develop.linear(source, recipe.wb, half, upright=False)
-    image = Image.fromarray(develop.apply(lin, recipe))
+    image = Image.fromarray(develop.render(source, recipe, half, upright=False))
     if long_side:
         full = full or image.size
         scale = min(1.0, long_side / max(full))

@@ -10,12 +10,13 @@ import shutil
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from .. import SERVER_PROTOCOL, __version__
 from ..share.access import (
     MAX_PASSWORD_CHARS,
     MetaMissingError,
@@ -27,7 +28,7 @@ from ..share.access import (
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from ..stages import STAGES
 from .config import ServerConfig
-from .coordinator import PRODUCTS, Coordinator, JobError, LeaseError
+from .coordinator import PRODUCTS, Coordinator, ForbiddenError, JobError, LeaseError
 from .store import BlobStore, HashMismatchError, is_sha256
 
 _LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -35,6 +36,12 @@ _MAX_PAIR_FAILURES = 5
 _SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
 MIN_SHARE_PASSWORD_CHARS = 8
 MAX_SHARE_LIFETIME_S = 365 * 86400
+
+
+class PairingStartBody(BaseModel):
+    # What the code will pair. It is the code's to say, not the client's: whoever holds a node's
+    # pairing line must not be able to ask for more.
+    role: Literal["studio", "node"] = "node"
 
 
 class PairBody(BaseModel):
@@ -59,6 +66,8 @@ class RegisterBody(BaseModel):
     stages: list[str]
     # What the machine reported (OS, architecture, cores, memory, tools, version), for the Studio.
     machine: dict[str, Any] = Field(default_factory=dict)
+    # {stage: version} of the stages offered; an agent that sends none is behind for all.
+    versions: dict[str, str] = Field(default_factory=dict)
 
 
 class LeaseBody(BaseModel):
@@ -66,7 +75,7 @@ class LeaseBody(BaseModel):
 
 
 class HolderBody(BaseModel):
-    agent_id: str | None = None
+    agent_id: str
 
 
 class CompleteBody(HolderBody):
@@ -75,6 +84,7 @@ class CompleteBody(HolderBody):
 
 class FailBody(HolderBody):
     error: str
+    retryable: bool = False
 
 
 class ShareBody(BaseModel):
@@ -94,7 +104,13 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-_PER_PHOTO = {"depth": "depth", "confidence": "confidence", "working_images": "image"}
+_PER_PHOTO = {
+    "depth": "depth",
+    "confidence": "confidence",
+    "working_images": "image",
+    # A second set of copies, developed for colour: texture and splat read them.
+    "look_images": "look",
+}
 
 
 def _document_inputs(inputs: dict[str, Any], store: BlobStore) -> dict[str, str]:
@@ -209,7 +225,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     bundles_dir = cfg.bundles_dir or cfg.root / "bundles"
     store = BlobStore(cfg.root / "blobs")
     coord = Coordinator(cfg.root / "server.sqlite", clock, cfg.lease_s, cfg.max_attempts)
-    pairing: dict[str, Any] = {"code": None, "expires": 0.0, "failures": 0}
+    pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
 
     app = FastAPI(title="Recce server", docs_url=None, redoc_url=None)
     app.state.coordinator = coord
@@ -220,31 +236,51 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def require_token(request: Request) -> None:
         header = request.headers.get("authorization", "")
         scheme, _, token = header.partition(" ")
-        if scheme.lower() != "bearer" or not coord.has_token(_hash_token(token)):
+        sha = _hash_token(token)
+        found = coord.token(sha) if scheme.lower() == "bearer" else None
+        if found is None:
             raise HTTPException(401, "missing or unknown bearer token")
+        request.state.token_sha, request.state.role = sha, found["role"]
+
+    def allow(role: str) -> Callable[[Request], None]:
+        def check(request: Request) -> None:
+            # No role: a pairing from before roles, which keeps what it could do.
+            if request.state.role not in (None, role):
+                raise HTTPException(403, f"this needs a {role} token")
+
+        return check
 
     auth = [Depends(require_token)]
+    studio = [*auth, Depends(allow("studio"))]
+    node = [*auth, Depends(allow("node"))]
     base = "/server/v1"
 
     @app.get(f"{base}/health")
     def health() -> dict:
-        return {"ok": True, "name": cfg.server_name}
+        return {
+            "ok": True,
+            "name": cfg.server_name,
+            "version": __version__,
+            "protocol": SERVER_PROTOCOL,
+        }
 
     # Pairing: a code is shown on the server's own machine; exchanging it yields a bearer token.
 
     @app.post(f"{base}/pairing/start")
-    def pairing_start(request: Request) -> dict:
+    def pairing_start(request: Request, body: PairingStartBody | None = None) -> dict:
         host = request.client.host if request.client else ""
         if host not in _LOOPBACK:
             raise HTTPException(403, "pairing can only be started from the server's own machine")
         code = f"{secrets.randbelow(10**6):06d}"
-        pairing.update(code=code, expires=clock() + cfg.pairing_ttl_s, failures=0)
+        role = (body or PairingStartBody()).role
+        pairing.update(code=code, role=role, expires=clock() + cfg.pairing_ttl_s, failures=0)
         print(f"recce-server pairing code: {code} (valid {cfg.pairing_ttl_s} s)", flush=True)
         return {
             "code": code,
             "expires_in_s": cfg.pairing_ttl_s,
             "fingerprint": None,
             "scheme": "http",
+            "role": role,
         }
 
     @app.post(f"{base}/pair")
@@ -259,7 +295,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(403, "wrong pairing code")
         pairing["code"] = None  # single use
         token = secrets.token_urlsafe(32)
-        coord.add_token(_hash_token(token), body.client_name)
+        coord.add_token(_hash_token(token), body.client_name, pairing["role"])
         if body.replaces:
             coord.replace_token(_hash_token(body.replaces), _hash_token(token))
         return {
@@ -267,12 +303,20 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "server_name": cfg.server_name,
             "fingerprint": None,
             "scheme": "http",
+            "role": pairing["role"],
+            "protocol": SERVER_PROTOCOL,
         }
 
-    # Blobs
+    # Blobs: a node reads the inputs of the task it holds and writes while it holds one.
+
+    def may_read(request: Request, sha256: str) -> None:
+        if request.state.role == "node" and not coord.holds_input(request.state.token_sha, sha256):
+            raise HTTPException(403, "not an input of a task this node holds")
 
     @app.put(f"{base}/blobs/{{sha256}}", status_code=201, dependencies=auth)
     async def put_blob(sha256: str, request: Request) -> Response:
+        if request.state.role == "node" and not coord.holds_a_task(request.state.token_sha):
+            raise HTTPException(403, "a node uploads only while it holds a task")
         if not is_sha256(sha256):
             raise HTTPException(400, "not a lower-case hex sha256")
         try:
@@ -282,18 +326,20 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         return Response(status_code=201)
 
     @app.head(f"{base}/blobs/{{sha256}}", dependencies=auth)
-    def head_blob(sha256: str) -> Response:
+    def head_blob(sha256: str, request: Request) -> Response:
+        may_read(request, sha256)
         return Response(status_code=200 if store.has(sha256) else 404)
 
     @app.get(f"{base}/blobs/{{sha256}}", dependencies=auth)
-    def get_blob(sha256: str) -> Response:
+    def get_blob(sha256: str, request: Request) -> Response:
+        may_read(request, sha256)
         if not store.has(sha256):
             raise HTTPException(404, "no such blob")
         return FileResponse(store.path(sha256), media_type="application/octet-stream")
 
     # Jobs
 
-    @app.post(f"{base}/jobs", dependencies=auth)
+    @app.post(f"{base}/jobs", dependencies=studio)
     def create_job(body: JobBody) -> dict:
         if body.kind != "full_pass" or body.recipe != "e2e-1":
             raise HTTPException(400, "only kind=full_pass with recipe=e2e-1 is supported")
@@ -315,14 +361,14 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         except JobError as exc:
             raise HTTPException(409, str(exc)) from exc
 
-    @app.get(f"{base}/jobs/{{job_id}}", dependencies=auth)
+    @app.get(f"{base}/jobs/{{job_id}}", dependencies=studio)
     def get_job(job_id: str) -> dict:
         job = coord.job(job_id)
         if job is None:
             raise HTTPException(404, "no such job")
         return job
 
-    @app.post(f"{base}/jobs/{{job_id}}/cancel", dependencies=auth)
+    @app.post(f"{base}/jobs/{{job_id}}/cancel", dependencies=studio)
     def cancel_job(job_id: str) -> dict:
         state = coord.cancel_job(job_id)
         if state is None:
@@ -331,51 +377,55 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     # Agents and tasks
 
-    def _token_sha(request: Request) -> str:
-        return _hash_token(request.headers.get("authorization", "").partition(" ")[2])
+    def owner_of(request: Request) -> str | None:
+        """Whose agents and tasks the caller may act on; None: any (a token from before roles)."""
+        return None if request.state.role is None else request.state.token_sha
 
-    @app.post(f"{base}/agents/register", dependencies=auth)
+    @app.post(f"{base}/agents/register", dependencies=node)
     def register(body: RegisterBody, request: Request) -> dict:
         return {"agent_id": coord.register_agent(
             body.name, body.backends, body.memory_gb, body.stages, body.machine,
-            _token_sha(request))}  # fmt: skip
+            request.state.token_sha, body.versions)}  # fmt: skip
 
     # Nodes: what the Studio shows and steers. A node is one pairing; pausing and unpairing reach
     # it the next time it asks for work, as nothing reaches into a node (RFC-0020).
 
-    @app.get(f"{base}/nodes", dependencies=auth)
+    @app.get(f"{base}/nodes", dependencies=studio)
     def nodes() -> dict:
         listed = coord.nodes()
-        offered = sorted({s for n in listed if n["state"] in ("idle", "busy") for s in n["stages"]})
+        live = [n for n in listed if n["state"] in ("idle", "busy")]
+        offered = sorted({s for n in live for s in set(n["stages"]) - set(n["behind"])})
         return {"nodes": listed, "queue": coord.queue(), "offered_stages": offered,
                 "live_s": coord.LIVE_S}  # fmt: skip
 
-    @app.post(f"{base}/nodes/{{node_id}}/pause", dependencies=auth)
+    @app.post(f"{base}/nodes/{{node_id}}/pause", dependencies=studio)
     def pause_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, True):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": True}
 
-    @app.post(f"{base}/nodes/{{node_id}}/resume", dependencies=auth)
+    @app.post(f"{base}/nodes/{{node_id}}/resume", dependencies=studio)
     def resume_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, False):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": False}
 
-    @app.delete(f"{base}/nodes/{{node_id}}", dependencies=auth)
+    @app.delete(f"{base}/nodes/{{node_id}}", dependencies=studio)
     def unpair_node(node_id: str, request: Request) -> dict:
-        if node_id == _token_sha(request)[:12]:
+        if node_id == request.state.token_sha[:12]:
             raise HTTPException(409, "a client cannot unpair itself")
         if not coord.unpair(node_id):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "unpaired": True}
 
-    @app.post(f"{base}/tasks/lease", dependencies=auth, response_model=None)
-    def lease(body: LeaseBody) -> Response | dict:
+    @app.post(f"{base}/tasks/lease", dependencies=node, response_model=None)
+    def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
-            task = coord.lease(body.agent_id)
+            task = coord.lease(body.agent_id, owner_of(request))
         except KeyError:
             raise HTTPException(404, "unknown agent") from None
+        except ForbiddenError as exc:
+            raise HTTPException(403, str(exc)) from exc
         if task is None:
             return Response(status_code=204)
         return task
@@ -387,28 +437,32 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404, "no such task") from None
         except LeaseError as exc:
             raise HTTPException(409, str(exc)) from exc
+        except ForbiddenError as exc:
+            raise HTTPException(403, str(exc)) from exc
 
-    @app.post(f"{base}/tasks/{{task_id}}/heartbeat", dependencies=auth)
-    def heartbeat(task_id: str, body: HolderBody | None = None) -> dict:
-        agent_id = body.agent_id if body else None
-        return {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, agent_id))}
+    @app.post(f"{base}/tasks/{{task_id}}/heartbeat", dependencies=node)
+    def heartbeat(task_id: str, body: HolderBody, request: Request) -> dict:
+        owner = owner_of(request)
+        return {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, body.agent_id, owner))}
 
-    @app.post(f"{base}/tasks/{{task_id}}/complete", dependencies=auth)
-    def complete(task_id: str, body: CompleteBody) -> dict:
+    @app.post(f"{base}/tasks/{{task_id}}/complete", dependencies=node)
+    def complete(task_id: str, body: CompleteBody, request: Request) -> dict:
         absent = sorted(h for h in body.outputs.values() if not store.has(h))
         if absent:
             raise HTTPException(400, f"output blobs not uploaded: {absent}")
-        _lease_op(lambda: coord.complete(task_id, body.outputs, body.agent_id))
+        owner = owner_of(request)
+        _lease_op(lambda: coord.complete(task_id, body.outputs, body.agent_id, owner))
         return {"ok": True}
 
-    @app.post(f"{base}/tasks/{{task_id}}/fail", dependencies=auth)
-    def fail(task_id: str, body: FailBody) -> dict:
-        _lease_op(lambda: coord.fail(task_id, body.error, body.agent_id))
+    @app.post(f"{base}/tasks/{{task_id}}/fail", dependencies=node)
+    def fail(task_id: str, body: FailBody, request: Request) -> dict:
+        owner = owner_of(request)
+        _lease_op(lambda: coord.fail(task_id, body.error, body.agent_id, owner, body.retryable))
         return {"ok": True}
 
     # Shares
 
-    @app.post(f"{base}/shares", dependencies=auth)
+    @app.post(f"{base}/shares", dependencies=studio)
     def create_share(body: ShareBody) -> dict:
         if body.kind not in ("anonymous", "protected"):
             raise HTTPException(400, "a share is anonymous or protected")
@@ -444,7 +498,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "expires_at": _iso(settings.get("expires_at")),
         }
 
-    @app.get(f"{base}/shares", dependencies=auth)
+    @app.get(f"{base}/shares", dependencies=studio)
     def list_shares() -> list[dict]:
         out = []
         for child in bundles_dir.iterdir() if bundles_dir.is_dir() else []:
@@ -469,7 +523,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             )
         return sorted(out, key=lambda x: x["created_at"] or "", reverse=True)
 
-    @app.delete(f"{base}/shares/{{share_id}}", dependencies=auth)
+    @app.delete(f"{base}/shares/{{share_id}}", dependencies=studio)
     def delete_share(share_id: str) -> dict:
         # Only the shape unpack_bundle makes: nothing else ever names a directory here.
         if not _SHARE_ID.fullmatch(share_id):

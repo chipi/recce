@@ -109,6 +109,7 @@ def test_pairing_stores_the_token_and_the_owners_limits(tmp_path, monkeypatch, c
         return server.post(url, **kw)
 
     monkeypatch.setattr(cli.httpx, "post", post)
+    monkeypatch.setattr(cli.httpx, "get", lambda url, **kw: server.get(url))
     monkeypatch.setenv("RECCE_AGENT_CONFIG", str(tmp_path / "agent.toml"))
     stored = settings.Settings(max_memory_gb=6, stages=["datasheet/full"], name="dgx")
     path = cli.pair("http://testserver", code, stored)

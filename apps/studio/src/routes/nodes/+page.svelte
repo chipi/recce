@@ -5,13 +5,19 @@
   // next time it asks for work, within a few seconds.
   import { onMount } from 'svelte';
   import { api, type NodesView, type RenderNode, type ServerLink } from '#lib/api.ts';
-  import { stateWords } from '#lib/workflows.ts';
+  import { offers, stateWords } from '#lib/workflows.ts';
+  import Icon from '#lib/Icon.svelte';
+  import Warning from 'phosphor-svelte/lib/WarningIcon';
+  import Info from 'phosphor-svelte/lib/InfoIcon';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
+  import Banner from '#lib/ui/Banner.svelte';
 
   let link = $state<ServerLink | null>(null);
   let view = $state<NodesView | null>(null);
   let error = $state('');
+  // Kept apart from `error`, which every poll clears.
+  let refused = $state('');
   let server = $state('');
   let token = $state('');
   let pairing = $state<Awaited<ReturnType<typeof api.nodePairCode>> | null>(null);
@@ -58,14 +64,19 @@
       error = (err as Error).message;
     }
   }
-  async function act(n: RenderNode, action: 'pause' | 'resume') {
-    await api.nodeAction(n.id, action);
+  async function guarded(run: () => Promise<unknown>) {
+    refused = '';
+    try {
+      await run();
+    } catch (e) {
+      refused = (e as Error).message;
+    }
     await refresh();
   }
+  const act = (n: RenderNode, action: 'pause' | 'resume') => guarded(() => api.nodeAction(n.id, action));
   async function unpair(n: RenderNode) {
     if (!confirm(`Unpair ${n.name}? It stops taking work; pairing it again needs a new code.`)) return;
-    await api.unpairNode(n.id);
-    await refresh();
+    await guarded(() => api.unpairNode(n.id));
   }
   async function newCode() {
     pairError = '';
@@ -76,7 +87,11 @@
     }
   }
   function runners(stage: string) {
-    return (view?.nodes ?? []).filter((n) => n.stages.includes(stage) && (n.state === 'idle' || n.state === 'busy'));
+    return (view?.nodes ?? []).filter((n) => offers(n, stage) && (n.state === 'idle' || n.state === 'busy'));
+  }
+  function nobody(stage: string) {
+    const older = view?.nodes.some((n) => (n.state === 'idle' || n.state === 'busy') && n.behind?.includes(stage));
+    return older ? 'only nodes older than the server' : 'no node online';
   }
   function ago(s: number) {
     return s < 60 ? `${Math.round(s)} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
@@ -85,6 +100,10 @@
 
 <Page title="Render nodes" lede="The machines that make the full pass's products: what each can run, what it is doing, and what is waiting." wide>
   {#if error}<p class="note err">{error}</p>{/if}
+  {#if refused}
+    <!-- The button that was refused may be far below. -->
+    <div {@attach (el) => el.scrollIntoView({ block: 'nearest' })}><Banner ondismiss={() => (refused = '')}>{refused}</Banner></div>
+  {/if}
 
   {#if link && !link.server}
     <Panel title="Recce server">
@@ -101,7 +120,7 @@
       <b>{link.name ?? 'Recce server'}</b>
       <span class="mono faint">{link.server}</span>
       {#if !link.reachable}<span class="err">not answering{link.error ? `: ${link.error}` : ''}</span>{/if}
-      <button class="btn small" onclick={async () => { await api.forgetServer(); await refresh(); }}>Change</button>
+      <button class="btn small" onclick={() => guarded(api.forgetServer)}>Change</button>
     </div>
   {/if}
 
@@ -114,7 +133,7 @@
           <li class={[runners(p.stage).length === 0 && 'none']}>
             <b>{p.what}</b>
             <span class="mono faint">{p.stage}</span>
-            <span class="who">{runners(p.stage).map((n) => n.name).join(', ') || 'no node online'}</span>
+            <span class="who">{runners(p.stage).map((n) => n.name).join(', ') || nobody(p.stage)}</span>
             <span class="faint small">{p.product}</span>
           </li>
         {/each}
@@ -140,7 +159,14 @@
             <dt>Build</dt><dd class="mono">{n.machine.build ?? 'from a checkout'}{#if view.studio_build && n.machine.build && n.machine.build !== view.studio_build}<span class="err"> · this Studio ships {view.studio_build}: run the install line again</span>{/if}</dd>
             <dt>Tasks</dt><dd>{n.done} done{n.failed ? `, ${n.failed} failed` : ''}</dd>
           </dl>
-          <div class="chips">{#each n.stages as st (st)}<span class="chip mono">{st}</span>{/each}</div>
+          <div class="chips">
+            {#each n.stages as st (st)}
+              {#if n.behind?.includes(st)}<span class="chip mono behind" title="Older than the server{n.versions?.[st] ? `: version ${n.versions[st]}` : ''}"><Icon of={Warning} size={12} />{st}</span>
+              {:else}<span class="chip mono">{st}</span>{/if}
+            {/each}
+          </div>
+          {#if n.behind?.length}<p class="advice warn"><Icon of={Warning} /><span>Older than the server for: {n.behind.join(', ')}. Run the install line again.</span></p>{/if}
+          {#if n.role === null}<p class="advice"><Icon of={Info} /><span>Paired before roles: run the install line again to renew its pairing</span></p>{/if}
           <div class="acts">
             {#if n.state === 'paused'}
               <button class="btn small" onclick={() => act(n, 'resume')}>Resume</button>
@@ -161,10 +187,11 @@
           <thead><tr><th>Stage</th><th>Job</th><th>Waiting</th><th>Needs</th><th>Can run it now</th></tr></thead>
           <tbody>
             {#each view.queue as q (q.job_id + q.stage)}
-              <tr>
-                <td class="mono">{q.stage}</td><td class="mono">{q.job_id}</td><td>{ago(q.waiting_s).replace(' ago', '')}</td>
-                <td>{q.need_gb} GB</td><td class={[!q.can_run.length && 'err']}>{q.can_run.join(', ') || 'no node: it waits'}</td>
+              <tr class={[q.reason && 'explained']}>
+                <td class="mono">{q.stage}</td><td class="mono">{q.job_id}</td><td data-label="waiting">{ago(q.waiting_s).replace(' ago', '')}</td>
+                <td data-label="needs">{q.need_gb} GB</td><td class={[!q.can_run.length && 'err']} data-label="can run:">{q.can_run.join(', ') || 'no node: it waits'}</td>
               </tr>
+              {#if q.reason}<tr><td colspan="5" class="why">{q.reason}</td></tr>{/if}
             {/each}
           </tbody>
         </table>
@@ -226,6 +253,11 @@
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .chip.behind { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--warn-ink); border-color: var(--warn-ink); }
+  .advice { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+  .advice.warn { color: var(--warn-ink); }
+  .queue tr.explained td { border-bottom: 0; }
+  .queue td.why { color: var(--text-dim); overflow-wrap: anywhere; }
   .btn.danger { color: var(--error-ink); }
   .queue { width: 100%; border-collapse: collapse; font-size: 13px; }
   .queue th, .queue td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
@@ -235,4 +267,15 @@
   .code { font-size: var(--fs-xl); letter-spacing: .08em; }
   .err { color: var(--error-ink); }
   .form { display: grid; gap: var(--sp-3); }
+  /* Five columns do not fit a phone: each task becomes lines of its own, no name cut. */
+  @media (max-width: 600px) {
+    .queue, .queue tbody, .queue tr, .queue td { display: block; }
+    .queue thead { display: none; }
+    .queue tr { display: flex; flex-wrap: wrap; column-gap: var(--sp-3); border-bottom: 1px solid var(--border); }
+    .queue tr.explained { border-bottom: 0; }
+    .queue td { border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+    .queue td[data-label]::before { content: attr(data-label) ' '; color: var(--text-dim); }
+    .queue td.why { flex-basis: 100%; }
+    .queue tr:has(td.why) { border-bottom: 1px solid var(--border); }
+  }
 </style>

@@ -1,19 +1,22 @@
 """The Studio engine's HTTP API (build plan, contract 2)."""
 
 import asyncio
+import errno
 import hashlib
 import io
+import itertools
 import json
 import logging
 import shutil
 import socket
 import sqlite3
+import tempfile
 import threading
 import time
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -28,11 +31,12 @@ from fastapi import (
     Request,
     UploadFile,
 )
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from recon import __version__, develop, markers
+from recon import SERVER_PROTOCOL, __version__, develop, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
@@ -67,6 +71,8 @@ from recon.service.importing import (
     group_runs,
     iso,
     list_sources,
+    too_broad,
+    walk_photographs,
 )
 from recon.service.network import plan_addresses
 from recon.service.notices import Notices, watch_nodes
@@ -92,7 +98,9 @@ log = logging.getLogger("recon.service")
 THUMB_PX = 192
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-MAX_IMPORT_PHOTOS = 5000
+MAX_IMPORT_PHOTOS = 50_000
+# The most file names a result lists.
+MAX_LISTED = 100
 MAX_WORKFLOW_BYTES = 1 << 20
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
@@ -376,13 +384,11 @@ def _detail(resp: httpx.Response) -> str | None:
 
 
 def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
-    """A file's bytes, format and size, or None when it is too large or not a photograph."""
-    try:
-        if path.stat().st_size > MAX_UPLOAD_BYTES:
-            return None
-        data = path.read_bytes()
-    except OSError:
+    """A file's bytes, format and size, or None when it is too large or not a photograph.
+    Raises OSError when the file cannot be read."""
+    if path.stat().st_size > MAX_UPLOAD_BYTES:
         return None
+    data = path.read_bytes()
     if develop.is_raw(path):
         try:
             return data, path.suffix.lower()[1:], renditions.upright_size(path)
@@ -448,6 +454,63 @@ def finish_run(
     rt.submit_end(run["id"])
 
 
+class SpoolOnCatalog:
+    """Python's temporary folder for this process, kept on the open catalog's disk: a multipart
+    body is spooled there before its handler runs, and the system's may be a RAM disk."""
+
+    def __init__(self, root: Callable[[], Path]) -> None:
+        self._root = root
+        self._lock = threading.Lock()
+        self._cleaned: set[Path] = set()
+        self._users = 0  # each listener serving the app starts and stops it
+        self._before: str | None = None
+
+    def start(self) -> None:
+        with self._lock:
+            if not self._users:
+                self._before = tempfile.tempdir
+            self._users += 1
+        self.point()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._users -= 1
+            if not self._users:
+                tempfile.tempdir = self._before
+
+    def point(self) -> None:
+        with self._lock:
+            if not self._users:
+                return
+            root = self._root()
+            folder = root / ".uploads" / "tmp"
+            try:
+                if not root.is_dir():  # its disk is out: the routes answer 503
+                    raise FileNotFoundError(root)
+                if folder not in self._cleaned:
+                    shutil.rmtree(folder, ignore_errors=True)  # a killed Studio's leftovers
+                    self._cleaned.add(folder)
+                folder.mkdir(parents=True, exist_ok=True)
+                tempfile.tempdir = str(folder)
+            except OSError:
+                log.warning("uploads cannot spool under %s", root, exc_info=True)
+                tempfile.tempdir = self._before
+
+
+class SpoolGuard:
+    """Re-points the folder before an upload is parsed, in case it was emptied meanwhile."""
+
+    def __init__(self, app, spool: SpoolOnCatalog) -> None:
+        self.app, self.spool = app, spool
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and any(
+            k == b"content-type" and v.startswith(b"multipart/") for k, v in scope["headers"]
+        ):
+            self.spool.point()
+        await self.app(scope, receive, send)
+
+
 class OpenStore:
     """The open catalog's ProjectStore: what the routes hold, so a switch is one assignment."""
 
@@ -456,6 +519,26 @@ class OpenStore:
 
     def __getattr__(self, name: str):
         return getattr(self.current, name)
+
+
+def _link_warning(protocol: object, relay: Callable) -> str | None:
+    """What stands between this Studio and a server that answers: another protocol, or a token
+    that is not a Studio's."""
+    if protocol != SERVER_PROTOCOL:
+        if isinstance(protocol, int) and protocol > SERVER_PROTOCOL:
+            return "the Recce server is newer than this Studio: update the Studio"
+        return "the Recce server is older than this Studio: update the server, then its nodes"
+    try:
+        relay(lambda c: c.get("nodes"))
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return (
+                "this token is a render node's, not a Studio's: make one with "
+                "`recon server pair-code --studio`"
+            )
+        if exc.status_code == 401:
+            return "the Recce server refuses this token"
+    return None
 
 
 def create_app(  # noqa: C901 - a route table in one closure over the app's state
@@ -499,8 +582,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     studio_bus = EventBus()
     # The catalog folders an archive is being imported into.
     archiving: list[Path] = []
+    spool = SpoolOnCatalog(lambda: store.root)
 
-    app = FastAPI(title="Recce Studio engine", version=__version__)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        spool.start()
+        try:
+            yield
+        finally:
+            spool.stop()
+
+    app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
+    app.add_middleware(SpoolGuard, spool=spool)
     app.state.auth = auth
     app.state.store = store
     app.state.catalogs = catalogs
@@ -537,6 +630,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def require_owner(request: Request) -> None:
         if not auth.is_launch(bearer(request)):
             raise HTTPException(403, "only the Studio itself changes catalogs")
+
+    def require_studio(request: Request) -> None:
+        """The other routes a paired phone is refused (the table in recon.service.auth)."""
+        if not auth.is_launch(bearer(request)):
+            raise HTTPException(403, "only the Studio itself may do this")
+
+    owner = [Depends(require_studio)]
+
+    def may_name_a_server(request: Request, server: str | None, token: str | None) -> None:
+        # Naming a server sends the photographs or their model there.
+        if server or token:
+            require_studio(request)
 
     def require_folder() -> None:
         # 503, not a 4xx: the phone drops what a 4xx refuses, and this ends when the disk is back.
@@ -589,16 +694,26 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "catalog": open_catalog_id(),
         }
 
-    @protected.post("/pairing/start")
+    @protected.post("/pairing/start", dependencies=owner)
     def pairing_start(request: Request) -> dict:
         return pairing_answer(request, auth.start_pairing())
 
-    @protected.get("/pairing/qr")
+    @protected.get("/pairing/qr", dependencies=owner)
     def pairing_qr(request: Request) -> Response:
         """The QR of the live pairing code; starts one when none is live."""
         code = auth.current_code() or auth.start_pairing()
         svg = qr_svg(pairing_answer(request, code)["pair_url"])
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+    @protected.get("/pairings", dependencies=owner)
+    def pairing_list() -> dict:
+        return {"pairings": auth.pairings()}
+
+    @protected.delete("/pairings/{pairing_id}", dependencies=owner)
+    def pairing_remove(pairing_id: str) -> dict:
+        if not auth.remove(pairing_id):
+            raise HTTPException(404, "no such paired phone")
+        return {"removed": pairing_id}
 
     @api.post("/pair")
     def pair(body: PairBody):
@@ -642,7 +757,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, str(exc)) from exc
         return _described(workflows, project.summary())
 
-    @protected.delete("/projects/{project_id}")
+    @protected.delete("/projects/{project_id}", dependencies=owner)
     def project_delete(project_id: str, confirm: str = "") -> dict:
         project = project_of(project_id)
         if confirm != project.name:
@@ -683,7 +798,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         body = await request.body()
         if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
             raise HTTPException(422, "a JPEG of at most 2 MB")
-        project.set_thumbnail(body)
+        await run_in_threadpool(project.set_thumbnail, body)
         return {"thumbnail": project.thumbnail_at()}
 
     @protected.get("/projects/{project_id}/thumbnail")
@@ -742,6 +857,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             size_mm=size_mm, base=base, bed_mm=bed, fill=fill, wall_mm=wall_mm
         )
         data, report = model_export_mod.export(source, project.path.name, asked, spec)
+        refused = (report.get("print") or {}).get("error")
+        if refused and not any(f in model_export_mod.PLAIN for f in asked):
+            raise HTTPException(422, f"no print file was made: {refused}")
         out_dir = project.path.parent / ".exports"
         out_dir.mkdir(exist_ok=True)
         out = out_dir / f"{project.path.name}-model.zip"
@@ -754,7 +872,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             headers={"X-Recce-Export": json.dumps(report)},
         )
 
-    @protected.get("/projects/{project_id}/export")
+    @protected.get("/projects/{project_id}/export", dependencies=owner)
     def project_export(project_id: str, results: bool = True) -> FileResponse:
         project = project_of(project_id)
         out_dir = project.path.parent / ".exports"
@@ -763,18 +881,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         ProjectStore(project.path.parent).export(project.id, out, results=results)
         return FileResponse(out, media_type="application/zip", filename=out.name)
 
-    @protected.post("/projects/import-archive")
-    async def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
-        into = await asyncio.to_thread(archive_begins)
+    @protected.post("/projects/import-archive", dependencies=owner)
+    def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
+        into = archive_begins()
         try:
             tmp = into.root / ".exports" / f"upload-{new_id('imp')}.zip"
             tmp.parent.mkdir(exist_ok=True)
             try:
                 with tmp.open("wb") as out:
-                    while chunk := await file.read(1 << 20):
-                        out.write(chunk)
+                    shutil.copyfileobj(file.file, out, 1 << 20)
                 try:
-                    project = await asyncio.to_thread(into.import_archive, tmp)
+                    project = into.import_archive(tmp)
                 except (ProjectError, zipfile.BadZipFile) as exc:
                     raise HTTPException(422, str(exc)) from exc
             finally:
@@ -873,60 +990,96 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         finish_run(project, runtime(project), run, body.manifest, body.cameras)
         return {"ok": True}
 
+    def _import_file(
+        project: Project,
+        rt: ProjectRuntime,
+        run_id: str,
+        path: Path,
+        source_name: str,
+        known: set[str],
+    ) -> tuple[str, dict | None]:
+        """Store one file: ("stored" | "duplicates" | "unreadable", its calibration)."""
+        read = read_photograph(path)
+        if read is None:
+            return "unreadable", None
+        data, fmt, size = read
+        sha = hashlib.sha256(data).hexdigest()
+        if sha in known:
+            return "duplicates", None
+        record: dict = {"source_name": source_name}
+        k = _intrinsics(path, data, size)
+        if k is not None:
+            record["intrinsics"] = k
+        else:
+            # Kept in the catalog so a reload still lists it as not placed.
+            record["held"] = NO_CALIBRATION
+        photo, new = store_upload(project, rt, run_id, record, ({}, data, fmt, sha, size, {}))
+        known.add(sha)
+        if not new:
+            return "duplicates", None
+        rt.publish("photo_received", {"photo_id": photo["photo_id"]})
+        if k is not None:
+            rt.submit_photo(photo["path"], photo["record"], run_id, None)
+        else:
+            # No focal length in its EXIF: nothing the preview could place, so held here rather
+            # than failed there.
+            rt.publish(
+                "photo_held",
+                {"photo_id": photo["photo_id"], "run_id": run_id, "reason": NO_CALIBRATION},
+            )
+        return "stored", k
+
     def _import_run(
-        project: Project, rt: ProjectRuntime, run_id: str, files: list[Path], known: set[str]
-    ) -> None:
-        """Store one run's photographs and record what became of each file in its header."""
+        project: Project,
+        rt: ProjectRuntime,
+        run_id: str,
+        files: list[Path],
+        known: set[str],
+        names: dict[Path, str],
+        extra: dict,
+        staging: Path | None,
+    ) -> int:
+        """Store one run's photographs and record what became of each file in its header;
+        returns how many could not be stored."""
         counts = {"found": len(files), "stored": 0, "duplicates": 0, "unreadable": 0, "failed": 0}
-        calibrated = held = 0
+        listed: dict[str, list[str]] = {"unreadable": [], "failed": []}
+        calibrated = done = 0
+
+        def lost(outcome: str, path: Path) -> None:
+            counts[outcome] += 1
+            listed[outcome].append(names.get(path, path.name))
+
         try:
             develop_api.import_group(project, run_id, files, workflows, presets)
             for path in files:
-                read = read_photograph(path)
-                if read is None:
-                    counts["unreadable"] += 1
-                    continue
-                data, fmt, size = read
-                sha = hashlib.sha256(data).hexdigest()
-                if sha in known:
-                    counts["duplicates"] += 1
-                    continue
-                up = ({}, data, fmt, sha, size, {})
-                record: dict = {"source_name": path.name}
-                k = _intrinsics(path, data, size)
-                if k is not None:
-                    record["intrinsics"] = k
-                else:
-                    # Kept in the catalog so a reload still lists it as not placed.
-                    record["held"] = NO_CALIBRATION
                 try:
-                    photo, new = store_upload(project, rt, run_id, record, up)
+                    outcome, k = _import_file(
+                        project, rt, run_id, path, names.get(path, path.name), known
+                    )
                 except Exception:
                     # One photograph that cannot be stored does not end the import.
                     log.exception("importing %s into %s failed", path, run_id)
-                    counts["failed"] += 1
-                    continue
-                known.add(sha)
-                if not new:
-                    continue
-                counts["stored"] += 1
-                rt.publish("photo_received", {"photo_id": photo["photo_id"]})
-                if k is not None:
-                    calibrated += 1
-                    rt.submit_photo(photo["path"], photo["record"], run_id, None)
+                    lost("failed", path)
                 else:
-                    # No focal length in its EXIF: nothing the preview could place, so held
-                    # here rather than failed there.
-                    held += 1
-                    rt.publish(
-                        "photo_held",
-                        {"photo_id": photo["photo_id"], "run_id": run_id, "reason": NO_CALIBRATION},
-                    )
+                    if outcome == "unreadable":
+                        lost(outcome, path)
+                    else:
+                        counts[outcome] += 1
+                        calibrated += k is not None
+                done += 1
         finally:
+            for path in files[done:]:  # the import broke off: these were never tried
+                lost("failed", path)
+            held = counts["stored"] - calibrated
+            result = {**counts, **extra}
+            result.update({f"{k}_names": v[:MAX_LISTED] for k, v in listed.items() if v})
+            if counts["failed"] and staging is not None:
+                result["kept_in"] = str(staging)
+            left = extra.get("not_imported")
             try:
                 if not counts["stored"]:
                     renditions.save_group(project, run_id, None)
-                project.update_run_header(run_id, {"import": counts})
+                project.update_run_header(run_id, {"import": result})
                 project.log(
                     f"imported {counts['stored']} photographs into {run_id}"
                     f" ({counts['duplicates']} already in the project)"
@@ -934,15 +1087,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     + (f"; {held} held for want of a focal length" if held else "")
                     + (f"; {counts['unreadable']} unreadable" if counts["unreadable"] else "")
                     + (f"; {counts['failed']} failed to store" if counts["failed"] else "")
+                    + (f"; {left} more were not imported" if left else "")
                 )
             except Exception:
                 log.exception("recording the import into %s failed", run_id)
+        return counts["failed"]
 
     def _import_thread(
-        project: Project, rt: ProjectRuntime, runs: list[tuple[str, list[Path]]]
+        project: Project,
+        rt: ProjectRuntime,
+        runs: list[tuple[str, list[Path]]],
+        names: dict[Path, str],
+        extra: dict,
+        staging: Path | None,
     ) -> None:
-        known = project.known_hashes()
         ended: set[str] = set()
+        failed = 0
+        complete = False
 
         def end(run_id: str) -> None:
             ended.add(run_id)
@@ -952,11 +1113,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 log.exception("ending the import run %s failed", run_id)
 
         try:
+            known = project.known_hashes()
             for i, (run_id, files) in enumerate(runs):
-                _import_run(project, rt, run_id, files, known)
+                failed += _import_run(
+                    project, rt, run_id, files, known, names, extra if i == 0 else {}, staging
+                )
                 if i < len(runs) - 1:
                     end(run_id)
+            complete = True
         finally:
+            # Staged copies go only when every one of them is safely stored or will never be.
+            if staging is not None and complete and not failed:
+                shutil.rmtree(staging, ignore_errors=True)
             # Freed before the last run is marked ended, so a client that sees it end may import
             # again; every run ends whatever happened above, or a client waiting for it waits
             # forever.
@@ -965,23 +1133,39 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 if run_id not in ended:
                     end(run_id)
 
-    @protected.post("/projects/{project_id}/import")
+    @protected.post("/projects/{project_id}/import", dependencies=owner)
     def import_folder(project_id: str, body: ImportBody) -> dict:
         project = project_of(project_id)
         folder = Path(body.folder).expanduser()
         if not folder.is_dir():
             raise HTTPException(422, f"{body.folder} is not a folder")
+        if too_broad(folder):
+            raise HTTPException(
+                422,
+                f"{body.folder} is too much to search: choose the folder the photographs are in",
+            )
         try:
-            found = [
-                p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMPORT_SUFFIXES
-            ]
+            found, refused_folders = walk_photographs(folder)
         except OSError as exc:
             raise HTTPException(422, f"{body.folder} cannot be read: {exc.strerror}") from exc
-        files = sorted(found, key=lambda p: p.name)[:MAX_IMPORT_PHOTOS]
+        files = found[:MAX_IMPORT_PHOTOS]
         if not files:
             raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
         chosen = _chosen(workflows, body.workflow)
-        return begin_import(project, files, chosen, {"source": "folder", "folder": str(folder)})
+        left = len(found) - len(files)
+        extra = {"not_imported": left} if left else {}
+        if refused_folders:
+            extra["unreadable_folders"] = refused_folders
+        answer = begin_import(
+            project, files, chosen, {"source": "folder", "folder": str(folder)}, extra=extra
+        )
+        answer = {**answer, "not_imported": left, "unreadable_folders": refused_folders}
+        if left:
+            answer["message"] = (
+                f"{left} more were not imported: one import holds at most {MAX_IMPORT_PHOTOS}."
+                " Import their folders one by one."
+            )
+        return answer
 
     def begin_import(
         project: Project,
@@ -990,22 +1174,27 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         origin: dict,
         device: str = "import",
         staging: Path | None = None,
+        names: dict[Path, str] | None = None,
+        extra: dict | None = None,
     ) -> dict:
-        """Runs for these files, grouped by capture session, imported on a thread; `staging` is a
-        folder of uploaded copies to remove when the import ends."""
+        """Runs for these files, grouped by capture session, imported on a thread. `staging` is a
+        folder of uploaded copies, removed when all of them are in; `names` their own names."""
         folder = origin.get("folder") or origin["source"]
-        groups = group_runs(files, {p: capture_time(p) for p in files})
+        names = names or {}
+        groups = group_runs(
+            files,
+            {p: capture_time(p) for p in files},
+            order=lambda p: f"{names[p]}/{p}" if p in names else str(p),
+        )
         with switch_lock:
             rt = runtime(project)
             if not rt.import_lock.acquire(blocking=False):
-                raise HTTPException(409, "an import is already running for this project")
-
-        def work(made: list[tuple[str, list[Path]]]) -> None:
-            try:
-                _import_thread(project, rt, made)
-            finally:
-                if staging is not None:
-                    shutil.rmtree(staging, ignore_errors=True)
+                # 503, not 409: it ends by itself, and the phone tries a 503 again.
+                raise HTTPException(
+                    503,
+                    "an import is already running for this project",
+                    headers={"Retry-After": "10"},
+                )
 
         try:
             made: list[tuple[str, list[Path]]] = []
@@ -1022,10 +1211,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 project.log(f"started run {run_id}; importing from {folder}, no pose convention")
                 rt.submit_start(run_id, header)
                 made.append((run_id, group["files"]))
-                extra = {k: header[k] for k in ("captured", "undated") if k in header}
-                answer.append({"run_id": run_id, "found": len(group["files"]), **extra})
+                when = {k: header[k] for k in ("captured", "undated") if k in header}
+                answer.append({"run_id": run_id, "found": len(group["files"]), **when})
             threading.Thread(
-                target=work, args=(made,), name=f"import-{made[0][0]}", daemon=True
+                target=_import_thread,
+                args=(project, rt, made, names, extra or {}, staging),
+                name=f"import-{made[0][0]}",
+                daemon=True,
             ).start()
         except BaseException:
             rt.import_lock.release()
@@ -1040,7 +1232,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     class UploadStart(BaseModel):
         workflow: WorkflowRef | None = None
         device: str = "upload"
-        count: int | None = None
+        count: int | None = Field(None, ge=0)
 
     def upload_of(project_id: str, upload_id: str) -> dict:
         with uploads_lock:
@@ -1061,50 +1253,115 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with uploads_lock:
             uploads[upload_id] = {
                 "project": project.id, "path": project.path, "folder": folder, "workflow": chosen,
-                "device": body.device.strip()[:60] or "upload", "names": {},
+                "device": body.device.strip()[:60] or "upload", "count": body.count,
+                # By the phone's index, else by name and content: a retry counts once.
+                "files": {}, "refused": {}, "staged": 0,
             }  # fmt: skip
         return {"run_id": upload_id}
 
+    def stage(source, target: Path) -> tuple[str, int]:
+        """Copy an uploaded file into staging; (sha256, bytes)."""
+        part = target.with_name(target.name + ".part")
+        digest, size = hashlib.sha256(), 0
+        try:
+            with part.open("wb") as out:
+                while chunk := source.read(1 << 20):
+                    out.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+            part.replace(target)
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            if exc.errno == errno.ENOSPC:
+                raise HTTPException(507, "the Studio's disk is full") from exc
+            raise
+        return digest.hexdigest(), size
+
+    # A plain def: the copy runs on a worker thread, not on the event loop.
     @protected.post("/projects/{project_id}/uploads/{upload_id}/files")
-    async def upload_file(project_id: str, upload_id: str, file: UploadFile = File(...)) -> dict:  # noqa: B008
+    def upload_file(
+        project_id: str,
+        upload_id: str,
+        file: UploadFile = File(...),  # noqa: B008
+        index: int | None = Form(None),
+    ) -> dict:
         entry = upload_of(project_id, upload_id)
         name = Path(file.filename or "").name
+        refusal_key = ("index", index) if index is not None else ("name", name)
+
+        def refuse(status: int, why: str) -> HTTPException:
+            with uploads_lock:
+                entry["refused"][refusal_key] = name or "the file"
+            return HTTPException(status, why)
+
         if Path(name).suffix.lower() not in IMPORT_SUFFIXES:
-            raise HTTPException(
-                422, f"{name or 'the file'} is not a photograph (JPEG, PNG, HEIC or RAW)"
-            )
-        if len(entry["names"]) >= MAX_IMPORT_PHOTOS and name not in entry["names"]:
-            raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
-        target = entry["folder"] / name
-        part = target.with_suffix(target.suffix + ".part")
-        digest, size = hashlib.sha256(), 0
-        with part.open("wb") as out:
-            while chunk := await file.read(1 << 20):
-                out.write(chunk)
-                digest.update(chunk)
-                size += len(chunk)
-        part.replace(target)
-        entry["names"][name] = digest.hexdigest()
-        return {"photo_id": name, "sha256": digest.hexdigest(), "bytes": size}
+            raise refuse(422, f"{name or 'the file'} is not a photograph (JPEG, PNG, HEIC or RAW)")
+        if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+            limit = MAX_UPLOAD_BYTES >> 20
+            raise refuse(413, f"{name} is larger than {limit} MB, the most for one photograph")
+        with uploads_lock:
+            if len(entry["files"]) >= MAX_IMPORT_PHOTOS:
+                raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
+            entry["staged"] += 1
+            number = entry["staged"]
+        # Numbered: two cameras both have a DSC_0001. The end of a long name keeps its suffix.
+        target = entry["folder"] / f"{number:06d}-{name[-150:]}"
+        sha, size = stage(file.file, target)
+        identity = ("index", index) if index is not None else ("file", name, sha)
+        with uploads_lock:
+            held = entry["files"].get(identity)
+            if held is not None and held[2] == sha:
+                target.unlink()
+            else:
+                if held is not None:
+                    held[0].unlink(missing_ok=True)
+                entry["files"][identity] = (target, name, sha)
+            entry["refused"].pop(refusal_key, None)
+        return {"photo_id": name, "sha256": sha, "bytes": size}
 
     @protected.post("/projects/{project_id}/uploads/{upload_id}/finish")
-    def upload_finish(project_id: str, upload_id: str) -> dict:
+    def upload_finish(project_id: str, upload_id: str, partial: bool = False) -> dict:
         entry = upload_of(project_id, upload_id)
         if not is_project(entry["path"]):
             raise HTTPException(404, f"no project {project_id}")
         project = Project(entry["path"])
-        files = sorted(entry["folder"] / n for n in entry["names"])
-        if not files:
+        with uploads_lock:
+            held = dict(entry["files"])
+            refused = dict(entry["refused"])
+        declared = entry["count"]
+        missing = 0 if declared is None else max(0, declared - len(held) - len(refused))
+        if missing and not partial:
+            detail = {
+                "message": f"{missing} of {declared} photographs have not arrived: send them, or"
+                " finish with partial=true",
+                "declared": declared,
+                "received": len(held),
+                "missing": missing,
+            }
+            seen = [*held, *refused]
+            if seen and all(k[0] == "index" for k in seen):
+                got = {k[1] for k in seen}
+                absent = (i for i in range(1, declared + 1) if i not in got)
+                detail["missing_indices"] = list(itertools.islice(absent, MAX_LISTED))
+            raise HTTPException(409, detail)
+        if not held:
             raise HTTPException(422, "the upload holds no photographs")
+        names = {path: name for path, name, _ in held.values()}
         started = begin_import(
-            project, files, entry["workflow"], {"source": "upload"},
-            device=entry["device"], staging=entry["folder"],
+            project, sorted(names), entry["workflow"], {"source": "upload"},
+            device=entry["device"], staging=entry["folder"], names=names,
         )  # fmt: skip
         with uploads_lock:
             uploads.pop(upload_id, None)
-        return {"run_id": started["run_id"], "photos": len(files), "runs": started["runs"]}
+        return {
+            "run_id": started["run_id"],
+            "photos": len(names),
+            "runs": started["runs"],
+            "missing": missing,
+            "refused": sorted(refused.values())[:MAX_LISTED],
+        }
 
-    @protected.get("/import/sources")
+    @protected.get("/import/sources", dependencies=owner)
     def import_sources() -> list[dict]:
         return list_sources(roots)
 
@@ -1166,15 +1423,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             ],
         }
 
-    @protected.post("/workflows")
+    @protected.post("/workflows", dependencies=owner)
     def workflow_create(body: WorkflowBody) -> dict:
         source = _chosen(workflows, body.source)
         with _workflow_errors():
             return one_workflow(workflows.create(body.name, source)["id"])
 
-    @protected.post("/workflows/import")
-    async def workflow_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
-        data = await file.read(MAX_WORKFLOW_BYTES + 1)
+    @protected.post("/workflows/import", dependencies=owner)
+    def workflow_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
+        data = file.file.read(MAX_WORKFLOW_BYTES + 1)
         if len(data) > MAX_WORKFLOW_BYTES:
             raise HTTPException(422, "a workflow file is at most 1 MB")
         try:
@@ -1189,13 +1446,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with _workflow_errors():
             return one_workflow(workflow_id, version)
 
-    @protected.put("/workflows/{workflow_id}")
+    @protected.put("/workflows/{workflow_id}", dependencies=owner)
     def workflow_save(workflow_id: str, body: WorkflowSave) -> dict:
         with _workflow_errors():
             workflows.save(workflow_id, body.steps, body.name, body.description)
             return one_workflow(workflow_id)
 
-    @protected.delete("/workflows/{workflow_id}")
+    @protected.delete("/workflows/{workflow_id}", dependencies=owner)
     def workflow_delete(workflow_id: str, force: bool = False) -> dict:
         with _workflow_errors():
             if not workflows.get(workflow_id)["system"]:
@@ -1266,16 +1523,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             health = relay(lambda c: c.get("health"))
         except HTTPException as exc:
             return {"server": saved["server"], "reachable": False, "error": exc.detail}
-        return {"server": saved["server"], "reachable": True, "name": health.get("name")}
+        link = {
+            "server": saved["server"],
+            "reachable": True,
+            "name": health.get("name"),
+            "version": health.get("version"),
+        }
+        if warning := _link_warning(health.get("protocol"), relay):
+            link["warning"] = warning
+        return link
 
-    @protected.post("/server")
+    @protected.post("/server", dependencies=owner)
     def server_save(body: ServerBody) -> dict:
         if not body.server.startswith(("http://", "https://")):
             raise HTTPException(422, "server must be an http(s) URL")
         nodes_mod.save(catalogs.home, body.server, body.token)
         return server_saved()
 
-    @protected.delete("/server")
+    @protected.delete("/server", dependencies=owner)
     def server_forget() -> dict:
         nodes_mod.forget(catalogs.home)
         return {"server": None}
@@ -1285,17 +1550,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         built = install.manifest(agent_dist or install.default_dist())
         return {**relay(lambda c: c.get("nodes")), "studio_build": built and built.get("build")}
 
-    @protected.post("/nodes/{node_id}/{action}")
+    @protected.post("/nodes/{node_id}/{action}", dependencies=owner)
     def node_action(node_id: str, action: str) -> dict:
         if action not in ("pause", "resume"):
             raise HTTPException(404, "action must be pause or resume")
         return relay(lambda c: c.post(f"nodes/{node_id}/{action}"))
 
-    @protected.delete("/nodes/{node_id}")
+    @protected.delete("/nodes/{node_id}", dependencies=owner)
     def node_unpair(node_id: str) -> dict:
         return relay(lambda c: c.delete(f"nodes/{node_id}"))
 
-    @protected.post("/nodes/pair-code")
+    @protected.post("/nodes/pair-code", dependencies=owner)
     def node_pair_code(request: Request) -> dict:
         saved = nodes_mod.load(catalogs.home)
         if saved is None:
@@ -1351,7 +1616,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no datasheet yet")
         return sheet
 
-    def event_stream(source: EventBus, key: str) -> StreamingResponse:
+    def event_stream(source: EventBus, key: str, token: str | None) -> StreamingResponse:
         queue = source.subscribe(key)
 
         async def stream():
@@ -1359,9 +1624,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 yield ": connected\n\n"
                 while True:
                     try:
-                        yield await asyncio.wait_for(queue.get(), 15)
+                        frame = await asyncio.wait_for(queue.get(), 15)
                     except TimeoutError:
-                        yield ": keepalive\n\n"
+                        frame = ": keepalive\n\n"
+                    if not auth.known(token):  # the phone was removed while it listened
+                        return
+                    yield frame
             finally:
                 source.unsubscribe(key, queue)
 
@@ -1372,13 +1640,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         )
 
     @api.get("/projects/{project_id}/events", dependencies=[Depends(require_auth)])
-    async def events(project_id: str) -> StreamingResponse:
+    async def events(project_id: str, request: Request) -> StreamingResponse:
         project_of(project_id)
-        return event_stream(bus, project_id)
+        return event_stream(bus, project_id, bearer(request))
 
     @api.get("/events", dependencies=[Depends(require_auth)])
-    async def studio_events() -> StreamingResponse:
-        return event_stream(studio_bus, "studio")
+    async def studio_events(request: Request) -> StreamingResponse:
+        return event_stream(studio_bus, "studio", bearer(request))
 
     running: dict[str, jobs_mod.JobControl] = {}
 
@@ -1473,7 +1741,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 client.close()
 
     @protected.post("/projects/{project_id}/full-pass")
-    def full_pass(project_id: str, body: FullPassBody) -> dict:
+    def full_pass(project_id: str, body: FullPassBody, request: Request) -> dict:
+        may_name_a_server(request, body.server, body.server_token)
         with switch_lock:
             return start_full_pass(project_id, body)
 
@@ -1538,29 +1807,39 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise HTTPException(502, str(exc)) from exc
         return {"job_id": job_id, "state": state}
 
+    def server_links(project: Project) -> list[tuple[str, str]]:
+        """The servers there is a token for: the last full pass's, then the saved one, which is
+        all a restarted Studio has."""
+        saved = nodes_mod.load(catalogs.home)
+        links = [runtime(project).server, saved and (saved["server"], saved["token"])]
+        return [link for link in links if link]
+
+    def link_for(links: list[tuple[str, str]], server: str | None) -> tuple[str, str] | None:
+        """The link to the server a share records; a share from before that goes to the first."""
+        wanted = (server or "").rstrip("/")
+        return next((x for x in links if not wanted or x[0].rstrip("/") == wanted), None)
+
     @protected.get("/projects/{project_id}/shares")
     def list_shares(project_id: str) -> list[dict]:
         project = project_of(project_id)
         shares = project.shares()
-        # Views are the gateway's, read through the server. Unknown (null) when no server is
-        # known, the share lives on another one, or the server is too old to list.
-        rt_server = runtime(project).server
+        # Views are the gateway's, read through the server. Unknown (null) when there is no token
+        # for the server a share lives on, or the server is too old to list.
+        links = server_links(project)
+        used = {x["share_id"]: link_for(links, x["server"]) for x in shares}
         views: dict[str, int] = {}
-        if rt_server is not None and any(not x["revoked_at"] for x in shares):
-            client = client_factory(*rt_server)
+        for link in {used[x["share_id"]] for x in shares if not x["revoked_at"]} - {None}:
+            client = client_factory(*link)
             try:
                 resp = client.get("shares")
                 if resp.status_code == 200:
-                    views = {x["share_id"]: x["views"] for x in resp.json()}
+                    views.update({x["share_id"]: x["views"] for x in resp.json()})
             except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
                 pass
             finally:
                 client.close()
         for x in shares:
-            here = rt_server is not None and (
-                not x["server"] or x["server"].rstrip("/") == rt_server[0].rstrip("/")
-            )
-            x["views"] = views.get(x["share_id"]) if here else None
+            x["views"] = views.get(x["share_id"]) if used[x["share_id"]] else None
         return shares
 
     @protected.delete("/projects/{project_id}/shares/{share_id}")
@@ -1571,15 +1850,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, f"no share {share_id}")
         if share["revoked_at"]:
             return {"ok": True, "revoked_at": share["revoked_at"]}
-        server = runtime(project).server
+        links = server_links(project)
+        server = link_for(links, share["server"])
+        if server is None and not links:
+            raise HTTPException(
+                409, "no Recce server known: save it on the Nodes page, or run a full pass first"
+            )
         if server is None:
-            raise HTTPException(409, "no Recce server known: run a full pass first")
-        # The token in hand is for the last server a full pass used; a share made elsewhere is
-        # removed there. A share from before the server was recorded goes to the one in hand.
-        if share["server"] and share["server"].rstrip("/") != server[0].rstrip("/"):
             raise HTTPException(
                 409,
-                f"the share lives on {share['server']}; run a full pass there to remove it",
+                f"the share lives on {share['server']}; save that server on the Nodes page, or"
+                " run a full pass there, to remove it",
             )
         client = client_factory(*server)
         try:
@@ -1600,13 +1881,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return {"ok": True, "revoked_at": revoked_at}
 
     @protected.post("/projects/{project_id}/shares")
-    def create_share(project_id: str, body: ShareBody) -> dict:
+    def create_share(project_id: str, body: ShareBody, request: Request) -> dict:
+        may_name_a_server(request, body.server, body.server_token)
         project = project_of(project_id)
         rt = runtime(project)
         _check_share_options(body)
-        server = (
-            (body.server, body.server_token) if body.server and body.server_token else rt.server
-        )
+        saved = next(iter(server_links(project)), None)
+        server = (body.server, body.server_token) if body.server and body.server_token else saved
         if server is None:
             raise HTTPException(409, "no Recce server known: run a full pass or send server")
         rec = project.latest_reconstruction("full", status="done")
@@ -1740,6 +2021,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             opened = ProjectStore(target.path, create=False)
             catalogs.set_open(target.id)
             store.current = opened
+            spool.point()
             close_idle_runtimes()
             try:
                 resume_jobs()

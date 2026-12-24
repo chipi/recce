@@ -1,5 +1,5 @@
 // What the Workflows page decides, apart from its markup.
-import type { Catalogue, CatalogueStep, NodeState, RenderNode, StepState, UsedBy, WorkflowSteps, WorkflowSummary } from './api.ts';
+import type { Catalogue, CatalogueStep, NodeState, RenderNode, SettingSpec, StepState, UsedBy, WorkflowSteps, WorkflowSummary } from './api.ts';
 
 export const stateWords: Record<NodeState, string> = { idle: 'Idle', busy: 'Working', paused: 'Paused', offline: 'Offline' };
 
@@ -37,11 +37,14 @@ export function stepsOn(catalogue: Catalogue, steps: WorkflowSteps): number {
 
 export type Target = { name: string; state: NodeState | null; offers: boolean };
 
+/** A node whose version of a stage is behind the server's is given no task of it. */
+export const offers = (n: RenderNode, stage: string) => n.stages.includes(stage) && !n.behind?.includes(stage);
+
 /** The nodes a step would go to: those it names, or every known one that offers its stage.
     `state` is null for a named node this Studio does not know. */
 export function targetsOf(stage: string, named: string[] | null, nodes: RenderNode[]): Target[] {
-  const of = (n: RenderNode): Target => ({ name: n.name, state: n.state, offers: n.stages.includes(stage) });
-  if (!named) return nodes.filter((n) => n.stages.includes(stage)).map(of);
+  const of = (n: RenderNode): Target => ({ name: n.name, state: n.state, offers: offers(n, stage) });
+  if (!named) return nodes.filter((n) => offers(n, stage)).map(of);
   return named.map((name) => {
     const n = nodes.find((x) => x.name === name);
     return n ? of(n) : { name, state: null, offers: false };
@@ -50,7 +53,10 @@ export function targetsOf(stage: string, named: string[] | null, nodes: RenderNo
 
 /** Why a step would wait, or null. A busy node counts: it takes the task when it is free. */
 export function waitReason(stage: string, named: string[] | null, nodes: RenderNode[]): string | null {
-  if (!nodes.some((n) => n.stages.includes(stage))) return `No node this Studio knows offers ${stage}: this step would wait.`;
+  if (!nodes.some((n) => offers(n, stage)))
+    return nodes.some((n) => n.stages.includes(stage))
+      ? `Every node that offers ${stage} is older than the server: run the install line again. This step would wait.`
+      : `No node this Studio knows offers ${stage}: this step would wait.`;
   const ready = targetsOf(stage, named, nodes).some((t) => t.offers && (t.state === 'idle' || t.state === 'busy'));
   if (ready) return null;
   return named
@@ -72,4 +78,16 @@ export function olderRuns(used: UsedBy, latest: number): { version: number; proj
     .map(([v, projects]) => ({ version: Number(v), projects }))
     .filter((r) => r.version < latest && r.projects.length)
     .sort((a, b) => b.version - a.version);
+}
+
+/** A choice's options. One that defaults to nothing keeps "nothing" (the empty string) on offer,
+    and a saved value the catalogue does not list still shows, so a select never silently rewrites it. */
+export function choiceOptions(f: SettingSpec, value: string): string[] {
+  const all = [...(f.default === null ? [''] : []), ...(f.choices ?? [])];
+  return all.includes(value) ? all : [value, ...all];
+}
+
+export function usedWords(used: UsedBy, elsewhere = 0): string {
+  const n = Object.values(used).flat().length;
+  return `used by ${n} ${n === 1 ? 'project' : 'projects'}${elsewhere > 0 ? ` +${elsewhere} in other catalogs` : ''}`;
 }

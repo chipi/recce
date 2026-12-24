@@ -78,6 +78,36 @@ struct UploadAck: Decodable {
     let bytes: Int64
 }
 
+/// The upload the Studio closed: how many it holds and the runs that import them.
+struct UploadFinished: Decodable {
+    struct Run: Decodable { let runId: String }
+    let photos: Int
+    var runs: [Run]?
+    var missing: Int?
+    var refused: [String]?
+}
+
+enum FinishReply {
+    case finished(UploadFinished)
+    /// The Studio still waits for files; their places in the batch, where it knows them.
+    case missing([Int])
+}
+
+/// A run of a project and, when an import made it, what the import found.
+struct ImportRun: Decodable {
+    struct Counts: Decodable {
+        var stored: Int?
+        var duplicates: Int?
+        var unreadable: Int?
+        var failed: Int?
+        var unreadableNames: [String]?
+        var failedNames: [String]?
+    }
+    let runId: String
+    var endedAt: String?
+    var `import`: Counts?
+}
+
 /// The Studio's HTTP API (`/api/v1`): the same request shapes scripts/simulate_phone.py sends.
 struct StudioClient {
     let base: URL
@@ -104,7 +134,19 @@ struct StudioClient {
 
     private func send(_ path: String, method: String = "POST", body: Data? = nil, file: URL? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
-        var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
+        let (status, data) = try await exchange(path, method: method, body: body, file: file,
+                                                contentType: contentType, timeout: timeout)
+        guard (200..<300).contains(status) else { throw StudioError.http(status, Self.detail(of: data)) }
+        return data
+    }
+
+    /// The answer whatever its status, for a route whose refusal carries more than a message.
+    private func exchange(_ path: String, query: [URLQueryItem] = [], method: String = "POST", body: Data? = nil,
+                          file: URL? = nil, contentType: String? = nil,
+                          timeout: TimeInterval = 30) async throws -> (Int, Data) {
+        var url = base.appendingPathComponent(path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -122,10 +164,7 @@ struct StudioClient {
             throw StudioError.transport(error.localizedDescription)
         }
         guard let http = resp as? HTTPURLResponse else { throw StudioError.transport("no HTTP answer") }
-        guard (200..<300).contains(http.statusCode) else {
-            throw StudioError.http(http.statusCode, Self.detail(of: data))
-        }
-        return data
+        return (http.statusCode, data)
     }
 
     private static func detail(of data: Data) -> String {
@@ -257,8 +296,24 @@ struct StudioClient {
         return try json(UploadAck.self, data)
     }
 
-    func finishUpload(projectID: String, runID: String) async throws {
-        _ = try await send("projects/\(projectID)/uploads/\(runID)/finish", timeout: 120)
+    /// `partial` imports what arrived; without it the Studio refuses while files are missing.
+    func finishUpload(projectID: String, runID: String, partial: Bool) async throws -> FinishReply {
+        let (status, data) = try await exchange(
+            "projects/\(projectID)/uploads/\(runID)/finish",
+            query: partial ? [URLQueryItem(name: "partial", value: "true")] : [], timeout: 120)
+        if (200..<300).contains(status) { return .finished(try json(UploadFinished.self, data)) }
+        if status == 409, !partial,
+           let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"]
+               as? [String: Any], detail["missing"] != nil {
+            return .missing(detail["missing_indices"] as? [Int] ?? [])
+        }
+        throw StudioError.http(status, Self.detail(of: data))
+    }
+
+    /// The project's runs, for the counts of an import that is running.
+    func importRuns(projectID: String) async throws -> [ImportRun] {
+        struct Detail: Decodable { let runs: [ImportRun] }
+        return try json(Detail.self, try await send("projects/\(projectID)", method: "GET")).runs
     }
 
     /// Ends the run with the manifest's sha256 list; the Studio answers 409 if its list differs.

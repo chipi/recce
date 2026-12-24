@@ -32,10 +32,19 @@ while it shows. "Also from higher or lower" shows once a run, after the 30th pho
 span less than 0.3 m. The thresholds are estimates (`Sources/CaptureHints.swift`).
 
 **Add photographs** sends original files, never a converted copy, one at a time (`Sources/PhotoSending.swift`):
-`POST /projects/{id}/uploads`, one `.../uploads/{run_id}/files` per file, then `.../finish`. From the library it
-asks for the RAW representation first, so a ProRAW photograph goes as its DNG. A lost connection or a busy Studio
-is tried three more times; a file the Studio refuses is named and the rest go. Cancel completes the file in flight
-and finishes the run with what arrived. The upload runs while the app is open, and keeps the screen on.
+`POST /projects/{id}/uploads`, one `.../uploads/{run_id}/files` per file (with `index`, its place in the batch,
+from 1), then `.../finish`. From the library it asks for the RAW representation first, so a ProRAW photograph goes
+as its DNG. A lost connection or a busy Studio is tried three more times. A file over 200 MB (413) or refused (422)
+is left out and the rest go. A lost connection, a full disk (507) or an unavailable Studio (503) stops the send after
+the retries. Cancel completes the file in flight. In each of these cases, and when a file cannot be read on the
+phone, the app finishes with `?partial=true`. When the app holds an acknowledgement for every file and the finish
+answers 409 with `missing_indices`, it sends those files once more, then finishes, partially if some are still
+missing. A 404 on any upload call stops the send and claims nothing: the person sends again.
+
+The result is a headline and one line. The headline counts what the Studio imported; the line says what was not
+sent, grouped by reason, and what the Studio did not store (already in the project, unreadable, failed). The counts
+come from the import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
+(`Sources/UploadReport.swift`). The upload runs while the app is open, and keeps the screen on.
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
 photograph has seen it, lighter after one, clear after two. Each photograph stamps the 12 cm cells it saw,

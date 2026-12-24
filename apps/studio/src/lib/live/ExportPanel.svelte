@@ -92,7 +92,9 @@
   {#if report?.print}
     <p class="note">
       Print: {report.print.size_mm.map((v) => Math.round(v)).join(' × ')} mm, {report.print.pieces} {report.print.pieces === 1 ? 'piece' : 'pieces'}, {report.print.volume_cm3} cm³,
-      {report.print.watertight ? 'closed' : 'not closed: check it in the slicer'}.
+      {report.print.watertight ? 'closed' : 'not closed'}{#if report.print.wall_mm_actual}, wall {report.print.wall_mm_actual} mm{/if}{#if report.print.connected_parts && report.print.connected_parts > 1}, {report.print.connected_parts} separate parts{/if}.
+      {#if report.print.thinner_than_wall}Some parts are thinner than the wall and may not print.{/if}
+      {#if report.print.error}<span class="err">No print file was written: {report.print.error}</span>{/if}
     </p>
   {/if}
   {#if error}<p class="note err">{error}</p>{/if}
@@ -100,7 +102,7 @@
 
 <style>
   .note.first { margin-bottom: var(--sp-3); }
-  .note { margin-top: var(--sp-2); }
+  .note { margin-top: var(--sp-2); overflow-wrap: anywhere; }
   .form { display: grid; gap: var(--sp-3); }
   fieldset { border: 1px solid var(--border); border-radius: var(--r-2); padding: var(--sp-3); display: grid; gap: var(--sp-2); min-width: 0; }
   legend { font-size: 12px; color: var(--text-dim); padding: 0 var(--sp-1); }

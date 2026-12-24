@@ -5,8 +5,10 @@ from __future__ import annotations
 import calendar
 import getpass
 import io
+import os
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -83,15 +85,21 @@ def _exif_time(source: Path | io.BytesIO) -> float | None:
 
 
 def group_runs(
-    files: list[Path], times: dict[Path, float | None], gap_s: float = RUN_GAP_S
+    files: list[Path],
+    times: dict[Path, float | None],
+    gap_s: float = RUN_GAP_S,
+    order: Callable[[Path], str] = str,
 ) -> list[dict]:
     """Split photographs into runs by capture time.
 
-    Dated photographs sort by time, then name, and a run ends where the gap to the next exceeds
+    Dated photographs sort by time, then by `order` (the name a photograph is known by), and a
+    run ends where the gap to the next exceeds
     `gap_s`. Photographs without a date follow, in name order, as one run of their own.
     Each group is {"files", "from", "to"} with the times None for the undated run."""
-    dated = sorted((p for p in files if times.get(p) is not None), key=lambda p: (times[p], p.name))
-    undated = sorted((p for p in files if times.get(p) is None), key=lambda p: p.name)
+    dated = sorted(
+        (p for p in files if times.get(p) is not None), key=lambda p: (times[p], order(p))
+    )
+    undated = sorted((p for p in files if times.get(p) is None), key=order)
     groups: list[dict] = []
     for path in dated:
         t = times[path]
@@ -111,6 +119,45 @@ def iso(seconds: float | None) -> str | None:
         return None
     stamp = datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
     return stamp.isoformat(timespec="seconds")
+
+
+# Folders an operating system, a NAS or a camera's software keeps for itself.
+SYSTEM_FOLDERS = {
+    "$recycle.bin",
+    "system volume information",
+    "lost+found",
+    "__macosx",
+    "@eadir",
+}
+
+
+def too_broad(folder: Path) -> bool:
+    """A folder that is the file system's root, a volume's mount folder's parent, the home folder
+    or above it: searching it reads the whole machine."""
+    folder = folder.resolve()
+    home = Path.home().resolve()
+    return folder == Path(folder.anchor) or folder == home or folder in home.parents
+
+
+def walk_photographs(folder: Path) -> tuple[list[Path], int]:
+    """The photographs in a folder and every folder under it, in path order, and how many of
+    those folders could not be read. Hidden and system folders and files are passed over, and
+    links are not followed. Raises OSError when the folder itself cannot be read."""
+    found: list[Path] = []
+    refused: list[OSError] = []
+    for where, folders, files in os.walk(folder, onerror=refused.append):
+        folders[:] = [
+            d for d in folders if not d.startswith(".") and d.lower() not in SYSTEM_FOLDERS
+        ]
+        for name in files:
+            # "._name" is what macOS leaves beside a file on a card.
+            if not name.startswith(".") and Path(name).suffix.lower() in IMPORT_SUFFIXES:
+                path = Path(where) / name
+                if path.is_file():
+                    found.append(path)
+    if refused and Path(refused[0].filename) == folder:
+        raise refused[0]
+    return sorted(found, key=str), len(refused)
 
 
 def default_source_roots() -> list[Path]:

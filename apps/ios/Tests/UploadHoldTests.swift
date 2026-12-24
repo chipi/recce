@@ -265,6 +265,22 @@ final class UploadHoldTests: XCTestCase {
         XCTAssertEqual(queue.rejected, 1)
     }
 
+    /// The Studio refused the photographs and then ended the run without them: they are the only copies.
+    func testAnEndedRunKeepsTheRejectedPhotographsUntilTheyAreDeleted() async throws {
+        QueueStub.answer { $0.hasSuffix("/photos") ? (422, #"{"detail": "bad"}"#) : (200, #"{"ok": true}"#) }
+        let id = try run("prj-a", catalog: nil)
+        try await send()
+        XCTAssertEqual(entries(id), ["000001.rejected", "000002.rejected", "run.json"])
+        XCTAssertEqual(queue.stored().first { $0.id == id }?.rejected, 2)
+
+        try await send()
+        XCTAssertEqual(QueueStub.asked.filter { $0.hasSuffix("/end") }.count, 1, "ended once")
+
+        queue.deleteRejected()
+        XCTAssertEqual(entries(id), [])
+        XCTAssertNil(queue.record(id))
+    }
+
     func testARefusedEndKeepsTheRejectedPhotographsUntilTheyAreDeleted() async throws {
         QueueStub.answer { $0.hasSuffix("/photos") ? (422, #"{"detail": "bad"}"#) : (409, #"{"detail": "differs"}"#) }
         let id = try run("prj-a", catalog: nil)

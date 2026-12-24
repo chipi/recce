@@ -1,0 +1,142 @@
+import Foundation
+
+/// What one batch of picked photographs came to, and the words for it: a headline and one line under it.
+struct UploadReport: Equatable {
+    enum Why: Equatable {
+        case cancelled, unreadable, tooLarge, notPhotograph, missing
+        case refused(String)
+        case failed(String)
+        /// Not tried, or not finished, once the send stopped; the message says why it stopped.
+        case stopped
+
+        var words: String {
+            switch self {
+            case .cancelled: return "cancelled"
+            case .unreadable: return "could not be read"
+            case .tooLarge: return "over 200 MB"
+            case .notPhotograph: return "not a photograph"
+            case .missing: return "did not arrive"
+            case .refused(let reason): return "refused (\(reason))"
+            case .failed(let reason): return "not accepted (\(reason))"
+            case .stopped: return "after that"
+            }
+        }
+    }
+
+    struct NotSent: Equatable {
+        let why: Why
+        var name: String?
+    }
+
+    /// The import's counts, from the runs it made.
+    struct Imported: Equatable {
+        var stored = 0
+        var duplicates = 0
+        var unreadable = 0
+        var failed = 0
+        var unreadableNames: [String] = []
+        var failedNames: [String] = []
+    }
+
+    enum Import: Equatable { case pending, counted(Imported), unconfirmed }
+
+    var total = 0
+    /// What the finish said the Studio holds; nil while nothing is confirmed.
+    var received: Int?
+    var imported = Import.pending
+    var notSent: [NotSent] = []
+    var message: String?
+    var closeFailed = false
+    /// The Studio no longer has the upload, so nothing sent to it counts.
+    var gone = false
+
+    static let goneMessage = "The Studio no longer has this upload: send again."
+
+    func headline(project: String) -> String {
+        guard !gone, let received else {
+            return closeFailed && !gone ? "The Studio confirmed no photographs" : "No photographs were sent"
+        }
+        var count = received
+        if case .counted(let counts) = imported {
+            count = counts.stored
+            if count == 0 && counts.duplicates > 0 { return "No new photographs for \(project)" }
+        }
+        if count == 0 { return "No photographs were sent" }
+        let number = count == total ? "\(count)" : "\(count) of \(total)"
+        return "\(number) photograph\(total == 1 ? "" : "s") sent to \(project)"
+    }
+
+    /// Whether the line under the headline is bad news rather than a note.
+    var troubled: Bool {
+        if gone || message != nil || !notSent.isEmpty { return true }
+        if case .counted(let counts) = imported { return counts.unreadable > 0 || counts.failed > 0 }
+        return false
+    }
+
+    var detail: String? {
+        if gone { return Self.goneMessage }
+        var lines = message.map { [$0] } ?? []
+        if !notSent.isEmpty { lines.append("Not sent: " + Self.grouped(notSent) + ".") }
+        if received != nil {
+            switch imported {
+            case .pending: lines.append("The Studio is storing them.")
+            case .unconfirmed: lines.append("The Studio has not confirmed the import yet.")
+            case .counted(let counts):
+                var parts: [String] = []
+                if counts.duplicates > 0 { parts.append("\(counts.duplicates) already in the project") }
+                if counts.unreadable > 0 {
+                    parts.append("\(counts.unreadable) the Studio could not read"
+                        + Self.listed(counts.unreadableNames, of: counts.unreadable))
+                }
+                if counts.failed > 0 {
+                    parts.append("\(counts.failed) the Studio could not store"
+                        + Self.listed(counts.failedNames, of: counts.failed))
+                }
+                if !parts.isEmpty { lines.append(parts.joined(separator: "; ") + ".") }
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    /// By reason, in the order the reasons came up.
+    private static func grouped(_ all: [NotSent]) -> String {
+        var reasons: [Why] = []
+        for item in all where !reasons.contains(item.why) { reasons.append(item.why) }
+        return reasons.map { why in
+            let same = all.filter { $0.why == why }
+            if why == .stopped && reasons.count == 1 { return "\(same.count)" }
+            return "\(same.count) \(why.words)" + listed(same.compactMap(\.name), of: same.count)
+        }.joined(separator: "; ")
+    }
+
+    /// The first three names, and how many more there are.
+    private static func listed(_ names: [String], of count: Int) -> String {
+        guard !names.isEmpty else { return "" }
+        let first = names.prefix(3)
+        let more = count - first.count
+        return " (" + first.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "") + ")"
+    }
+}
+
+/// What a file that did not go through means for the rest of the batch.
+enum FileVerdict: Equatable {
+    case skip(UploadReport.Why)
+    case stop(String)
+    case gone
+
+    static func of(_ error: StudioError, name: String) -> FileVerdict {
+        guard case .http(let status, let detail) = error else {
+            return .stop(error.localizedDescription + ".")
+        }
+        let reason = detail.hasPrefix(name + " ") ? String(detail.dropFirst(name.count + 1)) : detail
+        switch status {
+        case 401: return .stop("This phone is no longer paired with the Studio. Pair it again.")
+        case 404: return .gone
+        case 413: return .skip(.tooLarge)
+        case 422: return .skip(reason.contains("not a photograph") ? .notPhotograph : .refused(reason))
+        case 503: return .stop("The Studio is not ready: \(detail).")
+        case 507: return .stop("The Studio's disk is full.")
+        default: return .skip(error.isPermanent ? .refused(reason) : .failed(reason))
+        }
+    }
+}

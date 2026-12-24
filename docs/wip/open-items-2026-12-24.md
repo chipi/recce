@@ -176,6 +176,10 @@ project, and the whole pipeline runs with a workflow behind it.
 | Every finding of the advisor and the scientific reviewer, with its status: [the review](review-2026-12-24.md) | doing |
 | A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points; named reference points | open |
 | Scale from markers states its uncertainty; several bars with one held back as a check | open |
+| An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12 | open |
+| Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules | open |
+| A changed look redoes the camera stage: the look's undistorted images need a stage of their own | open |
+| The working size and the camera model as workflow settings | open |
 
 ## Later
 

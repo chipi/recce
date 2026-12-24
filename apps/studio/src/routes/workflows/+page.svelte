@@ -5,7 +5,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type RenderNode, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { changed, defaultWorkflowId, draftOf, nodeStep, olderRuns, stateWords, stepsOn, targetsOf, toggleNode, waitReason } from '#lib/workflows.ts';
+  import { changed, choiceOptions, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Icon from '#lib/Icon.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
@@ -130,13 +130,7 @@
     } else if (d.kind === 'delete' && shown) {
       const id = shown.id;
       await guarded(async () => {
-        try {
-          await api.deleteWorkflow(id);
-        } catch (err) {
-          await loadList();
-          const names = Object.values(list?.workflows.find((w) => w.id === id)?.used_by ?? {}).flat().map((p) => p.name);
-          throw new Error(`${(err as Error).message}${names.length ? ` Used by: ${names.join(', ')}.` : ''}`);
-        }
+        await api.deleteWorkflow(id);
         shown = null;
         await loadList();
         const next = defaultWorkflowId(list!.workflows);
@@ -171,11 +165,6 @@
   function setSetting(s: CatalogueStep, f: SettingSpec, raw: string) {
     const value = f.type === 'number' ? (raw === '' || Number.isNaN(Number(raw)) ? f.default : Number(raw)) : raw === '' && f.default === null ? null : raw;
     draft[s.id].settings[f.key] = value;
-  }
-  // A saved value the catalogue does not list still shows, so a select never silently rewrites it.
-  function options(f: SettingSpec, value: string) {
-    const all = f.choices ?? [];
-    return all.includes(value) ? all : [value, ...all];
   }
   const escape = (e: KeyboardEvent) => e.key === 'Escape' && (dialog = null);
 </script>
@@ -221,7 +210,7 @@
         <div class="titles">
           <h1>{shown.name}</h1>
           <p class="note">
-            {shown.system ? 'System workflow' : 'Your workflow'} · version {shown.version} · {stepsOn(catalogue, draft)} of {catalogue.steps.length} steps on
+            {shown.system ? 'System workflow' : 'Your workflow'} · version {shown.version} · {stepsOn(catalogue, draft)} of {catalogue.steps.length} steps on{summary ? ` · ${usedWords(summary.used_by, summary.used_elsewhere)}` : ''}
           </p>
           {#if shown.description}<p class="note">{shown.description}</p>{/if}
         </div>
@@ -339,7 +328,7 @@
             <label class="field">{f.label}
               {#if f.type === 'choice'}
                 <select class="input" value={String(value)} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)}>
-                  {#each options(f, String(value)) as c (c)}<option value={c}>{c || 'None'}</option>{/each}
+                  {#each choiceOptions(f, String(value)) as c (c)}<option value={c}>{c || 'None'}</option>{/each}
                 </select>
               {:else}
                 <input class="input" type={f.type === 'number' ? 'number' : 'text'} step="any" {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
@@ -347,7 +336,7 @@
             </label>
           {/each}
           {#if nodeStep(step)}
-            {const offering = $derived((nodes ?? []).filter((n) => n.stages.includes(step.stage)))}
+            {const offering = $derived((nodes ?? []).filter((n) => offers(n, step.stage)))}
             {const others = $derived((state.nodes ?? []).filter((name) => !offering.some((n) => n.name === name)))}
             {const waits = $derived(state.on && nodes ? waitReason(step.stage, state.nodes, nodes) : null)}
             <fieldset disabled={shown.system}>
@@ -362,7 +351,7 @@
               {#each others as name (name)}
                 <label class="check">
                   <input type="checkbox" checked onchange={() => (state.nodes = toggleNode(state.nodes, name))} />
-                  {name}<span class="faint">{!nodes ? '' : nodes.some((n) => n.name === name) ? 'does not offer this stage' : 'not known to this Studio'}</span>
+                  {name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not known to this Studio' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span>
                 </label>
               {/each}
               {#if waits}<p class="note waits">{waits}</p>{/if}

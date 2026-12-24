@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason } from '../src/lib/workflows.ts';
+import { changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -63,4 +63,29 @@ test('the default is iphone among the system workflows, else the first of them',
 test('only versions behind the latest that projects run are older runs', () => {
   const p = [{ id: 'x', name: 'X' }];
   assert.deepEqual(olderRuns({ '1': p, '2': [], '3': p }, 3), [{ version: 1, projects: p }]);
+});
+
+test('a choice that defaults to nothing keeps nothing on offer', () => {
+  const look = { key: 'look', label: 'Look', type: 'choice' as const, choices: ['neutral', 'bright'], default: null };
+  assert.deepEqual(choiceOptions(look, ''), ['', 'neutral', 'bright']);
+  assert.deepEqual(choiceOptions(look, 'bright'), ['', 'neutral', 'bright']);
+  assert.deepEqual(choiceOptions(look, 'gone'), ['gone', '', 'neutral', 'bright']);
+  assert.deepEqual(choiceOptions({ ...look, default: 'neutral' }, 'neutral'), ['neutral', 'bright']);
+});
+
+test('the used-by words count other catalogs apart', () => {
+  const used = { '2': [{ id: 'a', name: 'A' }] };
+  assert.equal(usedWords(used), 'used by 1 project');
+  assert.equal(usedWords({}, 3), 'used by 0 projects +3 in other catalogs');
+  assert.equal(usedWords({ '1': [...used['2'], { id: 'b', name: 'B' }] }, 0), 'used by 2 projects');
+});
+
+test('a node behind the server for a stage does not offer it', () => {
+  const old = { ...node('x3', 'idle', ['s/dense', 's/splat']), behind: ['s/dense'] };
+  assert.ok(!offers(old, 's/dense') && offers(old, 's/splat'));
+  assert.deepEqual(targetsOf('s/dense', null, [old]), []);
+  assert.deepEqual(targetsOf('s/dense', ['x3'], [old]), [{ name: 'x3', state: 'idle', offers: false }]);
+  assert.match(waitReason('s/dense', null, [old])!, /older than the server/);
+  assert.equal(waitReason('s/dense', null, [old, node('new', 'idle')]), null);
+  assert.match(waitReason('s/dense', ['x3'], [old, node('new', 'idle')])!, /None of the chosen/);
 });

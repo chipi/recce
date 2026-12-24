@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyPreset, asPreset, changes, formatSize, formatValue, gradeIndex, groupLevel, matchingPreset, presetsFor, rangeChanged,
+  applyPreset, asPreset, changes, formatSize, formatValue, gradeIndex, matchingPreset, rangeChanged, withRecipe,
   sameRecipe, withGrade, withDefaults, withHsl, identityCurve, isIdentity, addPoint, movePoint, removePoint, curvePath,
   kelvinToPosition, positionToKelvin, startingPoint, formatTint, parseOpen, basicsSummary, curveSummary, hslSummary, gradeSummary,
-  STARTING_POINTS, POSITIONS
+  STARTING_POINTS, POSITIONS, presetLight
 } from '../src/lib/develop.ts';
 import type { DevelopPreset, Recipe } from '../src/lib/api.ts';
 
 const recipe = (over: Partial<Recipe> = {}): Recipe => ({ ...withDefaults({}), ...over });
-const preset = (id: string, over: Partial<Recipe> = {}, kind: DevelopPreset['kind'] = 'matching'): DevelopPreset =>
+const preset = (id: string, over: Partial<Recipe> = {}, kind: DevelopPreset['kind'] = 'look'): DevelopPreset =>
   ({ id, name: id.toUpperCase(), system: true, kind, recipe: recipe(over) });
-const presets = [preset('neutral'), preset('lights', { red: 0.45, exposure: 0.1 }), preset('warm', { temperature: 0.3 }, 'look')];
+const presets = [preset('neutral'), preset('lights', { red: 0.45, exposure: 0.1 }), preset('warm', { temperature: 0.3 })];
 // As the engine makes a group: the preset, the group's white balance, the preset's EV plus the level.
 const group = recipe({ wb: [2, 1, 1.5], red: 0.45, exposure: 1.3 });
 
@@ -24,8 +24,7 @@ test('recipes are equal by their numbers, white balance and grade', () => {
 });
 
 test('a preset keeps the group white balance and level', () => {
-  const level = groupLevel(presets, 'lights', group);
-  assert.ok(Math.abs(level - 1.2) < 1e-9);
+  const level = 1.2;
   const neutral = applyPreset(presets[0].recipe, group, level);
   assert.deepEqual(neutral.wb, [2, 1, 1.5]);
   assert.equal(neutral.exposure, level);
@@ -42,19 +41,54 @@ test('saving a preset leaves out what was measured on the group', () => {
   assert.equal(p.exposure, 0.1);
 });
 
-test('look presets are offered for the look only', () => {
-  assert.deepEqual(presetsFor(presets, 'matching').map((p) => p.id), ['neutral', 'lights']);
-  assert.equal(presetsFor(presets, 'look').length, 3);
+const neutralGroup = recipe({ wb: [2, 1, 1.5], exposure: 1.2 });
+
+test('a creative setting makes the look and never changes matching', () => {
+  const draft = { matching: neutralGroup, look: null };
+  const next = withRecipe(draft, 'look', { ...neutralGroup, contrast: 0.2 });
+  assert.equal(next.matching, neutralGroup);
+  assert.equal(next.look!.contrast, 0.2);
+  assert.equal(withRecipe(draft, 'look', { ...neutralGroup }).look, null);
+});
+
+test('the look follows the group white balance and exposure', () => {
+  const look = recipe({ wb: [2, 1, 1.5], exposure: 1.3, red: 0.45 });
+  const next = withRecipe({ matching: neutralGroup, look }, 'matching', { ...neutralGroup, wb: [3, 1, 2], exposure: 0.7 });
+  assert.deepEqual(next.matching.wb, [3, 1, 2]);
+  assert.deepEqual(next.look!.wb, [3, 1, 2]);
+  assert.ok(Math.abs(next.look!.exposure - 0.8) < 1e-9);
+  assert.equal(next.look!.red, 0.45);
+  // A look balanced on its own keeps its balance.
+  const own = withRecipe({ matching: neutralGroup, look: { ...look, wb: [5, 1, 1] } }, 'matching', { ...neutralGroup, wb: [3, 1, 2] });
+  assert.deepEqual(own.look!.wb, [5, 1, 1]);
+});
+
+test('choosing a preset for the look names it in the save', () => {
+  const saved = { matching: neutralGroup, look: null };
+  const look = applyPreset(presets[1].recipe, neutralGroup, neutralGroup.exposure);
+  assert.deepEqual(changes(saved, { ...saved, look }, presets, 'neutral'), { preset: 'lights', look });
+  assert.deepEqual(changes({ ...saved, look }, saved, presets, 'lights'), { preset: 'neutral', look: null });
+});
+
+test('saving an untouched group sends no white balance, however strong', () => {
+  const strong = { matching: recipe({ wb: [8, 1, 1.3] }), look: null };
+  assert.deepEqual(changes(strong, { matching: withDefaults(strong.matching), look: null }, presets, 'neutral'), {});
 });
 
 test('a save carries only what changed, and names the preset it matches', () => {
   const saved = { matching: group, look: recipe({ contrast: 0.2 }) };
-  assert.deepEqual(changes(saved, saved, presets, 1.2, 'lights'), {});
-  assert.deepEqual(changes(saved, { ...saved, look: null }, presets, 1.2, 'lights'), { look: null });
-  const neutral = applyPreset(presets[0].recipe, group, 1.2);
-  assert.deepEqual(changes(saved, { ...saved, matching: neutral }, presets, 1.2, 'lights'), { preset: 'neutral', matching: neutral });
+  assert.deepEqual(changes(saved, saved, presets, 'lights'), {});
+  const brighter = { ...group, exposure: 1.5 };
+  assert.deepEqual(changes(saved, { ...saved, matching: brighter }, presets, 'lights'), { matching: brighter });
   const custom = { ...group, dehaze: 0.5 };
-  assert.deepEqual(changes(saved, { ...saved, matching: custom }, presets, 1.2, 'lights'), { matching: custom });
+  assert.deepEqual(changes(saved, { ...saved, look: custom }, presets, 'lights'), { look: custom });
+});
+
+test('an imported preset states its white balance in kelvin', () => {
+  assert.equal(presetLight(presets[0]), null);
+  const imported = preset('tungsten');
+  Object.assign(imported.recipe, { light: [3200, 5] });
+  assert.deepEqual(presetLight(imported), { kelvin: 3200, tint: 5 });
 });
 
 test('the grade holds three ranges of three channels', () => {
@@ -73,10 +107,10 @@ test('values and sizes read in words', () => {
   assert.equal(formatSize(0), '0 MB');
 });
 
-test('a version-1 recipe reads as version 2 with neutral values', () => {
+test('a version-1 recipe reads as version 3 with neutral values', () => {
   const old = { recipe: 1, wb: [2, 1, 1.5] as [number, number, number], exposure: 1, temperature: 0, tint: 0, contrast: 0, saturation: 0, red: 0.45, dehaze: 0, grade: Array(9).fill(0) };
   const r = withDefaults(old);
-  assert.equal(r.recipe, 2);
+  assert.equal(r.recipe, 3);
   assert.deepEqual([r.highlights, r.shadows, r.whites, r.blacks], [0, 0, 0, 0]);
   for (const c of [r.curve, r.curve_r, r.curve_g, r.curve_b]) assert.deepEqual(c, identityCurve());
   assert.deepEqual(r.hsl, { hue: Array(8).fill(0), saturation: Array(8).fill(0), luminance: Array(8).fill(0) });

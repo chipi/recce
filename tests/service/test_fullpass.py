@@ -389,7 +389,9 @@ def test_the_saved_server_and_its_nodes(tmp_path):
         path = request.url.path.removeprefix("/server/v1/")
         seen.append((request.method, path))
         if path == "health":
-            return httpx.Response(200, json={"ok": True, "name": "dev-server"})
+            return httpx.Response(
+                200, json={"ok": True, "name": "dev-server", "protocol": 2, "version": "1.2.3"}
+            )
         if path == "nodes":
             node = {"id": "abc", "name": "x3", "state": "idle"}
             view = {"nodes": [node], "queue": [], "offered_stages": ["mesh/tsdf"]}
@@ -412,7 +414,12 @@ def test_the_saved_server_and_its_nodes(tmp_path):
         assert c.get(f"{API}/nodes").status_code == 409
         body = {"server": "http://srv:8711/", "token": stand_in}
         saved = c.post(f"{API}/server", json=body).json()
-        assert saved == {"server": "http://srv:8711", "reachable": True, "name": "dev-server"}
+        assert saved == {
+            "server": "http://srv:8711",
+            "reachable": True,
+            "name": "dev-server",
+            "version": "1.2.3",
+        }
         stored = tmp_path / "home" / "server.json"
         assert oct(os.stat(stored).st_mode & 0o777) == "0o600"
         assert c.get(f"{API}/nodes").json()["nodes"][0]["name"] == "x3"

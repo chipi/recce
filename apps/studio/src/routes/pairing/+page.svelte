@@ -2,6 +2,7 @@
   import { api, type PairingStart } from '#lib/api.ts';
   import { onDestroy } from 'svelte';
   import Icon from '#lib/Icon.svelte';
+  import PairedPhones from '#lib/PairedPhones.svelte';
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import Copy from 'phosphor-svelte/lib/CopyIcon';
   import Check from 'phosphor-svelte/lib/CheckIcon';
@@ -107,6 +108,8 @@
     </div>
     {#if error}<p class="err" role="alert">Pairing did not start: {error}</p>{/if}
   </div>
+
+  <PairedPhones waiting={left > 0} />
 </section>
 
 <style>

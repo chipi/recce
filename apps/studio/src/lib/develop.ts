@@ -1,5 +1,5 @@
 // The develop panel's logic without Svelte, so it can be tested under node.
-import type { CurvePoint, DevelopPreset, KelvinTint, Recipe } from './api.ts';
+import type { CurvePoint, DevelopPreset, KelvinTint, LightGroup, Recipe } from './api.ts';
 
 export type Rendition = 'matching' | 'look';
 export type ToneKey = 'exposure' | 'contrast' | 'highlights' | 'shadows' | 'whites' | 'blacks' | 'saturation' | 'red' | 'dehaze';
@@ -42,12 +42,12 @@ export const HSL_BANDS = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'P
 
 export const identityCurve = (): CurvePoint[] => [[0, 0], [1, 1]];
 
-/** A recipe from the server with every version-2 field; a missing one is neutral. Arrays are copies. */
+/** A recipe from the server with every version-3 field; a missing one is neutral. Arrays are copies. */
 export function withDefaults(r: Partial<Omit<Recipe, 'recipe'>> & { recipe?: number }): Recipe {
   const list = (v: number[] | undefined, n: number) => Array.from({ length: n }, (_, i) => v?.[i] ?? 0);
   const curve = (c: CurvePoint[] | undefined): CurvePoint[] => (c && c.length >= 2 ? c.map(([x, y]) => [x, y]) : identityCurve());
   const out = {
-    recipe: 2,
+    recipe: 3,
     wb: r.wb ? [...r.wb] : null,
     grade: list(r.grade, 9),
     curve: curve(r.curve),
@@ -109,8 +109,8 @@ export function sameRecipe(a: Recipe | null, b: Recipe | null): boolean {
   );
 }
 
-// A group's recipe is a preset plus what was measured on the group: its white balance, and the
-// exposure (`level`) that brings it to middle grey. A preset carries neither.
+// A look is a preset on a group: the group's white balance, and the preset's exposure on top of
+// the group's (`level`). A preset carries neither.
 export function applyPreset(preset: Recipe, current: Recipe, level: number): Recipe {
   const p = withDefaults(preset);
   return { ...p, wb: p.wb ?? current.wb, exposure: clamp(p.exposure + level, -3, 3) };
@@ -122,10 +122,6 @@ export function asPreset(r: Recipe, level: number): Recipe {
 
 export const findPreset = (presets: DevelopPreset[], ref: string) => presets.find((p) => p.id === ref || p.name === ref);
 
-export function groupLevel(presets: DevelopPreset[], ref: string, matching: Recipe): number {
-  return matching.exposure - (findPreset(presets, ref)?.recipe.exposure ?? 0);
-}
-
 /** The preset a recipe is, or null for a custom one; `prefer` wins between two alike. */
 export function matchingPreset(recipe: Recipe, presets: DevelopPreset[], level: number, prefer = ''): DevelopPreset | null {
   const is = (p: DevelopPreset) => sameRecipe(recipe, applyPreset(p.recipe, recipe, level));
@@ -133,25 +129,44 @@ export function matchingPreset(recipe: Recipe, presets: DevelopPreset[], level: 
   return first && is(first) ? first : (presets.find(is) ?? null);
 }
 
-export const presetsFor = (presets: DevelopPreset[], rendition: Rendition) =>
-  rendition === 'look' ? presets : presets.filter((p) => p.kind === 'matching');
-
 export interface Draft {
   matching: Recipe;
   look: Recipe | null;
 }
 
+/** The draft with one rendition's recipe replaced. A look comes to exist when it first differs
+ * from matching, and follows the group's white balance and exposure unless it has its own balance. */
+export function withRecipe(draft: Draft, which: Rendition, next: Recipe): Draft {
+  if (which === 'look') return { ...draft, look: !draft.look && sameRecipe(next, draft.matching) ? null : next };
+  const { matching: old, look } = draft;
+  if (!look) return { matching: next, look };
+  const moved = (k: 'exposure' | 'temperature' | 'tint', reach: number) => clamp(look[k] + next[k] - old[k], -reach, reach);
+  return {
+    matching: next,
+    look: { ...look, wb: sameList(look.wb, old.wb) ? next.wb : look.wb, exposure: moved('exposure', 3), temperature: moved('temperature', 1), tint: moved('tint', 1) }
+  };
+}
+
 /** The body of a save: only what differs from the group as saved. */
-export function changes(saved: Draft, draft: Draft, presets: DevelopPreset[], level: number, prefer: string) {
+export function changes(saved: Draft, draft: Draft, presets: DevelopPreset[], prefer: string) {
   const out: { preset?: string; matching?: Recipe; look?: Recipe | null } = {};
-  if (!sameRecipe(saved.matching, draft.matching)) {
-    out.matching = draft.matching;
-    const p = matchingPreset(draft.matching, presetsFor(presets, 'matching'), level, prefer);
+  if (!sameRecipe(saved.matching, draft.matching)) out.matching = draft.matching;
+  if (!sameRecipe(saved.look, draft.look)) {
+    out.look = draft.look;
+    const p = matchingPreset(draft.look ?? draft.matching, presets, draft.matching.exposure, prefer);
     if (p) out.preset = p.id;
   }
-  if (!sameRecipe(saved.look, draft.look)) out.look = draft.look;
   return out;
 }
+
+/** The absolute white balance an imported preset carries, for the group's camera to resolve. */
+export function presetLight(p: DevelopPreset): KelvinTint | null {
+  const light = p.recipe.light;
+  return light ? { kelvin: light[0], tint: light[1] } : null;
+}
+
+/** The exposure measured on a group, which its matching rendition starts at. */
+export const measuredExposure = (g: LightGroup) => g.level?.exposure ?? 0;
 
 // White balance in kelvin. The slider is logarithmic: a step matters more at 3000 K than at 10000 K.
 export const KELVIN = { min: 2000, max: 15000, step: 50 };

@@ -2,11 +2,12 @@
 
 Contract 3 as amended: originals never travel. The job's inputs are hashes of what the server
 needs to fuse a mesh: a JSON of intrinsics, a JSON of poses (already in the engine's convention),
-the depth and confidence PNGs, working copies of the photographs (reduced to the preview's
-working size and re-encoded, so the mesh is coloured; amendment 3) and the preview snapshot. The
-Studio uploads only blobs the server
-lacks (HEAD, then PUT), posts one job, polls it, and stores the outputs under a new reconstruction
-folder. Upload takes the first fifth of the progress bar; the server's own progress takes the rest.
+the depth and confidence PNGs, working copies of the photographs (reduced to the pass's working
+size and re-encoded; a second set from the look recipe where a group has one, for texture and
+splat) and the preview snapshot, which also says under `working` what the copies are. The Studio
+uploads only blobs the server lacks (HEAD, then PUT), posts one job, polls it, and stores the
+outputs under a new reconstruction folder. Upload takes the first fifth of the progress bar; the
+server's own progress takes the rest.
 """
 
 import hashlib
@@ -19,12 +20,14 @@ from pathlib import Path
 
 import httpx
 import pi_heif
-from PIL import Image
+from PIL import Image, ImageOps
 
+from recon import develop
 from recon.project import Project
 from recon.service import renditions
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
+from recon.stages import camera_meta
 
 log = logging.getLogger("recon.service")
 
@@ -34,6 +37,10 @@ pi_heif.register_heif_opener()
 
 UPLOAD_SHARE = 0.2
 WORKING_LONG_SIDE = 1600  # the preview's working size (recon.preview.session)
+# Without depth the photographs are the only measure of the shape.
+PHOTO_LONG_SIDE = 3200
+LONG_SIDE_RANGE = (640, 8192)
+JPEG_QUALITY = 90
 RECIPE = "e2e-1"
 # Medium-confidence depth too: on the owner's desk it filled the holes high confidence leaves
 # (231,877 against 174,486 triangles within 2.2 m), with flying pixels and depth beyond 3 m dropped
@@ -136,32 +143,86 @@ def cancel_server_job(client: httpx.Client, server_job: str, retry: bool = False
     return answer.get("state", "cancelled")
 
 
-def working_copy(path: Path, long_side: int = WORKING_LONG_SIDE) -> bytes | None:
-    """The photograph reduced to the working size and re-encoded as JPEG; None if unreadable."""
+def working_copy(
+    path: Path, long_side: int = WORKING_LONG_SIDE, camera: dict | None = None
+) -> bytes | None:
+    """The photograph reduced to the working size and re-encoded as JPEG; None if unreadable.
+
+    With `camera` (a photograph without pose or intrinsics of its own) the pixels are turned as
+    the camera was held and the copy says which camera it was. Without it they stay as stored:
+    a phone's intrinsics and depth are in those pixels."""
     try:
         with Image.open(path) as im:
+            if camera is not None:
+                im = ImageOps.exif_transpose(im)
             im = im.convert("RGB")
             scale = min(1.0, long_side / max(im.size))
             if scale < 1.0:
                 im = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
             buf = io.BytesIO()
-            im.save(buf, "JPEG", quality=90)
+            said = {} if camera is None else {"exif": camera_meta.to_exif(camera)}
+            im.save(buf, "JPEG", quality=JPEG_QUALITY, **said)
             return buf.getvalue()
     except OSError:
         log.warning("no working copy of %s", path)
         return None
 
 
-def _working_image(project: Project, photo: dict) -> bytes | None:
-    """The working copy of a photograph, or of its matching rendition when it has one."""
+def _camera_of(original: Path) -> dict | None:
+    """What a photograph's own file says of its camera; None for a phone's (see working_copy)."""
     try:
-        developed = renditions.developed_path(
-            project, photo["run"], photo["id"], long_side=WORKING_LONG_SIDE
-        )
+        size = renditions.upright_size(original) if develop.is_raw(original) else None
     except Exception:  # LibRaw's errors have no common base with OSError
-        log.exception("no rendition of %s/%s", photo["run"], photo["id"])
+        size = None
+    return camera_meta.read(original, size)
+
+
+def _working_image(
+    project: Project, photo: dict, long_side: int, look: bool = False
+) -> bytes | None:
+    """The working copy of a photograph: of its matching rendition when it has one, or of its
+    group's look."""
+    run, pid, record = photo["run"], photo["id"], photo["record"]
+    original = project.run_dir(run) / record["file"]
+    try:
+        if look:
+            developed = renditions.rendition_path(project, run, pid, "look", long_side)
+        else:
+            developed = renditions.developed_path(project, run, pid, long_side=long_side)
+    except Exception:  # LibRaw's errors have no common base with OSError
+        log.exception("no rendition of %s/%s", run, pid)
         return None
-    return working_copy(developed or project.run_dir(photo["run"]) / photo["record"]["file"])
+    phone = "intrinsics" in record or record.get("pose")
+    camera = None if phone else _camera_of(original)
+    return working_copy(developed or original, long_side, camera)
+
+
+def _working_size(asked: object, has_depth: bool) -> int:
+    if asked is None:
+        return WORKING_LONG_SIDE if has_depth else PHOTO_LONG_SIDE
+    low, high = LONG_SIDE_RANGE
+    if type(asked) is not int or not low <= asked <= high:
+        raise ServerError(f"the working size is a long side from {low} to {high} px, not {asked!r}")
+    return asked
+
+
+def _upload_photo(
+    project: Project, client: httpx.Client, photo: dict, long_side: int, look: bool, inputs: dict
+) -> None:
+    rdir = project.run_dir(photo["run"])
+    key = {"photo_id": photo["id"], "run_id": photo["run"]}
+    if photo["depth_file"]:
+        sha = put_blob(client, (rdir / photo["depth_file"]).read_bytes())
+        inputs["depth"].append({**key, "sha256": sha})
+        if photo["confidence_file"]:
+            sha = put_blob(client, (rdir / photo["confidence_file"]).read_bytes())
+            inputs["confidence"].append({**key, "sha256": sha})
+    working = _working_image(project, photo, long_side)
+    if working is None:
+        return
+    inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
+    if look and (copy := _working_image(project, photo, long_side, look=True)) is not None:
+        inputs.setdefault("look_images", []).append({**key, "sha256": put_blob(client, copy)})
 
 
 def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) -> dict:
@@ -169,6 +230,10 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
     photos = project.photos()
     if not photos:
         raise ServerError("the project has no photographs")
+    asked = snapshot.get("working") or {}
+    has_depth = any(p["depth_file"] for p in photos)
+    long_side = _working_size(asked.get("long_side"), has_depth)
+    looks = {run for run in {p["run"] for p in photos} if renditions.group(project, run)[2]}
     runs: dict[str, dict] = {}
     intrinsics, poses = [], []
     for p in photos:
@@ -206,19 +271,16 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
     # Every photograph travels as a working copy; depth only where the camera had it. A capture
     # without depth (an action camera, a DSLR) is built from the photographs alone.
     for i, p in enumerate(photos):
-        rdir = project.run_dir(p["run"])
-        key = {"photo_id": p["id"], "run_id": p["run"]}
-        if p["depth_file"]:
-            sha = put_blob(client, (rdir / p["depth_file"]).read_bytes())
-            inputs["depth"].append({**key, "sha256": sha})
-            if p["confidence_file"]:
-                sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
-                inputs["confidence"].append({**key, "sha256": sha})
-        working = _working_image(project, p)
-        if working is not None:
-            inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
+        _upload_photo(project, client, p, long_side, p["run"] in looks, inputs)
         publish("running", UPLOAD_SHARE * (i + 1) / len(photos))
-    inputs["preview"] = put_blob(client, _json_bytes(snapshot))
+    working = {
+        **asked,
+        "long_side": long_side,
+        "jpeg_quality": JPEG_QUALITY,
+        "depth": has_depth,
+        "look_images": len(inputs.get("look_images", [])),
+    }
+    inputs["preview"] = put_blob(client, _json_bytes({**snapshot, "working": working}))
     return inputs
 
 
@@ -238,7 +300,17 @@ def run_full_pass(
 
     `on_started` gets the server's job id once the job exists, to be recorded: a Studio that
     restarts follows it again with `follow_job` instead of losing it. `check` raises to stop the
-    following."""
+    following.
+
+    `params` may name a `working_size` (long side in px) and a `camera_model` for COLMAP."""
+    params = dict(params or {})
+    chosen = {
+        key: params.pop(name)
+        for name, key in (("working_size", "long_side"), ("camera_model", "camera_model"))
+        if name in params
+    }
+    if chosen:
+        snapshot = {**snapshot, "working": chosen}
     inputs = job_inputs(project, client, snapshot, publish)
     wanted = list(products or ["mesh_textured"])
     if not inputs["depth"]:
@@ -248,7 +320,7 @@ def run_full_pass(
         "kind": "full_pass",
         "inputs": inputs,
         "recipe": RECIPE,
-        "params": {**FUSION_PARAMS, **(params or {}), "products": wanted},
+        "params": {**FUSION_PARAMS, **params, "products": wanted},
     }
     resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):
@@ -330,5 +402,7 @@ def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
             (products / name).write_bytes(get_blob(client, outputs[key]))
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
     project.set_reconstruction_status(rec_id, "done")
+    if left := (datasheet.get("sfm") or {}).get("without_poses"):
+        project.log(f"{left} photographs without phone poses were not used")
     result["scale_state"] = (datasheet.get("scale") or {}).get("state")
     return result

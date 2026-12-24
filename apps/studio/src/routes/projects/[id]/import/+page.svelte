@@ -3,7 +3,9 @@
   // for each capture session.
   // The engine reads the folder itself; nothing is uploaded through the browser.
   import { onMount } from 'svelte';
-  import { api, type ImportRun, type ImportSource, type WorkflowSummary } from '#lib/api.ts';
+  import { api, ApiError, type ImportAnswer, type ImportRun, type ImportSource, type WorkflowSummary } from '#lib/api.ts';
+  import { importError, sumImports } from '#lib/importing.ts';
+  import ImportResult from '#lib/ImportResult.svelte';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
@@ -16,8 +18,8 @@
   const info = projectInfo();
   let folder = $state('');
   let error = $state('');
-  let failed = $state(false);
-  let started = $state<{ run_id: string; found: number; runs: ImportRun[] } | null>(null);
+  let tone = $state<'err' | 'warn' | 'info'>('err');
+  let started = $state<ImportAnswer | null>(null);
   let sources = $state<ImportSource[]>([]);
   let workflows = $state<WorkflowSummary[]>([]);
   // Empty: this import follows the project's workflow.
@@ -25,7 +27,7 @@
 
   onMount(() => {
     api.importSources().then((l) => (sources = l), () => (sources = []));
-    api.workflows().then((l) => (workflows = l.workflows), (e) => (error = `The workflows did not load: ${(e as Error).message}`));
+    api.workflows().then((l) => (workflows = l.workflows), (e) => ((tone = 'warn'), (error = `The workflows did not load: ${(e as Error).message}`)));
     return clearFrame;
   });
   $effect(() => {
@@ -38,7 +40,13 @@
   );
   const running = $derived(!!started && made.some((r) => !r.row?.ended_at));
   const stored = $derived(made.reduce((n, r) => n + (r.row?.photos ?? 0), 0));
-  const sum = (k: 'duplicates' | 'unreadable') => made.reduce((n, r) => n + (r.row?.import?.[k] ?? 0), 0);
+  // The answer says what was left out at once; the runs say the rest as each one ends.
+  const result = $derived.by(() => {
+    const sum = sumImports(made.flatMap((r) => r.row?.import ?? []));
+    const left = { not_imported: started?.not_imported, unreadable_folders: started?.unreadable_folders };
+    return running ? { found: sum.found, ...left } : { ...sum, ...left };
+  });
+  const shownAbove = $derived(new Set(started?.runs.map((r) => r.run_id)));
   const stamp = (t: string) => t.replace('T', ' ').slice(0, 16);
   const span = (r: ImportRun) =>
     r.undated ? 'No capture time' : r.captured ? `${stamp(r.captured.from)} to ${stamp(r.captured.to)}` : '';
@@ -52,13 +60,13 @@
   async function submit(e: Event) {
     e.preventDefault();
     error = '';
-    failed = false;
     try {
       started = await api.importFolder(info.id, folder.trim(), workflow ? { id: workflow } : undefined);
       await info.reload();
     } catch (err) {
-      failed = true;
-      error = `The import did not start: ${(err as Error).message}`;
+      const why = importError(err instanceof ApiError ? err.status : undefined, (err as Error).message);
+      tone = why.busy ? 'info' : 'err';
+      error = why.text;
     }
   }
   const runs = $derived([...(info.detail?.runs ?? [])].reverse());
@@ -93,24 +101,23 @@
     {/if}
     <button class="btn primary" type="submit" disabled={running || !folder.trim()}><Icon of={FolderOpen} />Import</button>
   </form>
-  <p class="note hint">JPEG, PNG and HEIC, up to 5,000 a folder, in name order. A photograph the project already holds is skipped. A phone over USB is not read; pair it instead.</p>
+  <p class="note hint">JPEG, PNG, HEIC and RAW, from the folder and every folder under it, up to 50,000 an import. A photograph the project already holds is skipped. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
     <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
   </Banner>
 
-  {#if error}<Banner tone={failed ? 'err' : 'warn'} ondismiss={() => (error = '')}>{error}</Banner>{/if}
+  {#if error}<Banner {tone} ondismiss={() => (error = '')}>{error}</Banner>{/if}
 
   {#if started}
     <Panel title="This import" meta={started.found + ' found'}>
       <dl class="kv">
         <dt>Runs made</dt><dd>{made.length}</dd>
         <dt>Stored so far</dt><dd>{stored}</dd>
-        <dt>Left out as duplicates</dt><dd>{sum('duplicates')}</dd>
-        <dt>Unreadable files</dt><dd>{sum('unreadable')}</dd>
         <dt>State</dt><dd>{running ? 'importing' : 'done'}</dd>
       </dl>
       <div class="bar" aria-hidden="true"><i style:width="{Math.min(100, (stored / Math.max(1, started.found)) * 100)}%"></i></div>
+      <div class="made"><ImportResult counts={result} message={started.message} /></div>
       <div class="runs made">
         {#each made as r (r.run_id)}
           <div class="run">
@@ -134,6 +141,7 @@
             <span>{r.kind === 'capture_set' && r.device === 'import' ? 'Imported' : (r.device ?? r.kind)}</span>
             <span class="mono">{r.photos} <span class="unit">photographs</span></span>
             <span class="faint">{r.ended_at ? when(r.started_at) : 'open'}</span>
+            {#if r.import?.stored !== undefined && !shownAbove.has(r.run_id)}<div class="wide"><ImportResult counts={r.import} /></div>{/if}
           </div>
         {/each}
       </div>
@@ -156,6 +164,7 @@
   .runs { display: grid; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); }
   .run { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); align-items: center; }
   .run:first-child { border-top: 0; }
+  .wide { grid-column: 1 / -1; min-width: 0; }
   @media (max-width: 600px) {
     .form { flex-direction: column; align-items: stretch; }
     .run { grid-template-columns: minmax(0, 1fr) auto; }

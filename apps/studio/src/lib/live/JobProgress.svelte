@@ -7,6 +7,7 @@
   import CircleDashed from 'phosphor-svelte/lib/CircleDashedIcon';
   import CircleNotch from 'phosphor-svelte/lib/CircleNotchIcon';
   import MinusCircle from 'phosphor-svelte/lib/MinusCircleIcon';
+  import Hourglass from 'phosphor-svelte/lib/HourglassMediumIcon';
 
   let {
     state: jobState,
@@ -17,7 +18,7 @@
   }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; oncancel?: () => Promise<unknown> } = $props();
   let cancelling = $state(false);
   const icon = (s: string) =>
-    s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'cancelled' ? MinusCircle : s === 'running' ? CircleNotch : CircleDashed;
+    s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'cancelled' ? MinusCircle : s === 'running' ? CircleNotch : s === 'waiting for a node' ? Hourglass : CircleDashed;
   async function cancel() {
     cancelling = true;
     try {
@@ -39,10 +40,11 @@
   {#if stages.length}
     <ol class="stages">
       {#each stages as st (st.stage)}
-        <li class={st.state}>
+        <li class={st.state === 'waiting for a node' ? 'blocked' : st.state}>
           <span class={['ic', st.state === 'running' && 'spin']}><Icon of={icon(st.state)} on={st.state === 'done' || st.state === 'failed'} /></span>
           <span>{STAGE_NAMES[st.stage] ?? st.stage}</span>
           <span class="mono faint">{st.state}{st.attempts > 1 ? `, try ${st.attempts}` : ''}</span>
+          {#if st.reason}<span class="why">{st.reason}</span>{/if}
         </li>
       {/each}
     </ol>
@@ -64,6 +66,8 @@
   .stages li.failed .ic { color: var(--error-ink); }
   .stages li.running { color: var(--text); }
   .stages li.running .ic { color: var(--accent-ink); }
+  .stages li.blocked .ic { color: var(--warn-ink); }
+  .why { grid-column: 2 / -1; overflow-wrap: anywhere; }
   .ic { display: inline-flex; }
   .stop { justify-self: start; }
   .spin { animation: spin 1.2s linear infinite; }

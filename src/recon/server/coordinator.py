@@ -1,8 +1,8 @@
 """Jobs, tasks, agents and leases, in one SQLite file.
 
 The server is the only writer, so one connection under one lock is enough (RC-04 §2.4: no
-Postgres to run). Expiry is judged on the injected clock, never by a background timer: a lapsed
-lease is simply offered again the next time an agent asks.
+Postgres to run). Expiry is judged on the injected clock, never by a background timer: lapsed
+leases are collected (`_reap`) whenever anything reads jobs or nodes or asks for work.
 """
 
 from __future__ import annotations
@@ -34,7 +34,12 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS tokens (
     token_sha256 TEXT PRIMARY KEY, client_name TEXT, created_at REAL
 );
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
+
+# Raise it with every change of the tables: an older server then refuses the database instead of
+# writing to tables it does not understand. 1 is every database from before the number existed.
+SCHEMA_VERSION = 2
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
@@ -82,6 +87,14 @@ class LeaseError(Exception):
     """The caller does not hold the lease it acts on."""
 
 
+class ForbiddenError(Exception):
+    """The caller's token does not own what it acts on."""
+
+
+class SchemaError(RuntimeError):
+    """The database was written by a newer server than this one."""
+
+
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(6)}"
 
@@ -100,6 +113,7 @@ class Coordinator:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._refuse_a_newer_schema()
         self._db.executescript(SCHEMA)
         # Added 2026-12-24: when an agent last asked for work, so a refusal counts only live ones.
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(agents)")}
@@ -113,22 +127,47 @@ class Coordinator:
         token_columns = {r["name"] for r in self._db.execute("PRAGMA table_info(tokens)")}
         if "paused" not in token_columns:
             self._db.execute("ALTER TABLE tokens ADD COLUMN paused INTEGER DEFAULT 0")
+        # NULL: a pairing from before roles, which keeps every right it had.
+        if "role" not in token_columns:
+            self._db.execute("ALTER TABLE tokens ADD COLUMN role TEXT")
+        if "versions" not in columns:
+            self._db.execute("ALTER TABLE agents ADD COLUMN versions TEXT")
+        task_columns = {r["name"] for r in self._db.execute("PRAGMA table_info(tasks)")}
+        # Every agent that was ever given the task, and who made the stored result.
+        for column in ("holders TEXT", "produced_by TEXT"):
+            if column.split()[0] not in task_columns:
+                self._db.execute(f"ALTER TABLE tasks ADD COLUMN {column}")
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
+            )
+
+    def _refuse_a_newer_schema(self) -> None:
+        if not self._db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
+            return
+        row = self._db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+        if row and int(row["value"]) > SCHEMA_VERSION:
+            raise SchemaError(
+                f"this server's database has schema {row['value']}, written by a newer Recce;"
+                f" this one knows up to {SCHEMA_VERSION}. Run the newer server."
+            )
 
     # tokens
 
-    def add_token(self, token_sha256: str, client_name: str) -> None:
+    def add_token(self, token_sha256: str, client_name: str, role: str | None = None) -> None:
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO tokens (token_sha256, client_name, created_at) VALUES (?,?,?)",
-                (token_sha256, client_name, self._clock()),
+                "INSERT INTO tokens (token_sha256, client_name, created_at, role) VALUES (?,?,?,?)",
+                (token_sha256, client_name, self._clock(), role),
             )
 
-    def has_token(self, token_sha256: str) -> bool:
+    def token(self, token_sha256: str) -> dict[str, Any] | None:
+        """The pairing this token belongs to, None for an unknown one."""
         with self._lock:
             row = self._db.execute(
-                "SELECT 1 FROM tokens WHERE token_sha256=?", (token_sha256,)
+                "SELECT role FROM tokens WHERE token_sha256=?", (token_sha256,)
             ).fetchone()
-        return row is not None
+        return None if row is None else {"role": row["role"]}
 
     # agents
 
@@ -140,12 +179,13 @@ class Coordinator:
         stages: list[str],
         machine: dict | None = None,
         token_sha256: str | None = None,
+        versions: dict[str, str] | None = None,
     ) -> str:
         agent_id = _new_id("agt")
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO agents (agent_id, name, backends, memory_gb, stages, registered_at,"
-                " last_seen, token_sha256, machine) VALUES (?,?,?,?,?,?,?,?,?)",
+                " last_seen, token_sha256, machine, versions) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     agent_id,
                     name,
@@ -156,6 +196,7 @@ class Coordinator:
                     self._clock(),
                     token_sha256,
                     json.dumps(machine or {}),
+                    json.dumps(versions or {}),
                 ),
             )
         return agent_id
@@ -165,7 +206,8 @@ class Coordinator:
     def _node_rows(self) -> list[sqlite3.Row]:
         """Each pairing's latest agent registration."""
         return self._db.execute(
-            "SELECT a.*, t.client_name, t.paused, t.created_at AS paired_at FROM agents a"
+            "SELECT a.*, t.client_name, t.paused, t.role, t.created_at AS paired_at"
+            " FROM agents a"
             " JOIN tokens t ON t.token_sha256 = a.token_sha256"
             " WHERE a.registered_at = (SELECT MAX(b.registered_at) FROM agents b"
             "   WHERE b.token_sha256 = a.token_sha256)"
@@ -175,7 +217,8 @@ class Coordinator:
     def nodes(self) -> list[dict[str, Any]]:
         now = self._clock()
         out = []
-        with self._lock:
+        with self._lock, self._db:
+            self._reap(now)
             for row in self._node_rows():
                 sha = row["token_sha256"]
                 ids = [r["agent_id"] for r in self._db.execute(
@@ -206,6 +249,9 @@ class Coordinator:
                     "paired_at": row["paired_at"],
                     "started_at": row["registered_at"],
                     "stages": json.loads(row["stages"]),
+                    "role": row["role"],
+                    "versions": json.loads(row["versions"] or "{}"),
+                    "behind": self._behind(row),
                     "backends": json.loads(row["backends"]),
                     "memory_gb": row["memory_gb"],
                     "machine": json.loads(row["machine"] or "{}"),
@@ -229,13 +275,77 @@ class Coordinator:
                 able = [
                     n["name"] for n in nodes
                     if row["stage"] in n["stages"]
+                    and row["stage"] not in n["behind"]
                     and self._targeted(row, n["name"])
                     and (n["memory_gb"] is None or need <= n["memory_gb"])
                 ]  # fmt: skip
-                out.append({"job_id": row["job_id"], "stage": row["stage"],
-                            "waiting_s": round(self._clock() - row["created_at"], 1),
-                            "need_gb": need, "can_run": able})  # fmt: skip
+                entry = {"job_id": row["job_id"], "stage": row["stage"],
+                         "waiting_s": round(self._clock() - row["created_at"], 1),
+                         "need_gb": need, "can_run": able}  # fmt: skip
+                if not able and (reason := self._blocked(row)):
+                    entry["reason"] = reason
+                out.append(entry)
         return out
+
+    @staticmethod
+    def _behind(agent: sqlite3.Row) -> list[str]:
+        """The stages the agent offers at another version than this server's."""
+        has = json.loads(agent["versions"] or "{}")
+        return sorted(
+            s for s in json.loads(agent["stages"])
+            if s in STAGES and has.get(s) != STAGES[s].version
+        )  # fmt: skip
+
+    def _paired_agents(self) -> list[sqlite3.Row]:
+        """Every registration whose pairing still exists, newest first."""
+        return self._db.execute(
+            "SELECT a.*, t.paused FROM agents a"
+            " JOIN tokens t ON t.token_sha256 = a.token_sha256 ORDER BY a.rowid DESC"
+        ).fetchall()
+
+    def _live(self, agent: sqlite3.Row) -> bool:
+        return self._clock() - (agent["last_seen"] or agent["registered_at"]) <= self.LIVE_S
+
+    def _blocked(self, task: sqlite3.Row) -> str | None:
+        """Why no live node can take the task now; None when one can, busy or not."""
+        stage = task["stage"]
+        offering = [a for a in self._paired_agents() if stage in json.loads(a["stages"])]
+        if not offering:
+            return f"waiting: no paired node offers {stage}"
+
+        def names(agents: list[sqlite3.Row]) -> str:
+            return ", ".join(dict.fromkeys(a["name"] for a in agents))
+
+        live = [a for a in offering if self._live(a) and not a["paused"]]
+        if not live:
+            return f"waiting: every node with {stage} is offline or paused ({names(offering)})"
+        current = [a for a in live if stage not in self._behind(a)]
+        if not current:
+            has: dict[str, str] = {}
+            for a in live:
+                version = json.loads(a["versions"] or "{}").get(stage)
+                has.setdefault(
+                    a["name"],
+                    f"{a['name']} has version {version}"
+                    if version
+                    else f"{a['name']} sends no version (an older agent)",
+                )
+            return (
+                f"waiting: no node has {stage} at version {STAGES[stage].version};"
+                f" {', '.join(has.values())}"
+            )
+        aimed = [a for a in current if self._targeted(task, a["name"])]
+        if not aimed:
+            return f"waiting: the job aims {stage} at other nodes than {names(current)}"
+        need = self._need_gb(task)
+        able = [
+            a for a in aimed
+            if set(json.loads(a["backends"])) & set(STAGES[stage].backends)
+            and (a["memory_gb"] is None or need <= a["memory_gb"])
+        ]  # fmt: skip
+        if not able:
+            return f"waiting: {stage} needs {need} GB and a backend that {names(aimed)} lacks"
+        return None
 
     def _token_of(self, node_id: str) -> str | None:
         rows = self._db.execute(
@@ -281,13 +391,30 @@ class Coordinator:
     LIVE_S = 180.0
 
     def offered_stages(self) -> set[str]:
-        """Every stage some live agent offers: one that registered or asked for work recently."""
-        since = self._clock() - self.LIVE_S
+        """Every stage some live agent offers at this server's version: one that registered or
+        asked for work recently."""
         with self._lock:
-            rows = self._db.execute(
-                "SELECT stages FROM agents WHERE COALESCE(last_seen, registered_at) >= ?", (since,)
-            ).fetchall()
-        return {s for r in rows for s in json.loads(r["stages"])}
+            return {
+                s
+                for a in self._paired_agents()
+                if self._live(a)
+                for s in set(json.loads(a["stages"])) - set(self._behind(a))
+            }
+
+    def _versions_behind(self, stages: list[str]) -> str:
+        """For a refusal: which of the stages live nodes have, but at another version."""
+        said = []
+        with self._lock:
+            for a in self._paired_agents():
+                if self._live(a):
+                    has = json.loads(a["versions"] or "{}")
+                    said += [
+                        f"{a['name']} has {s} at version {has.get(s) or 'unknown'}, not"
+                        f" {STAGES[s].version}"
+                        for s in stages
+                        if s in self._behind(a)
+                    ]
+        return "; ".join(dict.fromkeys(said))
 
     def create_job(self, spec: dict[str, Any], mesh_inputs: dict[str, str], params: dict) -> str:
         """Queue a full_pass job; `mesh_inputs` is the first task's input name -> sha256."""
@@ -298,9 +425,17 @@ class Coordinator:
         offered = self.offered_stages() | set(spec.get("targets", ()))
         missing = [s for s in heavy if s not in offered]
         if missing:
-            raise JobError(f"no paired render agent can run {', '.join(missing)}")
+            why = self._versions_behind(missing)
+            raise JobError(
+                f"no paired render agent can run {', '.join(missing)}" + (f": {why}" if why else "")
+            )
         job_id = _new_id("job")
         now = self._clock()
+        # The look copies are kept on the job and handed to the stages that read colour only: the
+        # fusion's cache key must not change with them.
+        looks = {k: v for k, v in mesh_inputs.items() if k.startswith("look/")}
+        mesh_inputs = {k: v for k, v in mesh_inputs.items() if k not in looks}
+        spec = spec | ({"looks": looks} if looks else {})
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
@@ -308,11 +443,7 @@ class Coordinator:
             )
             first = recipe_stages(spec)[0]
             if first == "sfm/colmap":
-                sfm_inputs = {
-                    k: v
-                    for k, v in mesh_inputs.items()
-                    if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
-                }
+                sfm_inputs = self._sfm_inputs(spec, mesh_inputs)
                 # The datasheet's base: no surface, the preview's snapshot if there is one.
                 base = {"inputs": {k: v for k, v in sfm_inputs.items() if k == "preview"},
                         "params": {"job_id": job_id, "counts": spec.get("counts", {}),
@@ -326,18 +457,32 @@ class Coordinator:
                 self._add_task(job_id, 0, first, mesh_inputs, params)
         return job_id
 
+    @staticmethod
+    def _sfm_inputs(spec: dict, source: dict[str, str]) -> dict[str, str]:
+        """What sfm/colmap reads. Its matching uses `image/` alone, but it also undistorts the
+        look copies into the model it hands to the dense stages, so they are its inputs too: a
+        new look makes the model again."""
+        named = {
+            k: v
+            for k, v in source.items()
+            if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
+        }
+        return named | spec.get("looks", {})
+
     def _add_task(self, job_id: str, seq: int, stage: str, inputs: dict, params: dict) -> None:
         """Queue a task, or take its outputs from an earlier task with the same cache key."""
         task_id = _new_id("tsk")
         key = STAGES[stage].cache_key(inputs, params)
         hit = self._db.execute(
-            "SELECT outputs FROM tasks WHERE cache_key=? AND state='done' LIMIT 1", (key,)
+            "SELECT outputs, produced_by FROM tasks WHERE cache_key=? AND state='done' LIMIT 1",
+            (key,),
         ).fetchone()
         self._db.execute(
             "INSERT INTO tasks (task_id, job_id, seq, stage, inputs, params, state, outputs,"
-            " created_at, cache_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " created_at, cache_key, produced_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, job_id, seq, stage, json.dumps(inputs), json.dumps(params),
-             "done" if hit else "queued", hit["outputs"] if hit else None, self._clock(), key),
+             "done" if hit else "queued", hit["outputs"] if hit else None, self._clock(), key,
+             hit["produced_by"] if hit else None),
         )  # fmt: skip
         if hit:
             row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
@@ -368,7 +513,8 @@ class Coordinator:
         return "cancelled"
 
     def job(self, job_id: str) -> dict[str, Any] | None:
-        with self._lock:
+        with self._lock, self._db:
+            self._reap(self._clock())
             row = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
             if row is None:
                 return None
@@ -376,8 +522,13 @@ class Coordinator:
                 "SELECT SUM(state='done'), COUNT(*) FROM tasks WHERE job_id=?", (job_id,)
             ).fetchone()
             tasks = self._db.execute(
-                "SELECT stage, state, attempts FROM tasks WHERE job_id=? ORDER BY seq", (job_id,)
+                "SELECT * FROM tasks WHERE job_id=? ORDER BY seq", (job_id,)
             ).fetchall()
+            blocked = {
+                t["stage"]: reason
+                for t in tasks
+                if t["state"] == "queued" and (reason := self._blocked(t))
+            }
         spec = json.loads(row["spec"])
         total_tasks = len(recipe_stages(spec)) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
@@ -390,6 +541,9 @@ class Coordinator:
                 "cancelled" if row["state"] == "cancelled" else "waiting",
             ),
         }
+        for stage in out["stages"]:
+            if reason := blocked.get(stage["stage"]):
+                stage |= {"state": "waiting for a node", "reason": reason}
         if row["error"]:
             out["error"] = row["error"]
         return out
@@ -426,17 +580,46 @@ class Coordinator:
         names = json.loads(job["spec"]).get("targets", {}).get(row["stage"]) if job else None
         return names is None or agent_name in names
 
-    def lease(self, agent_id: str) -> dict[str, Any] | None:
+    def _reap(self, now: float) -> None:
+        """Lapsed leases go back to the queue, or fail at the last attempt. The holder's id stays
+        on a requeued task: until another agent is given it, its late result still counts."""
+        lapsed = self._db.execute(
+            "SELECT t.*, j.state AS job_state FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
+            " WHERE t.state='leased' AND t.lease_expires<?",
+            (now,),
+        ).fetchall()
+        for row in lapsed:
+            if row["job_state"] in ("failed", "cancelled"):
+                self._db.execute(
+                    "UPDATE tasks SET state='cancelled', lease_expires=NULL WHERE task_id=?",
+                    (row["task_id"],),
+                )
+            elif row["attempts"] >= self.max_attempts:
+                self._fail(row, f"lease lapsed {row['attempts']} times")
+            else:
+                self._db.execute(
+                    "UPDATE tasks SET state='queued', lease_expires=NULL WHERE task_id=?",
+                    (row["task_id"],),
+                )
+
+    def _agent_of(self, agent_id: str, token_sha256: str | None) -> sqlite3.Row | None:
+        """The agent, None for an unknown one; refused when it is another token's. Without a
+        token_sha256 (a pairing from before roles) any agent will do."""
+        row = self._db.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
+        if token_sha256 is not None and row is not None and row["token_sha256"] != token_sha256:
+            raise ForbiddenError("this agent belongs to another pairing")
+        return row
+
+    def lease(self, agent_id: str, token_sha256: str | None = None) -> dict[str, Any] | None:
         with self._lock, self._db:
-            agent = self._db.execute(
-                "SELECT * FROM agents WHERE agent_id=?", (agent_id,)
-            ).fetchone()
+            agent = self._agent_of(agent_id, token_sha256)
             if agent is None:
                 raise KeyError(agent_id)
-            stages = set(json.loads(agent["stages"]))
+            stages = set(json.loads(agent["stages"])) - set(self._behind(agent))
             backends = set(json.loads(agent["backends"]))
             now = self._clock()
             self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
+            self._reap(now)
             if agent["token_sha256"]:
                 paused = self._db.execute(
                     "SELECT paused FROM tokens WHERE token_sha256=?", (agent["token_sha256"],)
@@ -445,10 +628,8 @@ class Coordinator:
                     return None
             rows = self._db.execute(
                 "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
-                " WHERE j.state NOT IN ('failed', 'cancelled')"
-                " AND (t.state='queued' OR (t.state='leased' AND t.lease_expires<?))"
-                " ORDER BY t.created_at, t.seq",
-                (now,),
+                " WHERE j.state NOT IN ('failed', 'cancelled') AND t.state='queued'"
+                " ORDER BY t.created_at, t.seq"
             ).fetchall()
             memory = agent["memory_gb"]
             for row in rows:
@@ -458,14 +639,15 @@ class Coordinator:
                     continue
                 if memory is not None and self._need_gb(row) > memory:
                     continue  # RFC-0020: never more than the agent's owner allows
-                if row["attempts"] >= self.max_attempts:
-                    self._fail(row, f"lease lapsed {row['attempts']} times")
-                    continue
+                stage = STAGES[row["stage"]]
+                inputs, params = json.loads(row["inputs"]), json.loads(row["params"])
+                holders = [*json.loads(row["holders"] or "[]"), agent_id]
+                # The key is taken again: a task queued before an update is made by the new code.
+                key = stage.cache_key(inputs, params)
                 self._db.execute(
                     "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?,"
-                    " attempts=attempts+1"
-                    " WHERE task_id=?",
-                    (agent_id, now + self.lease_s, row["task_id"]),
+                    " attempts=attempts+1, holders=?, cache_key=? WHERE task_id=?",
+                    (agent_id, now + self.lease_s, json.dumps(holders), key, row["task_id"]),
                 )
                 self._db.execute(
                     "UPDATE jobs SET state='running' WHERE job_id=? AND state='queued'",
@@ -474,50 +656,129 @@ class Coordinator:
                 return {
                     "task_id": row["task_id"],
                     "stage": row["stage"],
-                    "inputs": json.loads(row["inputs"]),
-                    "params": json.loads(row["params"]),
+                    "inputs": inputs,
+                    "params": params,
                     "lease_s": self.lease_s,
-                    "cache_key": row["cache_key"],
-                    "version": STAGES[row["stage"]].version,
+                    "cache_key": key,
+                    "version": stage.version,
                 }
         return None
 
-    def _held(self, task_id: str, agent_id: str | None) -> sqlite3.Row:
+    # what a node token may reach
+
+    def _held_inputs(self, token_sha256: str) -> list[dict[str, str]]:
+        """The inputs of the tasks the token's agents hold (a lapsed lease nobody else took
+        included)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.inputs FROM tasks t JOIN agents a ON a.agent_id = t.agent_id"
+                " WHERE t.state IN ('leased', 'queued') AND a.token_sha256=?",
+                (token_sha256,),
+            ).fetchall()
+        return [json.loads(r["inputs"]) for r in rows]
+
+    def holds_a_task(self, token_sha256: str) -> bool:
+        return bool(self._held_inputs(token_sha256))
+
+    def holds_input(self, token_sha256: str, sha256: str) -> bool:
+        return any(sha256 in inputs.values() for inputs in self._held_inputs(token_sha256))
+
+    def _mine(self, task_id: str, agent_id: str, token_sha256: str | None) -> sqlite3.Row:
+        """The task as an agent reports on it; `token_sha256` None skips the ownership check."""
+        self._agent_of(agent_id, token_sha256)
         row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise KeyError(task_id)
-        if row["state"] != "leased" or row["lease_expires"] < self._clock():
-            raise LeaseError("lease is not held (lapsed, completed, failed or cancelled)")
-        if agent_id is not None and row["agent_id"] != agent_id:
-            raise LeaseError("lease is held by another agent")
+        holders = json.loads(row["holders"] or "[]")
+        if token_sha256 is not None and agent_id not in (*holders, row["agent_id"]):
+            raise ForbiddenError("this task was never given to this agent")
         return row
 
-    def heartbeat(self, task_id: str, agent_id: str | None = None) -> int:
+    @staticmethod
+    def _require_held(row: sqlite3.Row, agent_id: str) -> None:
+        # A lapsed lease is still the agent's until another one is given the task.
+        if row["state"] not in ("leased", "queued") or row["agent_id"] != agent_id:
+            raise LeaseError("lease is not held (given away, completed, failed or cancelled)")
+
+    def heartbeat(self, task_id: str, agent_id: str, token_sha256: str | None = None) -> int:
         with self._lock, self._db:
-            row = self._held(task_id, agent_id)
+            row = self._mine(task_id, agent_id, token_sha256)
+            # The result is in: a beat that raced it must not stop the node.
+            if row["state"] == "done" and row["agent_id"] == agent_id:
+                return self.lease_s
+            self._require_held(row, agent_id)
             now = self._clock()
             self._db.execute(
-                "UPDATE tasks SET lease_expires=? WHERE task_id=?", (now + self.lease_s, task_id)
+                "UPDATE tasks SET state='leased', lease_expires=? WHERE task_id=?",
+                (now + self.lease_s, task_id),
             )
             # A node at work asks for nothing new; its heartbeat is what says it is alive.
-            self._db.execute(
-                "UPDATE agents SET last_seen=? WHERE agent_id=?", (now, row["agent_id"])
-            )
+            self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
         return self.lease_s
 
-    def complete(self, task_id: str, outputs: dict[str, str], agent_id: str | None = None) -> None:
+    def complete(
+        self,
+        task_id: str,
+        outputs: dict[str, str],
+        agent_id: str,
+        token_sha256: str | None = None,
+    ) -> None:
         with self._lock, self._db:
-            row = self._held(task_id, agent_id)
+            row = self._mine(task_id, agent_id, token_sha256)
+            # The same result again: the first answer was lost on the way back.
+            if row["state"] == "done" and row["agent_id"] == agent_id:
+                if json.loads(row["outputs"]) == outputs:
+                    return
+            self._require_held(row, agent_id)
             self._db.execute(
-                "UPDATE tasks SET state='done', outputs=?, lease_expires=NULL WHERE task_id=?",
-                (json.dumps(outputs), task_id),
+                "UPDATE tasks SET state='done', outputs=?, lease_expires=NULL, error=NULL,"
+                " produced_by=? WHERE task_id=?",
+                (json.dumps(outputs), self._producer(agent_id, row["stage"]), task_id),
             )
             self._advance(row, outputs)
 
-    def fail(self, task_id: str, error: str, agent_id: str | None = None) -> None:
+    def _producer(self, agent_id: str, stage: str) -> str:
+        agent = self._db.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
+        machine = json.loads(agent["machine"] or "{}")
+        return json.dumps(
+            {
+                "node": agent["name"],
+                "build": machine.get("build"),
+                "recce": machine.get("version"),
+                "stage_version": json.loads(agent["versions"] or "{}").get(stage),
+            }
+        )
+
+    def fail(
+        self,
+        task_id: str,
+        error: str,
+        agent_id: str,
+        token_sha256: str | None = None,
+        retryable: bool = False,
+    ) -> None:
+        """A failure of the stage ends the job; a `retryable` one (the network, the node) puts
+        the task back until its attempts are spent."""
         with self._lock, self._db:
-            row = self._held(task_id, agent_id)
-            self._fail(row, error)
+            row = self._mine(task_id, agent_id, token_sha256)
+            self._require_held(row, agent_id)
+            if retryable and row["attempts"] < self.max_attempts:
+                self._db.execute(
+                    "UPDATE tasks SET state='queued', agent_id=NULL, lease_expires=NULL, error=?"
+                    " WHERE task_id=?",
+                    (error, task_id),
+                )
+            else:
+                self._fail(row, error)
+
+    def clear_cache(self, stage: str | None = None) -> int:
+        """Forget which stored results may be reused; the jobs that made them keep them."""
+        with self._lock, self._db:
+            return self._db.execute(
+                "UPDATE tasks SET cache_key=NULL WHERE state='done' AND cache_key IS NOT NULL"
+                " AND (? IS NULL OR stage=?)",
+                (stage, stage),
+            ).rowcount
 
     def _fail(self, row: sqlite3.Row, error: str) -> None:
         self._db.execute(
@@ -626,7 +887,7 @@ class Coordinator:
         self._db.execute(
             "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
         )
-        self._add_task(row["job_id"], 1, "mesh/textured", inputs, params)
+        self._add_task(row["job_id"], 1, "mesh/textured", inputs | spec.get("looks", {}), params)
 
     def _after_surface(
         self, job_id: str, spec: dict, merged: dict, sheet_inputs: dict, sheet_params: dict,
@@ -639,11 +900,7 @@ class Coordinator:
         self._db.execute("UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), job_id))
         stages = recipe_stages(spec)
         if "sfm/colmap" in stages:
-            sfm_inputs = {
-                k: v
-                for k, v in source_inputs.items()
-                if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
-            }
+            sfm_inputs = self._sfm_inputs(spec, source_inputs)
             seq = stages.index("sfm/colmap")
             self._add_task(job_id, seq, "sfm/colmap", sfm_inputs, {"poses": poses})
         else:

@@ -4,6 +4,7 @@ import json
 import struct
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from recon import surface, texture
@@ -71,12 +72,20 @@ def test_a_view_with_few_faces_gives_them_to_the_next_best():
     assert (best == counts.argmax()).all()  # the smaller one's faces go to the bigger
 
 
-def test_colour_fit_recovers_a_gain_and_offset():
+def test_the_colour_gain_ignores_clipped_samples_and_stays_in_range():
     rng = np.random.default_rng(1)
-    target = rng.uniform(0.1, 0.9, (200, 3))
-    sampled = (target - 0.05) / 1.2
-    fit = texture.colour_fit(sampled, target)
-    assert np.allclose(fit[0], 1.2, atol=1e-6) and np.allclose(fit[1], 0.05, atol=1e-6)
+    scene = rng.uniform(0.2, 0.7, (500, 3))
+    noisy = np.clip(scene + rng.normal(0, 0.15, scene.shape), 0, 1)
+    assert np.allclose(texture.colour_gain(noisy, scene), 1, atol=0.08)
+    blown = scene.copy()
+    blown[:200] = 1.0  # clipped highlights say nothing about exposure
+    assert np.allclose(texture.colour_gain(blown, scene), 1, atol=0.08)
+    assert (texture.colour_gain(scene * 0.1, scene) == 2.0).all()
+    assert (texture.colour_gain(scene, scene * 0.1) == 0.5).all()
+
+
+def test_too_few_samples_leave_the_photograph_as_it_is():
+    assert (texture.colour_gain(np.full((5, 3), 0.2), np.full((5, 3), 0.6)) == 1).all()
 
 
 def test_the_glb_has_plain_materials_and_upright_uvs(tmp_path):
@@ -110,3 +119,50 @@ def test_flying_pixels_are_dropped_and_far_medium_confidence_too():
     conf[:, 6:] = 1  # medium confidence beyond 3 m: dropped
     assert (surface.masked_depth(depth, conf, 1)[:, 6:] == 0).all()
     assert (surface.masked_depth(depth, conf, 2)[:, :4] == 1000).all()
+
+
+def _stripes(low=60, high=190):
+    a = np.full((150, 200, 3), low, np.uint8)
+    a[:, (np.arange(200) // 8) % 2 == 1] = high
+    return a
+
+
+def _corrected(photo, scene):
+    """The texture written for `photo` when the fused colours hold the level of `scene` and none of
+    its detail, and the crop of `photo` it came from."""
+    v, f = _plane(n=30)
+    view = _view("a", image=Image.fromarray(photo))
+    uv, _ = texture._project(view, v)
+    level = scene[uv[:, 1].astype(int), uv[:, 0].astype(int)].mean(axis=0) / 255.0
+    colours = np.tile(level, (len(v), 1))
+    out, _ = texture.textured_scene(v, f, colours, [view], image_scale=1.0, min_faces=0)
+    part = next(iter(out.geometry.values()))
+    made = np.asarray(part.visual.material.baseColorTexture.convert("RGB")).astype(float)
+    x0, y0 = np.floor(uv.min(axis=0)).astype(int) - 2
+    x1, y1 = np.ceil(uv.max(axis=0)).astype(int) + 2
+    return made, photo[y0:y1, x0:x1].astype(float)
+
+
+def _decode(v):
+    v = np.asarray(v) / 255.0
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def _encode(x):
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - 0.055) * 255
+
+
+def test_blurred_fused_colours_do_not_flatten_a_photograph_of_the_same_exposure():
+    made, crop = _corrected(_stripes(), _stripes())
+    assert made.std() == pytest.approx(crop.std(), rel=0.05)
+    assert made.mean() == pytest.approx(crop.mean(), rel=0.03)
+
+
+def test_a_photograph_one_stop_dark_is_doubled_in_linear_light():
+    scene = _stripes()
+    photo = np.round(_encode(_decode(scene) / 2)).astype(np.uint8)
+    made, crop = _corrected(photo, scene)
+    for level in (crop.min(), crop.max()):
+        near = np.abs(crop - level) < 1
+        inner = near & np.roll(near, 3, axis=1) & np.roll(near, -3, axis=1)
+        assert np.median(_decode(made[inner])) / _decode(level) == pytest.approx(2, rel=0.05)

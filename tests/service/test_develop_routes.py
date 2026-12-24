@@ -43,10 +43,10 @@ def raw(monkeypatch):
     calls: list[tuple] = []
     real = develop.linear
 
-    def linear(path, wb=None, half=False, upright=True):
+    def linear(path, wb=None, half=False, upright=True, red=0.0):
         if not develop.is_raw(path):
             return real(path, wb, half, upright)
-        calls.append((path.name, wb, half))
+        calls.append((path.name, wb, half) + ((red,) if red else ()))
         with Image.open(path) as im:
             return develop._SRGB_TO_LINEAR16[np.asarray(im.convert("RGB"))]
 
@@ -142,9 +142,7 @@ def test_a_raw_group_gets_one_white_balance_from_its_workflow(raw, client, proje
     [group] = groups(client, project)["groups"]
     assert group["id"] == run_id and group["preset"] == "underwater-lights"
     assert group["matching"]["wb"] == [2.0, 1.0, 1.5]
-    assert group["matching"]["red"] == develop.PRESETS["underwater-lights"].red
-    assert group["matching"]["exposure"] != develop.PRESETS["underwater-lights"].exposure
-    assert group["look"] is None
+    assert group["look"]["red"] == develop.PRESETS["underwater-lights"].red
 
 
 def test_the_preview_reads_the_matching_rendition_of_a_raw(raw, client, project, app, tmp_path):
@@ -229,6 +227,7 @@ def test_put_stores_what_is_sent_and_recomputes_nothing(raw, client, project, tm
     first = groups(client, project)["groups"][0]["matching"]
     got = put(client, project, run_id, {"preset": "underwater-blue"}).json()
     assert got["preset"] == "underwater-blue" and got["matching"] == first
+    assert got["look"]["dehaze"] == develop.PRESETS["underwater-blue"].dehaze
     mine = plain(Recipe(wb=(1.5, 1.0, 1.25), exposure=0.5))
     got = put(client, project, run_id, {"preset": "daylight", "matching": mine}).json()
     assert got["preset"] == "daylight" and got["matching"] == mine
@@ -239,26 +238,23 @@ def test_put_stores_what_is_sent_and_recomputes_nothing(raw, client, project, tm
     assert put(client, project, run_id, {"look": None}).json()["look"] is None
 
 
-def test_a_raw_group_carries_its_level_and_reset_is_preset_plus_level(
+def test_a_raw_group_carries_its_level_and_reset_is_level_and_preset_look(
     raw, client, project, app, tmp_path
 ):
     run_id = imported(client, project, shots(tmp_path), workflow="uw-dslr")
     [group] = groups(client, project)["groups"]
-    level, preset = group["level"], develop.PRESETS["underwater-lights"]
+    level = group["level"]
     assert set(level) == {"wb", "exposure"} and level["wb"] == [2.0, 1.0, 1.5]
-    assert level["exposure"] == pytest.approx(group["matching"]["exposure"] - preset.exposure)
+    assert level["exposure"] == group["matching"]["exposure"]
     saved = json.loads((app.state.store.get(project).recce_dir / "develop.json").read_text())
     assert saved["groups"][run_id]["level"] == level
     raw.clear()
     put(client, project, run_id, {"preset": "daylight", "matching": NEUTRAL})
     got = client.post(f"{API}/projects/{project}/develop/{run_id}/reset").json()
     assert got["level"] == level and got["preset"] == "daylight"
+    assert got["matching"] == NEUTRAL | level
     daylight = plain(develop.PRESETS["daylight"])
-    assert got["matching"] == {
-        **daylight,
-        "wb": level["wb"],
-        "exposure": pytest.approx(daylight["exposure"] + level["exposure"]),
-    }
+    assert got["look"] == daylight | level
     # Measured once, at import.
     assert raw == []
 
@@ -300,12 +296,12 @@ def test_put_and_reset_wait_for_the_full_pass(raw, client, project, app, tmp_pat
     assert reset.status_code == 409
 
 
-def test_reset_brings_the_workflows_look_back(raw, client, project, tmp_path):
+def test_reset_brings_the_presets_look_back(raw, client, project, tmp_path):
     run_id = imported(client, project, shots(tmp_path), workflow="uw-dslr")
     first = groups(client, project)["groups"][0]
     put(client, project, run_id, {"matching": NEUTRAL, "look": NEUTRAL})
     got = client.post(f"{API}/projects/{project}/develop/{run_id}/reset").json()
-    assert got["matching"] == first["matching"] and got["look"] is None
+    assert got["matching"] == first["matching"] and got["look"] == first["look"]
     assert got["preset"] == "underwater-lights"
 
 
@@ -354,7 +350,7 @@ def test_presets_system_and_own(client):
         ("underwater-green", "Underwater, ambient green"),
         ("underwater-lights", "Underwater, with lights"),
     ]
-    assert all(p["system"] and p["kind"] == "matching" for p in got)
+    assert all(p["system"] and p["kind"] == "look" for p in got)
     assert got[0]["recipe"] == NEUTRAL
     body = {"name": "Warm", "kind": "look", "recipe": plain(Recipe(temperature=0.4))}
     balanced = body | {"recipe": {**body["recipe"], "wb": [2.0, 1.0, 1.5]}}
@@ -388,7 +384,7 @@ def test_a_workflow_takes_a_persons_preset_and_refuses_an_unknown_one(
     assert all(s["type"] == "choice" and mine in s["choices"] for s in step["settings"])
     imported(client, project, shots(tmp_path), workflow=wid)
     [group] = groups(client, project)["groups"]
-    assert group["preset"] == mine and group["matching"]["temperature"] == 0.4
+    assert group["preset"] == mine and group["matching"]["temperature"] == 0.0
     assert group["look"]["temperature"] == 0.4
     assert group["look"]["wb"] == group["matching"]["wb"]
     assert group["look"]["exposure"] == group["matching"]["exposure"]
@@ -416,7 +412,7 @@ def test_the_full_pass_uploads_matching_renditions_and_records_them(raw, tmp_pat
             project, run_id, "000001.nef", long_side=1600
         ).read_bytes()
         assert jpeg_mean(fake.blobs[sent[0]["sha256"]]) == pytest.approx(jpeg_mean(expected), abs=1)
-        assert jpeg_mean(expected) > 60
+        assert jpeg_mean(expected) > 40  # from 20: brightened, two stops at most
         sheet = client.get(f"{API}/projects/{pid}/datasheet").json()
         assert sheet["provenance"]["develop"] == {
             run_id: {"key": Recipe.from_dict(matching).key(), "recipe": matching}
@@ -670,8 +666,8 @@ def test_curves_and_hsl_are_saved_and_show_in_the_preview(raw, client, project, 
             shadows=0.5,
         )
     )
-    got = put(client, project, run_id, {"matching": mine})
-    assert got.status_code == 200 and got.json()["matching"] == mine
+    got = put(client, project, run_id, {"look": mine})
+    assert got.status_code == 200 and got.json()["look"] == mine
     body = {"photo_id": "000001.nef"}
     plainly = preview(client, project, run_id, body | {"recipe": NEUTRAL})
     bright = preview(client, project, run_id, body | {"recipe": mine})
@@ -718,3 +714,97 @@ def test_a_photographs_information_comes_from_its_file(client, project, tmp_path
     assert info["focal_mm"] == 15 and info["aperture"] == 2.8 and info["iso"] == 400
     assert info["shutter"] == "1/125" and info["taken"] == "2026-03-14T10:20:30"
     assert bare["width"] == 64 and "camera" not in bare and "shutter" not in bare
+
+
+CREATIVE = ("contrast", "saturation", "red", "dehaze", "temperature", "tint")
+
+
+def test_an_underwater_workflow_leaves_what_geometry_reads_neutral(raw, client, project, tmp_path):
+    imported(client, project, shots(tmp_path), workflow="uw-dslr")
+    [group] = groups(client, project)["groups"]
+    matching, level = group["matching"], group["level"]
+    assert matching == NEUTRAL | {"wb": level["wb"], "exposure": level["exposure"]}
+    assert group["look"]["red"] == develop.PRESETS["underwater-lights"].red
+    assert group["look"]["dehaze"] == develop.PRESETS["underwater-lights"].dehaze
+    assert group["look"]["wb"] == matching["wb"]
+
+
+def test_choosing_a_preset_makes_a_look_and_leaves_matching(raw, client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path))
+    before = groups(client, project)["groups"][0]["matching"]
+    got = put(client, project, run_id, {"preset": "underwater-blue"}).json()
+    assert got["matching"] == before and got["look"]["red"] == 1.05
+    assert got["look"]["exposure"] == pytest.approx(before["exposure"] + 0.1)
+    got = put(client, project, run_id, {"preset": "neutral"}).json()
+    assert got["matching"] == before and got["look"] is None
+
+
+@pytest.mark.parametrize("name", [*CREATIVE, "shadows"])
+def test_matching_takes_white_balance_and_exposure_only(raw, client, project, tmp_path, name):
+    run_id = imported(client, project, shots(tmp_path))
+    before = groups(client, project)["groups"][0]["matching"]
+    got = put(client, project, run_id, {"matching": before | {name: 0.2}})
+    assert got.status_code == 422 and "look" in got.json()["detail"], got.text
+    assert groups(client, project)["groups"][0]["matching"] == before
+
+
+def test_a_jpeg_groups_white_balance_is_its_temperature_and_tint(client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path, "jpg", levels=(60,)))
+    mine = NEUTRAL | {"temperature": 0.2, "tint": -0.1}
+    assert put(client, project, run_id, {"matching": mine}).json()["matching"] == mine
+
+
+def test_a_stored_creative_matching_recipe_becomes_the_look(raw, client, project, app, tmp_path):
+    run_id = imported(client, project, shots(tmp_path, levels=(60,)))
+    store = app.state.store.get(project)
+    old = plain(develop.PRESETS["underwater-lights"]) | {
+        "recipe": 2,
+        "wb": [2.0, 1.0, 1.5],
+        "exposure": 0.7,
+    }
+    level = {"wb": [2.0, 1.0, 1.5], "exposure": 0.7}
+    entry = {"preset": "underwater-lights", "level": level, "matching": old, "look": None}
+    renditions.save_group(store, run_id, entry)
+    [group] = groups(client, project)["groups"]
+    assert group["matching"] == NEUTRAL | {"wb": [2.0, 1.0, 1.5], "exposure": 0.7}
+    assert group["look"] == old | {"recipe": NEUTRAL["recipe"]}
+    saved = renditions.load_groups(store)[run_id]
+    assert saved["matching"]["red"] == 0.0 and saved["look"]["red"] == 0.45
+
+
+def test_a_balance_beyond_kelvin_and_tint_says_so_and_is_kept(raw, client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path))
+    before = groups(client, project)["groups"][0]["matching"]
+    assert "out_of_range" not in groups(client, project)["groups"][0]["white_balance"]
+    strong = before | {"wb": [8.0, 1.0, 1.3]}
+    got = put(client, project, run_id, {"matching": strong}).json()
+    assert got["white_balance"]["out_of_range"] is True
+    assert got["white_balance"]["wb"] == [8.0, 1.0, 1.3]
+    assert "out_of_range" not in got["white_balance"]["as_shot"]
+    again = put(client, project, run_id, {"matching": got["matching"] | {"exposure": 0.25}})
+    assert again.json()["matching"]["wb"] == [8.0, 1.0, 1.3]
+    assert groups(client, project)["groups"][0]["matching"]["wb"] == [8.0, 1.0, 1.3]
+
+
+def test_an_imported_kelvin_is_resolved_through_the_groups_camera(raw, client, project, tmp_path):
+    xmp = (b'<x:xmpmeta><rdf:Description crs:WhiteBalance="Custom" crs:Temperature="3200"'
+           b' crs:Tint="+5"/></x:xmpmeta>')  # fmt: skip
+    made = client.post(
+        f"{API}/develop/presets/import", files={"file": ("T.xmp", xmp, "application/xml")}
+    ).json()["preset"]
+    assert made["recipe"]["light"] == [3200.0, 5.0]
+    run_id = imported(client, project, shots(tmp_path))
+    before = groups(client, project)["groups"][0]["matching"]
+    got = put(client, project, run_id, {"preset": made["id"]}).json()
+    assert got["matching"] == before and got["look"]["light"] is None
+    assert got["look"]["wb"] == pytest.approx(develop.kelvin_to_wb(CAM, 3200, 5), abs=1e-4)
+
+
+def test_a_preview_with_red_reads_the_camera_data_with_it(raw, client, project, tmp_path):
+    run_id = imported(client, project, shots(tmp_path, levels=(60,)))
+    saved = groups(client, project)["groups"][0]["matching"]
+    raw.clear()
+    body = {"photo_id": "000001.nef", "recipe": saved | {"red": 1.0}}
+    assert preview(client, project, run_id, body).status_code == 200
+    assert preview(client, project, run_id, body | {"recipe": saved}).status_code == 200
+    assert [c[3:] for c in raw] == [(1.0,), ()]

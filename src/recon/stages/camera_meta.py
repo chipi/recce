@@ -1,0 +1,125 @@
+"""Which camera made a photograph, and with what focal length.
+
+A working copy is resized and turned, so what the original said travels inside it: the EXIF tags
+COLMAP reads, and in ImageDescription what EXIF cannot hold after a resize (the original size).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+from pathlib import Path
+
+from PIL import ExifTags, Image
+
+_TAG = ExifTags.Base
+_PREFIX = "recce:"
+_DIAGONAL_35MM = math.hypot(36, 24)
+# Millimetres per FocalPlaneResolutionUnit.
+_UNIT_MM = {2: 25.4, 3: 10.0, 4: 1.0, 5: 0.001}
+
+# Cameras whose lens is a fisheye: (make, part of the model; empty for every model).
+FISHEYE_CAMERAS = (
+    ("gopro", ""),
+    ("dji", "osmoaction"),
+    ("insta360", ""),
+    ("arashivision", ""),
+)
+# Below this 35 mm-equivalent focal length a lens is treated as a fisheye.
+FISHEYE_UNDER_MM = 14
+# A set this small of a camera nothing is known about cannot constrain tangential terms.
+SMALL_SET = 30
+
+
+def _text(value: object) -> str | None:
+    return (str(value).strip("\x00 ").strip() or None) if value else None
+
+
+def _number(value: object) -> float | None:
+    try:
+        if isinstance(value, tuple) and len(value) == 2:
+            value = value[0] / value[1]
+        found = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return found if math.isfinite(found) and found > 0 else None
+
+
+def _equivalent_focal(detail: dict, size: tuple[int, int]) -> float | None:
+    if stated := _number(detail.get(_TAG.FocalLengthIn35mmFilm)):
+        return stated
+    focal = _number(detail.get(_TAG.FocalLength))
+    density = _number(detail.get(_TAG.FocalPlaneXResolution))
+    unit = _UNIT_MM.get(detail.get(_TAG.FocalPlaneResolutionUnit, 2))
+    taken = detail.get(_TAG.ExifImageWidth)
+    # The density is per pixel of the photograph as taken: a resized file would mislead.
+    if not (focal and density and unit) or (taken and taken not in size):
+        return None
+    return round(focal * density / unit * _DIAGONAL_35MM / math.hypot(*size), 2)
+
+
+def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
+    """`make`, `model`, `lens`, `focal_mm`, `f35` (each None when unsaid) and `original`, the
+    long and short side as taken."""
+    exif, detail, size = {}, {}, original_size
+    # An unreadable header leaves the camera unknown; a RAW container may raise anything.
+    with contextlib.suppress(Exception), Image.open(path) as im:
+        size = size or im.size
+        exif = im.getexif()
+        detail = exif.get_ifd(ExifTags.IFD.Exif)
+    carried = str(exif.get(_TAG.ImageDescription) or "")
+    if carried.startswith(_PREFIX):
+        return json.loads(carried.removeprefix(_PREFIX))
+    size = size or (0, 0)
+    return {
+        "make": _text(exif.get(_TAG.Make)),
+        "model": _text(exif.get(_TAG.Model)),
+        "lens": _text(detail.get(_TAG.LensModel)),
+        "focal_mm": _number(detail.get(_TAG.FocalLength)),
+        "f35": _equivalent_focal(detail, size),
+        "original": [max(size), min(size)],
+    }
+
+
+def to_exif(meta: dict) -> Image.Exif:
+    exif = Image.Exif()
+    exif[_TAG.ImageDescription] = _PREFIX + json.dumps(meta, sort_keys=True)
+    for tag, key in ((_TAG.Make, "make"), (_TAG.Model, "model")):
+        if meta.get(key):
+            exif[tag] = meta[key]
+    detail = {}
+    if meta.get("lens"):
+        detail[_TAG.LensModel] = meta["lens"]
+    if meta.get("focal_mm"):
+        detail[_TAG.FocalLength] = float(meta["focal_mm"])
+    if meta.get("f35"):
+        detail[_TAG.FocalLengthIn35mmFilm] = round(meta["f35"])
+    if detail:
+        exif[ExifTags.IFD.Exif] = detail
+    return exif
+
+
+def is_fisheye(meta: dict) -> bool:
+    make, model = ("".join((meta.get(k) or "").lower().split()) for k in ("make", "model"))
+    named = any(m in make and part in model for m, part in FISHEYE_CAMERAS)
+    f35 = meta.get("f35")
+    return named or bool(f35 and f35 < FISHEYE_UNDER_MM)
+
+
+def colmap_model(meta: dict, photographs: int) -> str:
+    if is_fisheye(meta):
+        return "OPENCV_FISHEYE"
+    unknown = not any(meta.get(k) for k in ("make", "model", "focal_mm", "f35"))
+    return "SIMPLE_RADIAL" if unknown and photographs < SMALL_SET else "OPENCV"
+
+
+def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:
+    """The focal length in pixels of a `size` photograph, or None when the file does not say."""
+    if meta.get("f35"):
+        return meta["f35"] / _DIAGONAL_35MM * math.hypot(*size)
+    # COLMAP's own default (1.2 x the long side) is far off for a fisheye.
+    return 0.5 * max(size) if is_fisheye(meta) else None
+
+
+__all__ = ["FISHEYE_CAMERAS", "colmap_model", "focal_pixels", "is_fisheye", "read", "to_exif"]

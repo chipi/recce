@@ -69,6 +69,34 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
     return state, limits
 
 
+def _working(snapshot: dict, inputs: dict[str, Path], sfm: dict, texture: dict) -> dict:
+    """The sizes this pass worked at: the copies the Studio sent, then each stage's own."""
+    working = snapshot.get("working")
+    if not working:
+        return {}
+    found: dict[str, Any] = {k: working[k] for k in ("long_side", "jpeg_quality") if k in working}
+    if "image_long_side" in sfm:
+        found["sfm"] = {k: sfm[k] for k in ("image_long_side", "features")}
+    for product, output in (("mesh_dense", "mesh_dense_glb"), ("splat", "splat_ply")):
+        if output in inputs and "dense" in sfm:
+            found[product] = sfm["dense"][product]
+    if "image_scale" in texture:
+        found["texture"] = {"image_scale": texture["image_scale"]}
+    look = {"texture": texture.get("look_images"), "dense_and_splat": sfm.get("look_images")}
+    if used := {k: v for k, v in look.items() if v}:
+        found["look_images"] = used
+    return found
+
+
+def _sfm_limits(sfm: dict) -> list[str]:
+    limits = []
+    if left := sfm.get("without_poses"):
+        limits.append(f"{left} photographs without phone poses were not used.")
+    if sfm.get("upright", {}).get("determined") is False:
+        limits.append("Orientation not determined: the model is not turned upright.")
+    return limits
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
     counts = params.get("counts", {})
@@ -114,6 +142,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         ],
         "limits": limits,
     }
+    sheet["limits"] += _sfm_limits(sfm)
+    texture: dict = {}
     if "texture_stats" in inputs:
         texture = json.loads(inputs["texture_stats"].read_text())
         sheet["texture"] = {
@@ -157,6 +187,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         )
     if params.get("workflow"):
         sheet["provenance"] = {"workflow": params["workflow"]}
+    if working := _working(snapshot, inputs, sfm, texture):
+        sheet.setdefault("provenance", {})["working"] = working
     if sfm:
         sheet["sfm"] = sfm
     if "frame" in snapshot:

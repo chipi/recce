@@ -3,16 +3,18 @@ and develop, 2026-12-24).
 
 A recipe is a small set of numbers applied alike to every photograph of a light group; the
 original is never changed, and a rendition is a cache made from original and recipe. Two recipes
-may apply to a photograph: the *matching* one (neutral, what geometry reads) and an optional *look*
-(what the texture and splat are painted from).
+may apply to a photograph: the *matching* one, what geometry reads, and an optional *look*, what the
+texture and splat are painted from. Matching is neutral in tone and colour: it holds the group's
+white balance and one exposure, and every preset is a look (`Recipe.neutral_part`).
 
 RAW goes through LibRaw (rawpy) to linear light with one white balance; JPEG and video frames are
 taken back to linear from sRGB, so the same recipe applies in reduced form (what the camera
-clipped or compressed stays lost). In linear light: exposure, temperature, tint and red restore as
-channel gains. After the sRGB curve, in display space: contrast, dehaze and the tone-by-channel
-grade as one curve per channel; shadows, highlights, whites and blacks; the master tone curve, then
-the channel's own. All of these are one table per channel. Then, pixel by pixel, HSL per colour
-band and saturation.
+clipped or compressed stays lost). In linear light: exposure, temperature and tint as channel
+gains. Red restore acts on a RAW file's camera channels, before the colour matrix clips what it
+leaves negative; on anything else it is a gain like the others. After the sRGB curve, in display
+space: contrast, dehaze and the tone-by-channel grade as one curve per channel; shadows,
+highlights, whites and blacks; the master tone curve, then the channel's own. All of these are one
+table per channel. Then, pixel by pixel, HSL per colour band and saturation.
 
 White balance is three multipliers. For a RAW file they also read as a colour temperature in Kelvin
 and a tint, through the camera's own matrix.
@@ -35,6 +37,11 @@ from PIL import Image, ImageOps
 RAW_SUFFIXES = (".nef", ".arw", ".raf", ".cr2", ".cr3", ".dng", ".orf", ".rw2")
 # The middle grey a set's median luminance is brought to (linear light).
 MIDDLE_GREY = 0.18
+# Auto exposure brightens no further than the 99th percentile reaching this, and stays within
+# this many stops either way.
+_HIGHLIGHT = 0.95
+_AUTO_REACH = 2.0
+RECIPE_VERSION = 3
 _KNOTS = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
 _CONTRAST = np.array([0.0, -0.07, 0.0, 0.07, 0.0])
 _DEHAZE = np.array([-0.10, -0.08, -0.02, 0.03, 0.0])
@@ -85,6 +92,16 @@ def _points(name: str, value: object) -> tuple[tuple[float, float], ...]:
     return tuple((float(x), float(y)) for x, y in value)
 
 
+def _light(value: object) -> tuple[float, float]:
+    if not (
+        _numbers(value, 2)
+        and KELVIN_RANGE[0] <= value[0] <= KELVIN_RANGE[1]
+        and TINT_RANGE[0] <= value[1] <= TINT_RANGE[1]
+    ):
+        raise ValueError("light is null or a Kelvin and a tint within their ranges")
+    return (float(value[0]), float(value[1]))
+
+
 @dataclass(frozen=True)
 class HSL:
     """Hue, saturation and luminance per colour band (`BAND_CENTRES`), each -1 .. +1."""
@@ -130,15 +147,28 @@ class Recipe:
     curve_g: tuple[tuple[float, float], ...] = _IDENTITY
     curve_b: tuple[tuple[float, float], ...] = _IDENTITY
     hsl: HSL = HSL()
+    # An absolute white balance (Kelvin, tint) that no camera has turned into `wb` yet: what an
+    # imported preset carries. `kelvin_to_wb` resolves it where the preset meets a group.
+    light: tuple[float, float] | None = None
 
     def to_dict(self) -> dict:
-        return {"recipe": 2, **asdict(self)}
+        return {"recipe": RECIPE_VERSION, **asdict(self)}
+
+    def neutral_part(self, reduced: bool = False) -> Recipe:
+        """What of a recipe geometry may read: white balance and exposure. A photograph without
+        sensor data (`reduced`) has no `wb`, so temperature and tint are its white balance."""
+        kept = Recipe(wb=self.wb, exposure=self.exposure)
+        if reduced:
+            kept = replace(kept, temperature=self.temperature, tint=self.tint)
+        return kept
 
     @classmethod
     def from_dict(cls, data: dict) -> Recipe:
         known = {k: data[k] for k in cls.__dataclass_fields__ if k in data}
         if known.get("wb") is not None:
             known["wb"] = tuple(float(v) for v in known["wb"])
+        if known.get("light") is not None:
+            known["light"] = _light(known["light"])
         grade = tuple(float(v) for v in known.get("grade", (0.0,) * 9))
         if len(grade) != 9:
             raise ValueError("grade holds nine numbers: shadows, midtones, highlights by R, G, B")
@@ -166,6 +196,27 @@ PRESETS: dict[str, Recipe] = {
     "underwater-green": Recipe(red=0.9, tint=0.35, contrast=0.25, dehaze=0.6),
     "underwater-lights": Recipe(red=0.45, contrast=0.15, dehaze=0.3),
 }
+
+
+def migrate_entry(entry: dict) -> dict:
+    """A group's stored entry from before matching was neutral: what was creative in `matching`
+    becomes the look, unless the group has a look of its own, and matching keeps white balance
+    and exposure. An entry of this version is returned as it is."""
+    if entry["matching"].get("recipe", 1) >= RECIPE_VERSION:
+        return entry
+    old = Recipe.from_dict(entry["matching"])
+    reduced = old.wb is None
+    kept = old.neutral_part(reduced)
+    preset = PRESETS.get(entry.get("preset"))
+    # A reduced group's shift that is its preset's was never a white balance someone set.
+    if reduced and preset and (old.temperature, old.tint) == (preset.temperature, preset.tint):
+        kept = replace(kept, temperature=0.0, tint=0.0)
+    look = entry.get("look")
+    if look is None:
+        look = None if old == kept else old.to_dict()
+    else:
+        look = Recipe.from_dict(look).to_dict()
+    return {**entry, "matching": kept.to_dict(), "look": look}
 
 
 def is_raw(path: Path) -> bool:
@@ -275,6 +326,13 @@ def wb_to_kelvin(cam_from_xyz: np.ndarray, wb: tuple[float, float, float]) -> tu
     return float(np.clip(kelvin, *KELVIN_RANGE)), float(np.clip(tint, *TINT_RANGE))
 
 
+def representable(cam_from_xyz: np.ndarray, wb: tuple[float, float, float]) -> bool:
+    """Whether a Kelvin and tint within their ranges say these multipliers; a strong underwater
+    balance is beyond them."""
+    back = kelvin_to_wb(cam_from_xyz, *wb_to_kelvin(cam_from_xyz, wb))
+    return bool(np.allclose(back, np.asarray(wb) / wb[1], rtol=0.02))
+
+
 def camera_linear(path: Path, half: bool = False) -> np.ndarray:
     """A RAW file in the camera's own channels: linear uint16, no white balance and no colour
     matrix, upright. What `neutral_wb` reads."""
@@ -288,6 +346,7 @@ def camera_linear(path: Path, half: bool = False) -> np.ndarray:
             output_bps=16,
             gamma=(1, 1),
             half_size=half,
+            adjust_maximum_thr=0.0,
         )
 
 
@@ -304,11 +363,17 @@ def neutral_wb(linear_rgb16: np.ndarray, x: int, y: int, radius: int) -> tuple[f
     return (float(g / r), 1.0, float(g / b))
 
 
-def exposure_for(medians: list[float]) -> float:
-    """The EV that brings a group's median luminance (the median of each photograph's median, in
-    linear light) to middle grey; one value for the group."""
-    level = float(np.median(medians))
-    return float(np.log2(MIDDLE_GREY / level)) if level > 0 else 0.0
+def exposure_for(medians: list[float], highlights: list[float]) -> float:
+    """One EV for a group, from each photograph's median luminance and 99th percentile (linear
+    light): towards middle grey, brightening only as far as the highlights stay short of
+    clipping, within +-2 EV."""
+    median, top = float(np.median(medians)), float(np.median(highlights))
+    if top <= 0:
+        return 0.0
+    ev = math.log2(MIDDLE_GREY / max(median, 1e-6))
+    if ev > 0:
+        ev = min(ev, max(math.log2(_HIGHLIGHT / top), 0.0))
+    return float(np.clip(ev, -_AUTO_REACH, _AUTO_REACH))
 
 
 def linear(
@@ -316,14 +381,23 @@ def linear(
     wb: tuple[float, float, float] | None = None,
     half: bool = False,
     upright: bool = True,
+    red: float = 0.0,
 ) -> np.ndarray:
     """The photograph in linear light, uint16 RGB with 65535 at the sensor's white, upright;
-    `upright=False` keeps a JPEG's pixels as stored (a RAW file is always turned upright)."""
+    `upright=False` keeps a JPEG's pixels as stored (a RAW file is always turned upright). `red`
+    restores a RAW file's red with the white balance, ahead of the colour matrix."""
     if is_raw(path):
         import rawpy
 
+        if red:
+            r, g, b = wb or as_shot_wb(path)
+            wb = (r * (1 + red), g, b)
         with rawpy.imread(str(path)) as raw:
-            params = dict(no_auto_bright=True, output_bps=16, gamma=(1, 1), half_size=half)
+            # LibRaw would otherwise rescale a frame whose maximum is near white, each on its own.
+            params = dict(
+                no_auto_bright=True, output_bps=16, gamma=(1, 1), half_size=half,
+                adjust_maximum_thr=0.0,
+            )  # fmt: skip
             if wb is None:
                 rgb = raw.postprocess(use_camera_wb=True, **params)
             else:
@@ -464,8 +538,11 @@ def _apply_hsl(rgb: np.ndarray, hsl: HSL) -> np.ndarray:
     return cv2.copyTo(made, mask, rgb)
 
 
-def apply(lin: np.ndarray, recipe: Recipe) -> np.ndarray:
-    """The rendition of a linear photograph (uint16, or float with 1.0 at white): uint8 sRGB."""
+def apply(lin: np.ndarray, recipe: Recipe, red_in_linear: bool = False) -> np.ndarray:
+    """The rendition of a linear photograph (uint16, or float with 1.0 at white): uint8 sRGB.
+    `red_in_linear` says `linear` has restored the red already."""
+    if red_in_linear:
+        recipe = replace(recipe, red=0.0)
     if lin.dtype != np.uint16:
         lin = (np.clip(lin, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
     table = lookup(recipe)
@@ -479,6 +556,13 @@ def apply(lin: np.ndarray, recipe: Recipe) -> np.ndarray:
     return out
 
 
+def render(path: Path, recipe: Recipe, half: bool = False, upright: bool = True) -> np.ndarray:
+    """A photograph developed by a recipe, as uint8 sRGB."""
+    red = {"red": recipe.red} if recipe.red and is_raw(path) else {}
+    lin = linear(path, recipe.wb, half, upright, **red)
+    return apply(lin, recipe, red_in_linear=bool(red))
+
+
 def develop(path: Path, recipe: Recipe, long_side: int | None = None) -> Image.Image:
     """A photograph developed by a recipe, reduced to `long_side` when given. A RAW file reduced
     to half its size or less is demosaiced at half size, four times faster."""
@@ -488,16 +572,17 @@ def develop(path: Path, recipe: Recipe, long_side: int | None = None) -> Image.I
 
         with rawpy.imread(str(path)) as raw:
             half = max(raw.sizes.width, raw.sizes.height) >= 2 * long_side
-    image = Image.fromarray(apply(linear(path, recipe.wb, half), recipe))
+    image = Image.fromarray(render(path, recipe, half))
     if long_side and max(image.size) > long_side:
         image.thumbnail((long_side, long_side), Image.LANCZOS)
     return image
 
 
-def median_luminance(path: Path, wb: tuple[float, float, float] | None = None) -> float:
-    """A photograph's median luminance in linear light, from a half-size read."""
+def levels(path: Path, wb: tuple[float, float, float] | None = None) -> tuple[float, float]:
+    """A photograph's median luminance and the 99th percentile of its brightest channel, in
+    linear light, from a half-size read."""
     lin = linear(path, wb, half=True)[::4, ::4].astype(np.float32) / 65535.0
-    return float(np.median(lin @ _LUMA.astype(np.float32)))
+    return float(np.median(lin @ _LUMA.astype(np.float32))), float(np.percentile(lin.max(-1), 99))
 
 
 def small_luminance(path: Path) -> float:
@@ -512,7 +597,7 @@ def small_luminance(path: Path) -> float:
         except rawpy.LibRawError:
             thumb = None
         if thumb is None or thumb.format != rawpy.ThumbFormat.JPEG:
-            return median_luminance(path)
+            return levels(path)[0]
         source = io.BytesIO(thumb.data)
     else:
         source = path
@@ -533,5 +618,5 @@ def group_recipe(paths: list[Path], base: Recipe | None = None, sample: int = 12
     chosen = paths[::step][:sample]
     raws = [p for p in chosen if is_raw(p)]
     wb = group_wb(raws) if raws else None
-    ev = exposure_for([median_luminance(p, wb) for p in chosen])
+    ev = exposure_for(*map(list, zip(*(levels(p, wb) for p in chosen), strict=True)))
     return replace(base, wb=wb, exposure=round(base.exposure + ev, 3))

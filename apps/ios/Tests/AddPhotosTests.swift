@@ -14,8 +14,9 @@ final class UploadBodyTests: XCTestCase {
         let source = dir.appendingPathComponent("IMG_0001.DNG")
         try content.write(to: source)
         let body = dir.appendingPathComponent("out/body")
-        try UploadBody.write(source: source, filename: "IMG_0001.DNG", boundary: "b1", to: body)
-        let head = "--b1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"IMG_0001.DNG\"\r\n"
+        try UploadBody.write(source: source, filename: "IMG_0001.DNG", index: 4, boundary: "b1", to: body)
+        let head = "--b1\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n4\r\n"
+            + "--b1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"IMG_0001.DNG\"\r\n"
             + "Content-Type: image/x-adobe-dng\r\n\r\n"
         XCTAssertEqual(try Data(contentsOf: body), Data(head.utf8) + content + Data("\r\n--b1--\r\n".utf8))
         XCTAssertEqual(UploadBody.contentType(boundary: "b1"), "multipart/form-data; boundary=b1")
@@ -205,10 +206,18 @@ final class PhotoSendingTests: XCTestCase {
 
     func testTheProgressAndOutcomeLines() {
         XCTAssertEqual(PhotoSending.progress(sent: 12, total: 40, bytes: 310_000_000), "12 of 40 · 310 MB")
-        XCTAssertEqual(PhotoSending.outcome(sent: 40, total: 40, project: "Kitchen"), "40 photographs sent to Kitchen")
-        XCTAssertEqual(PhotoSending.outcome(sent: 1, total: 1, project: "Kitchen"), "1 photograph sent to Kitchen")
-        XCTAssertEqual(PhotoSending.outcome(sent: 12, total: 40, project: "Kitchen"), "12 of 40 photographs sent to Kitchen")
-        XCTAssertEqual(PhotoSending.outcome(sent: 0, total: 40, project: "Kitchen"), "No photographs were sent")
+        let said = { (received: Int, total: Int) in
+            UploadReport(total: total, received: received).headline(project: "Kitchen")
+        }
+        XCTAssertEqual(said(40, 40), "40 photographs sent to Kitchen")
+        XCTAssertEqual(said(1, 1), "1 photograph sent to Kitchen")
+        XCTAssertEqual(said(12, 40), "12 of 40 photographs sent to Kitchen")
+        XCTAssertEqual(said(0, 40), "No photographs were sent")
+    }
+
+    func testOnlyTheFirstNamesAreSaid() {
+        let report = UploadReport(total: 5, notSent: (1...5).map { .init(why: .unreadable, name: "\($0).dng") })
+        XCTAssertEqual(report.detail, "Not sent: 5 could not be read (1.dng, 2.dng, 3.dng and 2 more).")
     }
 }
 

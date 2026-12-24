@@ -2,7 +2,9 @@
 
 With `--host` other than loopback the server listens on that address and on 127.0.0.1 too, so a
 pairing code can still be started only from the server's own machine (RFC-0020):
-`recon server pair-code --port 8711` asks for one over loopback and prints it.
+`recon server pair-code --port 8711` asks for one over loopback and prints it. The code pairs a
+render node; `pair-code --studio` makes one for a Studio. `recon server cache --clear` makes the
+server render again instead of reusing stored results.
 """
 
 from __future__ import annotations
@@ -10,13 +12,16 @@ from __future__ import annotations
 import argparse
 import socket
 import sys
+import time
 from pathlib import Path
 
 import httpx
 import uvicorn
 
+from ..stages import STAGES
 from .app import create_app
-from .config import ServerConfig
+from .config import ServerConfig, default_server_dir
+from .coordinator import Coordinator, SchemaError
 
 LOOPBACK = "127.0.0.1"
 
@@ -31,8 +36,13 @@ def _socket(host: str, port: int) -> socket.socket:
 def pair_code(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="recon server pair-code")
     p.add_argument("--port", type=int, default=8711)
+    p.add_argument("--studio", action="store_true", help="pair a Studio, not a render node")
     args = p.parse_args(argv)
-    r = httpx.post(f"http://{LOOPBACK}:{args.port}/server/v1/pairing/start", timeout=10)
+    r = httpx.post(
+        f"http://{LOOPBACK}:{args.port}/server/v1/pairing/start",
+        json={"role": "studio" if args.studio else "node"},
+        timeout=10,
+    )
     if r.status_code != 200:
         print(f"the server refused: HTTP {r.status_code} {r.text}", file=sys.stderr)
         return 1
@@ -41,10 +51,31 @@ def pair_code(argv: list[str]) -> int:
     return 0
 
 
+def cache(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="recon server cache")
+    p.add_argument("--clear", action="store_true", required=True, help="stop reusing results")
+    p.add_argument("--stage", choices=sorted(STAGES), help="of this stage only")
+    p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
+    args = p.parse_args(argv)
+    db = (args.dir or default_server_dir()) / "server.sqlite"
+    if not db.is_file():
+        print(f"no server database at {db}", file=sys.stderr)
+        return 1
+    try:
+        cleared = Coordinator(db, time.time).clear_cache(args.stage)
+    except SchemaError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"{cleared} stored results will not be reused")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "pair-code":
         return pair_code(argv[1:])
+    if argv and argv[0] == "cache":
+        return cache(argv[1:])
     p = argparse.ArgumentParser(prog="recon server")
     p.add_argument("--host", default=LOOPBACK)
     p.add_argument("--port", type=int, default=8711)
@@ -55,7 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     kwargs = {"bundles_dir": args.bundles, "share_base_url": args.share_base_url}
     if args.dir:
         kwargs["root"] = args.dir
-    app = create_app(ServerConfig(**kwargs))
+    try:
+        app = create_app(ServerConfig(**kwargs))
+    except SchemaError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     # Loopback, or every address (which includes loopback): one socket is enough.
     if args.host in (LOOPBACK, "localhost", "0.0.0.0", "::"):  # noqa: S104 - compared, not bound
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")

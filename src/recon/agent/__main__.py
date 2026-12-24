@@ -22,7 +22,7 @@ import httpx
 
 from . import settings as settings_mod
 from .capabilities import probe
-from .runner import Agent, default_cache_dir
+from .runner import Agent, default_cache_dir, mismatch
 
 
 def _limits(p: argparse.ArgumentParser) -> None:
@@ -87,6 +87,13 @@ def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
     body = {"code": code, "client_name": name}
     if s.token and s.server == server.rstrip("/"):
         body["replaces"] = s.token  # paired before: this pairing replaces that one
+    # Asked before pairing: pairing retires the old token, and a server this agent cannot work
+    # with must not cost the node the pairing it has.
+    health = httpx.get(server.rstrip("/") + "/server/v1/health", timeout=30)
+    if health.status_code != 200:
+        sys.exit(f"the server does not answer: HTTP {health.status_code}")
+    if why := mismatch(health.json().get("protocol")):
+        sys.exit(why)
     r = httpx.post(server.rstrip("/") + "/server/v1/pair", json=body, timeout=30)
     if r.status_code != 200:
         sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")

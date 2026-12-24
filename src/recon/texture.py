@@ -12,9 +12,10 @@ face takes its best view, then neighbour voting removes the speckle of single fa
 slightly misaligned photograph. Views that texture only a few faces are dropped and their faces go
 to the next best kept view, so the file carries fewer images.
 
-Each kept photograph is colour-corrected to the fused vertex colours (one gain and offset per
-channel, fitted over the vertices it textures: the fused colour is an average of many views, so it
-is consistent where single photographs differ in exposure), cropped to the part it textures, and
+Each kept photograph is colour-corrected to the fused vertex colours (one gain per channel, in
+linear light: the fused colour is an average of many views, so it is consistent where single
+photographs differ in exposure; it lacks their detail, so only the levels are compared, never
+fitted sample against sample), cropped to the part it textures, and
 written as one glTF primitive with a plain material (base colour factor 1, metallic 0). Faces no
 view sees keep their vertex colour. No blending across views: seams show where the chosen view
 changes.
@@ -39,6 +40,10 @@ SMOOTH_ROUNDS = 6
 # A view kept for fewer faces than this costs a whole image in the file for little; its faces go to
 # the next best kept view.
 MIN_FACES_PER_VIEW = 200
+GAIN_RANGE = (0.5, 2.0)
+# Samples at or beyond these encoded levels are clipped and say nothing about exposure.
+CLIPPED = (2 / 255, 253 / 255)
+MIN_GAIN_SAMPLES = 10
 
 
 @dataclass
@@ -141,17 +146,32 @@ def smooth(best: np.ndarray, faces: np.ndarray, sees: np.ndarray, rounds: int = 
     return best
 
 
-def colour_fit(sampled: np.ndarray, target: np.ndarray) -> np.ndarray:
-    """Per channel gain and offset (2 x 3) that map `sampled` onto `target`, both in 0..1."""
-    out = np.zeros((2, 3))
+def _linear(v: np.ndarray) -> np.ndarray:
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def _encoded(v: np.ndarray) -> np.ndarray:
+    return np.where(v <= 0.0031308, v * 12.92, 1.055 * np.maximum(v, 0) ** (1 / 2.4) - 0.055)
+
+
+def colour_gain(sampled: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Per channel linear-light gain that takes `sampled` to the level of `target`, both sRGB in
+    0..1. The levels are means of the encoded values: the target is a blur of encoded colours,
+    which keeps that mean but not the mean of the linear values."""
+    out = np.ones(3)
+    low, high = CLIPPED
     for c in range(3):
         x, y = sampled[:, c], target[:, c]
-        if len(x) < 10 or np.std(x) < 1e-3:
-            out[:, c] = (1.0, float(np.mean(y - x)) if len(x) else 0.0)
-            continue
-        a, b = np.polyfit(x, y, 1)
-        out[:, c] = (np.clip(a, 0.5, 2.0), np.clip(b, -0.3, 0.3))
+        use = (x > low) & (x < high) & (y > low) & (y < high)
+        if use.sum() >= MIN_GAIN_SAMPLES:
+            out[c] = np.clip(_linear(y[use].mean()) / _linear(x[use].mean()), *GAIN_RANGE)
     return out
+
+
+def _apply_gain(rgb: np.ndarray, gain: np.ndarray) -> np.ndarray:
+    levels = _linear(np.arange(256) / 255.0)
+    tables = np.clip(_encoded(np.clip(levels[:, None] * gain, 0, 1)) * 255 + 0.5, 0, 255)
+    return tables.astype(np.uint8)[rgb, np.arange(3)]
 
 
 def _sample(image: np.ndarray, uv: np.ndarray) -> np.ndarray:
@@ -193,10 +213,7 @@ def textured_scene(
         uv, _ = _project(view, vertices[keep_v])
         rgb = np.asarray(view.image.convert("RGB"))
         if colour_correct and colours is not None:
-            fit = colour_fit(_sample(rgb, uv), colours[keep_v])
-            rgb = (np.clip(rgb.astype(np.float32) / 255.0 * fit[0] + fit[1], 0, 1) * 255).astype(
-                np.uint8
-            )
+            rgb = _apply_gain(rgb, colour_gain(_sample(rgb, uv), colours[keep_v]))
         # Crop to what this view textures, then scale.
         h, w = rgb.shape[:2]
         x0, y0 = np.floor(uv.min(axis=0)).astype(int) - 2

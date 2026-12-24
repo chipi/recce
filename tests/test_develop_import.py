@@ -22,7 +22,7 @@ def test_a_sidecar_becomes_a_preset_and_says_what_it_skipped():
     recipe, report = di.recipe_from(SIDECAR)
     assert recipe.exposure == 0.35 and recipe.contrast == 0.4 and recipe.dehaze == 0.25
     assert recipe.saturation == 0.2  # saturation 10 and half of vibrance 20
-    assert recipe.temperature == 0.5 and recipe.tint == 0.2 and recipe.wb is None
+    assert recipe.light == (7750.0, 30.0) and recipe.wb is None
     # Magenta in the shadows: red and blue up, green down; yellow in the highlights: blue down.
     s_r, s_g, s_b = recipe.grade[0:3]
     assert s_r > 0 and s_b > 0 and s_g < 0
@@ -132,3 +132,39 @@ def test_masks_written_as_a_sequence_are_listed():
     masks += b"</crs:MaskGroupBasedCorrections>"
     _, report = di.recipe_from(packet(b'crs:Exposure2012="+1"', masks))
     assert report["skipped"] == ["Masks and local adjustments"]
+
+
+def test_an_absolute_white_balance_stays_absolute():
+    """A tungsten edit at 3200 K must not become a cooling of the camera's own balance."""
+    xmp = packet(b'crs:WhiteBalance="Custom" crs:Temperature="3200" crs:Tint="+5"')
+    recipe, report = di.recipe_from(xmp)
+    assert recipe.temperature == 0.0 and recipe.tint == 0.0 and recipe.wb is None
+    assert recipe.to_dict()["light"] == (3200.0, 5.0)
+    assert any(a.startswith("White balance") for a in report["approximate"])
+    as_shot, _ = di.recipe_from(packet(b'crs:WhiteBalance="As Shot" crs:Temperature="3200"'))
+    assert as_shot.to_dict()["light"] is None and as_shot.temperature == 0.0
+    far, report = di.recipe_from(
+        packet(b'crs:WhiteBalance="Custom" crs:Temperature="50000" crs:Tint="0"')
+    )
+    assert far.to_dict()["light"] == (15000.0, 0.0)
+    assert any("50000" in a and "15000" in a for a in report["approximate"])
+
+
+def test_what_is_dropped_or_approximated_is_reported():
+    attributes = (
+        b'crs:Dehaze="-30" crs:Exposure2012="+4.50" crs:ColorGradeGlobalHue="200"'
+        b' crs:ColorGradeGlobalSat="30" crs:ColorGradeShadowLum="-10"'
+        b' crs:ConvertToGrayscale="True" crs:PostCropVignetteAmount="-20" crs:GrainAmount="25"'
+        b' crs:RedHue="+10"'
+    )
+    recipe, report = di.recipe_from(packet(attributes))
+    assert recipe.dehaze == 0.0 and recipe.exposure == 3.0
+    assert "Dehaze" not in report["read"]
+    assert any(s.startswith("Dehaze") and "-30" in s for s in report["skipped"])
+    for label in (
+        "Global colour grade", "Colour grade luminance", "Black and white conversion",
+        "Vignette", "Grain", "Camera calibration",
+    ):  # fmt: skip
+        assert label in report["skipped"], label
+    said = " ".join(report["approximate"])
+    assert "4.5" in said and "+3" in said and "baseline" in said

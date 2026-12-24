@@ -1,0 +1,50 @@
+// What the Import page says about an import, apart from its markup.
+import type { ImportCounts } from './api.ts';
+
+export type Tone = 'ok' | 'dim' | 'warn' | 'err';
+export type Part = { id: 'stored' | 'duplicates' | 'unreadable' | 'failed'; label: string; n: number; tone: Tone };
+
+const PARTS: { id: Part['id']; label: string; tone: Tone }[] = [
+  { id: 'stored', label: 'stored', tone: 'ok' },
+  { id: 'duplicates', label: 'duplicates skipped', tone: 'dim' },
+  { id: 'unreadable', label: 'unreadable', tone: 'warn' },
+  { id: 'failed', label: 'failed', tone: 'err' }
+];
+
+/** The result line; empty until the run's outcome is written. A zero raises no alarm. */
+export function resultParts(c: ImportCounts): Part[] {
+  if (c.stored === undefined) return [];
+  return PARTS.map((p) => {
+    const n = c[p.id] ?? 0;
+    return { ...p, n, tone: n ? p.tone : 'dim' };
+  });
+}
+
+/** The names the engine listed, and how many it counted beyond them. */
+export function listed(count = 0, names: string[] = []) {
+  return { names, more: Math.max(0, count - names.length) };
+}
+
+/** One import's runs added up; `not_imported` and `unreadable_folders` sit on its first run only. */
+export function sumImports(all: ImportCounts[]): ImportCounts {
+  const done = all.filter((c) => c.stored !== undefined);
+  const add = (k: 'found' | 'stored' | 'duplicates' | 'unreadable' | 'failed' | 'not_imported' | 'unreadable_folders', from = all) =>
+    from.reduce((n, c) => n + (c[k] ?? 0), 0);
+  const out: ImportCounts = {
+    found: add('found'),
+    not_imported: add('not_imported'),
+    unreadable_folders: add('unreadable_folders'),
+    unreadable_names: all.flatMap((c) => c.unreadable_names ?? []),
+    failed_names: all.flatMap((c) => c.failed_names ?? []),
+    kept_in: all.find((c) => c.kept_in)?.kept_in
+  };
+  if (done.length) Object.assign(out, { stored: add('stored'), duplicates: add('duplicates'), unreadable: add('unreadable'), failed: add('failed') });
+  return out;
+}
+
+/** An import that did not start. A running one is not a failure: it ends by itself. */
+export function importError(status: number | undefined, message: string): { busy: boolean; text: string } {
+  // 503 is also a catalog whose folder is not there, which waiting does not end.
+  if (status === 503 && message.includes('already running')) return { busy: true, text: 'Busy: try again when it ends. An import is already running for this project.' };
+  return { busy: false, text: `The import did not start: ${message}` };
+}

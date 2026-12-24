@@ -4,11 +4,11 @@ XMP unless the export stripped metadata) (owner, 2026-12-24).
 
 What carries over: exposure, contrast, highlights, shadows, whites, blacks, saturation and
 vibrance, dehaze, the tone curve (master and per channel), HSL per colour, colour grading
-(shadows, midtones, highlights) and, approximately, white balance: Adobe stores Kelvin and tint
-against its own camera profile, Recce's sliders are relative to the camera's own. What has no
-control here yet is listed as skipped, never silently dropped: texture, clarity, sharpening, noise
-reduction, the parametric curve, masks, local adjustments and lens corrections. The result is
-close to the edit, not Adobe's rendering.
+(shadows, midtones, highlights) and white balance. A RAW edit states an absolute Kelvin and tint:
+the preset keeps them (`Recipe.light`), and each camera's matrix turns them into multipliers where
+the preset is applied; Adobe reads them against its own profile, so this is approximate. What has
+no control here is listed as skipped, and what is carried differently as approximate: nothing is
+dropped silently. The result is close to the edit, not Adobe's rendering.
 """
 
 from __future__ import annotations
@@ -17,19 +17,29 @@ import colorsys
 import re
 from pathlib import Path
 
-from recon.develop import CURVE_POINTS, HSL, Recipe
+from recon.develop import CURVE_POINTS, HSL, KELVIN_RANGE, TINT_RANGE, Recipe
 
 _PACKET = re.compile(rb"<x:xmpmeta.*?</x:xmpmeta>", re.S)
 # A profile ("Look") carries settings of its own, which are not the photograph's.
 _PROFILE = re.compile(r"<crs:Look>.*?</crs:Look>", re.S)
 _SEQUENCE = re.compile(r"<crs:(\w+)>\s*<rdf:Seq>(.*?)</rdf:Seq>", re.S)
 _PAIR = re.compile(r"<rdf:li>\s*(\d+)\s*,\s*(\d+)\s*</rdf:li>")
-_DAYLIGHT_K = 5500.0
 _SKIPPED = {
     "Texture": "Texture", "Clarity2012": "Clarity", "Sharpness": "Sharpening",
-    "LuminanceSmoothing": "Noise reduction", "ParametricShadows": "Parametric curve",
-    "ParametricDarks": "Parametric curve", "ParametricLights": "Parametric curve",
-    "ParametricHighlights": "Parametric curve",
+    "LuminanceSmoothing": "Noise reduction", "ColorNoiseReduction": "Noise reduction",
+    "ParametricShadows": "Parametric curve", "ParametricDarks": "Parametric curve",
+    "ParametricLights": "Parametric curve", "ParametricHighlights": "Parametric curve",
+    "ColorGradeGlobalSat": "Global colour grade", "ColorGradeGlobalLum": "Colour grade luminance",
+    "ColorGradeShadowLum": "Colour grade luminance",
+    "ColorGradeMidtoneLum": "Colour grade luminance",
+    "ColorGradeHighlightLum": "Colour grade luminance",
+    "SplitToningBalance": "Colour grade balance", "PostCropVignetteAmount": "Vignette",
+    "VignetteAmount": "Vignette", "GrainAmount": "Grain", "ShadowTint": "Camera calibration",
+    "RedHue": "Camera calibration", "RedSaturation": "Camera calibration",
+    "GreenHue": "Camera calibration", "GreenSaturation": "Camera calibration",
+    "BlueHue": "Camera calibration", "BlueSaturation": "Camera calibration",
+    "DefringePurpleAmount": "Defringe", "DefringeGreenAmount": "Defringe",
+    "LensManualDistortionAmount": "Manual lens correction",
 }  # fmt: skip
 _TONES = {"highlights": "Highlights2012", "shadows": "Shadows2012", "whites": "Whites2012",
           "blacks": "Blacks2012"}  # fmt: skip
@@ -116,6 +126,10 @@ def _points(written: str) -> tuple[tuple[float, float], ...] | None:
 def _skipped(found: dict[str, str]) -> list[str]:
     """Settings in use that have no control here yet."""
     out = {label for key, label in _SKIPPED.items() if _num(found, key)}
+    if found.get("ConvertToGrayscale") == "True":
+        out.add("Black and white conversion")
+    if found.get("HasCrop") == "True":
+        out.add("Crop")
     named = found.get("ToneCurveName2012", "Linear") not in ("Linear", "")
     if named and not found.get(_CURVES["curve"]):  # a curve's name without its points
         out.add("Tone curve")
@@ -123,7 +137,32 @@ def _skipped(found: dict[str, str]) -> list[str]:
         out.add("Masks and local adjustments")
     if found.get("LensProfileEnable") == "1":
         out.add("Lens profile")
+    if (dehaze := _num(found, "Dehaze")) < 0:
+        out.add(f"Dehaze {dehaze:g} (only removing haze is possible)")
     return sorted(out)
+
+
+def _light(found: dict[str, str], approx: list[str]) -> tuple[float, float] | None:
+    """An edit's absolute white balance, or None for "As Shot"."""
+    if found.get("WhiteBalance", "As Shot") == "As Shot" or "Temperature" not in found:
+        return None
+    written = _num(found, "Temperature"), _num(found, "Tint")
+    held = _clamp(written[0], *KELVIN_RANGE), _clamp(written[1], *TINT_RANGE)
+    note = "Adobe's Kelvin, read through the camera's own matrix; RAW only"
+    for name, was, now in zip(("Temperature", "Tint"), written, held, strict=True):
+        if was != now:
+            note += f"; {name} {was:g} held to {now:g}"
+    approx.append(f"White balance ({note})")
+    return held
+
+
+def _basics_notes(found: dict[str, str], approx: list[str]) -> None:
+    if exposure := _num(found, "Exposure2012"):
+        held = _clamp(exposure, -3, 3)
+        note = "" if held == exposure else f"{exposure:+g} EV held to {held:+g} EV; "
+        approx.append(f"Exposure ({note}Adobe's exposure baseline differs)")
+    if _num(found, "Vibrance"):
+        approx.append("Vibrance (as half as much saturation)")
 
 
 def recipe_from(data: bytes) -> tuple[Recipe, dict]:
@@ -135,21 +174,23 @@ def recipe_from(data: bytes) -> tuple[Recipe, dict]:
               **{key: name.title() for name, key in _TONES.items()},
               "Saturation": "Saturation", "Vibrance": "Vibrance", "Dehaze": "Dehaze"}  # fmt: skip
     for key, label in basics.items():
-        if _num(found, key):
+        value = _num(found, key)
+        if value and not (key == "Dehaze" and value < 0):
             read.append(label)
     temperature = tint = 0.0
+    light = None
     if "IncrementalTemperature" in found or "IncrementalTint" in found:  # a JPEG or TIFF edit
         temperature = _clamp(_num(found, "IncrementalTemperature") / 100, -1, 1)
         tint = _clamp(_num(found, "IncrementalTint") / 100, -1, 1)
         if temperature or tint:
             read.append("White balance")
-    elif found.get("WhiteBalance", "As Shot") != "As Shot" and "Temperature" in found:
-        temperature = _clamp((_num(found, "Temperature") - _DAYLIGHT_K) / 4500, -1, 1)
-        tint = _clamp(_num(found, "Tint") / 150, -1, 1)
-        approx.append("White balance (Adobe's Kelvin, read against daylight)")
+    elif (light := _light(found, approx)) is not None:
+        read.append("White balance")
+    _basics_notes(found, approx)
     grade = _grade(found)
     if any(grade):
         read.append("Colour grading")
+        approx.append("Colour grading (as a tint of each tonal range)")
     bent = {
         name: points
         for name, key in _CURVES.items()
@@ -157,6 +198,8 @@ def recipe_from(data: bytes) -> tuple[Recipe, dict]:
     }
     if bent:
         read.append("Tone curve")
+        if any(len(found[_CURVES[name]].split(";")) > CURVE_POINTS[1] for name in bent):
+            approx.append(f"Tone curve (thinned to {CURVE_POINTS[1]} points)")
     hsl = HSL(**{
         kind: tuple(
             round(_clamp(_num(found, key + colour) / 100, -1, 1), 3) for colour in _COLOURS
@@ -168,6 +211,7 @@ def recipe_from(data: bytes) -> tuple[Recipe, dict]:
     skipped = _skipped(found)
     recipe = Recipe(
         exposure=round(_clamp(_num(found, "Exposure2012"), -3, 3), 3),
+        light=light,
         temperature=round(temperature, 3),
         tint=round(tint, 3),
         contrast=round(_clamp(_num(found, "Contrast2012") / 100, -1, 1), 3),

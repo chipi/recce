@@ -9,13 +9,14 @@ the placing worker under this runtime's lock, and reads wait for the photograph 
 
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
-from recon.project import Project
+from recon.project import Project, ProjectError
 from recon.project.store import atomic_write
 from recon.service import renditions
 from recon.service.events import EventBus
@@ -59,6 +60,14 @@ class ProjectRuntime:
         self._count_lock = threading.Lock()
         self._session: PreviewLike | None = None
         self._rec_dir: Path | None = None
+        self._declared: set[str] = set()
+        # (run, photograph) already on its way into the session: replayed or live, never both.
+        self._fed: set[tuple[str, str]] = set()
+        self._replay: threading.Thread | None = None
+        self._replay_checked = False
+        self._replay_progress: tuple[int, int] | None = None
+        # Runs that ended while older photographs were still being replayed.
+        self._ends_waiting: list[str] = []
         # Kept in memory only: a bearer token for a Recce server is not written to the project.
         self.server: tuple[str, str] | None = None
 
@@ -69,8 +78,88 @@ class ProjectRuntime:
         with self._session_lock:
             if self._session is None:
                 _, self._rec_dir = self.project.new_reconstruction("preview")
-                self._session = self._factory(self._rec_dir)
+                session = self._factory(self._rec_dir)
+                # Every run the project has, so a run open across a restart keeps its convention.
+                for run_id in self.project.run_ids():
+                    self._declare(session, run_id, self.project.run(run_id)["header"])
+                self._session = session
             return self._session
+
+    def _declare(self, session: PreviewLike, run_id: str, header: dict) -> list[dict] | None:
+        with self._count_lock:
+            if run_id in self._declared:
+                return None
+            self._declared.add(run_id)
+        try:
+            return session.start_run(run_id, header)
+        except Exception:
+            log.exception("start_run failed for %s", run_id)
+            return None
+
+    def _claim(self, run_id: str, photo_id: str) -> bool:
+        with self._count_lock:
+            if (run_id, photo_id) in self._fed:
+                return False
+            self._fed.add((run_id, photo_id))
+            return True
+
+    def _rebuild(self) -> None:
+        """At the first use of a new session, put the photographs the project already holds back
+        into it (a restarted Studio), one at a time, so a capture going on is not made to wait."""
+        with self._count_lock:
+            if self._replay_checked or self._session is not None:
+                return
+            try:
+                runs = {r: self.project.run(r) for r in self.project.run_ids()}
+                photos = self.project.photos()
+            except (sqlite3.Error, ProjectError, OSError):
+                # The photograph in hand must still go in; the next one tries again.
+                log.warning("cannot rebuild the preview of %s", self.project.id, exc_info=True)
+                return
+            stored = [
+                p
+                for p in photos
+                # Held ones were never in the preview, or failed there.
+                if "held" not in p["record"]
+                and p["record"].get("intrinsics")
+                and (p["run"], p["id"]) not in self._fed
+            ]
+            self._replay_checked = True
+            if not stored:
+                return
+            self._replay_progress = (0, len(stored))
+            self._replay = threading.Thread(
+                target=self._replay_stored,
+                args=(stored, runs),
+                name=f"rebuild-{self.project.id}",
+                daemon=True,
+            )
+            self._replay.start()
+
+    def _replay_stored(self, stored: list[dict], runs: dict[str, dict]) -> None:
+        total = len(stored)
+        try:
+            for done, photo in enumerate(stored, 1):
+                if self._closed:
+                    return
+                run_id, photo_id = photo["run"], photo["id"]
+                if self._claim(run_id, photo_id):
+                    path = self.project.run_dir(run_id) / "images" / photo_id
+                    convention = runs[run_id]["pose_convention"]
+                    self._feed(path, photo["record"], run_id, convention).result()
+                self._replay_progress = (done, total)
+                self.publish("preview_rebuild", {"done": done, "total": total})
+        except (Exception, CancelledError):  # shutting down, or a catalog that went away
+            log.warning("rebuilding the preview of %s stopped", self.project.id, exc_info=True)
+        finally:
+            with self._count_lock:
+                self._replay_progress = None
+                waiting, self._ends_waiting = self._ends_waiting, []
+            try:
+                for run_id in waiting:
+                    self._end(run_id)
+            except RuntimeError:  # shut down meanwhile
+                pass
 
     @property
     def _split(self) -> bool:
@@ -91,14 +180,16 @@ class ProjectRuntime:
             self.publish(event_type, data)
 
     def submit_start(self, run_id: str, header: dict):
+        self._rebuild()
+
         def work() -> None:
             try:
                 session = self._ensure_session()
                 if self._split:
-                    events = session.start_run(run_id, header)
+                    events = self._declare(session, run_id, header)
                 else:
                     with self.lock:
-                        events = session.start_run(run_id, header)
+                        events = self._declare(session, run_id, header)
                 self._emit(events)
             except Exception:
                 log.exception("start_run failed for %s", run_id)
@@ -106,6 +197,13 @@ class ProjectRuntime:
         return self.placer.submit(work)
 
     def submit_photo(self, image_path: Path, record: dict, run_id: str, convention: dict | None):
+        # Claimed first: the replay must not list this one as an old photograph and send it too.
+        mine = self._claim(run_id, image_path.name)
+        self._rebuild()
+        if mine:
+            self._feed(image_path, record, run_id, convention)
+
+    def _feed(self, image_path: Path, record: dict, run_id: str, convention: dict | None):
         received = time.monotonic()
         photo_id = image_path.name
         run_dir = image_path.parent.parent
@@ -232,7 +330,16 @@ class ProjectRuntime:
 
         self.surfacer.submit(work)
 
-    def submit_end(self, run_id: str):
+    def submit_end(self, run_id: str) -> None:
+        self._rebuild()
+        with self._count_lock:
+            if self._replay_progress is not None:
+                # Its verdicts must see the older photographs: the replay ends it.
+                self._ends_waiting.append(run_id)
+                return
+        self._end(run_id)
+
+    def _end(self, run_id: str):
         def work() -> None:
             events: list[dict] = []
             # A refresh queued by the last photographs lands before the run's verdict, not after.
@@ -276,6 +383,8 @@ class ProjectRuntime:
         self.project.set_reconstruction_status(self._rec_dir.name, "done")
 
     def drain(self) -> None:
+        if self._replay is not None:
+            self._replay.join()
         self.placer.submit(lambda: None).result()
         self.executor.submit(lambda: None).result()
         self.surfacer.submit(lambda: None).result()
@@ -306,6 +415,9 @@ class ProjectRuntime:
         for h in snap.get("held") or []:
             held.setdefault((h.get("run_id"), h["photo_id"]), h)
         snap["held"] = list(held.values())
+        progress = self._replay_progress
+        if progress is not None:
+            snap["rebuilding"] = {"done": progress[0], "total": progress[1]}
         if snap.get("surface"):
             snap["surface"] = {
                 **snap["surface"],

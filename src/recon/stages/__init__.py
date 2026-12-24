@@ -94,7 +94,7 @@ STAGES: dict[str, Stage] = {
         # The living room's fusion and texture peaked at 5.5 GB together (scripts/texture_run.py).
         Stage(
             "mesh/tsdf",
-            "3",
+            "4",
             ("cpu", "cuda", "mps", "rocm"),
             _mesh_tsdf,
             tools=("open3d",),
@@ -103,7 +103,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/textured",
-            "1",
+            "2",
             ("cpu", "cuda", "mps", "rocm"),
             _mesh_textured,
             tools=("open3d",),
@@ -112,7 +112,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "2",
+            "3",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
@@ -121,7 +121,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "1",
+            "2",
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
@@ -130,14 +130,14 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "splat/brush",
-            "1",
+            "2",
             ("mps", "cuda"),
             _splat_brush,
             tools=("brush",),
             memory_base_gb=4.0,
             memory_per_photo_gb=0.02,
         ),
-        Stage("datasheet/full", "5", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
+        Stage("datasheet/full", "6", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }
 

@@ -46,10 +46,7 @@ def test_the_catalogue_is_the_contracts_table():
             assert set(setting) <= {"key", "label", "type", "choices", "default"}
             assert setting["type"] in ("choice", "number", "text")
     develop = next(s for s in cat["steps"] if s["id"] == "develop")
-    assert [(x["key"], x["default"]) for x in develop["settings"]] == [
-        ("preset", "neutral"),
-        ("look", None),
-    ]
+    assert [(x["key"], x["default"]) for x in develop["settings"]] == [("look", None)]
 
 
 def test_the_system_set_resolves_and_never_switches_on_what_is_not_built():
@@ -68,7 +65,7 @@ def test_the_system_set_resolves_and_never_switches_on_what_is_not_built():
 def test_resolve_fills_the_defaults():
     steps = wf.resolve({"steps": {"fused": {"on": True}}})
     assert steps["fused"] == {"on": True, "settings": {"min_confidence": 1}, "nodes": None}
-    assert steps["develop"]["settings"] == {"preset": "neutral", "look": None}
+    assert steps["develop"]["settings"] == {"look": None}
     assert steps["groups"]["on"] is True  # mandatory is on, built or not
 
 
@@ -87,7 +84,7 @@ def test_resolve_fills_the_defaults():
         ({"fused": {"settings": {"min_confidence": 7}}}, "min_confidence"),
         ({"fused": {"settings": {"min_confidence": "1"}}}, "min_confidence"),
         ({"sfm": {"settings": {"pairs": "all"}}}, "pairs"),
-        ({"develop": {"settings": {"preset": None}}}, "preset"),
+        ({"develop": {"settings": {"look": 3}}}, "look"),
         ({"sfm": {"on": "yes"}}, "on"),
         ({"sfm": {"colour": 1}}, "unknown field"),
         ({"sfm": []}, "must be an object"),
@@ -101,7 +98,7 @@ def test_validation_says_what_is_wrong(steps, match):
 
 def test_the_contracts_example_file_resolves():
     steps = {
-        "develop": {"on": True, "settings": {"preset": "underwater-lights", "look": None}},
+        "develop": {"on": True, "settings": {"look": "underwater-lights"}},
         "sfm": {"on": True, "settings": {"pairs": "auto"}, "nodes": None},
         "dense": {"on": True, "settings": {}, "nodes": ["x3"]},
     }
@@ -253,28 +250,41 @@ def test_suggest(files, expected):
 
 def test_the_raw_and_underwater_system_workflows_develop():
     got = {
-        w["id"]: (step["on"], step["settings"]["preset"])
+        w["id"]: (step["on"], step["settings"]["look"])
         for w in wf.SYSTEM_WORKFLOWS
         for step in [wf.resolve(w)["develop"]]
     }
     assert got == {
-        "iphone": (False, "neutral"),
-        "camera": (False, "neutral"),
-        "action": (False, "neutral"),
-        "dslr": (True, "neutral"),
+        "iphone": (False, None),
+        "camera": (False, None),
+        "action": (False, None),
+        "dslr": (True, None),
         "uw-dslr": (True, "underwater-lights"),
         "uw-action": (True, "underwater-lights"),
-        "drone": (False, "neutral"),
+        "drone": (False, None),
     }
 
 
 def test_a_preset_is_checked_where_a_workflow_is_written(tmp_path):
     store = wf.WorkflowStore(tmp_path, presets=lambda: ["warm-abc"])
     made = store.create("Mine")
-    step = {"develop": {"on": True, "settings": {"preset": "warm-abc", "look": "daylight"}}}
+    step = {"develop": {"on": True, "settings": {"look": "warm-abc"}}}
     assert store.save(made["id"], step)["version"] == 2
-    for bad in ({"preset": "nope"}, {"look": "nope"}):
-        with pytest.raises(wf.WorkflowError, match="preset"):
-            store.save(made["id"], {"develop": {"settings": bad}})
+    with pytest.raises(wf.WorkflowError, match="preset"):
+        store.save(made["id"], {"develop": {"settings": {"look": "nope"}}})
     # A preset deleted since leaves the workflow readable.
     assert wf.resolve(wf.WorkflowStore(tmp_path).get(made["id"]))["develop"]["on"] is True
+
+
+@pytest.mark.parametrize(
+    ("stored", "look"),
+    [
+        ({"preset": "underwater-blue"}, "underwater-blue"),
+        ({"preset": "underwater-blue", "look": "daylight"}, "daylight"),
+        ({"preset": "neutral"}, None),
+        ({"preset": "neutral", "look": "daylight"}, "daylight"),
+    ],
+)
+def test_a_workflow_written_with_a_preset_reads_it_as_its_look(stored, look):
+    steps = wf.resolve({"steps": {"develop": {"on": True, "settings": stored}}})
+    assert steps["develop"]["settings"] == {"look": look}

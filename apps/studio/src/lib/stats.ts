@@ -85,3 +85,7 @@ export function when(iso: string, now = Date.now()) {
   if (days < 14) return `${days} days ago`;
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 }
+
+export function rebuildWords({ done, total }: { done: number; total: number }) {
+  return `Rebuilding the preview: ${done} of ${total} ${total === 1 ? 'photograph' : 'photographs'}`;
+}

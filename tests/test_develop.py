@@ -49,6 +49,25 @@ def test_saturation_keeps_grey_and_spreads_colour():
     assert set(develop.apply(grey(0.18), Recipe(saturation=1.0)).ravel()) == {118}
 
 
+def test_a_stored_entry_migrates_to_a_neutral_matching():
+    creative = Recipe(wb=(2.0, 1.0, 1.5), exposure=0.5, contrast=0.2).to_dict() | {"recipe": 2}
+    entry = {"preset": "neutral", "level": {}, "matching": creative, "look": None}
+    moved = develop.migrate_entry(entry)
+    assert Recipe.from_dict(moved["matching"]) == Recipe(wb=(2.0, 1.0, 1.5), exposure=0.5)
+    assert moved["look"]["contrast"] == 0.2 and moved["matching"]["recipe"] == 3
+    assert develop.migrate_entry(moved) is moved
+    own = Recipe(saturation=0.1).to_dict()
+    assert develop.migrate_entry(entry | {"look": own})["look"] == own
+    plain = Recipe(exposure=0.2).to_dict() | {"recipe": 2}
+    assert develop.migrate_entry(entry | {"matching": plain})["look"] is None
+    # Without sensor data a person's shift is their white balance; a preset's is its look.
+    shifted = Recipe(temperature=0.3).to_dict() | {"recipe": 2}
+    assert develop.migrate_entry(entry | {"matching": shifted})["matching"]["temperature"] == 0.3
+    daylight = develop.PRESETS["daylight"].to_dict() | {"recipe": 2}
+    moved = develop.migrate_entry(entry | {"preset": "daylight", "matching": daylight})
+    assert moved["matching"]["temperature"] == 0.0 and moved["look"]["temperature"] == 0.1
+
+
 def test_a_recipe_round_trips_and_names_its_rendition():
     recipe = replace(develop.PRESETS["underwater-blue"], wb=(1.9, 1.0, 1.5))
     again = Recipe.from_dict(recipe.to_dict())
@@ -58,8 +77,11 @@ def test_a_recipe_round_trips_and_names_its_rendition():
 
 
 def test_one_exposure_for_a_group_brings_its_median_to_middle_grey():
-    assert develop.exposure_for([0.09, 0.09, 0.5]) == pytest.approx(1.0)
-    assert develop.exposure_for([0.0]) == 0.0
+    assert develop.exposure_for([0.09, 0.09, 0.5], [0.3, 0.3, 0.9]) == pytest.approx(1.0)
+    assert develop.exposure_for([0.0], [0.0]) == 0.0
+    # Highlights near white stop the brightening; a bright set is darkened all the same.
+    assert develop.exposure_for([0.09], [0.95]) == 0.0
+    assert develop.exposure_for([0.36], [1.0]) == pytest.approx(-1.0)
 
 
 def test_a_jpeg_takes_the_same_recipe_in_reduced_form(tmp_path):
@@ -202,7 +224,7 @@ def test_a_version_1_recipe_loads_neutral_in_the_new_fields():
     got = Recipe.from_dict(old)
     assert got == Recipe(wb=(2.0, 1.0, 1.5), exposure=0.5)
     assert got.curve == got.curve_b == ((0.0, 0.0), (1.0, 1.0))
-    assert got.hsl == develop.HSL() and got.shadows == 0.0 and got.to_dict()["recipe"] == 2
+    assert got.hsl == develop.HSL() and got.shadows == 0.0 and got.to_dict()["recipe"] == 3
 
 
 def test_the_key_changes_with_every_new_field_and_is_stable_otherwise():
@@ -303,3 +325,77 @@ def test_a_real_nefs_white_balance_in_kelvin_and_a_picked_neutral():
     lin = develop.linear(path, wb, half=True)
     mean = lin[y - 8 : y + 9, x - 8 : x + 9].reshape(-1, 3).mean(axis=0)
     assert mean == pytest.approx([mean[1]] * 3, rel=0.02)
+
+
+def jpeg_of(tmp_path, name: str, image: np.ndarray) -> Path:
+    path = tmp_path / name
+    Image.fromarray(image.astype(np.uint8)).save(path, quality=100, subsampling=0)
+    return path
+
+
+def test_auto_exposure_of_a_dark_frame_is_bounded(tmp_path):
+    path = jpeg_of(tmp_path, "dark.jpg", np.full((64, 64, 3), 7))  # linear 0.002
+    assert develop.group_recipe([path]).exposure == pytest.approx(2.0)
+
+
+def test_auto_exposure_on_a_black_backdrop_keeps_the_subjects_highlights(tmp_path):
+    image = np.zeros((64, 64, 3))
+    image[:, :24] = 225  # the subject, linear 0.75, under half of the frame
+    ev = develop.group_recipe([jpeg_of(tmp_path, "backdrop.jpg", image)]).exposure
+    assert 0.0 <= ev <= np.log2(0.95 / 0.75) + 0.02
+
+
+def test_auto_exposure_of_a_normal_scene_brings_its_median_to_middle_grey(tmp_path):
+    image = np.full((64, 64, 3), 85)  # linear 0.09
+    image[:, :8] = 160
+    path = jpeg_of(tmp_path, "scene.jpg", image)
+    assert develop.group_recipe([path]).exposure == pytest.approx(1.0, abs=0.05)
+
+
+class FakeRaw:
+    """A camera-space patch developed the way LibRaw does it: white balance, then the camera's
+    matrix, then negatives clipped to zero."""
+
+    MATRIX = np.array([[1.8, -0.8, 0.0], [-0.2, 1.4, -0.2], [0.0, -0.5, 1.5]])
+    camera_whitebalance = (2.0, 1.0, 1.5, 0.0)
+
+    def __init__(self, asked: list[dict], camera=(0.05, 0.4, 0.2)):
+        self.asked, self.camera = asked, np.array(camera)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def postprocess(self, **params):
+        self.asked.append(params)
+        wb = params.get("user_wb") or self.camera_whitebalance
+        rgb = self.MATRIX @ (self.camera * np.array(wb[:3]))
+        return np.full((4, 4, 3), np.round(np.clip(rgb, 0, 1) * 65535), np.uint16)
+
+
+@pytest.fixture
+def fake_raw(monkeypatch):
+    import rawpy
+
+    asked: list[dict] = []
+    monkeypatch.setattr(rawpy, "imread", lambda path: FakeRaw(asked))
+    return asked
+
+
+def test_red_is_restored_before_the_matrix_can_clip_it(fake_raw):
+    path = Path("patch.nef")
+    plain = np.asarray(develop.develop(path, Recipe(wb=(2.0, 1.0, 1.5))))
+    assert plain[0, 0, 0] == 0  # the matrix takes all the red
+    restored = np.asarray(develop.develop(path, Recipe(wb=(2.0, 1.0, 1.5), red=2.0)))
+    assert restored[0, 0, 0] > 0
+    assert np.asarray(develop.develop(path, Recipe(red=2.0)))[0, 0, 0] > 0  # as shot
+
+
+def test_libraw_never_rescales_a_frame_by_its_own_maximum(fake_raw):
+    path = Path("patch.nef")
+    develop.linear(path)
+    develop.linear(path, (2.0, 1.0, 1.5), half=True)
+    develop.camera_linear(path)
+    assert [p.get("adjust_maximum_thr") for p in fake_raw] == [0.0, 0.0, 0.0]

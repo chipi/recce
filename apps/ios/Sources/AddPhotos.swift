@@ -99,9 +99,10 @@ struct AddPhotosView: View {
 
     @ViewBuilder private var outcome: some View {
         Section {
-            Text(PhotoSending.outcome(sent: sending.sent, total: sending.total, project: projectName))
-            ForEach(Array(sending.problems.prefix(3).enumerated()), id: \.offset) { MessageLine(text: $0.element) }
-            if sending.problems.count > 3 { MessageLine(text: "And \(sending.problems.count - 3) more.") }
+            Text(sending.headline(project: projectName))
+            if let detail = sending.detail {
+                Text(detail).font(.footnote).foregroundStyle(sending.report.troubled ? Color.red : Color.secondary)
+            }
         }
         Section {
             Button("Done") { dismiss() }

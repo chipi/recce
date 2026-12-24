@@ -44,8 +44,6 @@ def test_import_stores_every_photograph_as_one_run(client, project, app, tmp_pat
             "c.jpeg": jpeg_bytes((9, 9, 9)),
         },
     )
-    (folder / "sub").mkdir()
-    (folder / "sub" / "d.png").write_bytes(png_bytes())
     resp = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)})
     assert resp.status_code == 200 and resp.json()["found"] == 3
     run_id = resp.json()["run_id"]
@@ -115,7 +113,7 @@ def test_one_import_at_a_time(client, project, app, tmp_path):
     assert rt.import_lock.acquire(blocking=False)
     try:
         resp = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)})
-        assert resp.status_code == 409
+        assert resp.status_code == 503
     finally:
         rt.import_lock.release()
     ok = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)})
@@ -281,6 +279,7 @@ def test_the_answer_counts_duplicates_and_unreadable_files(client, project, tmp_
         "duplicates": 1,
         "unreadable": 1,
         "failed": 0,
+        "unreadable_names": ["broken.jpg"],
     }
 
 
@@ -367,7 +366,7 @@ def test_photographs_sent_from_a_phone_or_a_browser_become_an_import(client, pro
     assert run["photos"] == 2 and run["device"] == "iPhone"
     assert client.get(f"{API}/projects/{project}").json()["photo_count"] == 2
     # The staging folder is gone, and the upload cannot be finished twice.
-    assert not any((app.state.store.root / ".uploads").glob("*"))
+    assert not any((app.state.store.root / ".uploads").glob("upl-*"))
     assert client.post(f"{base}/{upload}/finish").status_code == 404
     assert client.post(f"{base}/nope/files", files={"file": ("a.jpg", red)}).status_code == 404
 

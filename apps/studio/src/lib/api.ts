@@ -58,8 +58,14 @@ export type RenderNode = {
   task: { job_id: string; stage: string; created_at: number; attempts: number } | null;
   done: number;
   failed: number;
+  /** What the pairing may do; null for one made before roles. */
+  role?: 'studio' | 'node' | null;
+  /** Stage to the version the node runs. */
+  versions?: Record<string, string>;
+  /** Stages whose version is not the server's: the server gives the node no task of these. */
+  behind?: string[];
 };
-export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[] };
+export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[]; reason?: string };
 export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[]; studio_build?: string | null };
 export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
 
@@ -83,7 +89,8 @@ export type Catalogue = { phases: Phase[]; steps: CatalogueStep[] };
 export type StepState = { on: boolean; settings: Record<string, SettingValue>; nodes: string[] | null };
 export type WorkflowSteps = Record<string, StepState>;
 export type UsedBy = Record<string, { id: string; name: string }[]>;
-export type WorkflowSummary = { id: string; name: string; system: boolean; version: number; description: string; used_by: UsedBy };
+/** `used_elsewhere`: projects of other catalogs that record the workflow. */
+export type WorkflowSummary = { id: string; name: string; system: boolean; version: number; description: string; used_by: UsedBy; used_elsewhere?: number };
 export type Workflow = {
   id: string;
   name: string;
@@ -110,7 +117,16 @@ export type PhotoInfo = {
 /** What a model export made (recon.export). */
 export type ModelExportReport = {
   formats: string[];
-  print?: { size_mm: number[]; pieces: number; watertight: boolean; volume_cm3: number; base: boolean; fill: string; wall_mm: number | null };
+  print?: {
+    size_mm: number[]; pieces: number; watertight: boolean; volume_cm3: number; base: boolean; fill: string; wall_mm: number | null;
+    /** The wall as made: a whole number of voxels, never thinner than asked. */
+    wall_mm_actual?: number | null;
+    connected_parts?: number;
+    /** Null when the grid is too coarse to tell. */
+    thinner_than_wall?: boolean | null;
+    /** Set when no print file was written, with the reason. */
+    error?: string;
+  };
 };
 
 /** What to change in the next capture (recon.advice). */
@@ -167,7 +183,11 @@ export interface EngineStat {
   max_s: number;
 }
 
+/** Stored photographs being fed to the preview again. */
+export type Rebuild = { done: number; total: number };
+
 export interface Snapshot {
+  rebuilding?: Rebuild;
   /** The last event the engine had published when it took the snapshot. */
   seq?: number;
   scale_state: string;
@@ -216,8 +236,10 @@ export interface GapsDoc {
 
 /** How a light group's photographs are developed; every number 0 leaves it as it is. */
 export interface Recipe {
-  recipe: 2;
+  recipe: 3;
   wb: [number, number, number] | null;
+  /** An absolute white balance (Kelvin, tint) that no camera has turned into `wb` yet: what an imported preset carries. */
+  light?: [number, number] | null;
   exposure: number;
   temperature: number;
   tint: number;
@@ -247,6 +269,12 @@ export interface KelvinTint {
   tint: number;
 }
 
+/** White balance as the server states it: beyond Kelvin and tint, the multipliers are the truth. */
+export interface Balance extends KelvinTint {
+  out_of_range?: boolean;
+  wb?: number[];
+}
+
 export interface DevelopPreset {
   id: string;
   name: string;
@@ -273,7 +301,9 @@ export interface LightGroup {
   samples: DevelopSample[];
   renditions: { matching_mb: number; count: number };
   /** Null for a `reduced` group: it has no sensor white balance to state in kelvin. */
-  white_balance?: (KelvinTint & { as_shot: KelvinTint; look?: KelvinTint | null }) | null;
+  white_balance?: (Balance & { as_shot: Balance; look?: Balance | null }) | null;
+  /** The white balance and exposure measured on the group, which its matching rendition starts at. */
+  level?: { wb: [number, number, number] | null; exposure: number };
 }
 
 export interface DevelopView {
@@ -285,8 +315,10 @@ export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface JobStage {
   stage: string;
-  state: 'waiting' | JobState;
+  state: 'waiting' | 'waiting for a node' | JobState;
   attempts: number;
+  /** Why no node takes it, with the state 'waiting for a node'. */
+  reason?: string;
 }
 
 export interface Job {
@@ -337,7 +369,20 @@ export interface ImportCounts {
   duplicates?: number;
   unreadable?: number;
   failed?: number;
+  /** At most 100 of each; the counts above are whole. */
+  unreadable_names?: string[];
+  failed_names?: string[];
+  /** The staging folder kept because a file failed. */
+  kept_in?: string;
+  /** Left out by the limit of one import. */
+  not_imported?: number;
+  unreadable_folders?: number;
 }
+
+export type ImportAnswer = { run_id: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string };
+
+/** A paired phone; times are epoch seconds, null when never recorded. */
+export type PairedPhone = { id: string; client_name: string; paired_at: number | null; last_used_at: number | null };
 
 export interface ImportRun {
   run_id: string;
@@ -411,6 +456,7 @@ export type StudioEvent =
   | { type: 'photo_held'; data: { photo_id: string; run_id?: string; reason: string; detail?: string } }
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; left_out?: Record<string, number>; photo_id?: string; latency_ms?: number } }
   | { type: 'run_ended'; data: { run_id?: string } }
+  | { type: 'preview_rebuild'; data: Rebuild }
   | { type: 'job_status'; data: { job_id: string; state: JobState; progress: number; stages?: JobStage[] } };
 
 /** An event as it came off the stream, with the engine's sequence number when it sent one. */
@@ -443,6 +489,8 @@ export const api = {
     if (!res.ok) await fail(res);
     return await res.blob();
   },
+  pairings: (signal?: AbortSignal) => request<{ pairings: PairedPhone[] }>('/pairings', { signal }),
+  removePairing: (id: string) => send(`/pairings/${enc(id)}`, { method: 'DELETE' }),
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
   /** A sheet of scale markers (recon.markers), opened for printing; each sheet a new pair of IDs. */
   async markerSheet(first?: number) {
@@ -533,7 +581,7 @@ export const api = {
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
   importFolder: (id: string, folder: string, workflow?: { id: string }) =>
-    request<{ run_id: string; found: number; runs: ImportRun[] }>(`/projects/${id}/import`, json({ folder, workflow })),
+    request<ImportAnswer>(`/projects/${id}/import`, json({ folder, workflow })),
   workflows: (signal?: AbortSignal) => request<WorkflowList>('/workflows', { signal }),
   workflow: (id: string, version?: number, signal?: AbortSignal) =>
     request<Workflow>(`/workflows/${enc(id)}${version === undefined ? '' : `?version=${version}`}`, { signal }),

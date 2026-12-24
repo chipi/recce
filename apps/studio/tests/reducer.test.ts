@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState } from '../src/lib/reducer.ts';
+import { rebuildWords } from '../src/lib/stats.ts';
 import type { Camera, Sequenced, Snapshot } from '../src/lib/api.ts';
 
 const cam = (id: string, over: Partial<Camera> = {}): Camera => ({
@@ -178,4 +179,12 @@ test('a flagged photograph drawn at its phone pose keeps its reason through a sn
   const held = { photo_id: '1.png', run_id: 'run-a', reason: 'disagrees_with_device' };
   applySnapshot(s, p, { ...snapshot([cam('1.png')], 5), held: [held] });
   assert.deepEqual(s.held, [held]);
+});
+
+test('a preview rebuild is followed and ends with its last photograph', () => {
+  const s = emptyState(), p = emptyPoints();
+  applyEvent(s, p, { type: 'preview_rebuild', data: { done: 120, total: 800 } });
+  assert.equal(rebuildWords(s.rebuilding!), 'Rebuilding the preview: 120 of 800 photographs');
+  applyEvent(s, p, { type: 'preview_rebuild', data: { done: 800, total: 800 } });
+  assert.equal(s.rebuilding, null);
 });

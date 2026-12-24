@@ -11,6 +11,14 @@ texture. It is sized so its longest side has the asked length in millimetres, an
 larger than the printer's bed, into pieces cut and capped to stay closed. Prints are written as
 STL (shape) and 3MF with a colour per triangle (lib3mf, the 3MF Consortium's library).
 
+Up axes. This is the one place they are written down.
+- A product GLB (mesh, mesh_textured, mesh_dense) is y-up, as glTF asks, whether its vertices are
+  turned or a node transform turns them.
+- Recce's own working frame, and its `products/mesh.ply` and `splat.ply`, are z-up.
+- Exports: GLB, OBJ and PLY are y-up (glTF's rule; OBJ's and PLY's usual reading in the Studio's
+  viewer's family of tools and in Sketchfab). STL and 3MF are z-up, as slicers expect.
+Loading turns a model z-up; the plain writers turn it back.
+
 Poisson reconstruction was tried first and does not close an open scan: it extends the open sheet
 to the edge of its working volume.
 """
@@ -29,8 +37,12 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 from skimage import measure
 
+from recon.capture_set import YUP_TO_ZUP
+
 PLAIN = ("obj", "ply", "glb")
 PRINT = ("stl", "3mf")
+# The finest grid a shell wall may ask for: beyond it the voxels do not fit a small machine.
+MAX_SHELL_VOXELS = 500
 
 
 @dataclass
@@ -38,22 +50,33 @@ class PrintSpec:
     size_mm: float = 150.0  # the longest side
     base: bool = True  # cut flat at the floor and capped
     bed_mm: tuple[float, float, float] | None = None  # split into pieces that fit
-    voxels: int = 320  # across the longest side: 0.5 mm on a 150 mm print
+    voxels: int = 320  # across the longest side, at least; a shell wall may refine it
     # "shell": the surface thickened to wall_mm on a base slab (rooms, structures, wrecks);
     # "down": each column solid to the base (a reef, a seabed); "enclosed": scanned all round.
     fill: str = "shell"
     wall_mm: float = 2.0
 
 
-def load(glb: bytes | Path) -> list[trimesh.Trimesh]:
-    """The meshes of a product GLB, each with its own texture (a textured mesh is one mesh per
-    texture page)."""
+def _turned(meshes: list[trimesh.Trimesh], rotation: np.ndarray) -> list[trimesh.Trimesh]:
+    transform = np.eye(4)
+    transform[:3, :3] = rotation
+    out = [m.copy() for m in meshes]
+    for m in out:
+        m.apply_transform(transform)
+    return out
+
+
+def load(glb: bytes | Path, up: str = "y") -> list[trimesh.Trimesh]:
+    """The meshes of a GLB whose up axis is `up`, turned z-up, each with its own texture (a
+    textured mesh is one mesh per texture page)."""
+    if up not in ("y", "z"):
+        raise ValueError(f"up is 'y' or 'z', not {up!r}")
     data = glb.read_bytes() if isinstance(glb, Path) else glb
     scene = trimesh.load(io.BytesIO(data), file_type="glb", force="scene")
     meshes = [g for g in scene.dump() if isinstance(g, trimesh.Trimesh) and len(g.faces)]
     if not meshes:
         raise ValueError("the model holds no mesh")
-    return meshes
+    return _turned(meshes, np.array(YUP_TO_ZUP)) if up == "y" else meshes
 
 
 def _vertex_colours(mesh: trimesh.Trimesh) -> np.ndarray:
@@ -98,53 +121,100 @@ def _colours_at(mesh: trimesh.Trimesh, points: np.ndarray, faces: np.ndarray) ->
 
 
 def watertight(meshes: list[trimesh.Trimesh], spec: PrintSpec) -> trimesh.Trimesh:
-    """A closed, coloured solid from the model on a voxel grid. `fill="down"` fills each column
-    from the base up to the surface (a reef, a wreck, a seabed: scans open underneath; small holes
-    are bridged from neighbouring columns); `fill="enclosed"` fills only what the surface encloses
-    (an object scanned all round). Marching cubes makes the surface, closed by construction."""
+    """A closed, coloured solid from the z-up model on a voxel grid. `fill="down"` fills each
+    column from the base up to the surface (a reef, a wreck, a seabed: scans open underneath;
+    small holes are bridged from neighbouring columns); `fill="enclosed"` fills only what the
+    surface encloses (an object scanned all round). Marching cubes makes the surface, closed by
+    construction."""
+    return _voxel_solid(meshes, spec)[0]
+
+
+def _shell_grid(spec: PrintSpec) -> tuple[int, int]:
+    """Voxels across the model and the dilation radius, chosen so the wall is a whole, odd number
+    of voxels: the printed wall is then never thinner than asked, and as asked unless the grid
+    would pass MAX_SHELL_VOXELS. Sizing counts the wall's own voxels, which widen the print."""
+    size = spec.size_mm
+    finest = max(spec.voxels, MAX_SHELL_VOXELS)
+    wall = max(spec.wall_mm, size / finest)
+    k = max(1, int(np.ceil((wall / (size / spec.voxels) - 1) / 2 - 1e-9)))
+    across = int(size * (2 * k + 1) / wall) - (2 * k + 1)
+    if across > finest:
+        across = finest
+        k = max(1, int(np.ceil((wall * across / max(size - wall, 1) - 1) / 2 - 1e-9)))
+    return max(across, 16), k
+
+
+def _voxel_solid(meshes: list[trimesh.Trimesh], spec: PrintSpec):
+    """The solid's mesh, its voxels, their size in model units and the shell's radius."""
     mesh = _shape(meshes)
-    pitch = mesh.extents.max() / spec.voxels
+    across, k = _shell_grid(spec) if spec.fill == "shell" else (spec.voxels, 0)
+    pitch = mesh.extents.max() / across
     count = int(min(3_000_000, max(100_000, 6 * mesh.area / pitch**2)))
     points, colours = _sample(meshes, count)
-    origin = mesh.bounds[0] - 2 * pitch
+    pad = k + 3  # room for the wall and the closing on every side
+    origin = mesh.bounds[0] - (pad + 0.5) * pitch  # a flat side lies mid-voxel, one layer thick
     idx = np.floor((points - origin) / pitch).astype(int)
-    shape = idx.max(axis=0) + 3
+    shape = idx.max(axis=0) + 1 + pad
     occ = np.zeros(shape, dtype=bool)
     occ[idx[:, 0], idx[:, 1], idx[:, 2]] = True
     if spec.fill == "enclosed":
-        solid = ndimage.binary_fill_holes(ndimage.binary_closing(occ, iterations=2))
+        # A cube, not the default cross: a cross leaves a pinhole in a one-voxel surface open,
+        # and one pinhole leaves the whole object hollow.
+        closed = ndimage.binary_closing(occ, structure=np.ones((3, 3, 3), bool), iterations=2)
+        solid = ndimage.binary_fill_holes(closed)
     elif spec.fill == "down":
         solid = _fill_down(occ, spec, mesh, origin, pitch)
     else:
-        solid = _shell(occ, spec, mesh, origin, pitch)
+        solid = _shell(occ, spec, mesh, origin, pitch, k)
     solid = _without_debris(solid)
     field = ndimage.gaussian_filter(np.pad(solid, 1).astype(np.float32), sigma=0.7)
     verts, tris, _, _ = measure.marching_cubes(field, level=0.5)
-    verts = (verts - 1) * pitch + origin
+    # Padded index i is voxel i - 1, whose centre is half a voxel past its corner.
+    verts = (verts - 0.5) * pitch + origin
     _, near = cKDTree(points).query(verts)
     out = trimesh.Trimesh(
         verts, tris[:, ::-1], vertex_colors=(colours[near] * 255).astype(np.uint8), process=True
     )
     if not out.is_winding_consistent or out.volume < 0:
         out.invert()
-    return out
+    return out, solid, pitch, k
 
 
-def _shell(occ, spec, mesh, origin, pitch):
-    """The surface thickened to the wall (in the print's millimetres), on a slab as thick under
-    the footprint when there is a base."""
-    voxel_mm = spec.size_mm / spec.voxels
-    k = max(1, int(np.ceil(spec.wall_mm / voxel_mm / 2)))
-    ball = ndimage.generate_binary_structure(3, 1)
-    solid = ndimage.binary_dilation(occ, structure=ball, iterations=k)
+def _ball(radius: int) -> np.ndarray:
+    """A round neighbourhood reaching exactly `radius` voxels along each axis."""
+    g = np.arange(-radius, radius + 1)
+    x, y, z = np.meshgrid(g, g, g, indexing="ij")
+    return x**2 + y**2 + z**2 <= radius * (radius + 1)
+
+
+def _shell(occ, spec, mesh, origin, pitch, k):
+    """The surface thickened to the wall, on a slab as thick under the footprint when there is a
+    base."""
+    solid = ndimage.binary_dilation(occ, structure=_ball(k))
     if spec.base:
         has = occ.any(axis=2)
         footprint = ndimage.binary_fill_holes(ndimage.binary_closing(has, iterations=3))
         floor = int((np.quantile(mesh.vertices[:, 2], 0.02) - origin[2]) / pitch)
         z = np.arange(occ.shape[2])[None, None, :]
+        # As wide as the walls above it, or its ragged edge is thinner than they are.
+        footprint = ndimage.binary_dilation(footprint, structure=_ball(k)[:, :, k])
         slab = footprint[:, :, None] & (z >= max(0, floor - 2 * k)) & (z <= floor)
         solid |= slab
     return solid
+
+
+def _thinner_than(solid: np.ndarray, voxels: int) -> bool | None:
+    """Whether a patch of the solid is thinner than `voxels`: what erosion removes and growing
+    back does not restore. None where the grid is too coarse to tell (under 3 voxels)."""
+    r = (voxels - 1) // 2
+    if r < 1:
+        return None
+    ball = _ball(r)
+    core = ndimage.binary_erosion(solid, structure=ball)
+    reach = ndimage.binary_dilation(core, structure=ball)
+    # One voxel more: erosion rounds off sharp edges, which are not thin parts.
+    reach = ndimage.binary_dilation(reach, structure=np.ones((3, 3, 3), bool))
+    return bool((solid & ~reach).sum() > voxels**2)
 
 
 def _without_debris(solid: np.ndarray, keep: float = 0.01) -> np.ndarray:
@@ -248,41 +318,62 @@ def write_3mf(parts: list[trimesh.Trimesh], name: str) -> bytes:
 
 
 def export(
-    glb: bytes | Path, name: str, formats: list[str], spec: PrintSpec | None = None
+    glb: bytes | Path,
+    name: str,
+    formats: list[str],
+    spec: PrintSpec | None = None,
+    up: str = "y",
 ) -> tuple[bytes, dict]:
-    """A zip of the asked formats, and a report: sizes, pieces, whether each print is closed."""
+    """A zip of the asked formats from a GLB whose up axis is `up`, and a report. A print that
+    does not close is left out, with the reason in the report's `print.error`."""
     data = glb.read_bytes() if isinstance(glb, Path) else glb
-    meshes = load(data)
+    meshes = load(data, up)
+    upright = _turned(meshes, np.array(YUP_TO_ZUP).T)  # y-up again, for the plain formats
     files: dict[str, bytes] = {}
     report: dict = {"formats": formats}
     if "glb" in formats:
-        files[f"{name}.glb"] = data
+        files[f"{name}.glb"] = data if up == "y" else trimesh.Scene(upright).export(file_type="glb")
     if "obj" in formats:
-        files.update(_obj(meshes, name))
+        files.update(_obj(upright, name))
     if "ply" in formats:
         coloured = [trimesh.Trimesh(m.vertices, m.faces, process=False,
                                     vertex_colors=_vertex_colours(m))
-                    for m in meshes]  # fmt: skip
+                    for m in upright]  # fmt: skip
         files[f"{name}.ply"] = trimesh.util.concatenate(coloured).export(file_type="ply")
     if any(f in PRINT for f in formats):
         spec = spec or PrintSpec()
-        solid = sized(watertight(meshes, spec), spec.size_mm)
+        model, voxels, pitch, k = _voxel_solid(meshes, spec)
+        solid = sized(model, spec.size_mm)
+        voxel_mm = pitch * spec.size_mm / model.extents.max()
         parts = pieces(solid, spec.bed_mm)
+        leaky = sum(not p.is_watertight for p in parts)
+        shell = spec.fill == "shell"
         report["print"] = {
             "size_mm": [round(float(e), 1) for e in solid.extents],
             "pieces": len(parts),
-            "watertight": all(p.is_watertight for p in parts),
+            "watertight": leaky == 0,
             "volume_cm3": round(float(sum(p.volume for p in parts)) / 1000, 1),
             "base": spec.base,
             "fill": spec.fill,
-            "wall_mm": spec.wall_mm if spec.fill == "shell" else None,
+            "wall_mm": spec.wall_mm if shell else None,
+            "wall_mm_actual": round(float((2 * k + 1) * voxel_mm), 2) if shell else None,
+            "connected_parts": int(ndimage.label(voxels)[1]),
+            "thinner_than_wall": _thinner_than(
+                voxels, int(np.ceil(spec.wall_mm / voxel_mm - 0.01))
+            ),
         }
-        if "stl" in formats:
-            for n, p in enumerate(parts):
-                suffix = f"-{n + 1}" if len(parts) > 1 else ""
-                files[f"print/{name}{suffix}.stl"] = p.export(file_type="stl")
-        if "3mf" in formats:
-            files[f"print/{name}.3mf"] = write_3mf(parts, name)
+        if leaky:
+            report["print"]["error"] = (
+                f"the print is not watertight ({leaky} of {len(parts)} pieces are open), "
+                "so no STL or 3MF was written"
+            )
+        else:
+            if "stl" in formats:
+                for n, p in enumerate(parts):
+                    suffix = f"-{n + 1}" if len(parts) > 1 else ""
+                    files[f"print/{name}{suffix}.stl"] = p.export(file_type="stl")
+            if "3mf" in formats:
+                files[f"print/{name}.3mf"] = write_3mf(parts, name)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for path, data in files.items():

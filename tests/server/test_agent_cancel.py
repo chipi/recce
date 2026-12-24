@@ -1,6 +1,7 @@
 """A refused heartbeat stops the agent's work on a task (cancel a job, 2026-12-24)."""
 
 import dataclasses
+import hashlib
 import os
 import sys
 import tarfile
@@ -26,9 +27,9 @@ def server(tmp_path, clock):
     # A short lease for quick heartbeats; the frozen clock keeps it from lapsing.
     app = create_app(ServerConfig(root=tmp_path / "server", lease_s=1), clock)
     client = TestClient(app, base_url="http://testserver")
-    code = client.post(f"{B}/pairing/start").json()["code"]
-    token = client.post(f"{B}/pair", json={"code": code}).json()["token"]
-    client.headers["Authorization"] = f"Bearer {token}"
+    bearer = "a-token-from-before-roles"
+    app.state.coordinator.add_token(hashlib.sha256(bearer.encode()).hexdigest(), "t")
+    client.headers["Authorization"] = f"Bearer {bearer}"
     return client
 
 

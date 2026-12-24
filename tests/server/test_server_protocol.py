@@ -6,12 +6,18 @@ from fastapi.testclient import TestClient
 
 from recon.agent import Agent
 from recon.server import ServerConfig, create_app
+from recon.stages import STAGES
 
 B = "/server/v1"
 
 
+def _versions(stages):
+    return {s: STAGES[s].version for s in stages}
+
+
 def _register(server, stages=("mesh/tsdf", "mesh/textured", "datasheet/full")):
-    r = server.post(f"{B}/agents/register", json={"name": "a", "stages": list(stages)})
+    body = {"name": "a", "stages": list(stages), "versions": _versions(stages)}
+    r = server.post(f"{B}/agents/register", json=body)
     return r.json()["agent_id"]
 
 
@@ -44,7 +50,7 @@ def test_bearer_token_required_and_pairing_is_single_use(tmp_path, clock):
     assert c.get(f"{B}/jobs/job-x").status_code == 401
     assert c.put(f"{B}/blobs/{scene.sha(b'x')}", content=b"x").status_code == 401
 
-    code = c.post(f"{B}/pairing/start").json()["code"]
+    code = c.post(f"{B}/pairing/start", json={"role": "studio"}).json()["code"]
     assert len(code) == 6
     wrong = "000000" if code != "000000" else "111111"
     assert c.post(f"{B}/pair", json={"code": wrong}).status_code == 403
@@ -173,13 +179,21 @@ def test_same_inputs_reuse_the_mesh_by_cache_key(server, tmp_path):
     second = _job(server)
     # The mesh and texture tasks are cache hits, so the only task left to lease is the datasheet.
     lease = server.post(f"{B}/tasks/lease", json={"agent_id": agent.register()}).json()
-    assert lease["stage"] == "datasheet/full" and lease["version"] == "5"
+    assert (
+        lease["stage"] == "datasheet/full" and lease["version"] == STAGES["datasheet/full"].version
+    )
     assert server.get(f"{B}/jobs/{second}").json()["outputs"]["mesh"]
 
 
 def test_agent_without_a_usable_backend_gets_nothing(server):
     gpu_only = server.post(
-        f"{B}/agents/register", json={"name": "g", "backends": ["quantum"], "stages": ["mesh/tsdf"]}
+        f"{B}/agents/register",
+        json={
+            "name": "g",
+            "backends": ["quantum"],
+            "stages": ["mesh/tsdf"],
+            "versions": _versions(["mesh/tsdf"]),
+        },
     ).json()["agent_id"]
     _job(server)
     assert server.post(f"{B}/tasks/lease", json={"agent_id": gpu_only}).status_code == 204
@@ -215,7 +229,12 @@ def test_a_job_lists_the_recipe_stages_in_order(server, tmp_path):
     job = _job(server)
     waiting = {"state": "waiting", "attempts": 0}
     assert _stages(server, job) == [
-        {"stage": "mesh/tsdf", "state": "queued", "attempts": 0},
+        {
+            "stage": "mesh/tsdf",
+            "state": "waiting for a node",
+            "attempts": 0,
+            "reason": "waiting: no paired node offers mesh/tsdf",
+        },
         {"stage": "mesh/textured", **waiting},
         {"stage": "datasheet/full", **waiting},
     ]
@@ -246,12 +265,24 @@ def test_an_agent_never_leases_more_than_its_memory_cap(server):
     _job(server)
     small = server.post(
         f"{B}/agents/register",
-        json={"name": "small", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 0.5},
+        json={
+            "name": "small",
+            "stages": ["mesh/tsdf"],
+            "versions": _versions(["mesh/tsdf"]),
+            "backends": ["cpu"],
+            "memory_gb": 0.5,
+        },
     ).json()["agent_id"]
     assert server.post(f"{B}/tasks/lease", json={"agent_id": small}).status_code == 204
     big = server.post(
         f"{B}/agents/register",
-        json={"name": "big", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 4},
+        json={
+            "name": "big",
+            "stages": ["mesh/tsdf"],
+            "versions": _versions(["mesh/tsdf"]),
+            "backends": ["cpu"],
+            "memory_gb": 4,
+        },
     ).json()["agent_id"]
     assert server.post(f"{B}/tasks/lease", json={"agent_id": big}).json()["stage"] == "mesh/tsdf"
 
@@ -312,7 +343,13 @@ def test_dense_products_run_after_the_model_and_the_datasheet_waits_for_both(
 
 def _register_as(server, agent, stages):
     r = server.post(
-        f"{B}/agents/register", json={"name": "all", "stages": stages, "backends": ["cpu", "mps"]}
+        f"{B}/agents/register",
+        json={
+            "name": "all",
+            "stages": stages,
+            "versions": _versions(stages),
+            "backends": ["cpu", "mps"],
+        },
     )
     agent.agent_id = r.json()["agent_id"]
     return agent.agent_id
@@ -368,7 +405,12 @@ def test_only_agents_seen_lately_make_a_dense_product_possible(server, clock):
     body["params"] = {"products": ["mesh_textured", "splat"]}
     server.post(
         f"{B}/agents/register",
-        json={"name": "gpu", "stages": ["sfm/colmap", "splat/brush"], "backends": ["mps"]},
+        json={
+            "name": "gpu",
+            "stages": ["sfm/colmap", "splat/brush"],
+            "versions": _versions(["sfm/colmap", "splat/brush"]),
+            "backends": ["mps"],
+        },
     )
     assert server.post(f"{B}/jobs", json=body).status_code == 200
     clock.now += 3600  # the GPU node has not asked for work in an hour
@@ -385,12 +427,14 @@ def test_nodes_show_state_task_and_queue_and_can_be_paused_and_unpaired(tmp_path
     app = create_app(ServerConfig(root=tmp_path / "s", bundles_dir=tmp_path / "b"), clock)
     studio, node = TestClient(app), TestClient(app)
     for client, name in ((studio, "studio"), (node, "x3")):
-        code = client.post(f"{B}/pairing/start").json()["code"]
+        role = {"role": "studio" if name == "studio" else "node"}
+        code = client.post(f"{B}/pairing/start", json=role).json()["code"]
         token = client.post(f"{B}/pair", json={"code": code, "client_name": name}).json()["token"]
         client.headers["Authorization"] = f"Bearer {token}"
     agent = node.post(
         f"{B}/agents/register",
         json={"name": "x3", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 8,
+              "versions": _versions(["mesh/tsdf"]),
               "machine": {"os": "linux", "arch": "x86_64", "cores": 32}},
     ).json()["agent_id"]  # fmt: skip
     body = scene.upload_scene(studio)
@@ -481,12 +525,15 @@ def test_pairing_again_retires_the_old_pairing(tmp_path, clock):
     studio, node = TestClient(app), TestClient(app)
 
     def pair(client, name, replaces=None):
-        code = client.post(f"{B}/pairing/start").json()["code"]
+        role = {"role": "studio" if name == "studio" else "node"}
+        code = client.post(f"{B}/pairing/start", json=role).json()["code"]
         body = {"code": code, "client_name": name} | ({"replaces": replaces} if replaces else {})
         token = client.post(f"{B}/pair", json=body).json()["token"]
         client.headers["Authorization"] = f"Bearer {token}"
-        client.post(f"{B}/agents/register", json={"name": name, "stages": ["mesh/tsdf"],
-                    "backends": ["cpu"], "memory_gb": 8})  # fmt: skip
+        if name != "studio":
+            client.post(f"{B}/agents/register", json={"name": name, "stages": ["mesh/tsdf"],
+                        "versions": _versions(["mesh/tsdf"]), "backends": ["cpu"],
+                        "memory_gb": 8})  # fmt: skip
         return token
 
     pair(studio, "studio")
@@ -589,7 +636,8 @@ def test_cancelling_an_unknown_job_is_a_404_and_needs_a_token(server):
 
 
 def _named(server, name, stages=("mesh/tsdf", "mesh/textured", "datasheet/full")):
-    r = server.post(f"{B}/agents/register", json={"name": name, "stages": list(stages)})
+    body = {"name": name, "stages": list(stages), "versions": _versions(stages)}
+    r = server.post(f"{B}/agents/register", json=body)
     return r.json()["agent_id"]
 
 

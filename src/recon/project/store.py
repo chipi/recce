@@ -316,6 +316,11 @@ class Project:
             )
         return run_id
 
+    def run_ids(self) -> list[str]:
+        """Every run, in the order they were started."""
+        with self.db() as conn:
+            return [r[0] for r in conn.execute("select id from runs order by rowid")]
+
     def run(self, run_id: str) -> dict:
         with self.db() as conn:
             row = conn.execute("select * from runs where id = ?", (run_id,)).fetchone()
