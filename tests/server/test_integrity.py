@@ -266,9 +266,9 @@ def test_a_job_with_an_unknown_or_out_of_range_parameter_is_refused(server, para
 
 def test_a_parameter_of_a_stage_the_job_does_not_run_is_left_out_of_the_task(server):
     agent = _register(server)
-    body = scene.upload_scene(server) | {"params": {"min_confidence": 1, "steps": 100}}
+    body = scene.upload_scene(server) | {"params": {"min_confidence": 1, "splat_steps": 4000}}
     made = _post_job(server, body)
-    assert made.status_code == 200 and any("steps" in w for w in made.json()["warnings"])
+    assert made.status_code == 200 and any("splat_steps" in w for w in made.json()["warnings"])
     assert _lease(server, agent).json()["params"] == {"min_confidence": 1}
 
 

@@ -11,6 +11,8 @@ struct QueuedPhoto: Equatable {
     /// The run this photograph belongs to: its folder's parent.
     var runID: String { dir.deletingLastPathComponent().lastPathComponent }
     var metaURL: URL { dir.appendingPathComponent("meta.json") }
+    /// The name the Studio gives the photograph in its run, and the ledger's id for its files.
+    var photoID: String { String(format: "%06d.%@", index, format.rawValue) }
 
     var depthURL: URL? { existing("depth.png") }
     var confidenceURL: URL? { existing("confidence.png") }
@@ -63,6 +65,10 @@ struct RunRecord: Codable, Equatable {
     var catalogName: String?
     /// The run is closed (ended, or its end refused) while photographs were still here: it is not asked again.
     var endRefused: Bool?
+    /// Every file the app made for the run; nil from older builds.
+    var ledger: [LedgerItem]?
+    /// What the Studio said it holds when the run ended; nil from an older Studio.
+    var inventory: RunInventory?
 
     static func url(runID: String) -> URL { QueuedPhoto.root(runID: runID).appendingPathComponent("run.json") }
 
@@ -84,6 +90,8 @@ struct StoredRun: Identifiable, Equatable {
     let ended: Bool
     let waiting: Int
     let rejected: Int
+    /// Kept after arriving damaged every time.
+    let damaged: Int
     let bytes: Int64
     /// Why nothing of the run is being sent or ended for now; nil when nothing holds it.
     let held: String?
@@ -94,6 +102,10 @@ struct StoredRun: Identifiable, Equatable {
 /// then their folder is deleted. A run ended on the phone is ended at the Studio once its last photograph
 /// is there, and its folder goes. A photograph the Studio rejects is parked (`.rejected`) until the person
 /// deletes it in Settings.
+///
+/// A photograph is deleted only once the Studio vouches for each of its files. One that arrives damaged is
+/// sent again, three times, and then parked (`.damaged`); nothing deletes it. The run's record keeps a
+/// ledger of every file, which the end of the run declares.
 ///
 /// A run is held when the Studio answers 404 to one of its photographs or its end: the Studio answers for the
 /// catalog it has open, and for the runs that were open when it left one. Nothing of a held run is parked or
@@ -111,6 +123,8 @@ final class UploadQueue: ObservableObject {
     @Published private(set) var heldElsewhere: String?
     /// What the capture screen says while the current run is held.
     @Published private(set) var heldCurrent: String?
+    /// What became of each run's photographs, once there is something to say.
+    @Published private(set) var tallies: [String: RunTally] = [:]
 
     /// Called on the main actor with the photograph and the Studio's acknowledgement.
     var onAck: ((QueuedPhoto, PhotoAck) -> Void)?
@@ -128,6 +142,16 @@ final class UploadQueue: ObservableObject {
     private var held: Set<String> = []
     /// Counts the retries, so a 404 that one of them overtook does not hold the run.
     private var retries = 0
+    /// The first wait before a retry; it doubles.
+    private let firstDelay: TimeInterval
+    private static let resends = 3, endRounds = 3
+    /// Sends of each photograph that arrived damaged, and incomplete answers to each run's end.
+    private var damagedSends: [URL: Int] = [:]
+    private var rounds: [String: Int] = [:]
+
+    init(firstDelay: TimeInterval = 1.0) {
+        self.firstDelay = firstDelay
+    }
 
     /// Loads every run a previous launch left, oldest first, and starts sending.
     func load(client: StudioClient?) {
@@ -137,6 +161,7 @@ final class UploadQueue: ObservableObject {
             .sorted { $0.startedAt < $1.startedAt }
         records = Dictionary(uniqueKeysWithValues: runs.map { ($0.runID, $0) })
         items = runs.flatMap { QueuedPhoto.pending(runID: $0.runID) }
+        for r in runs { retally(r.runID) }
         retryHeld()
     }
 
@@ -199,7 +224,8 @@ final class UploadQueue: ObservableObject {
 
     private static func holdsPhotographs(runID: String) -> Bool {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: QueuedPhoto.root(runID: runID).path)) ?? []
-        return names.contains { $0.hasSuffix(".rejected") } || !QueuedPhoto.pending(runID: runID).isEmpty
+        return names.contains { $0.hasSuffix(".rejected") || $0.hasSuffix(".damaged") }
+            || !QueuedPhoto.pending(runID: runID).isEmpty
     }
 
     func noteIntrinsics(_ k: IntrinsicsRecord, runID: String) {
@@ -215,7 +241,9 @@ final class UploadQueue: ObservableObject {
         retryHeld()
     }
 
-    func enqueue(_ photo: QueuedPhoto) {
+    /// `ledger` is what was hashed at capture; without it the files are read when their turn comes.
+    func enqueue(_ photo: QueuedPhoto, ledger: [LedgerItem] = []) {
+        note(ledger, runID: photo.runID)
         items.append(photo)
         counts()
         pump()
@@ -236,25 +264,114 @@ final class UploadQueue: ObservableObject {
     /// with what it has.
     func dropWaiting(runID: String) {
         stop()
-        for photo in items where photo.runID == runID { try? FileManager.default.removeItem(at: photo.dir) }
+        let dropped = items.filter { $0.runID == runID }
+        mark(dropped, runID: runID, .dropped, "dropped on the phone")
+        for photo in dropped { try? FileManager.default.removeItem(at: photo.dir) }
         items.removeAll { $0.runID == runID }
         counts()
         pump()
     }
 
     func deleteRejected() {
+        deleteParked(".rejected")
+        rejected = 0
+    }
+
+    /// Photographs that kept arriving damaged are the only copies: they go only when the person says so.
+    func deleteDamaged() { deleteParked(".damaged") }
+
+    private func deleteParked(_ suffix: String) {
         let fm = FileManager.default
         for run in (try? fm.contentsOfDirectory(atPath: QueuedPhoto.base.path)) ?? [] {
             let dir = QueuedPhoto.root(runID: run)
-            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".rejected") {
+            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(suffix) {
                 try? fm.removeItem(at: dir.appendingPathComponent(name))
             }
         }
-        rejected = 0
         for r in records.values where r.endRefused == true && !Self.holdsPhotographs(runID: r.runID) { finish(r) }
     }
 
-    /// Every run on the phone with its waiting and rejected photographs and its size.
+    private func note(_ new: [LedgerItem], runID: String) {
+        guard !new.isEmpty, var r = records[runID] else { return }
+        r.ledger = Ledger.adding(new, to: r.ledger ?? [])
+        records[runID] = r
+        r.save()
+    }
+
+    /// Says in the ledger why some of a run's photographs are not being sent any further.
+    private func mark(_ photos: [QueuedPhoto], runID: String, _ status: LedgerItem.Status, _ reason: String) {
+        let known = Set((records[runID]?.ledger ?? []).map(\.id))
+        note(photos.filter { !known.contains($0.photoID) }.flatMap(Ledger.read), runID: runID)
+        guard var r = records[runID], var ledger = r.ledger else { return }
+        let marked = Set(photos.map(\.photoID))
+        for i in ledger.indices where marked.contains(ledger[i].id) {
+            ledger[i].status = status
+            ledger[i].reason = reason
+        }
+        r.ledger = ledger
+        records[runID] = r
+        r.save()
+        retally(runID)
+    }
+
+    private func retally(_ runID: String) {
+        guard let r = records[runID] else { return }
+        let tally = RunTally(r, waiting: Set(items.filter { $0.runID == runID }.map(\.photoID)))
+        if tally.damaged > 0 || tally.confirmed != nil { tallies[runID] = tally }
+    }
+
+    /// The photograph's ledger entries, hashing its files off the main actor when the ledger has none.
+    private func entries(of photo: QueuedPhoto) async -> [LedgerItem] {
+        let known = (records[photo.runID]?.ledger ?? []).filter { $0.id == photo.photoID }
+        if !known.isEmpty { return known }
+        let read = await Task.detached(priority: .userInitiated) { Ledger.read(photo) }.value
+        note(read, runID: photo.runID)
+        return read
+    }
+
+    /// Takes the photograph out of the queue and keeps its folder under another name.
+    private func park(_ photo: QueuedPhoto, as status: LedgerItem.Status, reason: String) {
+        items.removeAll { $0 == photo }
+        counts()
+        mark([photo], runID: photo.runID, status, reason)
+        let parked = photo.dir.deletingLastPathComponent()
+            .appendingPathComponent(photo.dir.lastPathComponent + "." + status.rawValue)
+        try? FileManager.default.moveItem(at: photo.dir, to: parked)
+    }
+
+    /// Queues what the Studio lacks and the phone still has, and records what neither has. False when
+    /// another end would get the same answer.
+    private func recover(_ runID: String, missing: [ItemRef], mismatch: [ItemRef]) -> Bool {
+        rounds[runID, default: 0] += 1
+        guard rounds[runID, default: 0] <= Self.endRounds, var r = records[runID] else { return false }
+        let onDisk = QueuedPhoto.pending(runID: runID)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: QueuedPhoto.root(runID: runID).path)) ?? []
+        func number(_ name: String) -> Int? { Int(name.prefix { $0 != "." }) }
+        let parked = Set(names.filter { $0.contains(".") }.compactMap(number))
+        var ledger = r.ledger ?? []
+        var progressed = false
+        for (ref, isMissing) in missing.map({ ($0, true) }) + mismatch.map({ ($0, false) }) {
+            let i = ledger.firstIndex { $0.id == ref.id && $0.role.rawValue == ref.role }
+            // Declared as not to be sent: the answer will not change that.
+            if let i, ledger[i].status != nil { continue }
+            if let photo = onDisk.first(where: { $0.photoID == ref.id }) {
+                if !items.contains(photo) { items.append(photo) }
+                progressed = true
+            } else if let i, !parked.contains(number(ref.id) ?? -1) {
+                ledger[i].status = isMissing ? .lost : .damaged
+                ledger[i].reason = isMissing ? "not on the phone" : "damaged at the Studio"
+                progressed = true
+            }
+        }
+        r.ledger = ledger
+        records[runID] = r
+        r.save()
+        retally(runID)
+        counts()
+        return progressed
+    }
+
+    /// Every run on the phone with its waiting, rejected and damaged photographs and its size.
     func stored() -> [StoredRun] {
         let fm = FileManager.default
         return records.values.sorted { $0.startedAt < $1.startedAt }.map { r in
@@ -266,7 +383,8 @@ final class UploadQueue: ObservableObject {
             }
             return StoredRun(id: r.runID, projectName: r.projectName, ended: r.ended,
                              waiting: items.filter { $0.runID == r.runID }.count,
-                             rejected: names.filter { $0.hasSuffix(".rejected") }.count, bytes: bytes,
+                             rejected: names.filter { $0.hasSuffix(".rejected") }.count,
+                             damaged: names.filter { $0.hasSuffix(".damaged") }.count, bytes: bytes,
                              held: heldNote(runID: r.runID))
         }
     }
@@ -296,7 +414,7 @@ final class UploadQueue: ObservableObject {
     }
 
     private func run(generation mine: Int) async {
-        var delay = 1.0
+        var delay = firstDelay
         while let client, !Task.isCancelled {
             if let photo = items.first(where: { !held.contains($0.runID) }) {
                 guard let r = records[photo.runID] else {
@@ -304,31 +422,46 @@ final class UploadQueue: ObservableObject {
                 }
                 let asked = retries
                 do {
-                    let ack = try await client.uploadPhoto(projectID: r.projectID, runID: r.runID, photo: photo)
+                    let declared = await entries(of: photo)
                     if Task.isCancelled { break }
+                    let ack = try await client.uploadPhoto(projectID: r.projectID, runID: r.runID, photo: photo,
+                                                           sent: declared)
+                    if Task.isCancelled { break }
+                    if let doubt = Ledger.doubt(ack, sent: declared) { throw StudioError.mismatch(doubt) }
                     items.removeAll { $0 == photo }
-                    try? FileManager.default.removeItem(at: photo.dir)
+                    // The record first: the folder goes only once the phone has written down why.
                     var rec = records[photo.runID] ?? r
                     if !rec.acknowledged.contains(ack.sha256) { rec.acknowledged.append(ack.sha256) }
                     records[photo.runID] = rec
                     rec.save()
+                    try? FileManager.default.removeItem(at: photo.dir)
                     if photo.runID == currentRunID { sent += 1 }
                     counts()
                     lastError = nil
-                    delay = 1.0
+                    delay = firstDelay
                     onAck?(photo, ack)
+                } catch StudioError.mismatch(let why) {
+                    if Task.isCancelled { break }
+                    damagedSends[photo.dir, default: 0] += 1
+                    if damagedSends[photo.dir, default: 0] > Self.resends {
+                        park(photo, as: .damaged, reason: why)
+                        lastError = "Photograph \(photo.index) arrives damaged; it stays on the phone."
+                        delay = firstDelay
+                    } else {
+                        lastError = "Photograph \(photo.index) arrived damaged. Sending it again in \(Int(delay)) s."
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        delay = min(delay * 2, 30)
+                    }
                 } catch let err as StudioError where err.isNotFound {
                     // Says nothing about the photograph: the run is not where the Studio looks now.
                     hold(r.runID, unlessRetriedSince: asked)
                     lastError = "\(err.localizedDescription) The photographs stay on the phone."
                 } catch let err as StudioError where err.isPermanent {
-                    items.removeAll { $0 == photo }
                     if photo.runID == currentRunID { rejected += 1 }
-                    counts()
                     lastError = "Photograph \(photo.index) rejected. \(err.localizedDescription)"
-                    let parked = photo.dir.deletingLastPathComponent()
-                        .appendingPathComponent(photo.dir.lastPathComponent + ".rejected")
-                    try? FileManager.default.moveItem(at: photo.dir, to: parked)
+                    var why = err.localizedDescription
+                    if case .http(_, let detail) = err { why = detail }
+                    park(photo, as: .rejected, reason: why)
                 } catch let err as StudioError where err.isAuth {
                     pairingLost = true
                     lastError = "The Studio no longer accepts this phone. Pair again."
@@ -356,8 +489,23 @@ final class UploadQueue: ObservableObject {
                     cameras["cam0"] = ["model": "pinhole", "width": k.width, "height": k.height,
                                        "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy] as [String: Any]
                 }
-                try await client.endRun(projectID: r.projectID, runID: r.runID, sha256: r.acknowledged, cameras: cameras)
-                close(r)
+                let reply = try await client.endRun(
+                    projectID: r.projectID, runID: r.runID, sha256: r.acknowledged,
+                    items: Ledger.covers(r) ? r.ledger ?? [] : nil, cameras: cameras)
+                switch reply {
+                case .ended(let inventory):
+                    var done = records[r.runID] ?? r
+                    done.inventory = inventory
+                    records[r.runID] = done
+                    done.save()
+                    retally(r.runID)
+                    close(done)
+                case .incomplete(let missing, let mismatch, let message):
+                    if !recover(r.runID, missing: missing, mismatch: mismatch) {
+                        lastError = "Run \(r.runID) could not be ended: \(message)"
+                        close(records[r.runID] ?? r)
+                    }
+                }
             } catch let err as StudioError where err.isPermanent {
                 lastError = "Run \(r.runID) could not be ended: \(err.localizedDescription)"
                 // The Studio will not end it (already ended, or the list differs). Photographs still here
@@ -366,7 +514,7 @@ final class UploadQueue: ObservableObject {
                     // Sent in full but not ended: it is ended once the Studio finds it.
                     hold(r.runID, unlessRetriedSince: asked)
                 } else {
-                    close(r)
+                    close(records[r.runID] ?? r)
                 }
             } catch {
                 if Task.isCancelled { break }
@@ -378,8 +526,9 @@ final class UploadQueue: ObservableObject {
         if generation == mine { task = nil }
     }
 
-    /// Nothing more is asked of the Studio for this run. Photographs still here (the ones it refused) are
-    /// the only copies: the folder stays, and is not asked about again, until the person deletes them.
+    /// Nothing more is asked of the Studio for this run. Photographs still here (refused or damaged) are
+    /// the only copies: the folder stays and is not asked about again; refused ones go when the person
+    /// deletes them.
     private func close(_ r: RunRecord) {
         guard Self.holdsPhotographs(runID: r.runID) else { return finish(r) }
         var kept = r

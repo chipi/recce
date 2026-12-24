@@ -25,6 +25,9 @@ _PHOTOGRAPHS = {
     "/api/v1/develop/presets/import",
 }
 _ARCHIVE = "/api/v1/projects/import-archive"
+# A run's ledger: three items a photograph, each an id, a hash and a size.
+_END = "/api/v1/projects/{project_id}/runs/{run_id}/end"
+LEDGER_BODY_BYTES = limits.PHOTOGRAPHS * 3 * 220
 _compiled = lru_cache(maxsize=None)(lambda template: compile_path(template)[0])
 
 
@@ -67,6 +70,8 @@ class Gate:
             except OSError:  # its disk is out: the route says so, to a small body
                 return limits.JSON_BODY_BYTES
             return max(free - limits.FREE_RESERVE_BYTES, 0)
+        if template == _END:
+            return LEDGER_BODY_BYTES
         return limits.JSON_BODY_BYTES
 
     async def __call__(self, scope, receive, send) -> None:

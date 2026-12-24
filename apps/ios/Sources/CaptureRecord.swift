@@ -45,6 +45,12 @@ struct PhotoRecord: Codable, Equatable {
     var exposureDurationS: Double?
     var exposureOffset: Double?
     var depthSource: String?
+    /// The size of the image and the hash and size of each map, taken when written.
+    var bytes: Int?
+    var depthSha256: String?
+    var depthBytes: Int?
+    var confidenceSha256: String?
+    var confidenceBytes: Int?
 }
 
 /// The run header POST /runs carries (amendment 1, item 1): ARKit's own convention, stated.

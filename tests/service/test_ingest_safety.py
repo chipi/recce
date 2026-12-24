@@ -112,10 +112,10 @@ def test_a_capped_import_says_how_many_were_left_out(client, project, tmp_path, 
 def test_staging_stays_when_a_photograph_could_not_be_stored(client, project, app, monkeypatch):
     store = app_mod.store_upload
 
-    def full_disk(project_, rt, run_id, record, up):
+    def full_disk(project_, rt, run_id, record, up, **kept):
         if record["source_name"] == "b.jpg":
             raise OSError(28, "No space left on device")
-        return store(project_, rt, run_id, record, up)
+        return store(project_, rt, run_id, record, up, **kept)
 
     monkeypatch.setattr(app_mod, "store_upload", full_disk)
     url = begin(client, project)

@@ -70,7 +70,7 @@ struct SettingsView: View {
                     ForEach(stored) { r in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(r.projectName).font(.subheadline.weight(.semibold))
-                            Text("\(r.id) · \(r.waiting) \(r.held.map { "· \($0)" } ?? "to send") · \(r.rejected) rejected · " + ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)
+                            Text("\(r.id) · \(r.waiting) \(r.held.map { "· \($0)" } ?? "to send") · \(r.rejected) rejected · \(r.damaged > 0 ? "\(r.damaged) damaged in transit · " : "")" + ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)
                                  + (r.ended ? " · ended" : " · in progress"))
                                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                         }
@@ -82,6 +82,9 @@ struct SettingsView: View {
                     }
                     if stored.contains(where: { $0.rejected > 0 }) {
                         Button("Delete rejected photographs", role: .destructive) { app.queue.deleteRejected(); refresh() }
+                    }
+                    if stored.contains(where: { $0.damaged > 0 }) {
+                        Button("Delete damaged photographs", role: .destructive) { app.queue.deleteDamaged(); refresh() }
                     }
                 } header: {
                     Text("On this phone")

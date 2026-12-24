@@ -18,7 +18,7 @@ from recon.safe import resolve_within, safe_name
 
 _CATALOG = "recce/catalog.sqlite3"
 _TABLES = {
-    "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history",
+    "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history", "inventory",
     "sqlite_sequence", "sqlite_stat1",
 }  # fmt: skip
 _NEEDED = {"runs", "photos", "history"}
@@ -180,6 +180,8 @@ def _check_catalog(folder: Path) -> None:
             return [dict(r) for r in conn.execute(f"select * from {table}")]  # noqa: S608
 
         _check_rows(folder, rows)
+        for i in rows("inventory"):
+            _segment(i.get("scope_id"), "an inventory's run or job id")
 
 
 def _check_rows(folder: Path, rows) -> None:

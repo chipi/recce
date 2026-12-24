@@ -212,15 +212,11 @@ private struct EndTitle: View {
     let summary: AppState.RunSummary
 
     var body: some View {
-        Text(title).font(.title.weight(.heavy))
-    }
-
-    private var title: String {
-        if summary.sending > 0 {
-            return queue.heldNote(runID: summary.runID) == nil ? "Sending to the Studio" : "Photographs stay on the phone"
-        }
-        return summary.reached == summary.taken ? "All photographs reached the Studio"
-            : "\(summary.reached) of \(summary.taken) reached the Studio"
+        let tally = queue.tallies[summary.runID]
+        Text(RunTally.title(taken: summary.taken, reached: summary.reached, sending: summary.sending,
+                            held: queue.heldNote(runID: summary.runID) != nil, tally: tally))
+            // The inventory is longer than a title.
+            .font(tally?.line == nil ? .title.weight(.heavy) : .title3.weight(.bold))
     }
 }
 

@@ -99,10 +99,10 @@ def test_the_dense_sizes_follow_the_working_size_and_are_recorded(tmp_path, monk
     openmvs_cmds, _ = _run_openmvs(tmp_path, monkeypatch, out["sfm_tar"])
     dense = next(c for c in openmvs_cmds if "DensifyPointCloud" in c[0])
     flag = brush_cmd[brush_cmd.index("--max-resolution") + 1]
-    if depth:  # a capture with depth: as before
-        assert flag == "1280" and "--max-resolution" not in dense
+    if depth:  # the splat's own size; here the photographs are 2000 px either way
+        assert flag == "1920" and "--max-resolution" not in dense
     else:
-        assert flag == "2000" and dense[dense.index("--max-resolution") + 1] == "2000"
+        assert flag == "1920" and dense[dense.index("--max-resolution") + 1] == "2000"
     assert dense[dense.index("--resolution-level") + 1] == "1"
 
     splat = tmp_path / "splat.ply"
@@ -115,7 +115,8 @@ def test_the_dense_sizes_follow_the_working_size_and_are_recorded(tmp_path, monk
     )
     working = json.loads(sheet_path["datasheet"].read_text())["provenance"]["working"]
     assert working["long_side"] == 3200 and working["jpeg_quality"] == 90
-    assert working["splat"] == {"max_resolution": int(flag)} and "mesh_dense" not in working
+    assert working["splat"] == {"max_resolution": int(flag), "steps": 15_000}
+    assert "mesh_dense" not in working
 
 
 def _run_brush(tmp_path, monkeypatch, tar):
@@ -277,3 +278,17 @@ def test_the_versions_of_the_changed_stages_are_new():
         "datasheet/full": 7,
     }
     assert all(int(STAGES[name].version) >= floor for name, floor in floors.items())
+
+
+def test_the_datasheet_names_what_the_model_was_made_from():
+    from recon.stages import datasheet
+
+    listed = {
+        "photos": [
+            {"run_id": "r", "photo_id": "1.jpg", "sha256": "a" * 64, "working_sha256": "b" * 64}
+        ],
+        "omitted": [{"id": "r/2.jpg", "reason": "unreadable"}],
+    }
+    assert datasheet._made_from({"inputs": listed}) == {"inputs": listed}
+    assert datasheet._made_from({}) == {}
+    assert datasheet._made_from({"inputs": "nonsense"}) == {}

@@ -53,7 +53,22 @@ _CONFIDENCE = (
     {"key": "min_confidence", "label": "Lowest depth confidence", "type": "number", "default": 1},
 )
 # ARKit's depth confidence: low, medium, high.
-_RANGES = {"min_confidence": (0, 2)}
+_DENSE = (
+    {"key": "resolution_level", "label": "Halvings before densifying", "type": "number",
+     "default": 1},
+)  # fmt: skip
+_SPLAT_SETTINGS = (
+    {"key": "splat_resolution", "label": "Training size, pixels", "type": "number",
+     "default": 1920},
+    {"key": "splat_steps", "label": "Training steps", "type": "number", "default": 15000},
+)  # fmt: skip
+# The stages' own ranges (recon.stages): a workflow that passes here is not refused there.
+_RANGES = {
+    "min_confidence": (0, 2),
+    "resolution_level": (0, 6),
+    "splat_resolution": (640, 4096),
+    "splat_steps": (1000, 100000),
+}
 
 _STEPS = [
     _step("input", "photos", "Photographs", "Stills from a camera or card", "always", "studio"),
@@ -76,9 +91,9 @@ _STEPS = [
     _step("products", "fused", "Fused mesh", "Surface from the depth maps", "optional", "node",
           "mesh/tsdf", on=True, settings=_CONFIDENCE),
     _step("products", "dense", "Dense mesh", "Surface from the photographs", "optional", "node",
-          "mesh/openmvs"),
+          "mesh/openmvs", settings=_DENSE),
     _step("products", "splat", "Splat", "Gaussian splat for viewing", "optional", "node",
-          "splat/brush"),
+          "splat/brush", settings=_SPLAT_SETTINGS),
     _step("colour", "texture", "Texture", "Photographs painted on the mesh", "optional", "node",
           "mesh/textured", on=True),
     _step("colour", "range", "Colour by range", "Colour corrected for distance", "optional", "node",

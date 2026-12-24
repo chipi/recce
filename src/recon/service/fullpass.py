@@ -6,7 +6,11 @@ the depth and confidence PNGs, working copies of the photographs (reduced to the
 size and re-encoded; a second set from the look recipe where a group has one, for texture and
 splat) and the preview snapshot, which also says under `working` what the copies are. The Studio
 uploads only blobs the server lacks (HEAD, then PUT), posts one job, polls it, and stores the
-outputs under a new reconstruction folder. Upload takes the first fifth of the progress bar; the
+outputs under a new reconstruction folder.
+
+Nothing is sent until every stored file has been checked against its hash (RFC-0022 section 3).
+The job declares its inputs item by item and the photographs it had to leave out, and the
+project keeps the job's inventory. Upload takes the first fifth of the progress bar; the
 server's own progress takes the rest.
 """
 
@@ -23,7 +27,7 @@ import pi_heif
 from PIL import Image, ImageOps
 
 from recon import develop, limits
-from recon.project import Project
+from recon.project import Project, inventory
 from recon.service import renditions
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
@@ -46,6 +50,18 @@ RECIPE = "e2e-1"
 # (231,877 against 174,486 triangles within 2.2 m), with flying pixels and depth beyond 3 m dropped
 # (overnight plan, phase 1).
 FUSION_PARAMS = {"min_confidence": 1}
+# The largest share of a project's photographs a pass leaves out and still runs; one photograph
+# is always allowed, or a single bad file would stop every small set.
+OMITTED_SHARE = 0.02
+# The most files a failure's message names.
+_NAMED = 10
+# An output's name and the datasheet's kinds of product it may be.
+_PRODUCT_KINDS = {
+    "mesh": ("mesh", "mesh_ply"),
+    "mesh_dense_glb": ("mesh_dense",),
+    "mesh_textured": ("mesh_textured",),
+    "splat_ply": ("splat",),
+}
 
 ClientFactory = Callable[[str, str], httpx.Client]
 
@@ -102,8 +118,11 @@ def put_blob(client: httpx.Client, data: bytes) -> str:
     sha = sha256_bytes(data)
     head = _retried(lambda: client.head(f"blobs/{sha}"), f"HEAD blob {sha[:12]}")
     if head.status_code == 200:
-        return sha
-    if head.status_code != 404:
+        held = head.headers.get("content-length")
+        if held is None or held == str(len(data)):
+            return sha
+        log.warning("blob %s is %s bytes on the server, not %d", sha[:12], held, len(data))
+    elif head.status_code != 404:
         raise ServerError(f"HEAD blob {sha[:12]}: HTTP {head.status_code}")
     put = _retried(lambda: client.put(f"blobs/{sha}", content=data), f"PUT blob {sha[:12]}")
     if put.status_code not in (200, 201):
@@ -143,14 +162,11 @@ def cancel_server_job(client: httpx.Client, server_job: str, retry: bool = False
     return answer.get("state", "cancelled")
 
 
-def working_copy(
-    path: Path, long_side: int = WORKING_LONG_SIDE, camera: dict | None = None
-) -> bytes | None:
-    """The photograph reduced to the working size and re-encoded as JPEG; None if unreadable.
+class UnpreparableError(Exception):
+    """No working copy of a photograph can be made; the message says why."""
 
-    With `camera` (a photograph without pose or intrinsics of its own) the pixels are turned as
-    the camera was held and the copy says which camera it was. Without it they stay as stored:
-    a phone's intrinsics and depth are in those pixels."""
+
+def _copy(path: Path, long_side: int, camera: dict | None) -> bytes:
     try:
         limits.check_pixels(path, what="the photograph")
         with Image.open(path) as im:
@@ -166,6 +182,21 @@ def working_copy(
             return buf.getvalue()
     except (OSError, limits.LimitError, Image.DecompressionBombError) as exc:
         log.warning("no working copy of %s: %s", path, exc)
+        why = str(exc).replace(str(path), path.name)
+        raise UnpreparableError(f"it cannot be read: {why}"[:300]) from exc
+
+
+def working_copy(
+    path: Path, long_side: int = WORKING_LONG_SIDE, camera: dict | None = None
+) -> bytes | None:
+    """The photograph reduced to the working size and re-encoded as JPEG; None if unreadable.
+
+    With `camera` (a photograph without pose or intrinsics of its own) the pixels are turned as
+    the camera was held and the copy says which camera it was. Without it they stay as stored:
+    a phone's intrinsics and depth are in those pixels."""
+    try:
+        return _copy(path, long_side, camera)
+    except UnpreparableError:
         return None
 
 
@@ -178,26 +209,25 @@ def _camera_of(original: Path) -> dict | None:
     return camera_meta.read(original, size)
 
 
-def _working_image(
-    project: Project, photo: dict, long_side: int, look: bool = False
-) -> bytes | None:
+def _working_image(project: Project, photo: dict, long_side: int, look: bool = False) -> bytes:
     """The working copy of a photograph: of its matching rendition when it has one, or of its
-    group's look."""
+    group's look. UnpreparableError when there can be none."""
     run, pid, record = photo["run"], photo["id"], photo["record"]
     original = project.stored(run, record["file"])
     if original is None:
-        return None
+        raise UnpreparableError("the original file is missing")
     try:
         if look:
             developed = renditions.rendition_path(project, run, pid, "look", long_side)
         else:
             developed = renditions.developed_path(project, run, pid, long_side=long_side)
-    except Exception:  # LibRaw's errors have no common base with OSError
+    except Exception as exc:  # LibRaw's errors have no common base with OSError
         log.exception("no rendition of %s/%s", run, pid)
-        return None
+        why = f"no rendition of it could be made: {exc.__class__.__name__}"
+        raise UnpreparableError(why) from exc
     phone = "intrinsics" in record or record.get("pose")
     camera = None if phone else _camera_of(original)
-    return working_copy(developed or original, long_side, camera)
+    return _copy(developed or original, long_side, camera)
 
 
 def _working_size(asked: object, has_depth: bool) -> int:
@@ -209,41 +239,139 @@ def _working_size(asked: object, has_depth: bool) -> int:
     return asked
 
 
+class _Sent:
+    """What a job is given, item by item, and what was left out of it."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self.client = client
+        self.inputs: dict = {"depth": [], "confidence": [], "working_images": []}
+        self.items: list[dict] = []
+        self.omitted: list[dict] = []
+        self.photos: list[dict] = []  # what each photograph was made into, for the datasheet
+        self.rows: list[dict] = []  # the job's inventory
+
+    def put(self, photo: dict, listing: str, prefix: str, role: str, data: bytes) -> str:
+        sha = put_blob(self.client, data)
+        run, pid = photo["run"], photo["id"]
+        key = f"{prefix}/{run}/{pid}"
+        self.inputs.setdefault(listing, []).append({"photo_id": pid, "run_id": run, "sha256": sha})
+        item = {"key": key, "role": role, "bytes": len(data), "sha256": sha}
+        source = photo["sha256"] if role in ("working", "look") else None
+        self.items.append(item | ({"source_sha256": source} if source else {}))
+        # Sent, and not yet confirmed by the server's own count.
+        row = inventory.row(key, role, "unverified", sha, bytes=len(data))
+        self.rows.append(row | {"source_sha256": source})
+        return sha
+
+    def leave_out(self, photo: dict, reason: str) -> None:
+        name = f"{photo['run']}/{photo['id']}"
+        self.omitted.append({"id": name, "reason": reason})
+        self.rows.append(inventory.row(name, "image", "omitted", photo["sha256"], reason=reason))
+
+
 def _upload_photo(
-    project: Project, client: httpx.Client, photo: dict, long_side: int, look: bool, inputs: dict
-) -> None:
-    run = photo["run"]
-    key = {"photo_id": photo["id"], "run_id": run}
-    if photo["depth_file"] and (depth := project.stored(run, photo["depth_file"])):
-        sha = put_blob(client, depth.read_bytes())
-        inputs["depth"].append({**key, "sha256": sha})
-        named = photo["confidence_file"]
-        if named and (confidence := project.stored(run, named)):
-            sha = put_blob(client, confidence.read_bytes())
-            inputs["confidence"].append({**key, "sha256": sha})
-    working = _working_image(project, photo, long_side)
-    if working is None:
+    project: Project, sent: _Sent, photo: dict, long_side: int, look: bool, gone: set
+) -> bool:
+    """Send one photograph's working copies and maps; False when it is left out whole."""
+    run, pid = photo["run"], photo["id"]
+    try:
+        if (run, pid, "image") in gone:
+            raise UnpreparableError("the original file is missing")
+        working = _working_image(project, photo, long_side)
+    except UnpreparableError as exc:
+        sent.leave_out(photo, str(exc))
+        return False
+    has_depth = False
+    for role in ("depth", "confidence"):
+        if not (named := photo[f"{role}_file"]):
+            continue
+        path = None if (run, pid, role) in gone else project.stored(run, named)
+        if path is None:
+            row = inventory.row(f"{role}/{run}/{pid}", role, "missing")
+            sent.rows.append(row | {"reason": f"the {role} map is missing"})
+        elif role == "depth" or has_depth:
+            sent.put(photo, role, role, role, path.read_bytes())
+            has_depth = True
+    said = {"run_id": run, "photo_id": pid, "sha256": photo["sha256"]}
+    said["working_sha256"] = sent.put(photo, "working_images", "image", "working", working)
+    said["recipe"] = renditions.recipe_key(project, run, pid)
+    if look:
+        try:
+            copy = _working_image(project, photo, long_side, look=True)
+        except UnpreparableError as exc:  # texture and splat read the working copy instead
+            log.warning("no look copy of %s/%s: %s", run, pid, exc)
+        else:
+            said["look_sha256"] = sent.put(photo, "look_images", "look", "look", copy)
+    sent.photos.append(said)
+    return True
+
+
+def _record_job(project: Project, job_id: str | None, rows: list[dict]) -> None:
+    if job_id is None:
         return
-    inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
-    if look and (copy := _working_image(project, photo, long_side, look=True)) is not None:
-        inputs.setdefault("look_images", []).append({**key, "sha256": put_blob(client, copy)})
+    with project.db() as conn:
+        inventory.put(conn, "job", job_id, rows)
 
 
-def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) -> dict:
+def _check_originals(project: Project, publish, job_id: str | None) -> set:
+    """Every stored file against its hash, before anything is sent. A changed one stops the
+    pass; returns the (run, photograph, role) of those that are gone."""
+
+    def progress(done: int, total: int) -> None:
+        if done % 25 == 0:  # lets a cancel in
+            publish("running", 0.0)
+
+    found = inventory.verify_files(project, progress)
+    if wrong := found["mismatch"]:
+        inventory.record_verification(project, found)
+        rows = [
+            inventory.row(
+                f"{e['role']}/{e['run']}/{e['id']}",
+                e["role"],
+                "mismatch",
+                e["expected"],
+                reason=f"the file on disk hashes to {e['got']}",
+            )
+            for e in wrong
+        ]
+        _record_job(project, job_id, rows)
+        named = ", ".join(f"{e['run']}/{e['id']} ({e['role']})" for e in wrong[:_NAMED])
+        more = f" and {len(wrong) - _NAMED} more" if len(wrong) > _NAMED else ""
+        raise ServerError(
+            f"{len(wrong)} stored files no longer match their hashes, so nothing was sent:"
+            f" {named}{more}. Take them from the phone or the card again (recon verify lists all)."
+        )
+    return {(e["run"], e["id"], e["role"]) for e in found["missing"]}
+
+
+def job_inputs(
+    project: Project,
+    client: httpx.Client,
+    snapshot: dict,
+    publish,
+    job_id: str | None = None,
+) -> dict:
     """Upload what the job needs; returns the `inputs` of the job."""
     photos = project.photos()
     if not photos:
         raise ServerError("the project has no photographs")
+    gone = _check_originals(project, publish, job_id)
     asked = snapshot.get("working") or {}
     has_depth = any(p["depth_file"] for p in photos)
     long_side = _working_size(asked.get("long_side"), has_depth)
     looks = {run for run in {p["run"] for p in photos} if renditions.group(project, run)[2]}
     runs: dict[str, dict] = {}
     intrinsics, poses = [], []
-    for p in photos:
+    sent = _Sent(client)
+    # Every photograph travels as a working copy; depth only where the camera had it. A capture
+    # without depth (an action camera, a DSLR) is built from the photographs alone.
+    for i, p in enumerate(photos):
+        kept = _upload_photo(project, sent, p, long_side, p["run"] in looks, gone)
+        publish("running", UPLOAD_SHARE * (i + 1) / len(photos))
         run = runs.setdefault(p["run"], project.run(p["run"]))
         rec = p["record"]
-        if "intrinsics" not in rec:  # an imported photograph: no intrinsics or pose of its own
+        # An imported photograph has no intrinsics or pose of its own.
+        if not kept or "intrinsics" not in rec:
             continue
         key = {"photo_id": p["id"], "run_id": p["run"]}
         # The photograph's hash is an identity here; the photograph itself never leaves.
@@ -265,18 +393,12 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
                     "tracking_state": rec.get("tracking_state"),
                 }
             )
+    _record_job(project, job_id, sent.rows)
     inputs: dict = {
         "intrinsics": put_blob(client, _json_bytes(intrinsics)),
         "poses": put_blob(client, _json_bytes(poses)),
-        "depth": [],
-        "confidence": [],
-        "working_images": [],
+        **sent.inputs,
     }
-    # Every photograph travels as a working copy; depth only where the camera had it. A capture
-    # without depth (an action camera, a DSLR) is built from the photographs alone.
-    for i, p in enumerate(photos):
-        _upload_photo(project, client, p, long_side, p["run"] in looks, inputs)
-        publish("running", UPLOAD_SHARE * (i + 1) / len(photos))
     working = {
         **asked,
         "long_side": long_side,
@@ -284,8 +406,24 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
         "depth": has_depth,
         "look_images": len(inputs.get("look_images", [])),
     }
-    inputs["preview"] = put_blob(client, _json_bytes({**snapshot, "working": working}))
-    return inputs
+    # The datasheet stage reads the snapshot: what the model is made from travels in it.
+    made_from = {"photos": sent.photos, "omitted": sent.omitted}
+    said = {**snapshot, "working": working, "inputs": made_from}
+    inputs["preview"] = put_blob(client, _json_bytes(said))
+    return inputs | {"items": sent.items, "omitted": sent.omitted}
+
+
+def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
+    if not (omitted := inputs.get("omitted")):
+        return
+    total = len(inputs["working_images"]) + len(omitted)
+    said = f"{len(omitted)} of {total} photographs could not be prepared and are left out"
+    if len(omitted) > max(1, OMITTED_SHARE * total):
+        first = "; ".join(f"{o['id']}: {o['reason']}" for o in omitted[:_NAMED])
+        raise ServerError(f"{said}: more than {OMITTED_SHARE:.0%}, so the pass stops. {first}")
+    log.warning("%s", said)
+    if told is not None:
+        told(said)
 
 
 def run_full_pass(
@@ -299,12 +437,17 @@ def run_full_pass(
     on_started: Callable[[str], None] | None = None,
     check: Callable[[], None] | None = None,
     params: dict | None = None,
+    job_id: str | None = None,
+    on_omitted: Callable[[str], None] | None = None,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
     `on_started` gets the server's job id once the job exists, to be recorded: a Studio that
     restarts follows it again with `follow_job` instead of losing it. `check` raises to stop the
     following.
+
+    `job_id` is the Studio's, whose inventory is kept; `on_omitted` is told before the job is
+    posted that photographs are left out.
 
     `params` may name a `working_size` (long side in px) and a `camera_model` for COLMAP."""
     params = dict(params or {})
@@ -315,7 +458,9 @@ def run_full_pass(
     }
     if chosen:
         snapshot = {**snapshot, "working": chosen}
-    inputs = job_inputs(project, client, snapshot, publish)
+    kept = {} if job_id is None else {"job_id": job_id}
+    inputs = job_inputs(project, client, snapshot, publish, **kept)
+    _check_omitted(inputs, on_omitted)
     wanted = list(products or ["mesh_textured"])
     if not inputs["depth"]:
         # No depth, no fused surface: the dense mesh stands in for the textured one.
@@ -333,10 +478,16 @@ def run_full_pass(
         except ValueError:
             reason = resp.text
         raise ServerError(f"the server refused the job (HTTP {resp.status_code}): {reason}"[:500])
-    server_job = resp.json()["job_id"]
+    answer = resp.json()
+    server_job = answer["job_id"]
+    for warning in answer.get("warnings") or []:
+        log.warning("job %s: %s", server_job, warning)
+        project.log(f"the server on the job: {str(warning)[:300]}")
     if on_started is not None:
         on_started(server_job)
-    return follow_job(project, client, server_job, publish, poll_interval_s, timeout_s, check)
+    return follow_job(
+        project, client, server_job, publish, poll_interval_s, timeout_s, check, job_id
+    )
 
 
 def follow_job(
@@ -347,6 +498,7 @@ def follow_job(
     poll_interval_s: float = 1.0,
     timeout_s: float = 6 * 3600,
     check: Callable[[], None] | None = None,
+    job_id: str | None = None,
 ) -> dict:
     """Poll the server's job to the end and store its outputs; returns the job's result."""
     deadline = time.monotonic() + timeout_s
@@ -365,29 +517,85 @@ def follow_job(
         if (state, progress, stages) != last:
             publish("running", progress, stages)
             last = (state, progress, stages)
+        if state in ("done", "failed"):
+            _confirm_inputs(project, client, server_job, job_id)
         if state == "failed":
             raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
         if state == "cancelled":
             raise JobCancelledError("Cancelled on the Recce server")
         if state == "done":
-            return _store_outputs(project, client, job)
+            return _store_outputs(project, client, job, job_id)
         if time.monotonic() > deadline:
             raise ServerError("the server's job did not finish in time")
         time.sleep(poll_interval_s)
 
 
-def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
+def _confirm_inputs(
+    project: Project, client: httpx.Client, server_job: str, job_id: str | None
+) -> None:
+    """The server's own inventory of the job into ours; an older server has none, and the items
+    stay unverified."""
+    if job_id is None:
+        return
+    try:
+        resp = client.get(f"jobs/{server_job}", params={"items": "true"})
+        listed = resp.json()["inventory"]["inputs"]["items"]
+        held = [(str(i["sha256"]), job_id, str(i["key"])) for i in listed]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        log.info("job %s: the server gave no inventory", server_job)
+        return
+    with project.db() as conn:
+        conn.executemany(
+            "update inventory set status = case when sha256 = ? then 'verified'"
+            " else 'mismatch' end where scope = 'job' and scope_id = ? and item_id = ?",
+            held,
+        )
+
+
+def _checked_product(
+    project: Project,
+    client: httpx.Client,
+    outputs: dict,
+    name: str,
+    datasheet: dict,
+    job_id: str | None,
+) -> bytes:
+    """A product as downloaded, which is the one the datasheet names."""
+    data = get_blob(client, outputs[name])
+    sha = sha256_bytes(data)
+    listed = [
+        p["sha256"]
+        for p in datasheet.get("products") or []
+        if isinstance(p, dict) and p.get("kind") in _PRODUCT_KINDS[name] and p.get("sha256")
+    ]
+    wrong = bool(listed) and sha not in listed
+    status = "mismatch" if wrong else "verified"
+    _record_job(project, job_id, [inventory.row(name, "product", status, sha, bytes=len(data))])
+    if wrong:
+        raise ServerError(f"the product {name} is not the one the datasheet lists")
+    return data
+
+
+def _store_outputs(
+    project: Project, client: httpx.Client, job: dict, job_id: str | None = None
+) -> dict:
     outputs = job.get("outputs") or {}
     # Without depth there is no fused mesh: the dense one is the project's mesh.
-    mesh_key = outputs.get("mesh") or outputs.get("mesh_dense_glb")
-    if not mesh_key or "datasheet" not in outputs:
+    mesh_name = "mesh" if outputs.get("mesh") else "mesh_dense_glb"
+    if not outputs.get(mesh_name) or "datasheet" not in outputs:
         raise ServerError("the job finished without a mesh and a datasheet")
-    mesh = get_blob(client, mesh_key)
     datasheet_bytes = get_blob(client, outputs["datasheet"])
     try:
         datasheet = json.loads(datasheet_bytes)
     except json.JSONDecodeError as exc:
         raise ServerError(f"the datasheet is not JSON: {exc}") from exc
+    # Every product is downloaded and checked before a reconstruction is made.
+    extras = ("mesh_textured", "mesh_dense_glb", "splat_ply")
+    got = {
+        name: _checked_product(project, client, outputs, name, datasheet, job_id)
+        for name in dict.fromkeys([mesh_name, *(k for k in extras if outputs.get(k))])
+    }
+    mesh = got[mesh_name]
     rec_id, folder = project.new_reconstruction("full", RECIPE)
     ext = mesh_extension(mesh)
     products = folder / "products"
@@ -403,9 +611,14 @@ def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
         ("splat_ply", "splat.ply"),
     ):
         if outputs.get(key):
-            (products / name).write_bytes(get_blob(client, outputs[key]))
+            (products / name).write_bytes(got[key])
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
     project.set_reconstruction_status(rec_id, "done")
+    if job_id is not None:
+        with project.db() as conn:
+            omitted = inventory.counts(inventory.items(conn, ("job",), job_id))["omitted"]
+        if omitted:
+            result["omitted"] = omitted
     if left := (datasheet.get("sfm") or {}).get("without_poses"):
         project.log(f"{left} photographs without phone poses were not used")
     result["scale_state"] = (datasheet.get("scale") or {}).get("state")

@@ -4,6 +4,7 @@ section 6). A file reference is never one of them: the Studio names what it stor
 import math
 
 from recon import limits
+from recon.safe import is_sha256
 
 # A capture's own fields (RC-03 section 2.3, docs/reference/capture-set-amendments.md).
 PHOTO_KEYS = (
@@ -84,6 +85,42 @@ def run_header(manifest: dict) -> dict:
 def end_manifest(manifest: dict) -> dict:
     """A run's closing manifest: the header's keys and the list of what was sent."""
     return run_header(manifest) | {k: manifest[k] for k in ("sha256",) if k in manifest}
+
+
+ITEM_ROLES = ("image", "depth", "confidence")
+_GIVEN_UP = ("dropped", "rejected")
+_MOST_TEXT = 200
+
+
+def ledger(found: object) -> list[dict]:
+    """A sender's list of what it made (RFC-0022 section 2), one item per file."""
+    if not isinstance(found, list) or len(found) > limits.PHOTOGRAPHS * len(ITEM_ROLES):
+        raise ValueError("manifest.items is a list of the run's items")
+    return [_item(i, item) for i, item in enumerate(found)]
+
+
+def _item(i: int, item: object) -> dict:
+    what = f"manifest.items[{i}]"
+    if not isinstance(item, dict):
+        raise ValueError(f"{what} is not an object")
+    name, role, status = item.get("id"), item.get("role"), item.get("status")
+    if not (isinstance(name, str) and 0 < len(name) <= _MOST_TEXT and name.isprintable()):
+        raise ValueError(f"{what}.id is not an id")
+    if role not in ITEM_ROLES:
+        raise ValueError(f"{what}.role is one of {', '.join(ITEM_ROLES)}")
+    kept: dict = {"id": name, "role": role}
+    if status in _GIVEN_UP:
+        kept["status"] = status
+    sha = item.get("sha256")
+    if isinstance(sha, str) and is_sha256(sha.lower()):
+        kept["sha256"] = sha.lower()
+    elif sha is not None or "status" not in kept:
+        raise ValueError(f"{what}.sha256 is not a sha256")
+    if type(size := item.get("bytes")) is int and size >= 0:
+        kept["bytes"] = size
+    if isinstance(reason := item.get("reason"), str):
+        kept["reason"] = "".join(c if c.isprintable() else " " for c in reason[:_MOST_TEXT])
+    return kept
 
 
 def cameras(found: dict) -> dict:

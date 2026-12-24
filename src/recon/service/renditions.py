@@ -103,6 +103,12 @@ def developed_path(
     return rendition_path(project, run_id, photo_id, long_side=long_side)
 
 
+def recipe_key(project: Project, run_id: str, photo_id: str) -> str | None:
+    """The key of the recipe a photograph is read through; None when it is read as it is."""
+    matching = group(project, run_id)[1]
+    return matching.key() if _is_developed(photo_id, matching) else None
+
+
 def rendition_path(
     project: Project,
     run_id: str,

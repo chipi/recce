@@ -2,6 +2,8 @@
 
 Inputs by name: `poses`, `intrinsics`, `preview` and `image/<id>` (the working copies), as
 mesh/tsdf takes them, and `look/<id>` where a photograph has a look copy for texture and splat.
+It runs on as many threads as the node's memory holds (recon.stages.memory), and fails before it
+starts when that is none.
 The intrinsics are for the photograph as taken; the working copy is smaller, so they are scaled by
 the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera). Output
 `sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import tarfile
 from pathlib import Path
@@ -20,8 +23,10 @@ from pathlib import Path
 from PIL import Image
 
 from recon import limits, sfm
+from recon.agent.capabilities import total_memory_gb
+from recon.preview import compute
 
-from . import CAMERA_MODELS
+from . import CAMERA_MODELS, memory
 from .mesh_tsdf import _by_photo, _load, _pose_and_intrinsics, world_to_cam
 
 log = logging.getLogger("recon.stages")
@@ -31,19 +36,16 @@ log = logging.getLogger("recon.stages")
 MAX_TAR_BYTES = 32 * 1024**3
 MAX_TAR_MEMBERS = 4 * limits.PHOTOGRAPHS
 
-# The dense stages' sizes for a capture with depth, whose working size is the preview's.
-_DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}, "splat": {"max_resolution": 1280}}
+# OpenMVS's sizes for a capture with depth, whose working size is the preview's.
+_DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}}
 
 
 def dense_sizes(has_depth: bool | None, long_side: int) -> dict:
-    """What OpenMVS and Brush are given. Without depth nothing is capped below the photographs
-    they receive; OpenMVS still densifies at half of it (level 1)."""
+    """What OpenMVS is given when the job says nothing. Without depth nothing is capped below the
+    photographs it receives; it still densifies at half of it (level 1)."""
     if has_depth is not False:
         return _DEPTH_DENSE
-    return {
-        "mesh_dense": {"resolution_level": 1, "max_resolution": long_side},
-        "splat": {"max_resolution": long_side},
-    }
+    return {"mesh_dense": {"resolution_level": 1, "max_resolution": long_side}}
 
 
 def shots(inputs: dict[str, Path], mode: str) -> list[sfm.Shot]:
@@ -68,6 +70,37 @@ def shots(inputs: dict[str, Path], mode: str) -> list[sfm.Shot]:
     return found
 
 
+def _fitting(images: list[Path]) -> dict:
+    """`threads` and `max_image_size` for these photographs on this node."""
+    pixels, long_side = 0.0, 0
+    for path in images:
+        with Image.open(path) as im:
+            side = min(max(im.size), memory.SIFT_MAX_SIDE)
+            long_side = max(long_side, side)
+            pixels = max(pixels, im.width * im.height * (side / max(im.size)) ** 2)
+    threads = compute.current().threads
+    # The owner's cap, and never more than the machine has; 0: neither is known.
+    cap = float(os.environ.get("RECCE_MAX_MEMORY_GB") or 0)
+    allowed = min((gb for gb in (cap, total_memory_gb()) if gb > 0), default=0)
+    if allowed and images:
+        fit = memory.sfm_threads(allowed, len(images), pixels, threads)
+        if not fit:
+            side = memory.sfm_side_that_fits(allowed, len(images))
+            advice = (
+                f"run the pass at a working size of {side} px or less, or on a node with more"
+                if side >= 640
+                else "it takes a node with more"
+            )
+            raise ValueError(
+                f"sfm/colmap needs {memory.sfm_gb(len(images), pixels, 1):.1f} GB at"
+                f" {long_side} px and this node may use {allowed:.1f} GB: {advice} memory"
+            )
+        if fit < threads:
+            log.info("%d of %d threads: the most %.1f GB holds", fit, threads, allowed)
+        threads = fit
+    return {"threads": threads, "max_image_size": long_side or memory.SIFT_MAX_SIDE}
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     features = int(params.get("features", 8000))
     working = dict(_load(inputs, "preview")).get("working") or {}
@@ -76,8 +109,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     images = [inputs[n] for n in names]
     for name in sorted(n for n in inputs if n.startswith(("image/", "look/"))):
         limits.check_pixels(inputs[name], what=name)
+    fitting = _fitting(images)
     if len(found) >= 3 and len(found) * 2 >= len(images):
-        result = sfm.build(found, workdir / "model", features=features)
+        result = sfm.build(found, workdir / "model", features=features, **fitting)
         if left := len(images) - len(found):
             log.warning("%d photographs without phone poses were not used", left)
             result["without_poses"] = left
@@ -94,6 +128,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             features=features,
             camera_model=camera_model,
             looks=looks,
+            **fitting,
         )
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")

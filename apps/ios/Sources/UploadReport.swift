@@ -3,7 +3,7 @@ import Foundation
 /// What one batch of picked photographs came to, and the words for it: a headline and one line under it.
 struct UploadReport: Equatable {
     enum Why: Equatable {
-        case cancelled, unreadable, tooLarge, notPhotograph, missing
+        case cancelled, unreadable, tooLarge, notPhotograph, missing, damaged
         case refused(String)
         case failed(String)
         /// Not tried, or not finished, once the send stopped; the message says why it stopped.
@@ -16,6 +16,7 @@ struct UploadReport: Equatable {
             case .tooLarge: return "over 200 MB"
             case .notPhotograph: return "not a photograph"
             case .missing: return "did not arrive"
+            case .damaged: return "damaged in transit"
             case .refused(let reason): return "refused (\(reason))"
             case .failed(let reason): return "not accepted (\(reason))"
             case .stopped: return "after that"
@@ -26,6 +27,8 @@ struct UploadReport: Equatable {
     struct NotSent: Equatable {
         let why: Why
         var name: String?
+        /// The file's place in the batch, from 1.
+        var index: Int?
     }
 
     /// The import's counts, from the runs it made.
@@ -49,6 +52,26 @@ struct UploadReport: Equatable {
     var closeFailed = false
     /// The Studio no longer has the upload, so nothing sent to it counts.
     var gone = false
+
+    /// Takes the Studio's account of each file over the phone's: what it holds was sent after all, and what
+    /// it lacks without the phone knowing is listed with the Studio's reason.
+    mutating func take(_ items: [UploadFinished.Item]) {
+        // `unverified` is held too: the file is there, only without a hash to check it against.
+        let holds = { (item: UploadFinished.Item) in ["verified", "duplicate", "unverified"].contains(item.status) }
+        let held = Set(items.filter(holds).compactMap(\.index))
+        notSent.removeAll { $0.index.map(held.contains) ?? false }
+        let known = Set(notSent.compactMap(\.index))
+        for item in items where !holds(item) && !(item.index.map(known.contains) ?? false) {
+            let why: Why
+            switch item.status {
+            case "missing": why = .missing
+            case "mismatch": why = .damaged
+            case "dropped": why = .cancelled
+            default: why = .refused(item.reason ?? "by the Studio")
+            }
+            notSent.append(NotSent(why: why, name: item.name, index: item.index))
+        }
+    }
 
     static let goneMessage = "The Studio no longer has this upload: send again."
 
@@ -125,6 +148,7 @@ enum FileVerdict: Equatable {
     case gone
 
     static func of(_ error: StudioError, name: String) -> FileVerdict {
+        if case .mismatch = error { return .skip(.damaged) }
         guard case .http(let status, let detail) = error else {
             return .stop(error.localizedDescription + ".")
         }

@@ -13,6 +13,8 @@ import trimesh
 
 from recon.capture_set import YUP_TO_ZUP
 
+from . import memory
+
 STATEMENTS = {
     "metric": "True size, in metres, from exact poses.",
     "metric-from-priors": (
@@ -75,7 +77,9 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
     return state, limits
 
 
-def _working(snapshot: dict, inputs: dict[str, Path], sfm: dict, texture: dict) -> dict:
+def _working(
+    snapshot: dict, inputs: dict[str, Path], sfm: dict, texture: dict, dense: dict
+) -> dict:
     """The sizes this pass worked at: the copies the Studio sent, then each stage's own."""
     working = snapshot.get("working")
     if not working:
@@ -83,9 +87,15 @@ def _working(snapshot: dict, inputs: dict[str, Path], sfm: dict, texture: dict) 
     found: dict[str, Any] = {k: working[k] for k in ("long_side", "jpeg_quality") if k in working}
     if "image_long_side" in sfm:
         found["sfm"] = {k: sfm[k] for k in ("image_long_side", "features")}
-    for product, output in (("mesh_dense", "mesh_dense_glb"), ("splat", "splat_ply")):
-        if output in inputs and "dense" in sfm:
-            found[product] = sfm["dense"][product]
+    if "mesh_dense_glb" in inputs and "dense" in sfm:
+        found["mesh_dense"] = sfm["dense"]["mesh_dense"] | dense.get("mesh_dense", {})
+    if "splat_ply" in inputs and "image_long_side" in sfm:
+        own = dense.get("splat", {})
+        asked = own.get("splat_resolution", memory.SPLAT_RESOLUTION)
+        found["splat"] = {
+            "max_resolution": min(asked, sfm["image_long_side"]),
+            "steps": own.get("splat_steps", memory.SPLAT_STEPS),
+        }
     if "image_scale" in texture:
         found["texture"] = {"image_scale": texture["image_scale"]}
     look = {"texture": texture.get("look_images"), "dense_and_splat": sfm.get("look_images")}
@@ -101,6 +111,15 @@ def _sfm_limits(sfm: dict) -> list[str]:
     if sfm.get("upright", {}).get("determined") is False:
         limits.append("Orientation not determined: the model is not turned upright.")
     return limits
+
+
+def _made_from(snapshot: dict) -> dict:
+    """The datasheet's `inputs`: what the model was made from, by hash, and what was left out
+    (RFC-0022). The Studio's list, printed as given; nothing when it sent none."""
+    listed = snapshot.get("inputs")
+    if not isinstance(listed, dict):
+        return {}
+    return {"inputs": {"photos": listed.get("photos", []), "omitted": listed.get("omitted", [])}}
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -193,8 +212,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         )
     if params.get("workflow"):
         sheet["provenance"] = {"workflow": params["workflow"]}
-    if working := _working(snapshot, inputs, sfm, texture):
+    if working := _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {}):
         sheet.setdefault("provenance", {})["working"] = working
+    sheet.update(_made_from(snapshot))
     if sfm:
         sheet["sfm"] = sfm
     if "frame" in snapshot:

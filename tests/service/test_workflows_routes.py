@@ -256,6 +256,10 @@ def test_full_pass_takes_products_and_nodes_from_the_projects_version(fclient, f
     wait_for(fclient, pid, job_id)
     assert fake.jobs[0]["params"] == {
         "min_confidence": 2,
+        # Each node step that is on sends its own settings.
+        "resolution_level": 1,
+        "splat_resolution": 1920,
+        "splat_steps": 15000,
         "products": ["mesh_textured", "mesh_dense", "splat"],
         "targets": {"sfm/colmap": ["x3", "mbp"], "mesh/openmvs": ["x3"]},
         "workflow": {"id": made["id"], "version": 2},

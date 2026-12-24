@@ -379,7 +379,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             do {
                 let (photo, record) = try ReplayFeeder.store(shot, index: index, dir: QueuedPhoto.dir(runID: runID, index: index))
                 app.noteIntrinsics(record.intrinsics)
-                app.queue.enqueue(photo)
+                app.queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
                 taken += 1
                 lastIndex = index
                 let t = shot.transform.columns.3
@@ -417,7 +417,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
                                format: format, quality: quality)
             }.value
             app.noteIntrinsics(record.intrinsics)
-            app.queue.enqueue(photo)
+            app.queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
             taken += 1
             lastIndex = index
             lastError = nil
@@ -466,15 +466,25 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             depthSource: depthMap == nil ? nil : depthSource
         )
 
-        let fm = FileManager.default
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let photo = QueuedPhoto(dir: dir, index: index, format: format)
-        if let depthMap {
-            try FrameEncoder.depthPNG(depthMap.depthMap).write(to: dir.appendingPathComponent("depth.png"))
-            if let conf = depthMap.confidenceMap {
-                try FrameEncoder.confidencePNG(conf).write(to: dir.appendingPathComponent("confidence.png"))
-            }
-        }
+        return try write(record, image: image, depth: try depthMap.map { try FrameEncoder.depthPNG($0.depthMap) },
+                         confidence: try depthMap?.confidenceMap.map { try FrameEncoder.confidencePNG($0) },
+                         format: format, dir: dir)
+    }
+
+    /// Writes a photograph's files, its record declaring the hash and size of each.
+    nonisolated static func write(_ record: PhotoRecord, image: Data, depth: Data?, confidence: Data?,
+                                  format: ImageFormat, dir: URL) throws -> (QueuedPhoto, PhotoRecord) {
+        var record = record
+        record.bytes = image.count
+        record.depthSha256 = depth.map(FrameEncoder.sha256)
+        record.depthBytes = depth?.count
+        record.confidenceSha256 = confidence.map(FrameEncoder.sha256)
+        record.confidenceBytes = confidence?.count
+
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let photo = QueuedPhoto(dir: dir, index: record.index, format: format)
+        try depth?.write(to: dir.appendingPathComponent("depth.png"))
+        try confidence?.write(to: dir.appendingPathComponent("confidence.png"))
         try CaptureConvert.encodeJSON(record).write(to: photo.metaURL)
         // The image goes last: a folder without it is not a queued photograph (see QueuedPhoto.pending).
         try image.write(to: photo.imageURL, options: .atomic)

@@ -1,7 +1,9 @@
 """recon.sfm on a small synthetic scene: the model the dense products start from."""
 
 import numpy as np
+import pytest
 import synthetic_scene as sc
+from PIL import Image
 
 from recon import sfm
 
@@ -107,3 +109,38 @@ def test_markers_seen_in_a_photo_only_model_give_it_metres(tmp_path, monkeypatch
     ca = sorted(np.linalg.norm(img.projection_center()) for img in a.images.values())
     cb = sorted(np.linalg.norm(img.projection_center()) for img in b.images.values())
     assert np.allclose(ca, cb, atol=1e-6)
+
+
+def test_the_thread_count_and_image_size_reach_every_colmap_step(tmp_path, monkeypatch):
+    """A node's memory holds a few extraction threads at 3200 px, not one per core (2026-12-24)."""
+    import pycolmap
+
+    class StopError(Exception):
+        pass
+
+    seen = {}
+    monkeypatch.setattr(
+        pycolmap,
+        "extract_features",
+        lambda *a, **kw: seen.update(
+            extract=kw["extraction_options"].num_threads,
+            size=kw["extraction_options"].max_image_size,
+        ),
+    )
+    monkeypatch.setattr(
+        pycolmap,
+        "match_exhaustive",
+        lambda *a, **kw: seen.update(match=kw["matching_options"].num_threads),
+    )
+
+    def mapping(*a, **kw):
+        seen["map"] = kw["options"].num_threads
+        raise StopError
+
+    monkeypatch.setattr(pycolmap, "incremental_mapping", mapping)
+    Image.new("RGB", (64, 48)).save(tmp_path / "a.jpg")
+    with pytest.raises(StopError):
+        sfm.build_from_images(
+            [tmp_path / "a.jpg"] * 3, tmp_path / "m", threads=2, max_image_size=1600
+        )
+    assert seen == {"extract": 2, "size": 1600, "match": 2, "map": 2}

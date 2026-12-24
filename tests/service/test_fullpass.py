@@ -186,6 +186,8 @@ def test_full_pass_sends_depth_and_poses_never_the_photographs(fclient, filled, 
         "confidence",
         "preview",
         "working_images",
+        "items",
+        "omitted",
     }
     assert len(inputs["depth"]) == 3 and len(inputs["confidence"]) == 3
     # The mesh is coloured from working copies (amendment 3): JPEGs, never the bytes as taken.

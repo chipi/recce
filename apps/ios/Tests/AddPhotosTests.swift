@@ -5,7 +5,7 @@ import simd
 @testable import Recce
 
 final class UploadBodyTests: XCTestCase {
-    func testTheBodyIsOneFilePartAroundTheFilesBytes() throws {
+    func testTheBodyIsOneFilePartAndTheFilesHash() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -18,7 +18,8 @@ final class UploadBodyTests: XCTestCase {
         let head = "--b1\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n4\r\n"
             + "--b1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"IMG_0001.DNG\"\r\n"
             + "Content-Type: image/x-adobe-dng\r\n\r\n"
-        XCTAssertEqual(try Data(contentsOf: body), Data(head.utf8) + content + Data("\r\n--b1--\r\n".utf8))
+        let tail = "\r\n--b1\r\nContent-Disposition: form-data; name=\"sha256\"\r\n\r\n\(FrameEncoder.sha256(content))\r\n--b1--\r\n"
+        XCTAssertEqual(try Data(contentsOf: body), Data(head.utf8) + content + Data(tail.utf8))
         XCTAssertEqual(UploadBody.contentType(boundary: "b1"), "multipart/form-data; boundary=b1")
     }
 

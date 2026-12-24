@@ -134,3 +134,13 @@ def test_a_project_being_created_is_not_listed_half_made(tmp_path, monkeypatch):
     assert seen == [["Already here"]]
     assert sorted(p.name for p in store.list()) == ["Already here", "Being made"]
     assert store.get(made.id).path == made.path
+
+
+def test_an_older_project_gains_the_inventory_table_on_open(tmp_path):
+    made = ProjectStore(tmp_path).create("Before inventory")
+    with made.db() as conn:
+        conn.execute("drop table inventory")
+    st._migrated.clear()
+    project = ProjectStore(tmp_path).get(made.id)
+    with project.db() as conn:
+        assert conn.execute("select count(*) from inventory").fetchone()[0] == 0

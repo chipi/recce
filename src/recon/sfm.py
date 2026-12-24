@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 
 from recon import markers
 from recon.preview import compute
-from recon.stages import camera_meta
+from recon.stages import camera_meta, memory
 
 # Refine poses and triangulate again this many times: each round lets tracks the device's pose noise
 # had broken close.
@@ -60,13 +60,29 @@ def stats(rec: pycolmap.Reconstruction) -> dict:
     }
 
 
-def adjust(rec: pycolmap.Reconstruction, poses: bool) -> None:
+def _pipeline(threads: int) -> pycolmap.IncrementalPipelineOptions:
+    options = pycolmap.IncrementalPipelineOptions()
+    options.num_threads = threads
+    return options
+
+
+def _extraction(features: int, threads: int, max_image_size: int | None):
+    """Extraction's memory goes with threads and pixels (recon.stages.memory): both are set."""
+    extraction = pycolmap.FeatureExtractionOptions()
+    extraction.sift.max_num_features = features
+    extraction.num_threads = threads
+    extraction.max_image_size = min(max_image_size or memory.SIFT_MAX_SIDE, memory.SIFT_MAX_SIDE)
+    return extraction
+
+
+def adjust(rec: pycolmap.Reconstruction, poses: bool, threads: int) -> None:
     """Bundle adjustment with the intrinsics fixed; poses refined or held."""
     opts = pycolmap.BundleAdjustmentOptions()
     opts.refine_focal_length = False
     opts.refine_principal_point = False
     opts.refine_extra_params = False
     opts.refine_rig_from_world = poses
+    opts.ceres.solver_options.num_threads = threads
     config = pycolmap.BundleAdjustmentConfig()
     for image_id in rec.reg_image_ids():
         config.add_image(image_id)
@@ -78,7 +94,7 @@ def adjust(rec: pycolmap.Reconstruction, poses: bool) -> None:
     pycolmap.create_default_bundle_adjuster(opts, config, rec).solve()
 
 
-def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None]) -> int:
+def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None], threads: int) -> int:
     """`undistorted/images_look`: the look photographs, undistorted exactly as the matching ones
     and under the same names (the matching one where a photograph has no look). Returns how many
     have a look; with none, nothing is written."""
@@ -94,7 +110,7 @@ def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None]) -> i
             with Image.open(look) as im:
                 im.convert("RGB").save(source / name, quality=95)
     shutil.rmtree(made, ignore_errors=True)
-    pycolmap.undistort_images(made, sparse, source)
+    pycolmap.undistort_images(made, sparse, source, num_threads=threads)
     (made / "images").rename(out / "undistorted" / "images_look")
     return count
 
@@ -105,9 +121,12 @@ def build(
     features: int = 8000,
     partners: int = 20,
     max_angle: float = 60.0,
+    threads: int | None = None,
+    max_image_size: int | None = None,
 ) -> dict:
     """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats."""
     hw = compute.current()
+    threads = threads or hw.threads
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
     for s in shots:
@@ -119,9 +138,7 @@ def build(
     db_path.unlink(missing_ok=True)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "PINHOLE"
-    extraction = pycolmap.FeatureExtractionOptions()
-    extraction.sift.max_num_features = features
-    extraction.num_threads = hw.threads
+    extraction = _extraction(features, threads, max_image_size)
     extraction.use_gpu = hw.gpu
     for s in shots:
         reader.camera_params = ",".join(str(v) for v in s.k)
@@ -142,7 +159,7 @@ def build(
         "".join(f"{shots[i].name} {shots[j].name}\n" for i, j in pair_list)
     )
     matching = pycolmap.FeatureMatchingOptions()
-    matching.num_threads = hw.threads
+    matching.num_threads = threads
     matching.use_gpu = hw.gpu
     pairing = pycolmap.ImportedPairingOptions()
     pairing.match_list_path = str(out / "pairs.txt")
@@ -170,11 +187,13 @@ def build(
         )
     work = out / "sparse_work"
     work.mkdir(exist_ok=True)
-    first = stats(rec := pycolmap.triangulate_points(rec, db_path, images, work))
+    options = _pipeline(threads)
+    rec = pycolmap.triangulate_points(rec, db_path, images, work, options=options)
+    first = stats(rec)
     for _ in range(ROUNDS):
-        adjust(rec, poses=True)
-        rec = pycolmap.triangulate_points(rec, db_path, images, work)
-    adjust(rec, poses=True)
+        adjust(rec, poses=True, threads=threads)
+        rec = pycolmap.triangulate_points(rec, db_path, images, work, options=options)
+    adjust(rec, poses=True, threads=threads)
     ids = sorted(rec.reg_image_ids())
     refined = np.array([rec.image(i).projection_center() for i in ids])
     found = pycolmap.estimate_sim3d_robust(refined, centres[[i - 1 for i in ids]])
@@ -185,12 +204,12 @@ def build(
     sparse.mkdir(parents=True, exist_ok=True)
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
-    pycolmap.undistort_images(out / "undistorted", sparse, images)
+    pycolmap.undistort_images(out / "undistorted", sparse, images, num_threads=threads)
     # Text as well: OpenMVS's InterfaceCOLMAP reads text, and COLMAP 4's binary adds files it skips.
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
-    looks = _undistort_look(out, sparse, {s.name: s.look for s in shots})
+    looks = _undistort_look(out, sparse, {s.name: s.look for s in shots}, threads)
     return {
         **({"look_images": looks} if looks else {}),
         **stats(rec),
@@ -443,6 +462,8 @@ def build_from_images(
     sequential_over: int = 150,
     camera_model: str | None = None,
     looks: list[Path | None] | None = None,
+    threads: int | None = None,
+    max_image_size: int | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -450,13 +471,12 @@ def build_from_images(
     photographs, sequential with a 20-frame overlap beyond. `looks` are the same photographs
     developed for texture and splat. Writes `out/undistorted` like `build`; returns its stats."""
     hw = compute.current()
+    threads = threads or hw.threads
     folder = out / "images"
     groups = _camera_groups(images, folder)
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
-    extraction = pycolmap.FeatureExtractionOptions()
-    extraction.sift.max_num_features = features
-    extraction.num_threads = hw.threads
+    extraction = _extraction(features, threads, max_image_size)
     for group in groups:
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = camera_model or camera_meta.colmap_model(
@@ -468,7 +488,7 @@ def build_from_images(
             reader_options=reader, extraction_options=extraction, device=hw.device,
         )  # fmt: skip
     matching = pycolmap.FeatureMatchingOptions()
-    matching.num_threads = hw.threads
+    matching.num_threads = threads
     if len(images) <= sequential_over:
         pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
     else:
@@ -480,7 +500,7 @@ def build_from_images(
     mapped = out / "mapped"
     shutil.rmtree(mapped, ignore_errors=True)
     mapped.mkdir()
-    models = pycolmap.incremental_mapping(db_path, folder, mapped)
+    models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads))
     if not models:
         raise ValueError("no model: the photographs did not match each other")
     rec = max(models.values(), key=lambda r: r.num_reg_images())
@@ -490,14 +510,14 @@ def build_from_images(
     sparse.mkdir(parents=True)
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
-    pycolmap.undistort_images(out / "undistorted", sparse, folder)
+    pycolmap.undistort_images(out / "undistorted", sparse, folder, num_threads=threads)
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
     looked = 0
     if looks:
         looked = _undistort_look(
-            out, sparse, {f"{i:06d}.jpg": look for i, look in enumerate(looks)}
+            out, sparse, {f"{i:06d}.jpg": look for i, look in enumerate(looks)}, threads
         )
     by_markers = _scale_by_markers(out)
     if by_markers is not None:

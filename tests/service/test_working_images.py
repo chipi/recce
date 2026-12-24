@@ -41,7 +41,7 @@ def project_of(tmp_path, images, record=None, depth=None):
     for i, data in enumerate(images, 1):
         with Image.open(io.BytesIO(data)) as im:
             w, h = im.size
-        sha = hashlib.sha256(data + bytes([i])).hexdigest()
+        sha = hashlib.sha256(data).hexdigest()
         project.store_photo(run, i, "jpeg", data, sha, dict(record or {}), w, h, depth=depth)
     return project, run
 

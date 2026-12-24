@@ -33,10 +33,15 @@ span less than 0.3 m. The thresholds are estimates (`Sources/CaptureHints.swift`
 
 **Add photographs** sends original files, never a converted copy, one at a time (`Sources/PhotoSending.swift`):
 `POST /projects/{id}/uploads` with the number of files, one `.../uploads/{run_id}/files` per file (with `index`,
-its place in the batch, from 1), then `.../finish`. From the library it asks for the RAW representation first, so a
+its place in the batch, from 1, and after the file its `sha256`, taken while the body is written), then
+`.../finish`. Files from Files are also declared at the start (`items`: index, name, bytes); library photographs
+are not, because their size is unknown until each is opened. From the library it asks for the RAW representation first, so a
 ProRAW photograph goes as its DNG.
 
-- A lost connection, or a busy or unavailable Studio, is tried three more times.
+- A lost connection, or a busy or unavailable Studio, is tried three more times. This covers the finish: a
+  lost answer is asked for again.
+- A file the Studio answers 422 `hash_mismatch` or `size_mismatch` to is sent three more times, then counted as
+  "damaged in transit".
 - A file over 200 MB (413) or one the Studio refuses is left out, and the rest go.
 - A lost connection, a full disk (507), an unavailable Studio (503) or a lost pairing (401) stops the send.
 - Cancel lets the file in flight complete.
@@ -46,7 +51,8 @@ ProRAW photograph goes as its DNG.
   those files once more, then finishes, partially if some are still missing.
 - A 404 on any upload call stops the send and claims nothing: the person sends again.
 
-The result is a headline and one line, and claims no more than the Studio confirmed. The headline counts what the
+The result is a headline and one line, and claims no more than the Studio confirmed. Where the finish answers
+`items`, they are the account of what was not sent. The headline counts what the
 Studio imported (what it received, until the import is counted); the line says what was not sent, grouped by
 reason, and what the Studio did not store (already in the project, unreadable, failed). The counts come from the
 import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
@@ -88,19 +94,34 @@ Per photograph the app sends `POST /projects/{id}/runs/{run_id}/photos` as multi
 (HEIC or JPEG, the still from `ARSession.captureHighResolutionFrame`, or the video frame where that fails),
 `depth` (16-bit PNG, millimetres, 0 for no data), `confidence` (8-bit PNG, ARKit's 0, 1, 2) and `meta`
 (the images.json record: `index`, `sensor`, `sha256`, `pose`, `intrinsics`, `tracking_state`, plus
-`timestamp_ns`, `exposure_duration_s`, `exposure_offset` and `depth_source`). Intrinsics are ARKit's values as
-given; the Studio converts the principal point.
+`timestamp_ns`, `exposure_duration_s`, `exposure_offset` and `depth_source`, and the sizes and hashes taken when
+the files were written: `bytes`, `depth_sha256`, `depth_bytes`, `confidence_sha256`, `confidence_bytes`).
+Intrinsics are ARKit's values as given; the Studio converts the principal point.
 
 **Storage and upload.** Every photograph is written to the phone first, as a folder under Application
 Support (`Recce/queue/<run>/<index>/`), with the run's record beside it (`run.json`: project, acknowledged
-sha256 list, first intrinsics, ended). The queue sends the photographs one at a time, oldest run first, and
+sha256 list, first intrinsics, ended, the ledger and the Studio's inventory). The queue sends the photographs one at a time, oldest run first, and
 retries with a growing delay (1 s up to 30 s) while the Studio is unreachable; nothing is lost to a dropped
-connection or a relaunch. A photograph's folder is deleted as soon as the Studio acknowledges it. End never
+connection or a relaunch. A photograph's folder is deleted once the Studio's answer lists every file sent
+as `verified` or `duplicate` with the phone's own hash; an older Studio lists no files, and then its
+acknowledgement is enough. End never
 waits: the run is marked ended on the phone, and the queue ends it at the Studio once its last photograph is
 there (a refusal of the end other than 404 is not asked again), then deletes the run's folder. A photograph the
 Studio rejects (a 4xx other than 401, 404, 408 and 429) is parked as `.rejected`, and a run that holds one keeps
-its folder, however the run closed, until the rejected photographs are deleted in Settings. Settings, "On this phone", lists every run still on the phone with what it has left to
-send, its rejected photographs and its size; a run's unsent photographs can be dropped there, and rejected
+its folder, however the run closed, until the rejected photographs are deleted in Settings. A photograph that
+arrives damaged (422 `hash_mismatch`, or an answer that does not match) is sent three more times and then parked
+as `.damaged`; the app never deletes it, and its run's folder stays.
+
+**The ledger and the end of a run** (RFC-0022). The record lists every file made: photograph id
+(`000001.heic`), role (`image`, `depth`, `confidence`), bytes and SHA-256, and why any is not being sent. The end
+sends it as `manifest.items`, beside the `sha256` list an older Studio compares; a damaged or lost file is
+declared `dropped`. A 409 `incomplete` leaves the run open: what the phone still has is sent again and the run
+ended again, at most three times; what is on neither side is declared once as `not on the phone`. A run begun by
+a build without the ledger sends no `items`. When the Studio answers with an inventory, the end-of-run title reads
+"12 captured · 12 confirmed", with any rejected (and the first reason), damaged, still on the phone or lost.
+
+Settings, "On this phone", lists every run still on the phone with what it has left to
+send, its rejected and damaged photographs and its size; a run's unsent photographs can be dropped there, and rejected
 ones deleted. Upload **Live** (the default) makes Video wait while more than five frames wait, so the
 Studio's feedback keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames
 whatever the connection. Video stops keeping frames below 300 MB free and the bar warns below 1 GB. Uploads

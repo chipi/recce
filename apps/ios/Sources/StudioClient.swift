@@ -5,6 +5,8 @@ enum StudioError: LocalizedError {
     case pinMismatch
     case http(Int, String)
     case transport(String)
+    /// What was sent did not arrive whole (422 `hash_mismatch`, or an answer that does not vouch for it).
+    case mismatch(String)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +14,7 @@ enum StudioError: LocalizedError {
         case .pinMismatch: return "The Studio's key does not match its pairing code. Pair again from the Studio's page."
         case .http(let status, let detail): return "The Studio answers \(status): \(detail)"
         case .transport(let why): return "The Studio is not reachable: \(why)"
+        case .mismatch(let why): return "Damaged in transit: \(why)"
         }
     }
 
@@ -57,8 +60,15 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
 }
 
 struct PhotoAck: Decodable {
+    struct File: Decodable {
+        let role: String
+        let sha256: String
+        let status: String
+    }
     let photoId: String
     let sha256: String
+    /// Each file as the Studio hashed it; absent from an older Studio.
+    var files: [File]?
 }
 
 /// The run the Studio made, and the catalog it made it in; an older Studio does not say.
@@ -85,6 +95,30 @@ struct UploadFinished: Decodable {
     var runs: [Run]?
     var missing: Int?
     var refused: [String]?
+    /// What became of each file; absent from an older Studio.
+    var items: [Item]?
+
+    struct Item: Decodable {
+        /// Nil for a file that was sent without its place in the batch.
+        var index: Int?
+        var name: String?
+        let status: String
+        var reason: String?
+    }
+}
+
+enum EndReply {
+    /// Ended; the inventory is nil from an older Studio.
+    case ended(RunInventory?)
+    /// The run stays open: the Studio lacks these.
+    case incomplete(missing: [ItemRef], mismatch: [ItemRef], message: String)
+}
+
+/// One file of a staged upload, declared at its start.
+struct DeclaredFile: Equatable {
+    let index: Int
+    let name: String
+    let bytes: Int
 }
 
 enum FinishReply {
@@ -133,9 +167,13 @@ struct StudioClient {
     }()
 
     private func send(_ path: String, method: String = "POST", body: Data? = nil, file: URL? = nil,
-                      contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
+                      contentType: String? = nil, timeout: TimeInterval = 30,
+                      damaged: Set<String> = []) async throws -> Data {
         let (status, data) = try await exchange(path, method: method, body: body, file: file,
                                                 contentType: contentType, timeout: timeout)
+        if status == 422, let code = Self.structured(data)?["code"] as? String, damaged.contains(code) {
+            throw StudioError.mismatch(Self.detail(of: data))
+        }
         guard (200..<300).contains(status) else { throw StudioError.http(status, Self.detail(of: data)) }
         return data
     }
@@ -165,6 +203,11 @@ struct StudioClient {
         }
         guard let http = resp as? HTTPURLResponse else { throw StudioError.transport("no HTTP answer") }
         return (http.statusCode, data)
+    }
+
+    /// `detail` when it is an object.
+    private static func structured(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? [String: Any]
     }
 
     private static func detail(of data: Data) -> String {
@@ -256,7 +299,9 @@ struct StudioClient {
         return try json(StartedRun.self, data)
     }
 
-    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto) async throws -> PhotoAck {
+    /// `sent` is the ledger's entries for the photograph's files.
+    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto,
+                     sent: [LedgerItem]) async throws -> PhotoAck {
         var form = MultipartForm()
         let name = String(format: "%06d", photo.index)
         form.addFile("image", filename: "\(name).\(photo.format.fileExtension)",
@@ -267,10 +312,11 @@ struct StudioClient {
         if let conf = photo.confidenceURL {
             form.addFile("confidence", filename: "\(name).png", mime: "image/png", data: try Data(contentsOf: conf))
         }
-        form.addField("meta", value: String(decoding: try Data(contentsOf: photo.metaURL), as: UTF8.self))
+        let meta = Ledger.meta(try Data(contentsOf: photo.metaURL), declaring: sent)
+        form.addField("meta", value: String(decoding: meta, as: UTF8.self))
         form.finish()
         let data = try await send("projects/\(projectID)/runs/\(runID)/photos", body: form.body,
-                                  contentType: form.contentType, timeout: 120)
+                                  contentType: form.contentType, timeout: 120, damaged: ["hash_mismatch"])
         return try json(PhotoAck.self, data)
     }
 
@@ -280,8 +326,12 @@ struct StudioClient {
     }
 
     /// A run for photographs taken elsewhere; without a workflow it follows the project's.
-    func startUpload(projectID: String, device: String, count: Int, workflow: String?) async throws -> String {
+    func startUpload(projectID: String, device: String, count: Int, items: [DeclaredFile] = [],
+                     workflow: String?) async throws -> String {
         var object: [String: Any] = ["device": device, "count": count]
+        if !items.isEmpty {
+            object["items"] = items.map { ["index": $0.index, "name": $0.name, "bytes": $0.bytes] as [String: Any] }
+        }
         if let workflow { object["workflow"] = ["id": workflow] }
         struct Made: Decodable { let runId: String }
         let data = try await send("projects/\(projectID)/uploads", body: try jsonBody(object),
@@ -292,7 +342,8 @@ struct StudioClient {
     /// Sends a multipart body already on disk, so a RAW file is never held in memory.
     func uploadFile(projectID: String, runID: String, body: URL, contentType: String) async throws -> UploadAck {
         let data = try await send("projects/\(projectID)/uploads/\(runID)/files", file: body,
-                                  contentType: contentType, timeout: 600)
+                                  contentType: contentType, timeout: 600,
+                                  damaged: ["hash_mismatch", "size_mismatch"])
         return try json(UploadAck.self, data)
     }
 
@@ -316,13 +367,29 @@ struct StudioClient {
         return try json(Detail.self, try await send("projects/\(projectID)", method: "GET")).runs
     }
 
-    /// Ends the run with the manifest's sha256 list; the Studio answers 409 if its list differs.
-    func endRun(projectID: String, runID: String, sha256: [String], cameras: [String: Any]) async throws {
-        let body = try jsonBody([
-            "manifest": ["manifest": 1, "sha256": sha256] as [String: Any],
-            "cameras": cameras,
-        ])
-        _ = try await send("projects/\(projectID)/runs/\(runID)/end", body: body, contentType: "application/json")
+    /// Ends the run with the Studio's acknowledgements (what an older Studio compares) and the phone's
+    /// ledger. A 409 `incomplete` leaves the run open and names what the Studio lacks.
+    func endRun(projectID: String, runID: String, sha256: [String], items: [LedgerItem]?,
+                cameras: [String: Any]) async throws -> EndReply {
+        var manifest: [String: Any] = ["manifest": 1, "sha256": sha256]
+        if let items { manifest["items"] = items.map(\.wire) }
+        let body = try jsonBody(["manifest": manifest, "cameras": cameras])
+        let (status, data) = try await exchange("projects/\(projectID)/runs/\(runID)/end", body: body,
+                                                contentType: "application/json")
+        if (200..<300).contains(status) {
+            struct Ended: Decodable { var inventory: RunInventory? }
+            return .ended((try? Self.decoder.decode(Ended.self, from: data))?.inventory)
+        }
+        if status == 409, let detail = Self.structured(data), detail["code"] as? String == "incomplete" {
+            struct Lacking: Decodable {
+                struct Detail: Decodable { var missing: [ItemRef]?; var mismatch: [ItemRef]? }
+                let detail: Detail
+            }
+            let lacking = try json(Lacking.self, data).detail
+            return .incomplete(missing: lacking.missing ?? [], mismatch: lacking.mismatch ?? [],
+                               message: Self.detail(of: data))
+        }
+        throw StudioError.http(status, Self.detail(of: data))
     }
 }
 

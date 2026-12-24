@@ -11,11 +11,12 @@ import json
 import secrets
 import sqlite3
 import threading
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..stages import STAGES, Stage
+from ..stages import RESTARTED, STAGES, Stage
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -35,11 +36,14 @@ CREATE TABLE IF NOT EXISTS tokens (
     token_sha256 TEXT PRIMARY KEY, client_name TEXT, created_at REAL
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS attempts (
+    task_id TEXT, attempt INTEGER, node TEXT, started_at REAL, ended_at REAL, ending TEXT
+);
 """
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
@@ -51,6 +55,8 @@ DENSE_PRODUCTS = {"mesh_dense": "mesh/openmvs", "splat": "splat/brush"}
 # "mesh" is the fused mesh without its texture; "mesh_textured" is both.
 PRODUCTS = ("mesh_textured", "mesh", *DENSE_PRODUCTS)
 _TERMINAL = ("done", "failed", "cancelled")
+# How much of a failure's message the history repeats.
+_ENDING_CHARS = 200
 
 
 def recipe_stages(spec: dict) -> tuple[str, ...]:
@@ -339,14 +345,15 @@ class Coordinator:
         aimed = [a for a in current if self._targeted(task, a["name"])]
         if not aimed:
             return f"waiting: the job aims {stage} at other nodes than {names(current)}"
+        backed = [a for a in aimed if set(json.loads(a["backends"])) & set(STAGES[stage].backends)]
+        if not backed:
+            return f"waiting: {stage} needs a backend that {names(aimed)} lacks"
         need = self._need_gb(task)
-        able = [
-            a for a in aimed
-            if set(json.loads(a["backends"])) & set(STAGES[stage].backends)
-            and (a["memory_gb"] is None or need <= a["memory_gb"])
-        ]  # fmt: skip
-        if not able:
-            return f"waiting: {stage} needs {need} GB and a backend that {names(aimed)} lacks"
+        if not any(a["memory_gb"] is None or need <= a["memory_gb"] for a in backed):
+            photos, long_side = self._size_of(task)
+            allowed = dict.fromkeys(f"{a['name']} allows {a['memory_gb']:g} GB" for a in backed)
+            of = f"{photos} photographs" + (f" at {long_side} px" if long_side else "")
+            return f"waiting: {stage} needs {need:g} GB for {of}; {', '.join(allowed)}"
         return None
 
     def _token_of(self, node_id: str) -> str | None:
@@ -439,6 +446,7 @@ class Coordinator:
             )
         job_id = _new_id("job")
         now = self._clock()
+        spec = spec | ({"params": params} if params else {})
         # The look copies are kept on the job and handed to the stages that read colour only: the
         # fusion's cache key must not change with them.
         looks = {k: v for k, v in mesh_inputs.items() if k.startswith("look/")}
@@ -582,6 +590,11 @@ class Coordinator:
                 for t in tasks
                 if t["state"] == "queued" and (reason := self._blocked(t))
             }
+            before = {
+                t["stage"]: said
+                for t in tasks
+                if t["state"] in ("queued", "leased") and (said := self._before(t))
+            }
         spec = json.loads(row["spec"])
         total_tasks = len(recipe_stages(spec)) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
@@ -597,6 +610,8 @@ class Coordinator:
         for stage in out["stages"]:
             if reason := blocked.get(stage["stage"]):
                 stage |= {"state": "waiting for a node", "reason": reason}
+            if said := before.get(stage["stage"]):
+                stage["reason"] = "; ".join(filter(None, (stage.get("reason"), said)))
         if row["error"]:
             out["error"] = row["error"]
         if row["inventory"]:  # none for a job made before it was kept
@@ -621,13 +636,44 @@ class Coordinator:
             for name in names
         ]
 
+    # attempts
+
+    def _end_attempt(self, task_id: str, ending: str | None) -> None:
+        """How the task's latest attempt ended; None: it goes on after all."""
+        self._db.execute(
+            "UPDATE attempts SET ending=?, ended_at=? WHERE rowid="
+            "(SELECT MAX(rowid) FROM attempts WHERE task_id=?)",
+            (ending, None if ending is None else self._clock(), task_id),
+        )
+
+    def _before(self, task: sqlite3.Row) -> str | None:
+        """Why the task is being tried again: "attempt 3; before: x3 stopped answering, twice"."""
+        rows = self._db.execute(
+            "SELECT node, ending FROM attempts WHERE task_id=? AND ending IS NOT NULL"
+            " AND ending != 'done' ORDER BY rowid",
+            (task["task_id"],),
+        ).fetchall()
+        if not rows:
+            return None
+        counts = Counter(f"{r['node']} {r['ending']}" for r in rows)
+        said = "; ".join(
+            phrase + {1: "", 2: ", twice"}.get(n, f", {n} times") for phrase, n in counts.items()
+        )
+        attempt = task["attempts"] + (task["state"] == "queued")
+        return f"attempt {attempt}; before: {said}"
+
     # leases
 
     def _need_gb(self, row: sqlite3.Row) -> float:
-        """The task's memory need: its stage's base plus a share per photograph of its job."""
+        """The task's memory need, from its job's photographs and working size and its params."""
+        photos, long_side = self._size_of(row)
+        return STAGES[row["stage"]].memory_gb(photos, long_side, json.loads(row["params"]))
+
+    def _size_of(self, row: sqlite3.Row) -> tuple[int, int]:
+        """The job's photograph count and working long side (0: not known)."""
         job = self._db.execute("SELECT spec FROM jobs WHERE job_id=?", (row["job_id"],)).fetchone()
-        photos = (json.loads(job["spec"]).get("counts") or {}).get("photos", 0) if job else 0
-        return STAGES[row["stage"]].memory_gb(photos)
+        spec = json.loads(job["spec"]) if job else {}
+        return (spec.get("counts") or {}).get("photos", 0), spec.get("long_side", 0)
 
     def _targeted(self, row: sqlite3.Row, agent_name: str) -> bool:
         """Whether the task's job lets the node of this name run its stage."""
@@ -650,8 +696,10 @@ class Coordinator:
                     (row["task_id"],),
                 )
             elif row["attempts"] >= self.max_attempts:
+                self._end_attempt(row["task_id"], "stopped answering")
                 self._fail(row, f"lease lapsed {row['attempts']} times")
             else:
+                self._end_attempt(row["task_id"], "stopped answering")
                 self._db.execute(
                     "UPDATE tasks SET state='queued', lease_expires=NULL WHERE task_id=?",
                     (row["task_id"],),
@@ -703,6 +751,10 @@ class Coordinator:
                     "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?,"
                     " attempts=attempts+1, holders=?, cache_key=? WHERE task_id=?",
                     (agent_id, now + self.lease_s, json.dumps(holders), key, row["task_id"]),
+                )
+                self._db.execute(
+                    "INSERT INTO attempts (task_id, attempt, node, started_at) VALUES (?,?,?,?)",
+                    (row["task_id"], row["attempts"] + 1, agent["name"], now),
                 )
                 self._db.execute(
                     "UPDATE jobs SET state='running' WHERE job_id=? AND state='queued'",
@@ -764,6 +816,8 @@ class Coordinator:
                 return self.lease_s
             self._require_held(row, agent_id)
             now = self._clock()
+            if row["state"] == "queued":  # a lapse that was only a pause
+                self._end_attempt(task_id, None)
             self._db.execute(
                 "UPDATE tasks SET state='leased', lease_expires=? WHERE task_id=?",
                 (now + self.lease_s, task_id),
@@ -795,6 +849,7 @@ class Coordinator:
                 (json.dumps(outputs), json.dumps(self._sizes(outputs)),
                  self._producer(agent_id, row["stage"]), task_id),
             )  # fmt: skip
+            self._end_attempt(task_id, "done")
             self._advance(row, outputs)
 
     def _producer(self, agent_id: str, stage: str) -> str:
@@ -816,12 +871,18 @@ class Coordinator:
         agent_id: str,
         token_sha256: str | None = None,
         retryable: bool = False,
+        caller_sha256: str | None = None,
     ) -> None:
         """A failure of the stage ends the job; a `retryable` one (the network, the node) puts
-        the task back until its attempts are spent."""
+        the task back until its attempts are spent. A node that restarted has a new agent id:
+        it may give back what `caller_sha256`'s earlier registration holds."""
         with self._lock, self._db:
+            if retryable and caller_sha256:
+                agent_id = self._earlier_self(task_id, agent_id, caller_sha256)
             row = self._mine(task_id, agent_id, token_sha256)
             self._require_held(row, agent_id)
+            ending = error if error == RESTARTED else f"failed: {error}"[:_ENDING_CHARS]
+            self._end_attempt(task_id, ending)
             if retryable and row["attempts"] < self.max_attempts:
                 self._db.execute(
                     "UPDATE tasks SET state='queued', agent_id=NULL, lease_expires=NULL, error=?"
@@ -830,6 +891,18 @@ class Coordinator:
                 )
             else:
                 self._fail(row, error)
+
+    def _earlier_self(self, task_id: str, agent_id: str, token_sha256: str) -> str:
+        """The agent the task is leased to when it and `agent_id` are one pairing's, else
+        `agent_id`."""
+        row = self._db.execute(
+            "SELECT t.agent_id FROM tasks t"
+            " JOIN agents held ON held.agent_id = t.agent_id"
+            " JOIN agents now ON now.agent_id = ?"
+            " WHERE t.task_id = ? AND held.token_sha256 = ? AND now.token_sha256 = ?",
+            (agent_id, task_id, token_sha256, token_sha256),
+        ).fetchone()
+        return row["agent_id"] if row else agent_id
 
     def clear_cache(self, stage: str | None = None) -> int:
         """Forget which stored results may be reused; the jobs that made them keep them."""
@@ -900,7 +973,8 @@ class Coordinator:
             stages = recipe_stages(spec)
             for stage in (s for s in stages if s in DENSE_PRODUCTS.values()):
                 seq = stages.index(stage)
-                self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, {})
+                own = self._own_params(spec, stage)
+                self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, own)
         elif row["stage"] in DENSE_PRODUCTS.values():
             merged |= outputs  # only the names the stage declares (complete checks them)
             self._db.execute(
@@ -966,6 +1040,11 @@ class Coordinator:
         else:
             self._add_datasheet(job_id)
 
+    @staticmethod
+    def _own_params(spec: dict, stage: str) -> dict:
+        """The job's parameters this stage declares."""
+        return {k: v for k, v in spec.get("params", {}).items() if k in STAGES[stage].params}
+
     def _add_datasheet(self, job_id: str) -> None:
         """The last task: the datasheet, with every product the job made."""
         job = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -979,5 +1058,12 @@ class Coordinator:
         params = dict(base["params"])
         if "workflow" in spec:
             params["workflow"] = spec["workflow"]
+        dense = {
+            product: own
+            for product, stage in DENSE_PRODUCTS.items()
+            if stage in recipe_stages(spec) and (own := self._own_params(spec, stage))
+        }
+        if dense:
+            params["dense_params"] = dense
         seq = len(recipe_stages(spec)) - 1
         self._add_task(job_id, seq, "datasheet/full", inputs, params)

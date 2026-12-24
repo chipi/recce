@@ -1,0 +1,84 @@
+"""What a stage needs in memory: the server leases by it and sfm/colmap sizes itself to it.
+GB are 10^9 bytes, sides are a photograph's long side in pixels."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+
+# sfm/colmap was OOM-killed twice on 2026-12-24 (3200 px, 16 threads, a 24 GB cap). Measured that
+# day with pycolmap 4.2.1's SIFT at first_octave -1, 6 synthetic photographs, peak footprint for
+# 1, 2 and 4 threads: 0.66, 1.24, 2.37 GB at 1600x1200 and 2.52, 4.81, 9.27 GB at 3200x2400. That
+# is about 298 B per source pixel per extraction thread (321 at one thread, the rest included),
+# under 0.25 GB besides, and under 0.1 GB for matching six.
+#
+#   GB = 1.4 + 0.01 * photographs + threads * pixels * 320 / 1e9, within 0.85 of what is allowed
+#
+# 320 and 0.85 are the safety factor (1.26 over 298). The 1.4 and 0.01 are for mapping, bundle
+# adjustment and undistortion of a real set: not measured.
+SIFT_BYTES_PER_PIXEL = 320
+SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
+SFM_BASE_GB = 1.4
+SFM_PER_PHOTO_GB = 0.01
+USABLE = 0.85
+ASPECT = 0.75  # 4:3, the squarest the cameras here take
+
+SPLAT_RESOLUTION = 1920
+SPLAT_STEPS = 15_000
+
+
+def _sfm_fixed_gb(photos: int) -> float:
+    return SFM_BASE_GB + SFM_PER_PHOTO_GB * max(photos, 0)
+
+
+def _sfm_thread_gb(pixels: float) -> float:
+    return pixels * SIFT_BYTES_PER_PIXEL / 1e9
+
+
+def sfm_gb(photos: int, pixels: float, threads: int) -> float:
+    """What the node must be allowed for this many extraction threads."""
+    return (_sfm_fixed_gb(photos) + threads * _sfm_thread_gb(pixels)) / USABLE
+
+
+def sfm_threads(allowed_gb: float, photos: int, pixels: float, configured: int) -> int:
+    """The threads that fit, at most `configured`; 0 when not even one does."""
+    room = USABLE * allowed_gb - _sfm_fixed_gb(photos)
+    return max(0, min(configured, math.floor(room / _sfm_thread_gb(pixels))))
+
+
+def sfm_side_that_fits(allowed_gb: float, photos: int) -> int:
+    """The largest long side (to 100 px) one thread fits at; 0 when there is none."""
+    room = max(0.0, USABLE * allowed_gb - _sfm_fixed_gb(photos))
+    return int(math.sqrt(room * 1e9 / SIFT_BYTES_PER_PIXEL / ASPECT) // 100 * 100)
+
+
+def _area(side: float, measured_at: float) -> float:
+    """How much more a per-photograph coefficient measured at `measured_at` px needs at `side`;
+    never less than it was measured to."""
+    return max(1.0, (side / measured_at) ** 2)
+
+
+def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
+    side = min(long_side or SIFT_MAX_SIDE, SIFT_MAX_SIDE)
+    return sfm_gb(photos, ASPECT * side * side, 1)
+
+
+def mesh_textured(photos: int, long_side: int, params: Mapping) -> float:
+    # Every working photograph is held decoded. The coefficient is the living room's at 1600 px
+    # (529 photographs); its growth with the area is not measured.
+    return 1.0 + 0.01 * photos * _area(long_side, 1600)
+
+
+def mesh_openmvs(photos: int, long_side: int, params: Mapping) -> float:
+    # The desk's coefficient (89 photographs, 1600 px, densified at level 1: 800 px), scaled by the
+    # densified area. Not measured at any other size.
+    side = long_side / 2 ** params.get("resolution_level", 1)
+    side = min(side, params.get("max_resolution") or side)
+    return 4.0 + 0.02 * photos * _area(side, 800)
+
+
+def splat_brush(photos: int, long_side: int, params: Mapping) -> float:
+    # The desk's coefficient at Brush's 1280 px, scaled by the trained area. Not measured at any
+    # other size.
+    side = params.get("splat_resolution", SPLAT_RESOLUTION)
+    return 4.0 + 0.02 * photos * _area(min(side, long_side or side), 1280)

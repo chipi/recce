@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 
@@ -12,11 +13,19 @@ struct OutgoingFile: Sendable {
 struct PhotoSource: Sendable {
     /// The name to report when it cannot be opened.
     let label: String
+    /// The file's name and size, where they are known without opening it.
+    var declared: (@Sendable () -> (name: String, bytes: Int)?)?
     let open: @Sendable () async throws -> OutgoingFile
 
     /// A file from Files (a card reader, a drive), read where it is.
     static func file(_ url: URL) -> PhotoSource {
-        PhotoSource(label: url.lastPathComponent) {
+        let declared: @Sendable () -> (name: String, bytes: Int)? = {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+            return (url.lastPathComponent, bytes)
+        }
+        return PhotoSource(label: url.lastPathComponent, declared: declared) {
             let scoped = url.startAccessingSecurityScopedResource()
             return OutgoingFile(url: url, filename: url.lastPathComponent) {
                 if scoped { url.stopAccessingSecurityScopedResource() }
@@ -38,7 +47,8 @@ enum UploadBody {
             + "Content-Type: \(mime)\r\n\r\n").utf8)
     }
 
-    /// `index` is the file's place in the batch, from 1, so the Studio can say which are missing.
+    /// `index` is the file's place in the batch, from 1, so the Studio can say which are missing. The file's
+    /// SHA-256, taken from the pieces as they are copied, follows it in the body.
     static func write(source: URL, filename: String, index: Int, boundary: String, to body: URL) throws {
         try FileManager.default.createDirectory(at: body.deletingLastPathComponent(), withIntermediateDirectories: true)
         let place = "--\(boundary)\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\n\(index)\r\n"
@@ -49,6 +59,7 @@ enum UploadBody {
         // Coordinated, so a file a provider has not downloaded yet is fetched first.
         var coordination: NSError?
         var failure: Error?
+        var hash = SHA256()
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordination) { url in
             do {
                 let input = try FileHandle(forReadingFrom: url)
@@ -58,6 +69,7 @@ enum UploadBody {
                     try autoreleasepool {
                         let piece = try input.read(upToCount: 1 << 20) ?? Data()
                         more = !piece.isEmpty
+                        hash.update(data: piece)
                         try out.write(contentsOf: piece)
                     }
                 }
@@ -66,7 +78,9 @@ enum UploadBody {
             }
         }
         if let error = failure ?? coordination { throw error }
-        try out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+        let sha256 = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        try out.write(contentsOf: Data(("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"sha256\"\r\n\r\n"
+            + "\(sha256)\r\n--\(boundary)--\r\n").utf8))
     }
 }
 
@@ -124,8 +138,9 @@ final class PhotoSending: ObservableObject {
 
         let runID: String
         do {
+            let declared = await Task.detached(priority: .userInitiated) { Self.declared(sources) }.value
             runID = try await client.startUpload(projectID: projectID, device: device, count: sources.count,
-                                                 workflow: workflow)
+                                                 items: declared, workflow: workflow)
         } catch {
             problems = [Self.words(for: error)]
             phase = .ready
@@ -136,7 +151,7 @@ final class PhotoSending: ObservableObject {
         for index in stride(from: 1, through: sources.count, by: 1) {
             if cancelled || report.message != nil || report.gone {
                 let why: UploadReport.Why = report.message == nil ? .cancelled : .stopped
-                report.notSent += (index...sources.count).map { _ in .init(why: why) }
+                report.notSent += (index...sources.count).map { .init(why: why, index: $0) }
                 break
             }
             await one(index, of: batch)
@@ -146,6 +161,14 @@ final class PhotoSending: ObservableObject {
         filename = ""
         phase = .done
         if let finished { await count(finished, of: batch) }
+    }
+
+    /// Every file, or none: the Files ones are known before they are opened, the library's are not.
+    nonisolated private static func declared(_ sources: [PhotoSource]) -> [DeclaredFile] {
+        let known = sources.enumerated().compactMap { offset, source in
+            source.declared?().map { DeclaredFile(index: offset + 1, name: $0.name, bytes: $0.bytes) }
+        }
+        return known.count == sources.count ? known : []
     }
 
     private struct Batch {
@@ -212,6 +235,8 @@ final class PhotoSending: ObservableObject {
     private func lose(_ index: Int, _ item: UploadReport.NotSent) {
         acknowledged.remove(index)
         sent = acknowledged.count
+        var item = item
+        item.index = index
         report.notSent.append(item)
     }
 
@@ -259,6 +284,7 @@ final class PhotoSending: ObservableObject {
     /// Takes the Studio's word over the phone's own tally.
     private func account(for finished: UploadFinished) {
         report.received = finished.photos
+        if let items = finished.items { return report.take(items) }
         let known = Set(report.notSent.compactMap(\.name))
         let unheard = (finished.refused ?? []).filter { !known.contains($0) }
         report.notSent += unheard.map { .init(why: .refused("by the Studio"), name: $0) }

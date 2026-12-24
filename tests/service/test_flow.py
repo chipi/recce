@@ -61,7 +61,9 @@ def test_upload_stores_the_original_and_answers_202(client, project, run, app, t
 def test_upload_is_idempotent_and_checks_the_hash(client, project, run, app):
     first = upload(client, project, run, 1)
     retry = upload(client, project, run, 5, color=(1 * 7 % 255, 20, 30))
-    assert retry.json() == first.json()  # same bytes: a phone's retry, not a new photograph
+    # Same bytes: a phone's retry, not a new photograph.
+    assert retry.json()["photo_id"] == first.json()["photo_id"]
+    assert retry.json()["status"] == "duplicate"
     bad = record(2) | {"sha256": "0" * 64}
     assert upload(client, project, run, 2, meta=bad).status_code == 422
     app.state.drain(project)

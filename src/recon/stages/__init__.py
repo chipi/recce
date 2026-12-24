@@ -15,6 +15,8 @@ from pathlib import Path
 
 from recon.safe import safe_name
 
+from . import memory
+
 # inputs by name, params, work directory -> outputs by name
 StageFn = Callable[[dict[str, Path], dict, Path], dict[str, Path]]
 
@@ -25,6 +27,8 @@ CAMERA_MODELS = (
 )  # fmt: skip
 # A truncation distance many voxels wide allocates blocks without bound.
 MAX_TRUNC_VOXELS = 50
+# What a node says of a task it was killed in, and the server keeps as that attempt's ending.
+RESTARTED = "restarted while running; if this repeats the node is short of memory for this stage"
 
 
 class ParamError(ValueError):
@@ -65,8 +69,9 @@ class Param:
 @dataclass(frozen=True)
 class Stage:
     """A versioned step and what it needs (RFC-0020): backends any of which serves, architectures
-    (empty: any), external tools, and memory as a base plus a share per photograph. The memory
-    coefficients come from the desk (89) and living room (529) of 2026-12-24 and are rough."""
+    (empty: any), external tools, and memory: a base plus a share per photograph, or `memory`
+    (recon.stages.memory) where it grows with the working size. The coefficients come from the desk
+    (89) and living room (529) of 2026-12-24 and are rough."""
 
     name: str
     version: str
@@ -76,6 +81,7 @@ class Stage:
     tools: tuple[str, ...] = ()
     memory_base_gb: float = 0.5
     memory_per_photo_gb: float = 0.0
+    memory: Callable[[int, int, Mapping], float] | None = None
     # The names it completes with: all of `outputs`, any of `optional`, nothing else.
     outputs: tuple[str, ...] = ()
     optional: tuple[str, ...] = ()
@@ -97,7 +103,10 @@ class Stage:
             said.append(f"{self.name} makes no output {unknown}")
         return "; ".join(said) or None
 
-    def memory_gb(self, photos: int) -> float:
+    def memory_gb(self, photos: int, long_side: int = 0, params: Mapping | None = None) -> float:
+        """`long_side` 0: the working size is not known."""
+        if self.memory is not None:
+            return round(self.memory(max(photos, 0), long_side, params or {}), 2)
         return round(self.memory_base_gb + self.memory_per_photo_gb * max(photos, 0), 2)
 
     def runs_on(self, backends: tuple[str, ...], arch: str, tools: tuple[str, ...]) -> bool:
@@ -214,8 +223,7 @@ STAGES: dict[str, Stage] = {
             ("cpu", "cuda", "mps", "rocm"),
             _mesh_textured,
             tools=("open3d",),
-            memory_base_gb=1.0,
-            memory_per_photo_gb=0.01,
+            memory=memory.mesh_textured,
             outputs=("texture_stats",),
             # No textured mesh without a working photograph that has a pose.
             optional=("mesh_textured_glb",),
@@ -228,12 +236,11 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "3",
+            "4",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
-            memory_base_gb=2.0,
-            memory_per_photo_gb=0.01,
+            memory=memory.sfm_colmap,
             outputs=("sfm_tar", "sfm_stats"),
             params={
                 "poses": _POSES,
@@ -247,25 +254,26 @@ STAGES: dict[str, Stage] = {
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
-            memory_base_gb=4.0,
-            memory_per_photo_gb=0.02,
+            memory=memory.mesh_openmvs,
             outputs=("mesh_dense_glb",),
             params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
         ),
         Stage(
             "splat/brush",
-            "2",
+            "3",
             ("mps", "cuda"),
             _splat_brush,
             tools=("brush",),
-            memory_base_gb=4.0,
-            memory_per_photo_gb=0.02,
+            memory=memory.splat_brush,
             outputs=("splat_ply",),
-            params={"steps": Param(int, 1, 200_000), "max_resolution": _MAX_RESOLUTION},
+            params={
+                "splat_resolution": Param(int, 640, 4096),
+                "splat_steps": Param(int, 1000, 100_000),
+            },
         ),
         Stage(
             "datasheet/full",
-            "7",
+            "9",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             outputs=("datasheet",),
@@ -274,6 +282,7 @@ STAGES: dict[str, Stage] = {
                 "counts": _SERVER_OBJECT,
                 "fusion": _SERVER_OBJECT,
                 "workflow": _SERVER_OBJECT,
+                "dense_params": _SERVER_OBJECT,
             },
         ),
     )
@@ -281,6 +290,7 @@ STAGES: dict[str, Stage] = {
 
 __all__ = [
     "CAMERA_MODELS",
+    "RESTARTED",
     "STAGES",
     "Param",
     "ParamError",

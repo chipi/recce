@@ -20,7 +20,7 @@ import httpx
 
 from .. import SERVER_PROTOCOL, __version__
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
-from ..stages import STAGES, external
+from ..stages import RESTARTED, STAGES, external
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
@@ -32,6 +32,8 @@ TASK_PREFIX = "recce-task-"
 # A task folder of a build that did not put its process id in the name may belong to an agent
 # that is running now: a task's folder was removed under a running splat this way (2026-12-24).
 UNOWNED_KEPT_S = 7 * 86400
+# In a task's folder, the task it is for: still there at the next start, the agent died in it.
+TASK_ID_FILE = "recce-task-id"
 
 
 class ServerMismatchError(Exception):
@@ -143,6 +145,37 @@ class Agent:
         self.agent_id: str | None = None
         self.machine = machine
         self.allowed = allowed or []
+        self._abandoned: dict[Path, str] = {}
+
+    def _keep_for_report(self, folder: Path) -> bool:
+        """Whether the folder says which task it was for; only that much of it is then kept,
+        until the server has been told."""
+        marker = folder / TASK_ID_FILE
+        try:
+            task_id = safe_name(marker.read_text(), what="a task id")
+        except (OSError, ValueError):
+            return False
+        for child in folder.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            elif child != marker:
+                child.unlink(missing_ok=True)
+        self._abandoned[folder] = task_id
+        return True
+
+    def _report_abandoned(self) -> None:
+        """Give back the tasks an earlier run of this node died in."""
+        if self.agent_id is None:
+            self.register()
+        for folder, task_id in list(self._abandoned.items()):
+            body = {"agent_id": self.agent_id, "error": RESTARTED, "retryable": True}
+            r = self.client.post(f"{API}/tasks/{task_id}/fail", json=body)
+            if r.status_code >= 500:
+                r.raise_for_status()
+            # Refused: the task is no longer this node's to give back.
+            log.warning("task %s was running when this node stopped: %s", task_id, r.status_code)
+            shutil.rmtree(folder, ignore_errors=True)
+            del self._abandoned[folder]
 
     def _remove_leftovers(self) -> None:
         """What an agent killed in a task left behind: its task folder and half downloads."""
@@ -156,7 +189,8 @@ class Agent:
                     continue
             elif time.time() - folder.stat().st_mtime < UNOWNED_KEPT_S:
                 continue
-            shutil.rmtree(folder, ignore_errors=True)
+            if not self._keep_for_report(folder):
+                shutil.rmtree(folder, ignore_errors=True)
         for part in self.cache.glob("*.part-*"):
             owner = part.suffix.removeprefix(".part-").split("-")[0]
             if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
@@ -346,6 +380,7 @@ class Agent:
         prefix = f"{TASK_PREFIX}{os.getpid()}-"
         with tempfile.TemporaryDirectory(prefix=prefix, dir=self.cache.parent) as tmp:
             folder = Path(tmp)
+            (folder / TASK_ID_FILE).write_text(task["task_id"])
             wanted = _checked_inputs(task["inputs"], folder)
             try:
                 inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
@@ -400,6 +435,8 @@ class Agent:
         wait, down = self.poll_s, False
         while True:
             try:
+                if self._abandoned:  # before any lease: it may be given the same task again
+                    self._report_abandoned()
                 if self.run_once():
                     idle_since = time.monotonic()
                     continue

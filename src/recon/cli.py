@@ -28,6 +28,42 @@ def _inspect(args: argparse.Namespace) -> int:
     return 1 if summary["stale_checksums"] else 0
 
 
+def _project_named(named: str, catalog: Path | None):
+    """A project by its folder, or by its id in a catalog (the one given, else any the Studio
+    lists)."""
+    from recon.project import Project, ProjectError, ProjectStore
+    from recon.project.store import projects_root
+    from recon.service.home import CatalogError, Catalogs, studio_home
+
+    if (Path(named) / "recce" / "project.json").is_file():
+        return Project(Path(named))
+    folders = [catalog] if catalog else []
+    if not folders:
+        try:
+            folders = [c.path for c in Catalogs(studio_home()).all()]
+        except CatalogError:  # no Studio has run here
+            folders = [projects_root()]
+    for folder in folders:
+        try:
+            return ProjectStore(folder, create=False).get(named)
+        except ProjectError:
+            continue
+    return None
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from recon.project import inventory
+
+    project = _project_named(args.project, args.catalog)
+    if project is None:
+        print(f"recon: no project {args.project}", file=sys.stderr)
+        return 2
+    found = inventory.verify_files(project)
+    inventory.record_verification(project, found)
+    print(json.dumps(found, indent=2))
+    return 1 if found["mismatch"] or found["missing"] else 0
+
+
 def _colmap_model(args: argparse.Namespace) -> int:
     cs = capture_set.load(args.capture_set)
     n = capture_set.write_colmap_text(cs, args.out)
@@ -75,6 +111,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("inspect", help="read a capture set and summarise it")
     p.add_argument("capture_set", type=Path)
     p.set_defaults(func=_inspect)
+    p = sub.add_parser(
+        "verify",
+        help="check a project's stored photographs and depth maps against their hashes",
+    )
+    p.add_argument("project", help="a project's folder, or its id")
+    p.add_argument("--catalog", type=Path, help="the catalog folder that holds the id")
+    p.set_defaults(func=_verify)
     p = sub.add_parser("colmap-model", help="write the set's poses as a COLMAP text model")
     p.add_argument("capture_set", type=Path)
     p.add_argument("out", type=Path)

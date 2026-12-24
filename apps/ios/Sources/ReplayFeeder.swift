@@ -66,11 +66,7 @@ enum ReplayFeeder {
             pose: CaptureConvert.pose(from: shot.transform), intrinsics: shot.intrinsics,
             trackingState: "normal", timestampNs: Int64(Date().timeIntervalSince1970 * 1e9),
             exposureDurationS: nil, exposureOffset: nil, depthSource: nil)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let photo = QueuedPhoto(dir: dir, index: index, format: .jpeg)
-        try CaptureConvert.encodeJSON(record).write(to: photo.metaURL)
-        try image.write(to: photo.imageURL, options: .atomic)
-        return (photo, record)
+        return try CaptureController.write(record, image: image, depth: nil, confidence: nil, format: .jpeg, dir: dir)
     }
 }
 #endif

@@ -365,9 +365,10 @@ def test_photographs_sent_from_a_phone_or_a_browser_become_an_import(client, pro
     run = settle(client, project, done["run_id"])
     assert run["photos"] == 2 and run["device"] == "iPhone"
     assert client.get(f"{API}/projects/{project}").json()["photo_count"] == 2
-    # The staging folder is gone, and the upload cannot be finished twice.
+    # The staging folder is gone, and a repeated finish gets the same answer, not a second import.
     assert not any((app.state.store.root / ".uploads").glob("upl-*"))
-    assert client.post(f"{base}/{upload}/finish").status_code == 404
+    assert client.post(f"{base}/{upload}/finish").json() == done
+    assert client.get(f"{API}/projects/{project}").json()["photo_count"] == 2
     assert client.post(f"{base}/nope/files", files={"file": ("a.jpg", red)}).status_code == 404
 
 

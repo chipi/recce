@@ -29,10 +29,11 @@ def dist(tmp_path):
 
 
 def test_the_script_and_build_are_served_without_the_token(tmp_path, dist):
-    with TestClient(make_app(tmp_path, agent_dist=dist)) as c:
+    app = make_app(tmp_path, agent_dist=dist)
+    with TestClient(app, base_url="http://127.0.0.1:8710") as c:
         script = c.get("/install/agent.sh")
         assert script.status_code == 200
-        assert 'STUDIO="http://testserver"' in script.text and 'PIN=""' in script.text
+        assert 'STUDIO="http://127.0.0.1:8710"' in script.text and 'PIN=""' in script.text
         assert c.get("/install/agent/manifest.json").json()["build"] == "abc123"
         assert c.get("/install/agent/recon-0.0.0-py3-none-any.whl").content == b"wheel"
         assert c.get("/install/agent/secret.txt").status_code == 404
@@ -100,3 +101,15 @@ def test_the_pairing_answer_adds_the_servers_line_when_it_has_the_same_build(
     monkeypatch.setattr(install, "server_build", lambda server: "other")
     with TestClient(app, headers=AUTH) as c:
         assert len(c.post("/api/v1/nodes/pair-code").json()["install"]) == 1
+
+
+def test_the_line_quotes_what_a_shell_would_read():
+    line = install.install_line("http://a;id", "", "http://s:1/$(id)", "123456")
+    assert "'http://a;id/install/agent.sh'" in line and "'http://s:1/$(id)'" in line
+
+
+@pytest.mark.parametrize("host", ["evil.example", 'x"; id; "', "$(id)"])
+def test_a_host_the_studio_does_not_know_is_not_put_into_the_script(tmp_path, dist, host):
+    with TestClient(make_app(tmp_path, agent_dist=dist)) as c:
+        got = c.get("/install/agent.sh", headers={"Host": host})
+        assert got.status_code == 421 and "STUDIO=" not in got.text

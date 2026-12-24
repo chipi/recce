@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from .. import SERVER_PROTOCOL, __version__
@@ -32,6 +33,7 @@ from ..stages import STAGES, ParamError, check_job_params
 from .access import Guard, caller, declare
 from .config import ServerConfig
 from .coordinator import (
+    DENSE_PRODUCTS,
     PRODUCTS,
     Coordinator,
     ForbiddenError,
@@ -292,6 +294,18 @@ def _display_name(text: str, what: str) -> str:
     return text
 
 
+def _long_side(inputs: dict[str, str], store: BlobStore) -> int:
+    """The working photographs' long side, from their headers; 0 when none can be read."""
+    found = 0
+    for sha in {v for k, v in inputs.items() if k.startswith("image/")}:
+        try:
+            with Image.open(store.path(sha)) as im:
+                found = max(found, *im.size)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+    return found
+
+
 def _check_targets(targets: object) -> None:
     """`{stage: [node name, ...]}`, each list with a name in it."""
     if not isinstance(targets, dict):
@@ -508,10 +522,15 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         }
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         spec |= settings
+        if side := _long_side(mesh_inputs, store):
+            spec["long_side"] = side
         stages = recipe_stages(spec)
-        # Only a job that starts at the fusion hands its parameters on.
-        first = STAGES[stages[0]].params if stages[0] != "sfm/colmap" else {}
-        warnings += [f"params.{n} is not used by this job" for n in params if n not in first]
+        # A job that starts at the fusion hands its parameters on to it, and every job to its
+        # dense products.
+        taken = set(STAGES[stages[0]].params) if stages[0] != "sfm/colmap" else set()
+        for stage in set(stages) & set(DENSE_PRODUCTS.values()):
+            taken |= set(STAGES[stage].params)
+        warnings += [f"params.{n} is not used by this job" for n in params if n not in taken]
         try:
             job_id = coord.create_job(spec, mesh_inputs, params, inventory)
         except JobError as exc:
@@ -649,7 +668,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def fail(task_id: str, body: FailBody, request: Request) -> dict:
         owner = owner_of(request)
         error = body.error[:_MAX_ERROR]
-        _lease_op(lambda: coord.fail(task_id, error, body.agent_id, owner, body.retryable))
+        sha = request.state.token_sha
+        _lease_op(lambda: coord.fail(task_id, error, body.agent_id, owner, body.retryable, sha))
         return {"ok": True}
 
     # Shares

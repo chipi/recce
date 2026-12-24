@@ -5,7 +5,9 @@ The catalog holds the index; `images.json` in a run folder is the capture-set re
 rewritten from it, so a lost catalog can be rebuilt from the files.
 """
 
+import contextlib
 import errno
+import hashlib
 import json
 import logging
 import lzma
@@ -22,6 +24,8 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from recon.capture_set import sha256_file
+from recon.project import inventory
 from recon.project.archive import unpack
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -32,7 +36,7 @@ _ARCHIVE_FAULTS = (
     zipfile.BadZipFile, zlib.error, lzma.LZMAError, sqlite3.Error,
 )  # fmt: skip
 
-PROJECT_SCHEMA = 1
+PROJECT_SCHEMA = 2  # 2: the inventory table (RFC-0022)
 # How long a connection waits for another one's write before it gives up.
 BUSY_TIMEOUT_S = 30.0
 HISTORY_LIMIT = 50
@@ -105,6 +109,32 @@ def atomic_write(path: Path, data: bytes) -> None:
     tmp.replace(path)
 
 
+def flush(path: Path) -> None:
+    """A file's bytes, or a folder's entries, out of this process's caches to the drive. macOS
+    leaves them in the drive's own cache: the durable catalog commit that follows empties it
+    (F_FULLFSYNC), once for all of them."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        if path.is_dir():  # a system that does not open folders
+            return
+        raise
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_original(path: Path, data: bytes) -> None:
+    """A file that is the only copy once its sender deletes theirs."""
+    atomic_write(path, data)
+    flush(path)
+
+
+class CopyMismatchError(Exception):
+    """A copy read back from disk is not what was written; it has been removed."""
+
+
 def _import_summary(header: str | None) -> dict:
     """What an import recorded in its run's header; empty for any other run."""
     found = json.loads(header or "{}").get("import")
@@ -153,7 +183,7 @@ class Project:
         return self.recce_dir / "catalog.sqlite3"
 
     @contextmanager
-    def db(self) -> Iterator[sqlite3.Connection]:
+    def db(self, durable_commit: bool = False) -> Iterator[sqlite3.Connection]:
         # One short-lived connection per use: workers and request threads never share one.
         with closing(sqlite3.connect(self.catalog_path, timeout=BUSY_TIMEOUT_S)) as conn:
             conn.row_factory = sqlite3.Row
@@ -161,17 +191,27 @@ class Project:
             # "database is locked" during a capture). It persists in the file; catalogs made
             # before it switch on first use. NORMAL syncs at checkpoints, which WAL makes safe.
             conn.execute("pragma journal_mode=wal")
-            conn.execute("pragma synchronous=normal")
+            if durable_commit:  # an original's row: on disk before anyone is told it is stored
+                conn.execute("pragma synchronous=full")
+                conn.execute("pragma fullfsync=1")
+            else:
+                conn.execute("pragma synchronous=normal")
             with conn:
                 yield conn
 
     def init_catalog(self) -> None:
         with self.db() as conn:
-            conn.executescript(_SCHEMA)
+            conn.executescript(_SCHEMA + inventory.SCHEMA)
         self._migrate()
 
+    def _raise_schema(self) -> None:
+        path = self.recce_dir / "project.json"
+        meta = json.loads(path.read_text())
+        if meta.get("project", 1) < PROJECT_SCHEMA:
+            atomic_write(path, json.dumps({**meta, "project": PROJECT_SCHEMA}, indent=2).encode())
+
     def _migrate(self) -> None:
-        """Add the columns an older catalog lacks; once per catalog file and process."""
+        """Add the tables and columns an older catalog lacks; once per catalog file and process."""
         try:
             key = (str(self.catalog_path), self.catalog_path.stat().st_ino)
         except OSError:  # no catalog yet: init_catalog makes it whole
@@ -191,6 +231,10 @@ class Project:
                             # Another process opened the same catalog and added it first.
                             if "duplicate column" not in str(exc):
                                 raise
+                conn.executescript(inventory.SCHEMA)
+            # A marker only: a project that cannot be written to still opens.
+            with contextlib.suppress(OSError):
+                self._raise_schema()
             _migrated.add(key)
 
     def summary(self) -> dict:
@@ -423,27 +467,58 @@ class Project:
         height: int,
         depth: bytes | None = None,
         confidence: bytes | None = None,
+        scope: str = "run",
+        statuses: dict[str, str] | None = None,
+        read_back: bool = False,
     ) -> dict:
-        """Write one original and its catalog rows; the caller has checked for duplicates."""
+        """Write one original, its catalog rows and its inventory items, all on disk when this
+        returns; the caller has checked for duplicates. `statuses` says by role what the sender's
+        hash showed; `read_back` compares the copy with `sha256` before it counts."""
         name = f"{idx:06d}.{ext}"
         rdir = self.run_dir(run_id)
-        atomic_write(rdir / "images" / name, image)
-        depth_file = conf_file = None
-        if depth is not None:
-            depth_file = f"depth/{idx:06d}.png"
-            atomic_write(rdir / depth_file, depth)
-        if confidence is not None:
-            conf_file = f"confidence/{idx:06d}.png"
-            atomic_write(rdir / conf_file, confidence)
-        ours = ("file", "sha256", "index", "depth", "confidence")
+        files = {"image": (f"images/{name}", image)}
+        for role, data in (("depth", depth), ("confidence", confidence)):
+            if data is not None:
+                files[role] = (f"{role}/{idx:06d}.png", data)
+        hashes = {role: hashlib.sha256(data).hexdigest() for role, (_, data) in files.items()}
+        hashes["image"] = sha256
+        for relative, data in files.values():
+            write_original(rdir / relative, data)
+        if read_back:
+            self._read_back(rdir, files, hashes)
+        # The folders too: a new name is not on disk until its folder is.
+        for folder in {(rdir / relative).parent for relative, _ in files.values()}:
+            flush(folder)
+        flush(rdir)
+        flush(self.runs_dir)
+        depth_file = files["depth"][0] if "depth" in files else None
+        conf_file = files["confidence"][0] if "confidence" in files else None
+        ours = (
+            "file", "sha256", "bytes", "index", "depth", "confidence", "depth_sha256",
+            "depth_bytes", "confidence_sha256", "confidence_bytes",
+        )  # fmt: skip
         rec = {k: v for k, v in record.items() if k not in ours}
-        rec.update(index=idx, file=f"images/{name}", sha256=sha256)
-        if depth_file:
-            rec["depth"] = depth_file
-        if conf_file:
-            rec["confidence"] = conf_file
+        rec.update(index=idx, file=f"images/{name}", sha256=sha256, bytes=len(image))
+        for role in ("depth", "confidence"):
+            if role in files:
+                relative, data = files[role]
+                rec.update(
+                    {role: relative, f"{role}_sha256": hashes[role], f"{role}_bytes": len(data)}
+                )
         pose = rec.get("pose") or {}
-        with self.db() as conn:
+        stored = [
+            inventory.row(
+                name,
+                role,
+                (statuses or {}).get(role, "unverified"),
+                hashes[role],
+                bytes=len(data),
+            )
+            for role, (_, data) in files.items()
+        ]
+        with self.db(durable_commit=True) as conn:
+            inventory.settle(conn, run_id, stored)
+            inventory.put(conn, scope, run_id, stored)
             conn.execute(
                 "insert into photos (run, id, idx, sha256, format, lossy, width, height,"
                 " taken_at, sensor, depth_file, confidence_file, record)"
@@ -481,6 +556,14 @@ class Project:
                 )
         self.write_images_json(run_id)
         return {"photo_id": name, "path": rdir / "images" / name, "record": rec}
+
+    @staticmethod
+    def _read_back(rdir: Path, files: dict, hashes: dict[str, str]) -> None:
+        wrong = [r for r, (path, _) in files.items() if sha256_file(rdir / path) != hashes[r]]
+        if wrong:
+            for relative, _ in files.values():
+                (rdir / relative).unlink(missing_ok=True)
+            raise CopyMismatchError(f"the copy of the {', '.join(wrong)} reads back differently")
 
     def write_images_json(self, run_id: str) -> None:
         with self._lock:

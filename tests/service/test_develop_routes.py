@@ -87,9 +87,10 @@ def imported(client, pid, folder, workflow=None):
     body = {"folder": str(folder)} | ({"workflow": {"id": workflow}} if workflow else {})
     resp = client.post(f"{API}/projects/{pid}/import", json=body)
     assert resp.status_code == 200, resp.text
-    run_id = resp.json()["run_id"]
-    settle(client, pid, run_id)
-    return run_id
+    # Every run: a folder of two sessions makes two, and the first ends before the second.
+    for made in resp.json()["runs"]:
+        settle(client, pid, made["run_id"])
+    return resp.json()["run_id"]
 
 
 def groups(client, pid):

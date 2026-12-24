@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -55,16 +58,44 @@ def curl_pin(tls: TlsIdentity | None) -> str:
 def install_line(studio: str, pin: str, server: str, code: str, name: str = "") -> str:
     curl = "curl -fsSL" + (f" --insecure --pinnedpubkey {pin}" if pin else "")
     tail = f" --name {shlex.quote(name)}" if name else ""
-    return f"{curl} {studio}/install/agent.sh | sh -s -- {server} {code}{tail}"
+    script = shlex.quote(f"{studio}/install/agent.sh")
+    return f"{curl} {script} | sh -s -- {shlex.quote(server)} {code}{tail}"
 
 
-def add_routes(app: FastAPI, dist: Path, tls: TlsIdentity | None) -> None:
+# What an address may hold before it is written into a shell script.
+_HOST = re.compile(r"[A-Za-z0-9._-]+|[0-9A-Fa-f:.]+")
+
+
+def own_address(request: Request, known: Callable[[], Iterable[str]] | None) -> str:
+    """The address the script names: built from a host this server knows itself by, never
+    copied from the request's Host header. 421 for any other. Without `known` (a Recce server,
+    which has no list of its names) the host is held to the characters of an address."""
+    refused = HTTPException(421, "this server does not know itself by that host name")
+    try:
+        said = urlsplit("//" + request.headers.get("host", ""))
+        host, port = said.hostname or "", said.port
+    except ValueError:
+        raise refused from None
+    if known is not None:
+        host = next((name for name in known() if name.lower() == host), "")
+    if not _HOST.fullmatch(host):
+        raise refused
+    host = f"[{host}]" if ":" in host else host
+    return f"{request.url.scheme}://{host}" + (f":{port}" if port else "")
+
+
+def add_routes(
+    app: FastAPI,
+    dist: Path,
+    tls: TlsIdentity | None,
+    hosts: Callable[[], Iterable[str]] | None = None,
+) -> None:
     @app.get("/install/agent.sh", response_class=PlainTextResponse)
     def agent_script(request: Request) -> str:
         script = dist / "agent.sh"
         if manifest(dist) is None or not script.is_file():
             raise HTTPException(404, "this Studio has no agent build: run `make dist` beside it")
-        studio = str(request.base_url).rstrip("/")
+        studio = own_address(request, hosts)
         pin = curl_pin(tls) if request.url.scheme == "https" else ""
         return script.read_text().replace("__STUDIO__", studio).replace("__PIN__", pin)
 
