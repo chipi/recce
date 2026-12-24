@@ -1,18 +1,18 @@
 #!/bin/sh
 # Install a Recce render agent on this machine, pair it with a Recce server, and start it as a
-# service (RFC-0020). Linux (systemd user service) and macOS (launchd agent).
+# service (RFC-0020). Linux (x86-64, ARM64; systemd user service) and macOS (Apple silicon; launchd).
 #
-# A Studio serves this script with its own address and certificate pin filled in, beside the build
-# it runs (`make dist`): the Recce wheel, the requirements pinned to uv.lock with their hashes, and
-# a manifest with the sha256 of both. The node installs exactly that build, never the repository's
-# latest. The Render nodes page gives the line:
+# Everything comes from the Studio, nothing from outside (owner, 2026-12-24): a Studio serves this
+# script with its own address and certificate pin filled in, beside its agent build (`make dist`):
+# per platform a standalone Python, every wheel Recce needs and their hashes, and the Recce wheel.
+# The node installs exactly that build, offline, checked file by file. The Render nodes page gives:
 #
-#   curl -fsSL [--pinnedpubkey sha256//...] https://<studio>/install/agent.sh \
+#   curl -fsSL [--insecure --pinnedpubkey sha256//...] https://<studio>/install/agent.sh \
 #     | sh -s -- <server> <pairing code> [--name NAME] [--max-memory-gb N] [--threads N] ...
 #
-# Every option after the code goes to `recon agent pair`. What it does: installs uv if it is
-# missing, checks and installs the Studio's build into ~/.local/share/recce-agent, pairs, and
-# installs and (re)starts the service. Run it again to move the node to the Studio's current build.
+# Every option after the code goes to `recon agent pair`. The install goes to
+# ~/.local/share/recce-agent, built beside it and swapped in only when complete; settings stay in
+# ~/.config/recce. Run the line again to move the node to the Studio's current build.
 set -eu
 
 STUDIO="__STUDIO__"
@@ -40,57 +40,65 @@ sha() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
-field() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$2"; }
+json() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$2"; }
+env_value() { sed -n "s/^$1=//p" "$2"; }
+checked() {  # fetch a file and refuse it unless its sha256 is the expected one
+  fetch "$1" "$WORK/$1"
+  [ "$(sha "$WORK/$1")" = "$2" ] || fail "$1 does not match the Studio's build"
+}
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) PLATFORM=linux-x86_64 ;;
+  Linux-aarch64 | Linux-arm64) PLATFORM=linux-aarch64 ;;
+  Darwin-arm64) PLATFORM=macos-arm64 ;;
+  *) fail "no Recce agent build for $(uname -s) $(uname -m)" ;;
+esac
 
 DIR="$HOME/.local/share/recce-agent"
+STAGE="$DIR.new"
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+trap 'rm -rf "$WORK" "$STAGE"' EXIT
 
-say "1/5 the build from $STUDIO"
+say "1/4 the build for $PLATFORM from $STUDIO"
 fetch manifest.json "$WORK/manifest.json"
-BUILD=$(field build "$WORK/manifest.json")
-WHEEL=$(field wheel "$WORK/manifest.json")
+fetch "platform-$PLATFORM.env" "$WORK/platform.env"
+[ "$(sha "$WORK/platform.env")" = "$(json "platform-$PLATFORM.env" "$WORK/manifest.json")" ] \
+  || fail "the platform list does not match the Studio's manifest"
+BUILD=$(json build "$WORK/manifest.json")
+WHEEL=$(json wheel "$WORK/manifest.json")
 case $WHEEL in recon-*.whl) ;; *) fail "the Studio's manifest names no Recce wheel" ;; esac
-fetch "$WHEEL" "$WORK/$WHEEL"
-fetch requirements.txt "$WORK/requirements.txt"
-[ "$(sha "$WORK/$WHEEL")" = "$(field wheel_sha256 "$WORK/manifest.json")" ] \
-  || fail "the wheel does not match the Studio's manifest"
-[ "$(sha "$WORK/requirements.txt")" = "$(field requirements_sha256 "$WORK/manifest.json")" ] \
-  || fail "the requirements do not match the Studio's manifest"
-echo "   build $BUILD, checked"
+checked "$WHEEL" "$(json wheel_sha256 "$WORK/manifest.json")"
+PY=$(env_value PYTHON "$WORK/platform.env")
+WHEELS=$(env_value WHEELS "$WORK/platform.env")
+REQ=$(env_value REQUIREMENTS "$WORK/platform.env")
+checked "$PY" "$(env_value PYTHON_SHA256 "$WORK/platform.env")"
+checked "$WHEELS" "$(env_value WHEELS_SHA256 "$WORK/platform.env")"
+checked "$REQ" "$(env_value REQUIREMENTS_SHA256 "$WORK/platform.env")"
+echo "   build $BUILD, every file checked"
+SKIPPED=$(env_value SKIPPED "$WORK/platform.env")
+[ -z "$SKIPPED" ] || echo "   not built for this platform: $SKIPPED (the stages that need it are not offered)"
 
-say "2/5 uv"
-PATH="$HOME/.local/bin:$PATH"
-export PATH
-if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-fi
+say "2/4 Recce $BUILD into $DIR"
+rm -rf "$STAGE"
+mkdir -p "$STAGE" "$WORK/wheels"
+tar -xzf "$WORK/$PY" -C "$STAGE"
+tar -xf "$WORK/$WHEELS" -C "$WORK/wheels"
+cp "$WORK/$REQ" "$WORK/wheels/requirements.txt"
+PYTHON="$STAGE/python/bin/python3"
+(cd "$WORK/wheels" && "$PYTHON" -m pip install --quiet --disable-pip-version-check --no-index \
+  --no-deps --require-hashes -r requirements.txt)
+"$PYTHON" -m pip install --quiet --disable-pip-version-check --no-index --no-deps "$WORK/$WHEEL"
+cp "$WORK/manifest.json" "$STAGE/python/recce-build.json"
+# pip writes the staging path into launchers; Recce runs as `python -m recon.cli`, never through them.
+rm -rf "$DIR.old"
+[ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
+mv "$STAGE" "$DIR"
+rm -rf "$DIR.old"
 
-say "3/5 Recce $BUILD into $DIR"
-uv venv --quiet --allow-existing --python 3.12 "$DIR"
-if ! uv pip install --quiet --python "$DIR" --require-hashes -r "$WORK/requirements.txt"; then
-  # A package with no build for this machine (pycolmap on ARM Linux): install the others one by
-  # one and say what is missing; the agent offers only the stages it can run.
-  say "   some packages have no build here; installing the others one by one"
-  "$DIR/bin/python" - "$WORK/requirements.txt" "$WORK" <<'PY'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text().replace("\\\n", " ")
-entries = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
-for i, entry in enumerate(entries):
-    pathlib.Path(sys.argv[2], f"req-{i:03d}.txt").write_text(entry + "\n")
-PY
-  for req in "$WORK"/req-*.txt; do
-    uv pip install --quiet --python "$DIR" --require-hashes --no-deps -r "$req" 2>/dev/null \
-      || echo "   skipped $(cut -d' ' -f1 "$req") (no build for this machine)"
-  done
-fi
-uv pip install --quiet --python "$DIR" --no-deps --reinstall "$WORK/$WHEEL"
-cp "$WORK/manifest.json" "$DIR/recce-build.json"
-
-say "4/5 pairing with $SERVER"
+say "3/4 pairing with $SERVER"
 # shellcheck disable=SC2068
-"$DIR/bin/recon" agent pair "$SERVER" "$CODE" $@
+"$DIR/python/bin/python3" -m recon.cli agent pair "$SERVER" "$CODE" $@
 
-say "5/5 the service"
-"$DIR/bin/recon" agent install --start
+say "4/4 the service"
+"$DIR/python/bin/python3" -m recon.cli agent install --start
 say "Done: this machine is a render node on build $BUILD. The Studio's Render nodes page shows it within a few seconds."

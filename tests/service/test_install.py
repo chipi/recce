@@ -22,7 +22,8 @@ def dist(tmp_path):
     (d / "secret.txt").write_text("not served")
     (d / "manifest.json").write_text(json.dumps({
         "build": "abc123", "wheel": "recon-0.0.0-py3-none-any.whl",
-        "wheel_sha256": hashlib.sha256(b"wheel").hexdigest(), "requirements": "requirements.txt",
+        "wheel_sha256": hashlib.sha256(b"wheel").hexdigest(),
+        "files": {"recon-0.0.0-py3-none-any.whl": "x", "requirements.txt": "y"},
     }))  # fmt: skip
     return d
 

@@ -28,6 +28,7 @@ def test_cuda_only_when_a_device_answers(monkeypatch):
 def test_tools_are_found_in_the_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(capabilities.shutil, "which", lambda exe: None)
     monkeypatch.setattr(capabilities, "_has_pycolmap", lambda: False)
+    monkeypatch.setattr(capabilities, "_has_open3d", lambda: False)
     monkeypatch.setattr(capabilities, "_has_image", lambda image: False)
     assert capabilities.find_tools(tmp_path) == ()
     brush = tmp_path / "brush/brush-app-aarch64-apple-darwin/brush_app"
@@ -39,7 +40,7 @@ def test_tools_are_found_in_the_cache(tmp_path, monkeypatch):
 def test_an_agent_offers_what_its_machine_runs_and_its_owner_allows():
     from recon.agent.runner import Agent
 
-    m = capabilities.Machine("linux", "arm64", 20, 6.0, ("cpu", "cuda"), ())
+    m = capabilities.Machine("linux", "arm64", 20, 6.0, ("cpu", "cuda"), ("open3d",))
     agent = Agent(client=None, cache_dir=None, machine=m)  # type: ignore[arg-type]
     assert agent.offered() == ["datasheet/full", "mesh/textured", "mesh/tsdf"]
     owner = Agent(client=None, machine=m, allowed=["datasheet/full"])  # type: ignore[arg-type]
@@ -53,8 +54,8 @@ def test_a_stage_needs_more_memory_with_more_photographs():
 
     textured = STAGES["mesh/textured"]
     assert textured.memory_gb(529) > 6 > textured.memory_gb(89)
-    assert textured.runs_on(("cpu",), "x86_64", ())
-    assert not textured.runs_on(("quantum",), "x86_64", ())
+    assert textured.runs_on(("cpu",), "x86_64", ("open3d",))
+    assert not textured.runs_on(("quantum",), "x86_64", ("open3d",))
 
 
 def test_settings_are_written_private_and_read_back(tmp_path, monkeypatch):
@@ -163,3 +164,19 @@ def test_the_docker_context_is_stored_and_read_back(tmp_path):
     path = tmp_path / "agent.toml"
     settings.save(settings.Settings(server="http://x", docker_context="dev"), path)
     assert settings.load(path).docker_context == "dev"
+
+
+def test_the_open3d_stages_need_open3d_to_import(monkeypatch):
+    """A node whose Open3D does not import (a missing dependency, 2026-12-24 on the X3) must not
+    offer the stages that use it."""
+    from recon.stages import STAGES
+
+    tsdf, textured = STAGES["mesh/tsdf"], STAGES["mesh/textured"]
+    assert tsdf.tools == ("open3d",) and textured.tools == ("open3d",)
+    assert not tsdf.runs_on(("cpu",), "x86_64", ())
+    assert tsdf.runs_on(("cpu",), "x86_64", ("open3d",))
+    monkeypatch.setattr(capabilities.shutil, "which", lambda exe: None)
+    monkeypatch.setattr(capabilities, "_has_image", lambda image: False)
+    monkeypatch.setattr(capabilities, "_has_pycolmap", lambda: False)
+    monkeypatch.setattr(capabilities, "_has_open3d", lambda: True)
+    assert "open3d" in capabilities.find_tools(capabilities.Path("/nonexistent"))

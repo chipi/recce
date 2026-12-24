@@ -1,8 +1,9 @@
 """The Studio ships its own build to render nodes (owner, 2026-12-24): no node installs from the
 repository, so every node runs what its Studio runs, checked by hash.
 
-`make dist` writes `dist/agent/`: the Recce wheel, the requirements pinned to uv.lock with their
-hashes, `agent.sh` (scripts/install-agent.sh) and `manifest.json` (build id, file names, sha256s).
+`make dist` writes `dist/agent/`: the Recce wheel; per platform a standalone Python, a tar of every
+wheel Recce needs, their hashes and a `platform-<p>.env` naming them; `agent.sh`
+(scripts/install-agent.sh) and `manifest.json` (build id and every file's sha256).
 The Studio serves them without its token: they are the open-source build, and the pairing code is
 what admits a node. `agent.sh` is served with the Studio's address and, over HTTPS, its certificate
 key's pin filled in, so every later download is checked against the same key.
@@ -59,6 +60,6 @@ def add_routes(app: FastAPI, dist: Path, tls: TlsIdentity | None) -> None:
     @app.get("/install/agent/{name}")
     def agent_file(name: str) -> FileResponse:
         m = manifest(dist)
-        if m is None or name not in {"manifest.json", m.get("wheel"), m.get("requirements")}:
+        if m is None or (name != "manifest.json" and name not in (m.get("files") or {})):
             raise HTTPException(404, "no such file in this Studio's agent build")
         return FileResponse(dist / name)

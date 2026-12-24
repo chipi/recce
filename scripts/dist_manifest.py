@@ -23,7 +23,13 @@ def main(folder: str) -> int:
     if len(wheels) != 1:
         print(f"expected one wheel in {out}, found {len(wheels)}", file=sys.stderr)
         return 1
-    wheel, req = wheels[0], out / "requirements.txt"
+    wheel = wheels[0]
+    # Every file a node may fetch, with its sha256: the Studio serves these and no others.
+    files = {
+        p.name: sha256(p)
+        for p in sorted(out.iterdir())
+        if p.is_file() and p.name not in ("manifest.json", "agent.sh")
+    }
     commit = git("rev-parse", "--short=12", "HEAD")
     dirty = git("status", "--porcelain", "--untracked-files=no")
     manifest = {
@@ -31,8 +37,8 @@ def main(folder: str) -> int:
         "wheel": wheel.name,
         "version": wheel.name.split("-")[1],
         "wheel_sha256": sha256(wheel),
-        "requirements": req.name,
-        "requirements_sha256": sha256(req),
+        "platforms": sorted(p.name[9:-4] for p in out.glob("platform-*.env")),
+        "files": files,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(json.dumps(manifest))

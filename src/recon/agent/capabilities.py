@@ -131,10 +131,21 @@ def _has_pycolmap() -> bool:
     return True
 
 
+def _has_open3d() -> bool:
+    """Open3D imports its viewers on import, so a missing dependency of theirs breaks it all."""
+    try:
+        import open3d  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def find_tools(tools_dir: Path) -> tuple[str, ...]:
     found = [n for n in TOOLS if tool_path(n, tools_dir) is not None]
     if _has_pycolmap():
         found.append("pycolmap")
+    if _has_open3d():
+        found.append("open3d")
     return tuple(sorted(found))
 
 
