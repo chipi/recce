@@ -140,3 +140,19 @@ back within 5 cm of the given centres, under 2 s); agents and the server stream 
 pieces instead of holding them; a container's memory cap is the owner's cap less the agent's own
 peak; and `recon agent pair|install --docker-context dev` keeps an agent on the Mac mini off the
 production engine.
+
+### Step 2: advice for the next capture (2026-12-24)
+
+`recon.advice` ranks what to change about the whole capture from the preview snapshot and the gap
+document, worded for a phone, a drone, a diver or a handheld camera: runs of consecutive
+photographs that matched nothing, too little overlap, one height, open edges (with the gaps the
+list left out), parts seen from far or once, photographs that disagree with the device. Served at
+`GET /projects/{id}/advice`, shown in the Studio's Next capture panel above the gap list (with the
+kind to word it for) and on the phone's end-of-run screen.
+
+On the living room it leads with photographs 45 to 49, 55 to 58, 89 to 93 and 212 to 221 matching
+nothing (the blank and blurred frames found by hand overnight), then overlap (135 of 529), 184
+open edges, 12 tracking disagreements, 30 far and 10 single-view parts; on the desk, that the
+capture stayed at one height. Not yet seen on the phone: the X3 Studio the phone pairs with runs
+the code from before this step, and deploying it is the owner's go.
+
