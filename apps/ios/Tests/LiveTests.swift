@@ -242,3 +242,20 @@ final class AdviceTests: XCTestCase {
         XCTAssertEqual(advice.items.first?.do, "Walk that stretch again slowly.")
     }
 }
+
+final class ProjectListTests: XCTestCase {
+    /// The picker offers the few projects changed last; archived ones only under Other projects.
+    func testRecentAreTheLastChangedAndNotArchived() throws {
+        let json = """
+        [{"id": "a", "name": "Desk", "photo_count": 89, "updated_at": "2026-12-23T10:00:00Z"},
+         {"id": "b", "name": "Living room", "photo_count": 529, "updated_at": "2026-12-24T09:00:00Z"},
+         {"id": "c", "name": "Old test", "photo_count": 3, "updated_at": "2026-12-24T11:00:00Z", "archived": true},
+         {"id": "d", "name": "Bedroom", "photo_count": 0}]
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let all = try decoder.decode([ProjectSummary].self, from: Data(json.utf8))
+        XCTAssertEqual(ProjectSummary.recent(all, count: 2).map(\.id), ["b", "a"])
+        XCTAssertFalse(ProjectSummary.recent(all).contains { $0.id == "c" })
+    }
+}

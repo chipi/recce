@@ -38,6 +38,17 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let photoCount: Int?
+    /// The Studio's catalog fields (2026-12-24); absent from an older Studio.
+    var updatedAt: String? = nil
+    var archived: Bool? = nil
+    var tags: [String]? = nil
+
+    /// Most recently changed first, archived ones left out: what the picker offers first.
+    static func recent(_ all: [ProjectSummary], count: Int = 4) -> [ProjectSummary] {
+        Array(all.filter { $0.archived != true }
+            .sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
+            .prefix(count))
+    }
 }
 
 struct PhotoAck: Decodable {

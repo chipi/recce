@@ -129,41 +129,91 @@ struct ProjectPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Projects on \(app.studioName ?? "the Studio")") {
-                    ForEach(app.projects) { project in
-                        Button {
-                            app.choose(project)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(project.name).foregroundStyle(.primary)
-                                    Text("\(project.photoCount ?? 0) photographs").font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if project.id == app.project?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                            }
-                        }
+                // The few projects changed last; the rest are a tap away (owner, 2026-12-24).
+                Section("Recent") {
+                    ForEach(ProjectSummary.recent(app.projects)) { project in
+                        ProjectRow(project: project, chosen: project.id == app.project?.id) { choose(project) }
                     }
                     if app.projects.isEmpty { Text("No projects yet.").foregroundStyle(.secondary) }
                 }
-                Section("New project") {
-                    TextField("Name", text: $newName)
-                    Button("Create") {
-                        Task {
-                            await app.createProject(named: newName)
-                            if let made = app.projects.first(where: { $0.name == newName }) { app.choose(made); dismiss() }
-                            newName = ""
-                        }
+                Section {
+                    HStack {
+                        TextField("New project", text: $newName).submitLabel(.done).onSubmit(create)
+                        Button("Create", action: create)
+                            .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if app.projects.count > ProjectSummary.recent(app.projects).count {
+                        NavigationLink("Other projects") { AllProjects(onChoose: choose) }
+                    }
                 }
-                Section { MessageLine(text: app.message) }
+                if let message = app.message { Section { MessageLine(text: message) } }
             }
             .navigationTitle("Project")
             .toolbar { Button("Done") { dismiss() } }
             .task { await app.loadProjects() }
             .refreshable { await app.loadProjects() }
         }
+    }
+
+    private func choose(_ project: ProjectSummary) {
+        app.choose(project)
+        dismiss()
+    }
+
+    private func create() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Task {
+            await app.createProject(named: name)
+            if let made = app.projects.first(where: { $0.name == name }) { choose(made) }
+            newName = ""
+        }
+    }
+}
+
+/// One line per project: the name, and its photograph count.
+private struct ProjectRow: View {
+    let project: ProjectSummary
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(project.name).foregroundStyle(.primary).lineLimit(1)
+                Spacer()
+                Text("\(project.photoCount ?? 0)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+        }
+    }
+}
+
+/// Every project, searchable by name or tag; archived ones at the end.
+private struct AllProjects: View {
+    @EnvironmentObject var app: AppState
+    let onChoose: (ProjectSummary) -> Void
+    @State private var query = ""
+
+    var body: some View {
+        let shown = app.projects.filter { p in
+            query.isEmpty || p.name.localizedCaseInsensitiveContains(query)
+                || (p.tags ?? []).contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+        List {
+            ForEach(shown.filter { $0.archived != true }) { p in
+                ProjectRow(project: p, chosen: p.id == app.project?.id) { onChoose(p) }
+            }
+            let archived = shown.filter { $0.archived == true }
+            if !archived.isEmpty {
+                Section("Archived") {
+                    ForEach(archived) { p in
+                        ProjectRow(project: p, chosen: p.id == app.project?.id) { onChoose(p) }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Name or tag")
+        .navigationTitle("All projects")
     }
 }
