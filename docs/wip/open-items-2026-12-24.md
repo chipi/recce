@@ -71,6 +71,25 @@ project, and the whole pipeline runs with a workflow behind it.
 | Phone: record video and take frames | later (with the frames step) |
 | A new build on the owner's phone; the X3 Studio updated; instructions for the RAW test | open |
 
+## Storage and settings (owner, 2026-12-24)
+
+| Item | Status |
+|---|---|
+| Settings shows where things live (projects, originals, caches, exports) with the free space of each disk | open |
+| Change a location, and move what is there to it, safely (copy, verify, switch, then remove) | open |
+| Separate locations for what differs in size and speed: originals (large, written once), renditions and other caches (large, can be made again: a fast scratch disk), reconstructions and products (large), the catalog and settings (small: a fast and backed-up disk), upload staging, exports | open: design first |
+| Clean up abandoned uploads in staging | open |
+
+## Studio UI (owner, 2026-12-24)
+
+| Item | Status |
+|---|---|
+| One control for an exclusive choice (RC-IA, Controls); the develop presets use it | done; the other pages are not yet swept |
+| Icons and colour before words: the Develop panel | done; the rest of the UI as one design pass | 
+| Develop: white balance in Kelvin with tint and a neutral picker; tone curve; HSL; highlights, shadows, whites, blacks; collapsible sections that remember what is open | doing |
+| Develop: load a preset from a Lightroom sidecar or a developed photograph | done for the basics and colour grading; curves and HSL with the engine work |
+| Phone: Add video (with the Extract frames step) | open |
+
 ## Robustness and observability
 
 | Item | Status |
