@@ -103,3 +103,28 @@ replayed after a run, is the next-pass advice of section 4.
 6. Packaging (RFC-0020 step 5): the OpenMVS image trimmed and pinned; Brush pinned.
 
 Each step ends with the advisor's review and the owner's look at the result.
+
+## Results
+
+### Step 1: products in the pipeline (2026-12-24, morning)
+
+One Studio full pass of the desk asking for `mesh_textured`, `mesh_dense` and `splat`, with three
+paired agents (the X3: mesh, texture, sfm, OpenMVS; the MacBook: sfm, Brush, datasheet; the DGX:
+datasheet). The server placed `sfm/colmap` and `mesh/openmvs` on the X3 and `splat/brush` on the
+MacBook; the Studio stored `mesh_textured.glb` (15.0 MB), `mesh_dense.glb` (29.9 MB, texture
+embedded) and `splat.ply` (46.7 MB), and the datasheet lists each with its renderer and what it is
+good for, and the model's statistics (10,428 points at 0.92 px, from 1.31 px at the device poses).
+
+Found on the way, each fixed with a commit:
+
+- The MacBook's agent ran as a launchd `Background` process, which macOS throttled: `sfm/colmap`
+  took 22 minutes to extract features and then stalled; the X3 built the same model in under a
+  minute after the lease passed to it. Agents run as `Standard` now.
+- Brush failed within ten seconds under launchd and ran from a shell: the stage set no working
+  directory and a service starts in `/`. Stages run tools in their task folder and report the
+  tail of the tool's output on failure.
+- OpenMVS in a container runs in Docker's own cgroup, outside the agent's systemd caps
+  (DensifyPointCloud used about 16 cores on the X3); the agent's memory and CPU caps go to
+  `docker run` now.
+- The dev server and Studio run as launchd services on the MacBook, so they outlive the shell's
+  two-hour limit.
