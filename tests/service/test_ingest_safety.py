@@ -164,14 +164,15 @@ def spooled(monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", None)
     monkeypatch.setattr(MultiPartParser, "spool_max_size", 16)
     made: list[Path] = []
-    inner = tempfile._mkstemp_inner
+    inner = tempfile.TemporaryFile
 
     def recorded(*a, **kw):
-        fd, path = inner(*a, **kw)
-        made.append(Path(path))
-        return fd, path
+        # Where the file goes, read as the call is made: Linux gives such a file no name, so
+        # there is no path to record afterwards.
+        made.append(Path(kw.get("dir") or tempfile.gettempdir()) / "spooled")
+        return inner(*a, **kw)
 
-    monkeypatch.setattr(tempfile, "_mkstemp_inner", recorded)
+    monkeypatch.setattr(tempfile, "TemporaryFile", recorded)
     return made
 
 
