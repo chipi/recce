@@ -6,6 +6,12 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 [cameras, scale, print](plan-cameras-scale-print-2026-12-24.md). Status: **open**, **doing**,
 **blocked** (with what it waits for), **asks** (waits for the owner's go).
 
+## Closing review
+
+| Item | Status |
+|---|---|
+| When this list is done: an advisor's review of what stands between Recce and production-grade software (the owner, 2026-12-24: Recce is past the prototype stage) | open, last |
+
 ## Landing
 
 | Item | Status |
@@ -16,9 +22,11 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| A photo-only model: Fit does not frame it (arbitrary frame and scale) | open |
-| The "none placed" overlay covers a full-pass model | open |
-| The datasheet says 0 of 89 photographs registered when COLMAP registered 88 | open |
+| A photo-only model: Fit does not frame it; it was in COLMAP's frame with no up | done: turned upright and centred |
+| The "none placed" overlay covers a full-pass model | done |
+| The datasheet says 0 of 89 photographs registered when COLMAP registered 88 | done |
+| The full pass button stayed disabled for imported photographs | done |
+| One dropped connection failed a Studio job while its server job ran on | done: retries |
 | The preview holds imported photographs that have no focal length in EXIF | open |
 
 ## Render nodes and install
@@ -68,7 +76,7 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| Printed marker sheets (scale bars, reference points) detected and triangulated; scale with its uncertainty | open |
+| Printed marker sheets (scale bars, reference points) detected and triangulated; scale with its uncertainty | done on synthetic photographs; a real capture with a printed sheet is open |
 | A distance typed in the viewer between two picked points | open |
 | Reference points tying sessions together | open |
 
