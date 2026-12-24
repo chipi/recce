@@ -161,8 +161,20 @@ under emulation (`std::length_error`). Building from source in an ARM container,
 recipe (`docker/buildInDocker.sh`) needed, in turn: apt lists kept until Boost is installed,
 `libnanoflann-dev`, `libjxl-dev` and `libheif-dev`, VCGLib cloned and passed as `VCG_ROOT`; then
 `master` needed a newer OpenCV than Ubuntu 24.04's (JPEG XL), and on 26.04 a Boost component 1.90
-no longer has. The `develop` branch on 26.04 is building. Evidence for RFC-0020 step 5: tools
-ship pinned inside the agent's package, not as recipes.
+no longer has. The `develop` branch has moved to vcpkg; built the way its CI builds it
+(vcpkg at CI's pinned commit, a CMake newer than Ubuntu 24.04's 3.28, which fails vcpkg's Ceres
+port), it ran out of the MacBook's 8 GB Docker VM and built on the X3's dev engine (32 cores) in
+about 9 minutes: a 30.6 GB image, vcpkg's build trees still inside. Evidence for RFC-0020 step 5:
+tools ship pinned inside the agent's package, not as recipes.
+
+The desk on the X3, from phase 2's undistorted model at half resolution: densify 241 s, mesh 24 s,
+texture 31 s; 936,111 faces, a 24 MB GLB with one 16 MB texture. The best desk so far: real shapes
+for the cases, the motor, the jug, the box and the cables, and a clean blended texture; holes where
+few photographs saw a surface, and almost nothing beyond the desk (floor, curtains and walls give
+the matcher nothing). The LiDAR mesh covers the room; OpenMVS sharpens what the photographs saw
+well. Run: `InterfaceCOLMAP`, `DensifyPointCloud --resolution-level 1`, `ReconstructMesh`,
+`TextureMesh scene_dense.mvs -m scene_dense_mesh.ply --export-type glb` (the mesh is written as
+PLY only; `LD_LIBRARY_PATH` must name OpenMVS's and vcpkg's library folders).
 
 ### RFC-0020 steps 1 to 4, tried on the owner's machines (2026-12-24, morning)
 
