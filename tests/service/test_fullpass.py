@@ -474,3 +474,41 @@ def test_a_photo_only_pass_keeps_its_dense_mesh_as_the_mesh(tmp_path):
     assert (project.path / got["mesh"]).read_bytes() == dense
     with pytest.raises(fp.ServerError):
         fp._store_outputs(project, client, {"outputs": {"datasheet": sha(sheet)}})
+
+
+def test_a_dropped_connection_is_retried_not_fatal(tmp_path, monkeypatch):
+    """One connection reset failed a Studio job while its server job ran on (the ETH3D kicker
+    pass, 2026-12-24). Polls and blob calls retry; a job is still posted once."""
+    from recon.project import ProjectStore
+    from recon.service import fullpass as fp
+
+    monkeypatch.setattr(fp, "RETRY_DELAYS", (0, 0, 0))
+    fake = FakeServer()
+    drops = {"jobs/sj-1": 2, "blobs": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/server/v1/")
+        key = "blobs" if path.startswith("blobs/") else path
+        if drops.get(key):
+            drops[key] -= 1
+            raise httpx.ReadError("[Errno 54] Connection reset by peer", request=request)
+        return fake.handle(request)
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(flaky), base_url=SERVER + "/server/v1/",
+        headers={"Authorization": f"Bearer {SERVER_TOKEN}"},
+    )  # fmt: skip
+    project = ProjectStore(tmp_path).create("Kicker")
+    assert fp.put_blob(client, b"photo") == sha(b"photo")
+    fake.jobs.append({})
+    got = fp.follow_job(project, client, "sj-1", lambda *a: None, poll_interval_s=0)
+    assert got["mesh"].endswith("mesh.ply") and drops == {"jobs/sj-1": 0, "blobs": 0}
+
+    always = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: (_ for _ in ()).throw(httpx.ReadError("down", request=r))
+        ),
+        base_url="http://s/",
+    )
+    with pytest.raises(fp.ServerError):
+        fp.follow_job(project, always, "sj-1", lambda *a: None, poll_interval_s=0)

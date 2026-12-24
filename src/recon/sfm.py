@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pycolmap
-from PIL import Image
+from PIL import Image, ImageOps
 
 from recon.preview import compute
 
@@ -174,6 +174,37 @@ def build(
     }
 
 
+def upright_rotation(rotations: list[np.ndarray]) -> np.ndarray:
+    """The rotation that makes +z the vertical of a model in COLMAP's own frame. Photographs held
+    upright have level x axes, so the vertical is the direction most nearly perpendicular to all
+    of them; their average up gives its sign. When every camera faces one way the x axes do not
+    fix it, and the average up stands in."""
+    xs = np.array([r[0] for r in rotations])
+    ups = -np.array([r[1] for r in rotations])
+    mean_up = ups.mean(axis=0)
+    w, v = np.linalg.eigh(xs.T @ xs)
+    up = v[:, 0] if w[1] > 0.05 * w[2] else mean_up
+    up = up / np.linalg.norm(up)
+    if up @ mean_up < 0:
+        up = -up
+    z = np.array([0.0, 0.0, 1.0])
+    axis, c = np.cross(up, z), float(up @ z)
+    if c < -0.999999:
+        return np.diag([1.0, -1.0, -1.0])
+    k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + k + k @ k / (1 + c)
+
+
+def _make_upright(rec: pycolmap.Reconstruction) -> None:
+    """Turn the model upright and put the middle of its points at the origin; scale unchanged."""
+    turn = upright_rotation(
+        [rec.image(i).cam_from_world().rotation.matrix() for i in rec.reg_image_ids()]
+    )
+    xyz = np.array([p.xyz for p in rec.points3D.values()])
+    centre = turn @ np.median(xyz, axis=0) if len(xyz) else np.zeros(3)
+    rec.transform(pycolmap.Sim3d(1.0, pycolmap.Rotation3d(turn), -centre))
+
+
 def build_from_images(
     images: list[Path], out: Path, features: int = 8000, sequential_over: int = 150
 ) -> dict:
@@ -187,7 +218,8 @@ def build_from_images(
     # One folder per image size, so each camera (body and lens) gets its own intrinsics.
     for i, src in enumerate(images):
         with Image.open(src) as im:
-            rgb = im.convert("RGB")
+            # Upright in pixels as the camera was held, so a portrait photograph's up is up.
+            rgb = ImageOps.exif_transpose(im).convert("RGB")
         target = folder / f"{rgb.width}x{rgb.height}" / f"{i:06d}.jpg"
         target.parent.mkdir(exist_ok=True)
         if not target.exists():
@@ -220,6 +252,7 @@ def build_from_images(
     if not models:
         raise ValueError("no model: the photographs did not match each other")
     rec = max(models.values(), key=lambda r: r.num_reg_images())
+    _make_upright(rec)
     sparse = out / "sparse" / "0"
     shutil.rmtree(out / "sparse", ignore_errors=True)
     sparse.mkdir(parents=True)

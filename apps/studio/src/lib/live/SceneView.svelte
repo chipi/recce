@@ -250,7 +250,7 @@
     </div>
   </div>
 
-  {#if store.loaded && !s.received && stored > 0 && !store.error}
+  {#if store.loaded && !s.received && stored > 0 && !store.error && !meshShown}
     <EmptyState overlay icon={Images} title="{stored} photographs, none placed">
       <p>The project holds photographs the preview cannot place: imported ones whose EXIF gives no focal length, so their lens is unknown. They are stored and listed on the Import page.</p>
       <p class="faint">A capture from the phone places each photograph as it arrives.</p>

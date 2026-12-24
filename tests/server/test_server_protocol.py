@@ -172,7 +172,7 @@ def test_same_inputs_reuse_the_mesh_by_cache_key(server, tmp_path):
     second = _job(server)
     # The mesh and texture tasks are cache hits, so the only task left to lease is the datasheet.
     lease = server.post(f"{B}/tasks/lease", json={"agent_id": agent.register()}).json()
-    assert lease["stage"] == "datasheet/full" and lease["version"] == "3"
+    assert lease["stage"] == "datasheet/full" and lease["version"] == "4"
     assert server.get(f"{B}/jobs/{second}").json()["outputs"]["mesh"]
 
 

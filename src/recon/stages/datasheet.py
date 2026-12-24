@@ -53,6 +53,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     verts = np.asarray(mesh.vertices) if len(mesh.vertices) else np.zeros((1, 3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
+    sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
+    if from_photos and "images" in sfm:
+        registered = int(sfm["images"])  # the preview places nothing without depth; COLMAP did
     metric = state.startswith("metric") or state == "scaled-by-markers"
     limits = ["Coverage was not computed in this pass.", _SOURCE_LIMIT[from_photos]]
     if state != "arbitrary":
@@ -128,8 +131,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
             }
         )
-    if "sfm_stats" in inputs:
-        sheet["sfm"] = json.loads(inputs["sfm_stats"].read_text())
+    if sfm:
+        sheet["sfm"] = sfm
     if "frame" in snapshot:
         sheet["frame"] = snapshot["frame"]
     out = workdir / "datasheet.json"

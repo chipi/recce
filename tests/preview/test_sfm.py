@@ -45,3 +45,34 @@ def test_a_model_from_the_photographs_alone(tmp_path):
     assert stats["scale"] == "arbitrary" and len(stats["cameras"]) == 1
     assert abs(stats["cameras"][0]["params"][0] - sc.FOCAL) / sc.FOCAL < 0.15
     assert (tmp_path / "model" / "undistorted" / "sparse_txt" / "images.txt").is_file()
+
+
+def test_a_photo_only_model_is_turned_upright_and_centred(tmp_path):
+    """COLMAP's own frame has no up; the viewer and every product assume +z (the no-LiDAR desk
+    showed from an arbitrary side, 2026-12-24). Upright photographs have level x axes."""
+    import pycolmap
+
+    images = []
+    for i, az in enumerate(range(0, 80, 10)):
+        images.append(sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(sc.arc_centre(az))))
+    sfm.build_from_images(images, tmp_path / "model", features=2000)
+    rec = pycolmap.Reconstruction(tmp_path / "model" / "sparse" / "0")
+    for img in rec.images.values():
+        rot = img.cam_from_world().rotation.matrix()
+        assert abs(rot[0] @ [0, 0, 1]) < 0.1  # the camera's x axis is level
+        assert -rot[1] @ [0, 0, 1] > 0.5  # and its up points up
+    xyz = np.array([p.xyz for p in rec.points3D.values()])
+    assert np.linalg.norm(np.median(xyz, axis=0)) < 0.1 * np.ptp(xyz, axis=0).max()
+
+
+def test_the_vertical_comes_from_level_camera_axes():
+    tilt = np.radians(35)
+    rotations = []
+    for az in np.radians(range(0, 80, 10)):
+        # Looking down 35 degrees toward the origin from azimuth az; world z is up.
+        fwd = np.array([-np.cos(az) * np.cos(tilt), -np.sin(az) * np.cos(tilt), -np.sin(tilt)])
+        x = np.cross(fwd, [0, 0, 1])
+        x /= np.linalg.norm(x)
+        rotations.append(np.stack([x, np.cross(fwd, x), fwd]))
+    turn = sfm.upright_rotation(rotations)
+    assert np.allclose(turn, np.eye(3), atol=1e-6)

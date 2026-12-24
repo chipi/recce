@@ -62,22 +62,45 @@ def _json_bytes(obj: object) -> bytes:
     return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
 
 
+# A dropped connection is retried, not fatal: one reset failed a Studio job while its server job
+# ran on (2026-12-24). About two minutes in all before the call gives up.
+RETRY_DELAYS = (1, 2, 4, 8, 15, 30, 30, 30)
+
+
+def _retried(call: Callable[[], httpx.Response], what: str, safe: bool = True) -> httpx.Response:
+    """`call` again after a network error; an unsafe call (a POST) only when it never connected."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return call()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            error: Exception = exc
+        except httpx.TransportError as exc:
+            if not safe:
+                raise ServerError(f"{what}: {exc}") from exc
+            error = exc
+        if delay is None:
+            raise ServerError(f"{what}: {error}") from error
+        log.warning("%s: %s; again in %s s", what, error, delay)
+        time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def put_blob(client: httpx.Client, data: bytes) -> str:
     """Upload bytes unless the server already has them; returns the hash."""
     sha = sha256_bytes(data)
-    head = client.head(f"blobs/{sha}")
+    head = _retried(lambda: client.head(f"blobs/{sha}"), f"HEAD blob {sha[:12]}")
     if head.status_code == 200:
         return sha
     if head.status_code != 404:
         raise ServerError(f"HEAD blob {sha[:12]}: HTTP {head.status_code}")
-    put = client.put(f"blobs/{sha}", content=data)
+    put = _retried(lambda: client.put(f"blobs/{sha}", content=data), f"PUT blob {sha[:12]}")
     if put.status_code not in (200, 201):
         raise ServerError(f"PUT blob {sha[:12]}: HTTP {put.status_code}")
     return sha
 
 
 def get_blob(client: httpx.Client, sha: str) -> bytes:
-    resp = client.get(f"blobs/{sha}")
+    resp = _retried(lambda: client.get(f"blobs/{sha}"), f"GET blob {sha[:12]}")
     if resp.status_code != 200:
         raise ServerError(f"GET blob {sha[:12]}: HTTP {resp.status_code}")
     if sha256_bytes(resp.content) != sha:
@@ -178,15 +201,13 @@ def run_full_pass(
     if not inputs["depth"]:
         # No depth, no fused surface: the dense mesh stands in for the textured one.
         wanted = [p for p in wanted if p != "mesh_textured"] or ["mesh_dense"]
-    resp = client.post(
-        "jobs",
-        json={
-            "kind": "full_pass",
-            "inputs": inputs,
-            "recipe": RECIPE,
-            "params": {**FUSION_PARAMS, "products": wanted},
-        },
-    )
+    body = {
+        "kind": "full_pass",
+        "inputs": inputs,
+        "recipe": RECIPE,
+        "params": {**FUSION_PARAMS, "products": wanted},
+    }
+    resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):
         try:
             reason = resp.json().get("detail") or resp.text
@@ -211,7 +232,7 @@ def follow_job(
     deadline = time.monotonic() + timeout_s
     last: tuple[str | None, float, list | None] = (None, -1.0, None)
     while True:
-        resp = client.get(f"jobs/{server_job}")
+        resp = _retried(lambda: client.get(f"jobs/{server_job}"), f"GET job {server_job}")
         if resp.status_code != 200:
             raise ServerError(f"GET job: HTTP {resp.status_code}")
         job = resp.json()
