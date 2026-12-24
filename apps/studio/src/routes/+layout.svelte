@@ -276,7 +276,10 @@
     /* Only the project name: the brand already leads back to the projects. */
     .crumbs .more, .crumbs .sep { display: none; }
     .pair { display: none; }
-    .tabs { overflow-x: auto; max-width: 52vw; }
+    /* The project's pages take a row of their own: beside the name they do not fit. */
+    .shell { grid-template-rows: auto minmax(0, 1fr); }
+    .top { flex-wrap: wrap; min-height: 48px; }
+    .tabs { order: 1; flex: 1 0 100%; justify-content: space-between; overflow-x: auto; margin-bottom: var(--sp-2); }
     .tabs a { padding: 0 var(--sp-2); }
   }
 </style>

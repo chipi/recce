@@ -512,14 +512,15 @@ class PreviewSession:
         try:
             with Image.open(src) as im:
                 im.load()
-                if im.size != (meta.width, meta.height):
+                scale = self._scale_of(meta)
+                working = (round(meta.width * scale), round(meta.height * scale))
+                # A developed rendition arrives at the working size already.
+                if im.size not in ((meta.width, meta.height), working):
                     raise PreviewError(
                         f"{meta.uid}: decoded {im.size}, meta says {meta.width}x{meta.height}"
                     )
-                scale = self._scale_of(meta)
-                if scale < 1.0:
-                    size = (round(meta.width * scale), round(meta.height * scale))
-                    im = im.resize(size, Image.Resampling.LANCZOS)
+                if im.size != working:
+                    im = im.resize(working, Image.Resampling.LANCZOS)
                 im.convert("RGB").save(self._images_dir / name, quality=95)
         except OSError as exc:
             raise PreviewError(f"{meta.uid}: unreadable image: {exc}") from exc

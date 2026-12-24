@@ -80,3 +80,18 @@ def test_raw_files_of_a_group_share_one_white_balance_and_exposure():
     assert max(image.size) == 1600
     level = np.asarray(image.convert("L"), dtype=float).mean()
     assert 60 < level < 180  # a usable exposure, neither black nor blown
+
+
+def test_linear_can_keep_the_files_own_orientation(tmp_path):
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (60, 40)).save(tmp_path / "p.jpg", exif=exif)
+    assert develop.linear(tmp_path / "p.jpg").shape == (60, 40, 3)
+    assert develop.linear(tmp_path / "p.jpg", upright=False).shape == (40, 60, 3)
+
+
+def test_a_small_read_orders_photographs_by_brightness(tmp_path):
+    for name, v in (("dark.jpg", 40), ("light.jpg", 200)):
+        Image.new("RGB", (800, 600), (v, v, v)).save(tmp_path / name)
+    dark = develop.small_luminance(tmp_path / "dark.jpg")
+    assert 0 < dark < develop.small_luminance(tmp_path / "light.jpg") <= 1

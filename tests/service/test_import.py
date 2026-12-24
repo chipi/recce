@@ -339,7 +339,7 @@ def test_the_sources_route_lists_cards_and_volumes_under_the_mount_roots(tmp_pat
             "path": str(card),
             "label": "EOS_DIGITAL, DCIM/100CANON",
             "kind": "card",
-            "photographs": 2,
+            "photographs": 3,
         },
         {"path": str(stick), "label": "STICK", "kind": "volume", "photographs": 1},
     ]

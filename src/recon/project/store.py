@@ -558,6 +558,12 @@ class Project:
             rows = conn.execute("select * from jobs order by rowid desc").fetchall()
         return [self._job_row(r) for r in rows]
 
+    def job_workflow(self, job_id: str) -> dict:
+        """What the job was recorded to run with: the workflow, and the develop recipes."""
+        with self.db() as conn:
+            row = conn.execute("select workflow from jobs where id = ?", (job_id,)).fetchone()
+        return json.loads(row["workflow"]) if row and row["workflow"] else {}
+
     def set_server_job(self, job_id: str, server_job: str) -> None:
         """The server's id for a job, so a restarted Studio can follow it again."""
         with self.db() as conn:
@@ -676,7 +682,10 @@ class ProjectStore:
         reconstructions (which a full pass can make again). Paths inside start at the project's
         folder name."""
         project = self.get(project_id)
-        skip = set() if results else {project.recce_dir / "reconstructions"}
+        # Renditions are caches the recipes make again.
+        skip = {project.recce_dir / "renditions"}
+        if not results:
+            skip.add(project.recce_dir / "reconstructions")
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for path in sorted(project.path.rglob("*")):
                 if path.is_dir() or any(s in path.parents for s in skip):

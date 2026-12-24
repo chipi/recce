@@ -17,6 +17,7 @@ from pathlib import Path
 
 from recon.project import Project
 from recon.project.store import atomic_write
+from recon.service import renditions
 from recon.service.events import EventBus
 from recon.service.preview_api import PreviewFactory, PreviewLike, empty_snapshot, make_meta
 
@@ -129,10 +130,16 @@ class ProjectRuntime:
             try:
                 meta = make_meta(record, photo_id, run_id, run_dir, convention)
                 session = self._ensure_session()
+                # RAW, or a group with a recipe: the preview reads the rendition at its own size.
+                side = getattr(session, "working_long_side", 1600)
+                source = (
+                    renditions.developed_path(self.project, run_id, photo_id, long_side=side)
+                    or image_path
+                )
                 if not self._split:
-                    whole(session, meta)
+                    whole(session, meta, source)
                     return
-                self._emit(session.place(image_path, meta, received))
+                self._emit(session.place(source, meta, received))
             except Exception as exc:  # the preview must not kill the worker thread
                 held(exc)
                 return
@@ -152,10 +159,10 @@ class ProjectRuntime:
             # Idle now: match one photograph skipped while the matcher was behind, then look again.
             self._catch_up(session)
 
-        def whole(session, meta) -> None:
+        def whole(session, meta, source: Path) -> None:
             try:
                 with self.lock:
-                    events = session.add_photo(image_path, meta, self._emit)
+                    events = session.add_photo(source, meta, self._emit)
                 self._emit(events)
             except Exception as exc:
                 held(exc)

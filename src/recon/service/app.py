@@ -29,14 +29,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from recon import __version__, markers
+from recon import __version__, develop, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import workflows as wf
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
-from recon.service import install
+from recon.service import develop_api, install, renditions
 from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
@@ -44,6 +44,7 @@ from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
 from recon.service.calibration import intrinsics_from_exif
 from recon.service.events import EventBus
 from recon.service.fullpass import (
+    WORKING_LONG_SIDE,
     ClientFactory,
     JobCancelledError,
     ServerError,
@@ -57,6 +58,7 @@ from recon.service.importing import (
     NO_CALIBRATION,
     capture_time,
     default_source_roots,
+    embedded_preview,
     group_runs,
     iso,
     list_sources,
@@ -376,9 +378,22 @@ def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
         data = path.read_bytes()
     except OSError:
         return None
+    if develop.is_raw(path):
+        try:
+            return data, path.suffix.lower()[1:], renditions.upright_size(path)
+        except Exception:  # LibRaw's errors have no common base with OSError
+            return None
     fmt = sniff_format(data)
     size = _image_size(data) if fmt else None
     return (data, fmt, size) if fmt and size else None
+
+
+def _intrinsics(path: Path, data: bytes, size: tuple[int, int]) -> dict | None:
+    """From the file's EXIF, else from the preview a RAW file carries."""
+    k = intrinsics_from_exif(data, size[0], size[1])
+    if k is None and develop.is_raw(path) and (preview := embedded_preview(path)):
+        k = intrinsics_from_exif(preview, size[0], size[1])
+    return k
 
 
 def store_upload(
@@ -446,7 +461,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     store = ProjectStore(projects_dir)
-    workflows = wf.WorkflowStore(store.root)
+    presets = develop_api.PresetStore(store.root)
+    workflows = wf.WorkflowStore(store.root, presets=presets.own_ids)
     auth = Auth(store.root / ".studio" / "tokens.json", launch_token, clock)
     bus = EventBus()
     factory = preview_factory or default_preview_factory
@@ -790,6 +806,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         counts = {"found": len(files), "stored": 0, "duplicates": 0, "unreadable": 0, "failed": 0}
         calibrated = held = 0
         try:
+            develop_api.import_group(project, run_id, files, workflows, presets)
             for path in files:
                 read = read_photograph(path)
                 if read is None:
@@ -802,7 +819,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     continue
                 up = ({}, data, fmt, sha, size, {})
                 record: dict = {"source_name": path.name}
-                k = intrinsics_from_exif(data, size[0], size[1])
+                k = _intrinsics(path, data, size)
                 if k is not None:
                     record["intrinsics"] = k
                 else:
@@ -833,6 +850,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     )
         finally:
             try:
+                if not counts["stored"]:
+                    renditions.save_group(project, run_id, None)
                 project.update_run_header(run_id, {"import": counts})
                 project.log(
                     f"imported {counts['stored']} photographs into {run_id}"
@@ -886,7 +905,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, f"{body.folder} cannot be read: {exc.strerror}") from exc
         files = sorted(found, key=lambda p: p.name)[:MAX_IMPORT_PHOTOS]
         if not files:
-            raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG or HEIC)")
+            raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
         chosen = _chosen(workflows, body.workflow)
         groups = group_runs(files, {p: capture_time(p) for p in files})
         rt = runtime(project)
@@ -965,7 +984,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         uses = used_by()
         keys = ("id", "name", "system", "version", "description")
         return {
-            "catalogue": wf.catalogue(),
+            "catalogue": wf.catalogue(presets.own_ids()),
             "workflows": [
                 {**{k: w[k] for k in keys}, "used_by": uses.get(w["id"], {})}
                 for w in workflows.latest()
@@ -1224,6 +1243,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     check=control.check,
                     params=params,
                 )
+            if used := project.job_workflow(job_id).get("develop"):
+                renditions.record_provenance(project, result["reconstruction"], used)
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
             made = [k for k in ("mesh_textured", "mesh_dense", "splat") if result.get(k)]
@@ -1274,7 +1295,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         products, params = _from_workflow(workflows, ref)
         rt = runtime(project)
         rt.server = (body.server, body.server_token)
-        job_id = project.create_job("full_pass", body.server, ref)
+        used = renditions.used_recipes(project)
+        job_id = project.create_job(
+            "full_pass", body.server, ref | ({"develop": used} if used else {})
+        )
         start_job(
             project,
             rt,
@@ -1433,16 +1457,27 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         known = {p["id"] for p in project.photos(run_id)}
         if photo_id not in known:
             raise HTTPException(404, "no such photograph")
-        out = project.path / "recce" / "thumbs" / run_id / f"{Path(photo_id).stem}.jpg"
+        try:
+            developed = renditions.developed_path(
+                project, run_id, photo_id, long_side=WORKING_LONG_SIDE
+            )
+        except Exception as exc:  # LibRaw's errors have no common base with OSError
+            raise HTTPException(404, "the photograph cannot be read") from exc
+        name = Path(photo_id).stem
+        if developed is not None:
+            name += "-" + developed.parent.parent.name.split("-")[0]
+        out = project.path / "recce" / "thumbs" / run_id / f"{name}.jpg"
         if not out.is_file():
-            with Image.open(project.run_dir(run_id) / "images" / photo_id) as im:
+            with Image.open(developed or renditions.original_path(project, run_id, photo_id)) as im:
                 im = im.convert("RGB")
                 im.thumbnail((THUMB_PX, THUMB_PX))
                 buf = io.BytesIO()
                 im.save(buf, "JPEG", quality=80)
             out.parent.mkdir(parents=True, exist_ok=True)
             atomic_write(out, buf.getvalue())
-        return FileResponse(out, media_type="image/jpeg")
+        # The address stays when the recipe changes, so a developed one is asked for again.
+        headers = {"Cache-Control": "no-cache"} if developed else None
+        return FileResponse(out, media_type="image/jpeg", headers=headers)
 
     @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth)])
     def files(project_id: str, path: str):
@@ -1457,6 +1492,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if len(rel.parts) < 3 or rel.parts[1] != "products" or not target.is_file():
             raise HTTPException(404, "no such file")
         return FileResponse(target)
+
+    develop_api.add_routes(protected, project_of, workflows, presets)
 
     api.include_router(protected)
     app.include_router(api)

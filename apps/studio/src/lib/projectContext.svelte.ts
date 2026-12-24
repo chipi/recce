@@ -41,6 +41,7 @@ export function projectTabs(id: string, path: string) {
     { label: 'Report', href: `${base}/report` },
     { label: 'Jobs', href: `${base}/jobs` },
     { label: 'Shares', href: `${base}/shares` },
-    { label: 'Import', href: `${base}/import` }
+    { label: 'Import', href: `${base}/import` },
+    { label: 'Develop', href: `${base}/develop` }
   ].map((t) => ({ ...t, on: t.href === base ? path === base : path.startsWith(t.href) }));
 }

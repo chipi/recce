@@ -198,6 +198,53 @@ export interface GapsDoc {
   frame?: { scale_state?: string };
 }
 
+/** How a light group's photographs are developed; every number 0 leaves it as it is. */
+export interface Recipe {
+  recipe: 1;
+  wb: [number, number, number] | null;
+  exposure: number;
+  temperature: number;
+  tint: number;
+  contrast: number;
+  saturation: number;
+  red: number;
+  dehaze: number;
+  /** Shadows, midtones, highlights, each red, green, blue. */
+  grade: number[];
+}
+
+export interface DevelopPreset {
+  id: string;
+  name: string;
+  system: boolean;
+  kind: 'matching' | 'look';
+  recipe: Recipe;
+}
+
+export interface DevelopSample {
+  photo_id: string;
+  label: string;
+}
+
+export interface LightGroup {
+  id: string;
+  name: string;
+  photos: number;
+  raw: boolean;
+  /** JPEG or video frames: the reduced panel. */
+  reduced: boolean;
+  preset: string;
+  matching: Recipe;
+  look: Recipe | null;
+  samples: DevelopSample[];
+  renditions: { matching_mb: number; count: number };
+}
+
+export interface DevelopView {
+  groups: LightGroup[];
+  originals_mb: number;
+}
+
 export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface JobStage {
@@ -459,6 +506,25 @@ export const api = {
     const res = await fetch(`${API_BASE}/workflows/import`, { method: 'POST', body: form, headers: authHeaders() });
     if (!res.ok) await fail(res);
     return (await res.json()) as Workflow;
+  },
+  developPresets: (signal?: AbortSignal) => request<{ presets: DevelopPreset[] }>('/develop/presets', { signal }),
+  saveDevelopPreset: (preset: { name: string; kind: DevelopPreset['kind']; recipe: Recipe }) =>
+    request<DevelopPreset>('/develop/presets', json(preset)),
+  deleteDevelopPreset: (id: string) => request<{ deleted: string }>(`/develop/presets/${enc(id)}`, { method: 'DELETE' }),
+  develop: (id: string, signal?: AbortSignal) => request<DevelopView>(`/projects/${id}/develop`, { signal }),
+  saveLightGroup: (id: string, groupId: string, edit: { preset?: string; matching?: Recipe; look?: Recipe | null }) =>
+    request<LightGroup>(`/projects/${id}/develop/${enc(groupId)}`, { method: 'PUT', body: JSON.stringify(edit) }),
+  resetLightGroup: (id: string, groupId: string) =>
+    request<LightGroup>(`/projects/${id}/develop/${enc(groupId)}/reset`, { method: 'POST' }),
+  /** A developed photograph as a JPEG; a null recipe gives it as imported. */
+  async developPreview(id: string, groupId: string, body: { photo_id: string; recipe: Recipe | null; long_side?: number }, signal?: AbortSignal) {
+    const res = await fetch(`${API_BASE}/projects/${id}/develop/${enc(groupId)}/preview`, {
+      ...json(body),
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      signal
+    });
+    if (!res.ok) await fail(res);
+    return res.blob();
   },
   importSources: () => request<ImportSource[]>('/import/sources'),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */

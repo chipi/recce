@@ -110,7 +110,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use or an unknown workflow; a chosen workflow is recorded in each run's header |
+| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG, HEIC and camera RAW from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use or an unknown workflow; a chosen workflow is recorded in each run's header |
 | `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
@@ -131,6 +131,13 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects while any uses it |
 | `GET /workflows/{id}/export` | | The workflow as a JSON attachment |
 | `POST /workflows/import` | multipart: `file` | The workflow, under a new id when its own is taken; never a system workflow |
+| `GET /develop/presets` | | `{"presets": [{"id", "name", "system", "kind", "recipe"}]}`; the system presets, then a person's |
+| `POST /develop/presets` | `{"name", "kind": "matching" or "look", "recipe"}` | The preset, without a white balance; `422` for a recipe that is not one |
+| `DELETE /develop/presets/{id}` | | `{"deleted"}`; `403` for a system preset |
+| `GET /projects/{id}/develop` | | `{"groups": [{"id", "name", "photos", "raw", "reduced", "preset", "matching", "look", "level": {"wb", "exposure"}, "samples": [{"photo_id", "label"}], "renditions": {"matching_mb", "count"}}], "originals_mb"}`; a group is one run and `id` is its run id |
+| `PUT /projects/{id}/develop/{group_id}` | `{"preset"?, "matching"?, "look"?}` | The group; what is sent is stored as it is, and `preset` is only the name shown; `409` while a full pass runs |
+| `POST /projects/{id}/develop/{group_id}/reset` | | The group as its preset on its level; `409` while a full pass runs |
+| `POST /projects/{id}/develop/{group_id}/preview` | `{"photo_id", "recipe": recipe or null, "long_side"?}` | A JPEG developed by that recipe, nothing saved; null is the photograph as imported; `long_side` defaults to 1400, at most 2400 |
 
 ### contracts/event-stream
 

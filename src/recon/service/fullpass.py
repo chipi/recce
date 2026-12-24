@@ -22,6 +22,7 @@ import pi_heif
 from PIL import Image
 
 from recon.project import Project
+from recon.service import renditions
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
 
@@ -151,6 +152,18 @@ def working_copy(path: Path, long_side: int = WORKING_LONG_SIDE) -> bytes | None
         return None
 
 
+def _working_image(project: Project, photo: dict) -> bytes | None:
+    """The working copy of a photograph, or of its matching rendition when it has one."""
+    try:
+        developed = renditions.developed_path(
+            project, photo["run"], photo["id"], long_side=WORKING_LONG_SIDE
+        )
+    except Exception:  # LibRaw's errors have no common base with OSError
+        log.exception("no rendition of %s/%s", photo["run"], photo["id"])
+        return None
+    return working_copy(developed or project.run_dir(photo["run"]) / photo["record"]["file"])
+
+
 def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) -> dict:
     """Upload what the job needs; returns the `inputs` of the job."""
     photos = project.photos()
@@ -201,7 +214,7 @@ def job_inputs(project: Project, client: httpx.Client, snapshot: dict, publish) 
             if p["confidence_file"]:
                 sha = put_blob(client, (rdir / p["confidence_file"]).read_bytes())
                 inputs["confidence"].append({**key, "sha256": sha})
-        working = working_copy(rdir / p["record"]["file"])
+        working = _working_image(project, p)
         if working is not None:
             inputs["working_images"].append({**key, "sha256": put_blob(client, working)})
         publish("running", UPLOAD_SHARE * (i + 1) / len(photos))

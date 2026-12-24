@@ -605,3 +605,13 @@ def test_a_listed_gap_stays_while_its_region_keeps_half_the_minimum():
     t.begin("r1")
     assert g._candidates(xyz, [], "far", t, 0.15, weak=[half]) == [], "a new gap needs the minimum"
     assert len(less) < g.KEEP_SHARE * g.REGION_MIN_SAMPLES
+
+
+def test_a_rendition_already_at_the_working_size_is_taken_as_it_is(tmp_path):
+    session = PreviewSession(tmp_path / "work")
+    full = meta(0, width=3200, height=2000)
+    small = sc.write_jpeg(tmp_path / "r.jpg", np.zeros((1000, 1600, 3), dtype=np.uint8))
+    session._prepare_image(small, full, "000000.jpg")
+    with pytest.raises(PreviewError, match="decoded"):
+        other = sc.write_jpeg(tmp_path / "o.jpg", np.zeros((900, 1600, 3), dtype=np.uint8))
+        session._prepare_image(other, full, "000001.jpg")

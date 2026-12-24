@@ -9,8 +9,10 @@ import copy
 import json
 import re
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from recon import develop
 from recon.project.store import atomic_write, new_id, now_iso
 
 MAX_NAME_CHARS = 200
@@ -39,10 +41,11 @@ def _step(phase, sid, name, sub, kind, runs_on, stage=None, built=True, on=False
     return public, kind == "always" or on
 
 
-_DEVELOP = (
-    {"key": "preset", "label": "Preset", "type": "text", "default": "neutral"},
-    {"key": "look", "label": "Look", "type": "text", "default": None},
-)
+_DEVELOP = tuple(
+    {"key": key, "label": label, "type": "choice", "choices": list(develop.PRESETS),
+     "default": default}
+    for key, label, default in (("preset", "Preset", "neutral"), ("look", "Look", None))
+)  # fmt: skip
 _PAIRS = (
     {"key": "pairs", "label": "Pairs", "type": "choice", "choices": ["auto"], "default": "auto"},
 )
@@ -59,11 +62,11 @@ _STEPS = [
     _step("input", "phone", "Phone capture", "Photographs with depth and pose", "optional",
           "phone"),
     _step("prepare", "develop", "Develop RAW", "Colour from the originals", "optional", "studio",
-          built=False, settings=_DEVELOP),
+          settings=_DEVELOP),
     _step("prepare", "frames", "Extract frames", "Sharp stills from video", "optional", "studio",
           built=False),
     _step("prepare", "groups", "Group by light", "One setting per kind of light", "always",
-          "studio", built=False),
+          "studio"),
     _step("geometry", "preview", "Live preview", "Cameras and gaps as photographs arrive",
           "optional", "studio", on=True),
     _step("geometry", "sfm", "Cameras and matching", "Where each photograph was taken", "always",
@@ -104,8 +107,14 @@ class SystemWorkflowError(WorkflowError):
     """A system workflow is never changed or deleted."""
 
 
-def catalogue() -> dict:
-    return copy.deepcopy({"phases": PHASES, "steps": [public for public, _ in _STEPS]})
+def catalogue(presets: Iterable[str] = ()) -> dict:
+    """The phases and steps; a person's `presets` join the develop step's choices."""
+    out = copy.deepcopy({"phases": PHASES, "steps": [public for public, _ in _STEPS]})
+    for step in out["steps"]:
+        if step["id"] == "develop":
+            for setting in step["settings"]:
+                setting["choices"] += presets
+    return out
 
 
 def _value(sid: str, setting: dict, value: object) -> object:
@@ -113,7 +122,9 @@ def _value(sid: str, setting: dict, value: object) -> object:
     where = f"{sid}.{key}"
     if value is None and setting["default"] is None:
         return None
-    if kind == "choice":
+    # A develop preset's name is checked where a workflow is written, so that one deleted since
+    # leaves the workflow readable.
+    if kind == "choice" and sid != "develop":
         if value not in setting["choices"]:
             raise WorkflowError(f"{where} must be one of {setting['choices']}")
     elif kind == "number":
@@ -175,11 +186,16 @@ def resolve(workflow: dict) -> dict:
     return {sid: _resolved(sid, steps.get(sid, {})) for sid in _BY_ID}
 
 
-def _differences(steps: dict) -> dict:
+def _differences(steps: dict, presets: Iterable[str] = ()) -> dict:
     """What of a workflow's steps differs from the catalogue's defaults, checked."""
     defaults = resolve({})
     out = {}
-    for sid, step in resolve({"steps": steps}).items():
+    resolved = resolve({"steps": steps})
+    known = {*develop.PRESETS, *presets}
+    for key, value in resolved["develop"]["settings"].items():
+        if value is not None and value not in known:
+            raise WorkflowError(f"develop.{key}: there is no preset {value}")
+    for sid, step in resolved.items():
         base = defaults[sid]
         diff: dict = {}
         if step["on"] != base["on"]:
@@ -217,7 +233,7 @@ _SPLAT = {"splat": {"on": True}}
 
 
 def _preset(name: str) -> dict:
-    return {"develop": {"settings": {"preset": name}}}
+    return {"develop": {"on": True, "settings": {"preset": name}}}
 
 
 SYSTEM_WORKFLOWS = [
@@ -226,7 +242,8 @@ SYSTEM_WORKFLOWS = [
     _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
     _system("action", "Action camera", "Wide-angle stills from an action camera.",
             **_NO_DEPTH, **_SPLAT),
-    _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT),
+    _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT,
+            **_preset("neutral")),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
             **_NO_DEPTH, **_SPLAT, **_preset("underwater-lights")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
@@ -273,8 +290,9 @@ def _text(value: object, what: str, limit: int, empty: bool = False) -> str:
 class WorkflowStore:
     """System workflows from the package, a person's from `.studio/workflows/`, every version."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, presets: Callable[[], Iterable[str]] = tuple) -> None:
         self.folder = root / ".studio" / "workflows"
+        self._presets = presets  # a person's develop presets, beside the system ones
         self._lock = threading.RLock()
 
     def _path(self, wid: str) -> Path:
@@ -363,7 +381,7 @@ class WorkflowStore:
                 "description": last["description"]
                 if description is None
                 else _text(description, "description", MAX_DESCRIPTION_CHARS, empty=True),
-                "steps": _differences(steps),
+                "steps": _differences(steps, self._presets()),
             }
             if all(last[k] == v for k, v in changed.items()):
                 return last
@@ -391,7 +409,7 @@ class WorkflowStore:
         description = _text(
             doc.get("description") or "", "description", MAX_DESCRIPTION_CHARS, empty=True
         )
-        steps = _differences(doc["steps"])
+        steps = _differences(doc["steps"], self._presets())
         based_on = doc.get("based_on")
         if not (
             isinstance(based_on, dict)

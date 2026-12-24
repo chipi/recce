@@ -1,0 +1,467 @@
+"""The develop step in the Studio: presets, light groups and the panel's routes (plan: workflows
+and develop). The renditions themselves are recon.service.renditions."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import math
+import re
+import threading
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
+from PIL import Image, ImageOps
+from pydantic import BaseModel, Field
+
+from recon import develop
+from recon import workflows as wf
+from recon.develop import Recipe
+from recon.project import Project, new_id
+from recon.project.store import atomic_write
+from recon.service import renditions
+
+log = logging.getLogger("recon.service")
+
+SYSTEM_NAMES = {
+    "neutral": "Neutral",
+    "daylight": "Daylight",
+    "underwater-blue": "Underwater, ambient blue",
+    "underwater-green": "Underwater, ambient green",
+    "underwater-lights": "Underwater, with lights",
+}
+_ID = re.compile(r"[a-z0-9][A-Za-z0-9-]{0,63}")
+_SCALARS = ("exposure", "temperature", "tint", "contrast", "saturation", "red", "dehaze")
+# Far beyond any slider, and short of what overflows the arithmetic.
+_REACH = 10.0
+_WB_REACH = 32.0
+LINEAR_CACHE = 8
+SAMPLES_MEASURED = 120
+
+
+def recipe_from(data: dict) -> Recipe:
+    """A recipe from a request; 422 when it is not one."""
+
+    def numbers(values: object) -> bool:
+        return isinstance(values, list | tuple) and all(
+            type(v) in (int, float) and math.isfinite(v) for v in values
+        )
+
+    try:
+        if not numbers([data[k] for k in _SCALARS if k in data]):
+            raise ValueError("every setting is a number")
+        if not numbers(data.get("grade", ())):
+            raise ValueError("grade is a list of numbers")
+        wb = data.get("wb")
+        if wb is not None and not (
+            numbers(wb) and len(wb) == 3 and all(0 < v <= _WB_REACH for v in wb)
+        ):
+            raise ValueError("wb is null or three multipliers above zero")
+        recipe = Recipe.from_dict(data)
+        scalars = {k: float(getattr(recipe, k)) for k in _SCALARS}
+        if any(abs(v) > _REACH for v in (*scalars.values(), *recipe.grade)):
+            raise ValueError(f"a setting reaches at most {_REACH:g}")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, f"recipe: {exc}") from exc
+    return replace(recipe, **scalars)
+
+
+class PresetStore:
+    """The system presets, and a person's under `.studio/develop-presets/`."""
+
+    def __init__(self, root: Path) -> None:
+        self.folder = root / ".studio" / "develop-presets"
+
+    def _own(self) -> list[dict]:
+        out = []
+        for path in self.folder.glob("*.json"):
+            try:
+                doc = json.loads(path.read_text())
+                Recipe.from_dict(doc["recipe"])
+                out.append({k: doc[k] for k in ("id", "name", "kind", "recipe")})
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # a damaged file hides one preset, it does not fail the listing
+        return sorted(out, key=lambda p: (p["name"].lower(), p["id"]))
+
+    def own_ids(self) -> list[str]:
+        return [p["id"] for p in self._own()]
+
+    def all(self) -> list[dict]:
+        system = [
+            {
+                "id": pid,
+                "name": SYSTEM_NAMES[pid],
+                "system": True,
+                "kind": "matching",
+                "recipe": recipe.to_dict(),
+            }
+            for pid, recipe in develop.PRESETS.items()
+        ]
+        return system + [{**p, "system": False} for p in self._own()]
+
+    def get(self, pid: str) -> Recipe | None:
+        found = next((p for p in self.all() if p["id"] == pid), None)
+        return Recipe.from_dict(found["recipe"]) if found else None
+
+    def create(self, name: str, kind: str, recipe: Recipe) -> dict:
+        recipe = replace(recipe, wb=None)
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
+        doc = {
+            "id": new_id(slug or "preset"),
+            "name": name,
+            "kind": kind,
+            "recipe": recipe.to_dict(),
+        }
+        atomic_write(self.folder / f"{doc['id']}.json", json.dumps(doc, indent=2).encode())
+        return {**doc, "system": False}
+
+    def delete(self, pid: str) -> None:
+        if pid in develop.PRESETS:
+            raise HTTPException(403, "a system preset cannot be deleted")
+        path = self.folder / f"{pid}.json"
+        if not _ID.fullmatch(pid) or not path.is_file():
+            raise HTTPException(404, f"no preset {pid}")
+        path.unlink()
+
+
+def _readable(path: Path) -> bool:
+    if not develop.is_raw(path):
+        return True
+    try:
+        renditions.upright_size(path)
+    except Exception:  # LibRaw's errors have no common base with OSError
+        return False
+    return True
+
+
+NO_LEVEL = {"wb": None, "exposure": 0.0}
+
+
+def measure(paths: list[Path], base: Recipe) -> dict:
+    """A group's level: the white balance and the EV to middle grey that go under any preset.
+    RAW is measured; other photographs stay as they are under a neutral preset."""
+    paths = [p for p in paths if _readable(p)]
+    if not paths or (base == Recipe() and not any(develop.is_raw(p) for p in paths)):
+        return dict(NO_LEVEL)
+    try:
+        found = develop.group_recipe(paths, base)
+    except Exception:  # a photograph that cannot be measured leaves the preset as it is
+        log.exception("measuring a light group failed")
+        return dict(NO_LEVEL)
+    wb = None if found.wb is None else list(found.wb)
+    return {"wb": wb, "exposure": round(found.exposure - base.exposure, 3)}
+
+
+def levelled(preset: Recipe, level: dict) -> Recipe:
+    """A preset on a group: its exposure is relative, its white balance the group's."""
+    wb = None if level["wb"] is None else tuple(level["wb"])
+    return replace(preset, wb=wb, exposure=round(preset.exposure + level["exposure"], 3))
+
+
+def _level(project: Project, run_id: str) -> dict:
+    return renditions.load_groups(project).get(run_id, {}).get("level") or dict(NO_LEVEL)
+
+
+def _workflow_presets(
+    workflows: wf.WorkflowStore, project: Project, run_id: str
+) -> tuple[str, str | None]:
+    """The preset and look the run's workflow asks for: the import's own, else the project's."""
+    ref = project.run(run_id)["header"].get("workflow") or project.workflow
+    try:
+        step = wf.resolve(workflows.get(ref["id"], ref["version"]))["develop"]
+    except wf.WorkflowError:
+        return "neutral", None
+    if not step["on"]:
+        return "neutral", None
+    return step["settings"]["preset"], step["settings"]["look"]
+
+
+def _entry(preset: str, matching: Recipe, look: Recipe | None, level: dict) -> dict:
+    return {
+        "preset": preset,
+        "level": level,
+        "matching": matching.to_dict(),
+        "look": None if look is None else look.to_dict(),
+    }
+
+
+def import_group(
+    project: Project,
+    run_id: str,
+    files: list[Path],
+    workflows: wf.WorkflowStore,
+    presets: PresetStore,
+) -> None:
+    """Set an imported run's recipes from its workflow, before its photographs are read."""
+    try:
+        preset, look = _workflow_presets(workflows, project, run_id)
+        base = presets.get(preset)
+        if base is None:
+            project.log(f"develop: there is no preset {preset}; {run_id} is neutral")
+            preset, base = "neutral", Recipe()
+        _from_preset(project, run_id, preset, base, measure(files, base), look, presets)
+    except Exception:  # recipes are not the import: without them the run is neutral
+        log.exception("setting the develop recipes of %s failed", run_id)
+
+
+def _from_preset(
+    project: Project,
+    run_id: str,
+    preset: str,
+    base: Recipe,
+    level: dict,
+    look_id: str | None,
+    presets: PresetStore,
+) -> None:
+    look = presets.get(look_id) if look_id else None
+    looked = None if look is None else levelled(look, level)
+    renditions.save_group(project, run_id, _entry(preset, levelled(base, level), looked, level))
+
+
+def _luminances(project: Project, photos: list[dict]) -> dict[str, float]:
+    """Each sampled photograph's median luminance, measured once."""
+    path = project.recce_dir / "develop-luminance.json"
+    with renditions.lock_for(path):
+        try:
+            known = json.loads(path.read_text())
+        except (FileNotFoundError, ValueError):
+            known = {}
+        out, new = {}, False
+        for p in photos[:: max(1, math.ceil(len(photos) / SAMPLES_MEASURED))]:
+            if p["sha256"] not in known:
+                source = renditions.original_path(project, p["run"], p["id"])
+                try:
+                    known[p["sha256"]] = develop.small_luminance(source)
+                except Exception:  # an unreadable photograph is no sample
+                    log.warning("no luminance of %s", source)
+                    continue
+                new = True
+            out[p["id"]] = known[p["sha256"]]
+        if new:
+            atomic_write(path, json.dumps(known).encode())
+    return out
+
+
+def _samples(project: Project, photos: list[dict]) -> list[dict]:
+    measured = _luminances(project, photos)
+    ranked = sorted(measured, key=lambda pid: (measured[pid], pid))
+    picks = []
+    if ranked:
+        picks = [
+            (ranked[len(ranked) // 2], "Median"),
+            (ranked[0], "Darkest"),
+            (ranked[-1], "Brightest"),
+        ]
+    picks += [(photos[0]["id"], "First"), (photos[-1]["id"], "Last")]
+    seen: dict[str, str] = {}
+    for pid, label in picks:
+        seen.setdefault(pid, label)
+    return [{"photo_id": pid, "label": label} for pid, label in seen.items()]
+
+
+def _name(run: dict, photos: int) -> str:
+    if run["device"] != "import":
+        return run["device"] or "Capture"
+    stamp = run["header"].get("captured", {}).get("from") or run["started_at"]
+    day = datetime.fromisoformat(stamp.removesuffix("Z"))
+    return f"Import, {day.day} {day:%b}, {photos} photograph{'' if photos == 1 else 's'}"
+
+
+def group_out(project: Project, run_id: str, photos: list[dict]) -> dict:
+    preset, matching, look = renditions.group(project, run_id)
+    raw = any(develop.is_raw(Path(p["id"])) for p in photos)
+    return {
+        "id": run_id,
+        "name": _name(project.run(run_id), len(photos)),
+        "photos": len(photos),
+        "raw": raw,
+        "reduced": not raw,
+        "preset": preset,
+        "matching": matching.to_dict(),
+        "look": None if look is None else look.to_dict(),
+        "level": _level(project, run_id),
+        "samples": _samples(project, photos),
+        "renditions": renditions.stats(project, run_id, matching),
+    }
+
+
+class _Linears:
+    """The linear arrays behind the last few previews, so that a slider only applies the recipe."""
+
+    def __init__(self) -> None:
+        self._held: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple, make: Callable[[], np.ndarray]) -> np.ndarray:
+        with renditions.lock_for(key):
+            with self._lock:
+                if key in self._held:
+                    self._held.move_to_end(key)
+                    return self._held[key]
+            made = make()
+            with self._lock:
+                self._held[key] = made
+                while len(self._held) > LINEAR_CACHE:
+                    self._held.popitem(last=False)
+            return made
+
+
+def _linear_at(source: Path, wb: tuple | None, long_side: int) -> np.ndarray:
+    half = develop.is_raw(source) and max(renditions.upright_size(source)) >= 2 * long_side
+    lin = develop.linear(source, wb, half)
+    scale = long_side / max(lin.shape[:2])
+    if scale >= 1:
+        return lin
+    size = (round(lin.shape[1] * scale), round(lin.shape[0] * scale))
+    return cv2.resize(lin, size, interpolation=cv2.INTER_AREA)
+
+
+class PresetBody(BaseModel):
+    name: str
+    kind: str
+    recipe: dict
+
+
+class GroupBody(BaseModel):
+    preset: str | None = None
+    matching: dict | None = None
+    look: dict | None = None
+
+
+class PreviewBody(BaseModel):
+    photo_id: str
+    recipe: dict | None = None
+    long_side: int = Field(1400, ge=64, le=2400)
+
+
+def add_routes(  # noqa: C901 - a route table in one closure
+    router: APIRouter,
+    project_of: Callable[[str], Project],
+    workflows: wf.WorkflowStore,
+    presets: PresetStore,
+) -> None:
+    linears = _Linears()
+
+    def members(project: Project, group_id: str) -> list[dict]:
+        photos = project.photos(group_id)
+        if not photos:
+            raise HTTPException(404, f"no group {group_id}")
+        return photos
+
+    def not_during_a_pass(project: Project) -> None:
+        if project.running_job():
+            raise HTTPException(409, "a full pass is running: its recipes stay until it ends")
+
+    def originals(project: Project, photos: list[dict]) -> list[Path]:
+        return [renditions.original_path(project, p["run"], p["id"]) for p in photos]
+
+    @router.get("/develop/presets")
+    def preset_list() -> dict:
+        return {"presets": presets.all()}
+
+    @router.post("/develop/presets")
+    def preset_create(body: PresetBody) -> dict:
+        name = body.name.strip()
+        if not name or len(name) > wf.MAX_NAME_CHARS:
+            raise HTTPException(422, f"name must be 1 to {wf.MAX_NAME_CHARS} characters")
+        if body.kind not in renditions.KINDS:
+            raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
+        return presets.create(name, body.kind, recipe_from(body.recipe))
+
+    @router.delete("/develop/presets/{preset_id}")
+    def preset_delete(preset_id: str) -> dict:
+        presets.delete(preset_id)
+        return {"deleted": preset_id}
+
+    @router.get("/projects/{project_id}/develop")
+    def group_list(project_id: str) -> dict:
+        project = project_of(project_id)
+        by_run: dict[str, list[dict]] = {}
+        for p in project.photos():
+            by_run.setdefault(p["run"], []).append(p)
+        files = (f for photos in by_run.values() for f in originals(project, photos))
+        total = sum(f.stat().st_size for f in files if f.is_file())
+        ordered = [r["run_id"] for r in project.detail()["runs"] if r["run_id"] in by_run]
+        return {
+            "groups": [group_out(project, run_id, by_run[run_id]) for run_id in ordered],
+            "originals_mb": round(total / 1e6, 3),
+        }
+
+    @router.put("/projects/{project_id}/develop/{group_id}")
+    def group_put(project_id: str, group_id: str, body: GroupBody) -> dict:
+        project = project_of(project_id)
+        photos = members(project, group_id)
+        not_during_a_pass(project)
+        given = body.model_fields_set
+        if "matching" in given and body.matching is None:
+            raise HTTPException(422, "matching cannot be null")
+        matching = None if body.matching is None else recipe_from(body.matching)
+        look = None if body.look is None else recipe_from(body.look)
+        preset, held, held_look = renditions.group(project, group_id)
+        if body.preset is not None:
+            if presets.get(body.preset) is None:
+                raise HTTPException(422, f"there is no preset {body.preset}")
+            preset = body.preset
+        entry = _entry(
+            preset,
+            matching or held,
+            look if "look" in given else held_look,
+            _level(project, group_id),
+        )
+        renditions.save_group(project, group_id, entry)
+        renditions.prune(project)
+        project.log(f"develop: {group_id} changed, preset {preset}")
+        return group_out(project, group_id, photos)
+
+    @router.post("/projects/{project_id}/develop/{group_id}/reset")
+    def group_reset(project_id: str, group_id: str) -> dict:
+        project = project_of(project_id)
+        photos = members(project, group_id)
+        not_during_a_pass(project)
+        if group_id in renditions.load_groups(project):
+            preset = renditions.group(project, group_id)[0]
+            base = presets.get(preset)
+            if base is None:
+                preset, base = "neutral", Recipe()
+            look = _workflow_presets(workflows, project, group_id)[1]
+            level = _level(project, group_id)
+            _from_preset(project, group_id, preset, base, level, look, presets)
+            renditions.prune(project)
+            project.log(f"develop: {group_id} reset to the preset {preset}")
+        return group_out(project, group_id, photos)
+
+    @router.post("/projects/{project_id}/develop/{group_id}/preview")
+    def preview(project_id: str, group_id: str, body: PreviewBody) -> Response:
+        project = project_of(project_id)
+        photo = next((p for p in members(project, group_id) if p["id"] == body.photo_id), None)
+        if photo is None:
+            raise HTTPException(404, "no such photograph in this group")
+        recipe = None if body.recipe is None else recipe_from(body.recipe)
+        source = renditions.original_path(project, group_id, photo["id"])
+        side = body.long_side
+        try:
+            if recipe is None and not develop.is_raw(source):
+                with Image.open(source) as im:
+                    image = ImageOps.exif_transpose(im).convert("RGB")
+                image.thumbnail((side, side), Image.Resampling.LANCZOS)
+            else:
+                recipe = recipe or Recipe()
+                lin = linears.get(
+                    (photo["sha256"], recipe.wb, side),
+                    lambda: _linear_at(source, recipe.wb, side),
+                )
+                image = Image.fromarray(develop.apply(lin, recipe))
+        except Exception as exc:  # LibRaw's errors have no common base with OSError
+            log.warning("no preview of %s: %r", source, exc)
+            raise HTTPException(422, "the photograph cannot be read") from exc
+        buf = io.BytesIO()
+        image.save(buf, "JPEG", quality=88)
+        return Response(buf.getvalue(), media_type="image/jpeg")

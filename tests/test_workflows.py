@@ -10,9 +10,9 @@ CATALOGUE = [
     ("input", "photos", "always", "studio", None, True),
     ("input", "video", "optional", "studio", None, False),
     ("input", "phone", "optional", "phone", None, True),
-    ("prepare", "develop", "optional", "studio", None, False),
+    ("prepare", "develop", "optional", "studio", None, True),
     ("prepare", "frames", "optional", "studio", None, False),
-    ("prepare", "groups", "always", "studio", None, False),
+    ("prepare", "groups", "always", "studio", None, True),
     ("geometry", "preview", "optional", "studio", None, True),
     ("geometry", "sfm", "always", "node", "sfm/colmap", True),
     ("geometry", "scale", "optional", "node", None, True),
@@ -99,9 +99,9 @@ def test_validation_says_what_is_wrong(steps, match):
         wf.resolve({"steps": steps})
 
 
-def test_the_contracts_example_file_resolves_except_for_the_unbuilt_step():
+def test_the_contracts_example_file_resolves():
     steps = {
-        "develop": {"on": False, "settings": {"preset": "underwater-lights", "look": None}},
+        "develop": {"on": True, "settings": {"preset": "underwater-lights", "look": None}},
         "sfm": {"on": True, "settings": {"pairs": "auto"}, "nodes": None},
         "dense": {"on": True, "settings": {}, "nodes": ["x3"]},
     }
@@ -251,3 +251,32 @@ def test_the_system_workflows_ask_for_the_products_that_fit_them():
 def test_suggest(files, expected):
     got = wf.suggest(files)
     assert got["id"] == expected and got["reason"]
+
+
+def test_the_raw_and_underwater_system_workflows_develop():
+    got = {
+        w["id"]: (step["on"], step["settings"]["preset"])
+        for w in wf.SYSTEM_WORKFLOWS
+        for step in [wf.resolve(w)["develop"]]
+    }
+    assert got == {
+        "iphone": (False, "neutral"),
+        "camera": (False, "neutral"),
+        "action": (False, "neutral"),
+        "dslr": (True, "neutral"),
+        "uw-dslr": (True, "underwater-lights"),
+        "uw-action": (True, "underwater-lights"),
+        "drone": (False, "neutral"),
+    }
+
+
+def test_a_preset_is_checked_where_a_workflow_is_written(tmp_path):
+    store = wf.WorkflowStore(tmp_path, presets=lambda: ["warm-abc"])
+    made = store.create("Mine")
+    step = {"develop": {"on": True, "settings": {"preset": "warm-abc", "look": "daylight"}}}
+    assert store.save(made["id"], step)["version"] == 2
+    for bad in ({"preset": "nope"}, {"look": "nope"}):
+        with pytest.raises(wf.WorkflowError, match="preset"):
+            store.save(made["id"], {"develop": {"settings": bad}})
+    # A preset deleted since leaves the workflow readable.
+    assert wf.resolve(wf.WorkflowStore(tmp_path).get(made["id"]))["develop"]["on"] is True

@@ -31,9 +31,9 @@ Develop panel and the Workflows editor (the owner's private artifact, not in the
 | Input | `photos` | Photographs | always | Studio | | yes |
 | Input | `video` | Video | optional | Studio | | no |
 | Input | `phone` | Phone capture | optional | phone | | yes |
-| Prepare | `develop` | Develop RAW | optional | Studio | | no (next) |
+| Prepare | `develop` | Develop RAW | optional | Studio | | yes |
 | Prepare | `frames` | Extract frames | optional | Studio | | no |
-| Prepare | `groups` | Group by light | always | Studio | | no (with develop) |
+| Prepare | `groups` | Group by light | always | Studio | | yes (one group per run) |
 | Geometry | `preview` | Live preview | optional | Studio | | yes |
 | Geometry | `sfm` | Cameras and matching | always | node | `sfm/colmap` | yes |
 | Geometry | `scale` | Scale and references | optional | node | (in `sfm/colmap`) | yes |
@@ -87,6 +87,25 @@ A step that is not built is shown as such and cannot be switched on.
 | `POST /projects/{id}/full-pass` | Without `products`, takes them and the node targets from the project's workflow; records the workflow id and version with the job and in the datasheet |
 
 A project's rows and detail carry `workflow: {id, version, name, latest_version}`.
+
+## Develop routes
+
+A recipe is `{"recipe": 1, "wb": [r, g, b] or null, "exposure", "temperature", "tint",
+"contrast", "saturation", "red", "dehaze", "grade": [nine numbers]}`. A light group is one run
+and its `id` is the run id. A group's `level` is its measured white balance and the EV that
+brings it to middle grey, taken once at import and kept in `recce/develop.json`; a preset
+applies as preset plus level (the preset's exposure is relative and it carries no white
+balance). A photograph that is not RAW and whose matching recipe is neutral is read as it is.
+
+| Route (`/api/v1`) | Does |
+|---|---|
+| `GET /develop/presets` | `{"presets": [{id, name, system, kind, recipe}]}` |
+| `POST /develop/presets` | `{name, kind, recipe}` to the preset |
+| `DELETE /develop/presets/{id}` | `{"deleted": id}`; 403 for a system preset |
+| `GET /projects/{id}/develop` | `{"groups": [{id, name, photos, raw, reduced, preset, matching, look, level, samples, renditions}], "originals_mb"}` |
+| `PUT /projects/{id}/develop/{group_id}` | `{preset?, matching?, look?}`, stored as sent; `matching` is the truth and `preset` the name shown; 409 during a full pass |
+| `POST /projects/{id}/develop/{group_id}/reset` | Preset recipe plus level, and the workflow's look plus level; 409 during a full pass |
+| `POST /projects/{id}/develop/{group_id}/preview` | `{photo_id, recipe or null, long_side?}` to a JPEG; nothing is saved |
 
 ## Server
 

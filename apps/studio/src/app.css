@@ -32,6 +32,7 @@
   /* The workflow's six phases; each is also text, so it holds 4.5:1 on its own tint. */
   --phase-input: #7cc4ff; --phase-prepare: #ffb36b; --phase-geometry: #b79cff; --phase-products: #5ee0a0;
   --phase-colour: #f08bd0; --phase-deliver: #5ce0e6;
+  --ch-red: #ff7a7a; --ch-green: #5ee0a0; --ch-blue: #6ea8ff;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -53,6 +54,7 @@
   --sw-surface: linear-gradient(135deg, #a8916f, #5f6f80); --sw-points: linear-gradient(135deg, #b8915e, #5f7f98);
   --phase-input: #155a9f; --phase-prepare: #8a4200; --phase-geometry: #5b35b0; --phase-products: #08663c;
   --phase-colour: #9c2670; --phase-deliver: #0a6065;
+  --ch-red: #c62f2f; --ch-green: #0f7f4a; --ch-blue: #2563c9;
   color-scheme: light;
 }
 

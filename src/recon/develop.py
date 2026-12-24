@@ -16,6 +16,7 @@ channel, then saturation.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -109,9 +110,13 @@ def exposure_for(medians: list[float]) -> float:
 
 
 def linear(
-    path: Path, wb: tuple[float, float, float] | None = None, half: bool = False
+    path: Path,
+    wb: tuple[float, float, float] | None = None,
+    half: bool = False,
+    upright: bool = True,
 ) -> np.ndarray:
-    """The photograph in linear light, uint16 RGB with 65535 at the sensor's white, upright."""
+    """The photograph in linear light, uint16 RGB with 65535 at the sensor's white, upright;
+    `upright=False` keeps a JPEG's pixels as stored (a RAW file is always turned upright)."""
     if is_raw(path):
         import rawpy
 
@@ -123,7 +128,7 @@ def linear(
                 rgb = raw.postprocess(user_wb=[wb[0], wb[1], wb[2], wb[1]], **params)
         return rgb
     with Image.open(path) as im:
-        srgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
+        srgb = np.asarray((ImageOps.exif_transpose(im) if upright else im).convert("RGB"))
     return _SRGB_TO_LINEAR16[srgb]
 
 
@@ -205,6 +210,30 @@ def develop(path: Path, recipe: Recipe, long_side: int | None = None) -> Image.I
 def median_luminance(path: Path, wb: tuple[float, float, float] | None = None) -> float:
     """A photograph's median luminance in linear light, from a half-size read."""
     lin = linear(path, wb, half=True)[::4, ::4].astype(np.float32) / 65535.0
+    return float(np.median(lin @ _LUMA.astype(np.float32)))
+
+
+def small_luminance(path: Path) -> float:
+    """A photograph's median luminance (linear light) from the smallest read there is, to rank
+    photographs by: a RAW file's embedded preview, a JPEG decoded at a fraction of its size."""
+    if is_raw(path):
+        import rawpy
+
+        try:
+            with rawpy.imread(str(path)) as raw:
+                thumb = raw.extract_thumb()
+        except rawpy.LibRawError:
+            thumb = None
+        if thumb is None or thumb.format != rawpy.ThumbFormat.JPEG:
+            return median_luminance(path)
+        source = io.BytesIO(thumb.data)
+    else:
+        source = path
+    with Image.open(source) as im:
+        im.draft("RGB", (400, 400))
+        small = im.convert("RGB")
+        small.thumbnail((400, 400))
+    lin = _SRGB_TO_LINEAR16[np.asarray(small)].astype(np.float32) / 65535.0
     return float(np.median(lin @ _LUMA.astype(np.float32)))
 
 

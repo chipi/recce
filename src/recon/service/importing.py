@@ -4,31 +4,64 @@ from __future__ import annotations
 
 import calendar
 import getpass
+import io
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from PIL import ExifTags, Image
+
+from recon import develop
 
 # A new run starts when two photographs, taken in order, are more than this far apart. Half an
 # hour separates a visit to one place from a visit another day or another place, and keeps a
 # slow walk with long pauses in one run. One constant, so a change is one edit.
 RUN_GAP_S = 30 * 60
 
-IMPORT_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic"}
+IMPORT_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic", *develop.RAW_SUFFIXES}
 
 NO_CALIBRATION = "no_camera_calibration"
 
 _EXIF_TIME = "%Y:%m:%d %H:%M:%S"
 
 
+def embedded_preview(path: Path) -> bytes | None:
+    """The JPEG a RAW file carries; some formats keep their EXIF where only this shows it."""
+    import rawpy
+
+    try:
+        with rawpy.imread(str(path)) as raw:
+            thumb = raw.extract_thumb()
+    except (rawpy.LibRawError, OSError):
+        return None
+    return thumb.data if thumb.format == rawpy.ThumbFormat.JPEG else None
+
+
 def capture_time(path: Path) -> float | None:
     """When the photograph was taken, in seconds on the camera's own clock; None without a date.
 
     EXIF carries no time zone, so the value is the wall-clock reading read as UTC. Only the
-    differences between photographs are used, and those do not depend on the zone."""
+    differences between photographs are used, and those do not depend on the zone. A RAW file
+    with no EXIF to read is dated by its file."""
+    found = _exif_time(path)
+    if found is not None or not develop.is_raw(path):
+        return found
+    preview = embedded_preview(path)
+    found = _exif_time(io.BytesIO(preview)) if preview else None
+    if found is not None:
+        return found
     try:
-        with Image.open(path) as im:
+        modified = path.stat().st_mtime
+    except OSError:
+        return None
+    # The file's time on this machine's clock, read as wall-clock like EXIF.
+    return float(calendar.timegm(time.localtime(modified)))
+
+
+def _exif_time(source: Path | io.BytesIO) -> float | None:
+    try:
+        with Image.open(source) as im:
             exif = im.getexif()
             tags = {**exif, **exif.get_ifd(ExifTags.IFD.Exif)}
     except Exception:  # any decoder error means there is no EXIF to read
