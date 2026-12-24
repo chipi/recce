@@ -138,3 +138,38 @@ fabric (44 to 91) and blank white walls, a ceiling corner and a cupboard face (2
 Nothing for any matcher to hold, so no partner choice can fix them; the phone could warn about
 such frames while capturing (low texture, blur). Step 4 (LightGlue) waits on the owner's go to
 install its dependencies into the project environment.
+
+### Phase 3: splats with Brush (2026-12-24, morning, on the owner's go)
+
+Brush v0.3.0 on the MacBook's GPU, from phase 2's undistorted COLMAP model (refined poses, metric
+frame), 15,000 steps at up to 1,280 px, every tenth photograph held out: the desk trained in about
+11 minutes into a 48.5 MB splat that reads as the photographs (mat, cases, boxes, cables, grain,
+chairs, curtains). The ring lamp above the desk smears into a loop of stray splats. Brush prints no
+quality figures to its log; the hold-out was not scored. The living room is training.
+
+### Phase 4: OpenMVS (2026-12-24, morning, on the owner's go)
+
+Not built yet. The Docker Hub image (openmvs/openmvs-ubuntu, built 2019, x86) crashed at once
+under emulation (`std::length_error`). Building from source in an ARM container, OpenMVS's own
+recipe (`docker/buildInDocker.sh`) needed, in turn: apt lists kept until Boost is installed,
+`libnanoflann-dev`, `libjxl-dev` and `libheif-dev`, VCGLib cloned and passed as `VCG_ROOT`; then
+`master` needed a newer OpenCV than Ubuntu 24.04's (JPEG XL), and on 26.04 a Boost component 1.90
+no longer has. The `develop` branch on 26.04 is building. Evidence for RFC-0020 step 5: tools
+ship pinned inside the agent's package, not as recipes.
+
+### RFC-0020 steps 1 to 4, tried on the owner's machines (2026-12-24, morning)
+
+- The X3, paired with a code from `recon server pair-code` and installed with
+  `recon agent install --start`: a systemd user service, `MemoryMax` 24 GB, `MemorySwapMax=0`,
+  `CPUQuota` 16 CPUs, `Nice=15`, linger on; registered with the stages its owner allowed
+  (`mesh/tsdf`, `mesh/textured`).
+- The MacBook, the same way: a launchd agent offering `datasheet/full`.
+- A living-room full pass split across the two: the X3 textured, the Mac wrote the datasheet,
+  3 minutes 11 seconds.
+- The DGX: not paired. It cannot open a connection to the MacBook or the X3 (the tailnet lets it
+  be reached, not reach out), and an agent pulls. A policy change in chipi/infra
+  `tailscale/policy.hujson`, letting it reach the server's port, is the owner's decision. Its
+  clone and `uv` stay in its home folder; pycolmap has no ARM Linux wheel, so it syncs without it.
+- Correction to commit "fix(agent): run without pycolmap": its message says stages that need
+  pycolmap are not offered where it is missing. No stage declares that need yet; none of today's
+  three uses pycolmap.
