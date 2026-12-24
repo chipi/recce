@@ -27,7 +27,7 @@ from recon import workflows as wf
 from recon.develop import Recipe
 from recon.project import Project, new_id
 from recon.project.store import atomic_write
-from recon.service import renditions
+from recon.service import photo_info, renditions
 
 log = logging.getLogger("recon.service")
 
@@ -539,6 +539,13 @@ def add_routes(  # noqa: C901 - a route table in one closure
             raise HTTPException(422, "the camera's colour matrix cannot be read")
         wb = develop.kelvin_to_wb(color[0], body.kelvin, body.tint)
         return {"wb": _usable(wb), "kelvin": body.kelvin, "tint": body.tint}
+
+    @router.get("/projects/{project_id}/develop/{group_id}/photos/{photo_id}/info")
+    def photo_information(project_id: str, group_id: str, photo_id: str) -> dict:
+        project = project_of(project_id)
+        if not any(p["id"] == photo_id for p in members(project, group_id)):
+            raise HTTPException(404, "no such photograph in this group")
+        return photo_info.photo_info(renditions.original_path(project, group_id, photo_id))
 
     @router.post("/projects/{project_id}/develop/{group_id}/pick-neutral")
     def pick_neutral(project_id: str, group_id: str, body: PickBody) -> dict:

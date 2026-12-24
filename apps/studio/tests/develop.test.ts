@@ -149,8 +149,8 @@ test('a collapsed section says what is changed', () => {
 });
 
 test('the open sections are restored, with a default', () => {
-  assert.deepEqual(parseOpen(null), ['preset', 'white-balance', 'basics']);
-  assert.deepEqual(parseOpen('nonsense'), ['preset', 'white-balance', 'basics']);
+  assert.deepEqual(parseOpen(null), ['histogram', 'preset', 'white-balance', 'basics']);
+  assert.deepEqual(parseOpen('nonsense'), ['histogram', 'preset', 'white-balance', 'basics']);
   assert.deepEqual(parseOpen('[]'), []);
   assert.deepEqual(parseOpen('["hsl",3]'), ['hsl']);
 });

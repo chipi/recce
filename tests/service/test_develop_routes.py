@@ -690,3 +690,31 @@ def test_a_preset_saved_before_curves_still_loads(client, app):
     (folder / "old-1.json").write_text(json.dumps(old))
     listed = client.get(f"{API}/develop/presets").json()["presets"][-1]
     assert listed["id"] == "old-1" and listed["recipe"] == plain(Recipe(exposure=0.5))
+
+
+def test_a_photographs_information_comes_from_its_file(client, project, tmp_path):
+    """Image information for the Develop page: size, megapixels, the camera and the exposure
+    from EXIF; what a file does not say is left out, never guessed."""
+    exif = Image.Exif()
+    exif[271], exif[272] = "NIKON CORPORATION", "NIKON D850"
+    ifd = exif.get_ifd(0x8769)
+    ifd[0x829A], ifd[0x829D], ifd[0x8827] = (1, 125), (28, 10), 400
+    ifd[0x920A], ifd[0xA434], ifd[0x9003] = (15, 1), "15mm f/2.8", "2026:03:14 10:20:30"
+    folder = tmp_path / "shots"
+    folder.mkdir()
+    Image.new("RGB", (600, 400), (90, 90, 90)).save(folder / "a.jpg", exif=exif)
+    Image.new("RGB", (64, 48), (90, 90, 90)).save(folder / "b.jpg")
+    imported(client, project, folder)
+    # The dated photograph and the bare one are two capture sessions, so two groups.
+    infos = []
+    for g in groups(client, project)["groups"]:
+        base = f"{API}/projects/{project}/develop/{g['id']}/photos"
+        infos.append(client.get(f"{base}/{g['samples'][0]['photo_id']}/info").json())
+        assert client.get(f"{base}/nope.jpg/info").status_code == 404
+    info, bare = sorted(infos, key=lambda i: -i["width"])
+    assert info["width"] == 600 and info["height"] == 400 and info["megapixels"] == 0.24
+    assert info["format"] == "JPEG" and info["bytes"] > 0 and not info["raw"]
+    assert info["camera"] == "NIKON D850" and info["lens"] == "15mm f/2.8"
+    assert info["focal_mm"] == 15 and info["aperture"] == 2.8 and info["iso"] == 400
+    assert info["shutter"] == "1/125" and info["taken"] == "2026-03-14T10:20:30"
+    assert bare["width"] == 64 and "camera" not in bare and "shutter" not in bare

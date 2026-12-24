@@ -101,6 +101,12 @@ export type ProjectWorkflow = { id: string; version: number; name: string; lates
 export type Notice = { id: string; at: number; kind: string; level: 'info' | 'success' | 'warning' | 'error'; title: string; detail: string; link: string; read: boolean };
 export type NoticeList = { notices: Notice[]; unread: number };
 
+/** A photograph's own facts; a field its file does not carry is absent. */
+export type PhotoInfo = {
+  name: string; format: string; raw: boolean; width: number; height: number; megapixels: number; bytes: number;
+  camera?: string; lens?: string; focal_mm?: number; aperture?: number; iso?: number; shutter?: string; taken?: string;
+};
+
 /** What a model export made (recon.export). */
 export type ModelExportReport = {
   formats: string[];
@@ -539,6 +545,9 @@ export const api = {
     if (!res.ok) await fail(res);
     return res.json();
   },
+  /** What a photograph's file says about itself (size, camera, lens, exposure). */
+  photoInfo: (id: string, groupId: string, photoId: string, signal?: AbortSignal) =>
+    request<PhotoInfo>(`/projects/${id}/develop/${enc(groupId)}/photos/${enc(photoId)}/info`, { signal }),
   deleteDevelopPreset: (id: string) => request<{ deleted: string }>(`/develop/presets/${enc(id)}`, { method: 'DELETE' }),
   develop: (id: string, signal?: AbortSignal) => request<DevelopView>(`/projects/${id}/develop`, { signal }),
   saveLightGroup: (id: string, groupId: string, edit: { preset?: string; matching?: Recipe; look?: Recipe | null }) =>

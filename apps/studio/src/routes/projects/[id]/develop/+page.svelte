@@ -3,7 +3,7 @@
   // texture, compared with the photograph as imported.
   import { onMount, tick } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { api, type DevelopPreset, type DevelopSample, type DevelopView, type KelvinTint, type LightGroup, type Recipe } from '#lib/api.ts';
+  import { api, type PhotoInfo, type DevelopPreset, type DevelopSample, type DevelopView, type KelvinTint, type LightGroup, type Recipe } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame, prefs, toggleSection } from '#lib/frame.svelte.ts';
   import { thumbCache } from '#lib/thumbs.ts';
@@ -23,6 +23,7 @@
   import Curve from '#lib/ui/Curve.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
   import Histogram from '#lib/ui/Histogram.svelte';
+  import ChartBar from 'phosphor-svelte/lib/ChartBarIcon';
   import type { Component } from 'svelte';
   import Thermometer from 'phosphor-svelte/lib/ThermometerIcon';
   import Drop from 'phosphor-svelte/lib/DropIcon';
@@ -73,6 +74,23 @@
 
   const group = $derived(view?.groups.find((g) => g.id === groupId) ?? null);
   const photo = $derived(group ? (picked[group.id] ?? group.samples[0]?.photo_id ?? '') : '');
+  // The shown photograph's own facts, for the panel under it.
+  let facts = $state<PhotoInfo | null>(null);
+  const exposure = $derived(
+    facts
+      ? [facts.focal_mm && `${facts.focal_mm} mm`, facts.aperture && `f/${facts.aperture}`, facts.shutter, facts.iso && `ISO ${facts.iso}`].filter(
+          (v): v is string => !!v
+        )
+      : []
+  );
+  $effect(() => {
+    const gid = group?.id, pid = photo;
+    facts = null;
+    if (!gid || !pid) return;
+    const ctl = new AbortController();
+    api.photoInfo(info.id, gid, pid, ctl.signal).then((f) => (facts = f)).catch(() => undefined);
+    return () => ctl.abort();
+  });
   const asSaved = (g: LightGroup): Draft => ({ matching: withDefaults(g.matching), look: g.look ? withDefaults(g.look) : null });
   const draft = $derived(group ? (drafts[group.id] ?? asSaved(group)) : null);
   const editing = $derived<Rendition>(rend === 'look' && draft?.look ? 'look' : 'matching');
@@ -478,8 +496,17 @@
             <div class="blank" role="status">{busy ? 'Developing the photograph…' : photo ? 'No preview' : 'This group has no sample photograph'}</div>
           {/if}
           <div class="under">
-            <Panel title="Histogram" meta="developed">
-              {#if shown}<Histogram src={shown.after} label="Histogram of the developed photograph" />{:else}<p class="note">No photograph shown.</p>{/if}
+            <Panel title="Photograph" meta={facts?.name ?? ''}>
+              {#if facts}
+                <ul class="facts">
+                  <li><b>{facts.width} × {facts.height}</b> pixels · <b>{facts.megapixels}</b> MP · {facts.format}{facts.raw ? ' (RAW)' : ''} · {formatSize(facts.bytes / 1e6)}</li>
+                  {#if facts.camera || facts.lens}<li><b>{facts.camera ?? 'Camera unknown'}</b>{facts.lens ? ` · ${facts.lens}` : ''}</li>{/if}
+                  {#if exposure.length}<li>{#each exposure as part, k (part)}{#if k} · {/if}<b>{part}</b>{/each}</li>{/if}
+                  {#if facts.taken}<li>Taken <b>{facts.taken.replace('T', ' ')}</b></li>{/if}
+                </ul>
+              {:else}
+                <p class="note">{photo ? 'Reading the photograph…' : 'No photograph shown.'}</p>
+              {/if}
             </Panel>
             <Panel title="Storage">
               <ul class="facts">
@@ -493,6 +520,10 @@
         </div>
 
         <fieldset class="controls" disabled={saving}>
+          <Section title="Histogram" icon={ChartBar} color="var(--accent)" summary="developed" open={isOpen('histogram')} ontoggle={() => toggleSection('histogram')}>
+            {#if shown}<Histogram src={shown.after} label="Histogram of the developed photograph" />{:else}<p class="note">No photograph shown.</p>{/if}
+          </Section>
+
           <section>
             <h2 class="head">Rendition</h2>
             <div class="seg two">

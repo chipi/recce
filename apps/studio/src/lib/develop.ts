@@ -261,5 +261,5 @@ export function parseOpen(stored: string | null): string[] {
   } catch {
     /* nothing stored, or not ours */
   }
-  return ['preset', 'white-balance', 'basics'];
+  return ['histogram', 'preset', 'white-balance', 'basics'];
 }
