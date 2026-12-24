@@ -32,3 +32,11 @@ export const gapVar = (kind: string) => `var(${gapToken(kind)})`;
 export const RUN_TOKENS = ['--run-1', '--run-2', '--run-3', '--run-4'];
 export const runToken = (i: number) => RUN_TOKENS[i % RUN_TOKENS.length];
 export const runVar = (i: number) => `var(${runToken(i)})`;
+
+type Product = { kind: string; file?: string; path?: string };
+
+/** The full pass's mesh to show: the one painted with the photographs when the Studio holds it. */
+export function fullMeshProduct(products: Product[] | undefined): Product | null {
+  const held = (kind: string) => products?.find((p) => p.kind === kind && p.path) ?? null;
+  return held('mesh_textured') ?? held('mesh');
+}

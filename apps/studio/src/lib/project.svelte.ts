@@ -3,7 +3,7 @@
 import { api, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
 import { fromEngine, isMetric, median, stat } from './stats.ts';
-import { heldKey, isConfirmed } from './model.ts';
+import { fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 
 export class ProjectStore {
   readonly id: string;
@@ -39,8 +39,7 @@ export class ProjectStore {
   readonly metric = $derived(isMetric(this.s.scaleState));
   readonly fullMeshPath = $derived.by(() => {
     if (this.datasheet?.kind !== 'full') return null;
-    const mesh = this.datasheet.products?.find((p) => p.kind === 'mesh');
-    return mesh?.path ?? null;
+    return fullMeshProduct(this.datasheet.products)?.path ?? null;
   });
 
   private stopStream: (() => void) | null = null;
