@@ -177,6 +177,12 @@ class Coordinator:
 
     # leases
 
+    def _need_gb(self, row: sqlite3.Row) -> float:
+        """The task's memory need: its stage's base plus a share per photograph of its job."""
+        job = self._db.execute("SELECT spec FROM jobs WHERE job_id=?", (row["job_id"],)).fetchone()
+        photos = (json.loads(job["spec"]).get("counts") or {}).get("photos", 0) if job else 0
+        return STAGES[row["stage"]].memory_gb(photos)
+
     def lease(self, agent_id: str) -> dict[str, Any] | None:
         with self._lock, self._db:
             agent = self._db.execute(
@@ -192,9 +198,12 @@ class Coordinator:
                 " ORDER BY created_at, seq",
                 (now,),
             ).fetchall()
+            memory = agent["memory_gb"]
             for row in rows:
                 if row["stage"] not in stages or not backends & set(STAGES[row["stage"]].backends):
                     continue
+                if memory is not None and self._need_gb(row) > memory:
+                    continue  # RFC-0020: never more than the agent's owner allows
                 if row["attempts"] >= self.max_attempts:
                     self._fail(row, f"lease lapsed {row['attempts']} times")
                     continue

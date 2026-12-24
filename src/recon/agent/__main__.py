@@ -1,31 +1,156 @@
-"""`python -m recon.agent --server URL --token T`."""
+"""`recon agent run|pair|install|uninstall` (RFC-0020).
+
+    recon agent pair http://server:8711 123456 --max-memory-gb 6 --threads 4
+    recon agent install --start
+    recon agent run                      # what the service runs; reads agent.toml
+
+The old form, `recon agent --server URL --token T`, still runs an agent with no stored settings.
+"""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import platform
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
 
-from .runner import Agent
+from . import settings as settings_mod
+from .capabilities import probe
+from .runner import Agent, default_cache_dir
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(prog="python -m recon.agent")
-    p.add_argument("--server", required=True)
-    p.add_argument("--token", required=True)
-    p.add_argument("--cache", type=Path)
-    p.add_argument("--name")
-    p.add_argument("--poll", type=float, default=2.0)
-    args = p.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+def _limits(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--max-memory-gb", type=float, help="the most memory this agent may use")
+    p.add_argument("--threads", type=int, help="CPU threads for a task")
+    p.add_argument("--stages", help="comma-separated stages to offer (default: all it can run)")
+    p.add_argument("--name", help="the name the server shows (default: this machine's)")
+    p.add_argument("--cache", type=Path, help="where inputs and outputs are cached")
+
+
+def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.Settings:
+    if args.max_memory_gb is not None:
+        s.max_memory_gb = args.max_memory_gb
+    if args.threads is not None:
+        s.threads = args.threads
+    if args.stages is not None:
+        s.stages = [x for x in args.stages.split(",") if x]
+    if args.name:
+        s.name = args.name
+    if args.cache:
+        s.cache = str(args.cache)
+    return s
+
+
+def run(s: settings_mod.Settings) -> None:
+    if not s.server or not s.token:
+        sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
+    if s.threads:
+        from recon.preview import compute
+
+        compute.configure(s.threads)
+    machine = probe(s.max_memory_gb)
     client = httpx.Client(
-        base_url=args.server.rstrip("/"),
-        headers={"Authorization": f"Bearer {args.token}"},
+        base_url=s.server.rstrip("/"),
+        headers={"Authorization": f"Bearer {s.token}"},
         timeout=httpx.Timeout(30.0, read=120.0),
     )
-    Agent(client, args.cache, args.name, args.poll).loop()
+    logging.getLogger("recon.agent").info("machine %s", machine)
+    agent = Agent(
+        client,
+        Path(s.cache) if s.cache else None,
+        s.name or None,
+        machine=machine,
+        allowed=s.stages,
+    )
+    agent.loop()
+
+
+def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
+    name = s.name or platform.node() or socket.gethostname()
+    r = httpx.post(
+        server.rstrip("/") + "/server/v1/pair", json={"code": code, "client_name": name}, timeout=30
+    )
+    if r.status_code != 200:
+        sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")
+    s.server, s.token, s.name = server.rstrip("/"), r.json()["token"], name
+    return settings_mod.save(s)
+
+
+def install(s: settings_mod.Settings, start: bool) -> Path:
+    config = settings_mod.config_path()
+    path = settings_mod.service_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if platform.system() == "Darwin":
+        log = Path(s.cache or default_cache_dir()) / "agent.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(settings_mod.launchd_plist(s, config, log))
+    else:
+        path.write_text(settings_mod.systemd_unit(s, config))
+    commands = settings_mod.start_commands()
+    for cmd in commands:
+        if start:
+            subprocess.run(cmd, check=False)  # noqa: S603 - fixed argument lists, no shell
+        else:
+            print(" ".join(cmd))
+    return path
+
+
+def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    if not argv or argv[0].startswith("-"):
+        old = argparse.ArgumentParser(prog="recon agent")
+        old.add_argument("--server", required=True)
+        old.add_argument("--token", required=True)
+        old.add_argument("--cache", type=Path)
+        old.add_argument("--name")
+        old.add_argument("--poll", type=float, default=2.0)
+        a = old.parse_args(argv)
+        client = httpx.Client(
+            base_url=a.server.rstrip("/"),
+            headers={"Authorization": f"Bearer {a.token}"},
+            timeout=httpx.Timeout(30.0, read=120.0),
+        )
+        Agent(client, a.cache, a.name, a.poll).loop()
+        return
+
+    p = argparse.ArgumentParser(prog="recon agent")
+    sub = p.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="run the agent with its stored settings")
+    _limits(r)
+    pr = sub.add_parser("pair", help="pair with a server using the code it shows")
+    pr.add_argument("server")
+    pr.add_argument("code")
+    _limits(pr)
+    ins = sub.add_parser("install", help="write the service file that keeps the agent running")
+    ins.add_argument("--start", action="store_true", help="also start it now")
+    _limits(ins)
+    sub.add_parser("uninstall", help="stop the service and remove its file")
+    sub.add_parser("show", help="print the stored settings (without the token) and this machine")
+    args = p.parse_args(argv)
+
+    stored = settings_mod.load()
+    if args.command == "run":
+        run(_apply(stored, args))
+    elif args.command == "pair":
+        print(f"paired; settings in {pair(args.server, args.code, _apply(stored, args))}")
+    elif args.command == "install":
+        s = _apply(stored, args)
+        settings_mod.save(s)
+        print(f"service file: {install(s, args.start)}")
+    elif args.command == "uninstall":
+        for cmd in settings_mod.stop_commands():
+            subprocess.run(cmd, check=False)  # noqa: S603 - fixed argument lists, no shell
+        settings_mod.service_path().unlink(missing_ok=True)
+        print("removed")
+    elif args.command == "show":
+        shown = {k: v for k, v in vars(stored).items() if k != "token"}
+        print(shown, "token set" if stored.token else "no token", probe(stored.max_memory_gb))
 
 
 if __name__ == "__main__":

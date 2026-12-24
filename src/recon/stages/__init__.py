@@ -18,10 +18,28 @@ StageFn = Callable[[dict[str, Path], dict, Path], dict[str, Path]]
 
 @dataclass(frozen=True)
 class Stage:
+    """A versioned step and what it needs (RFC-0020): backends any of which serves, architectures
+    (empty: any), external tools, and memory as a base plus a share per photograph. The memory
+    coefficients come from the desk (89) and living room (529) of 2026-12-24 and are rough."""
+
     name: str
     version: str
     backends: tuple[str, ...]
     fn: StageFn
+    archs: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
+    memory_base_gb: float = 0.5
+    memory_per_photo_gb: float = 0.0
+
+    def memory_gb(self, photos: int) -> float:
+        return round(self.memory_base_gb + self.memory_per_photo_gb * max(photos, 0), 2)
+
+    def runs_on(self, backends: tuple[str, ...], arch: str, tools: tuple[str, ...]) -> bool:
+        return (
+            bool(set(self.backends) & set(backends))
+            and (not self.archs or arch in self.archs)
+            and set(self.tools) <= set(tools)
+        )
 
     def cache_key(self, input_hashes: dict[str, str], params: dict) -> str:
         """RC-03 §1: the hash of input hashes, parameters and implementation version."""
@@ -55,8 +73,23 @@ def _datasheet_full(inputs: dict[str, Path], params: dict, workdir: Path) -> dic
 STAGES: dict[str, Stage] = {
     s.name: s
     for s in (
-        Stage("mesh/tsdf", "3", ("cpu", "cuda", "mps", "rocm"), _mesh_tsdf),
-        Stage("mesh/textured", "1", ("cpu", "cuda", "mps", "rocm"), _mesh_textured),
+        # The living room's fusion and texture peaked at 5.5 GB together (scripts/texture_run.py).
+        Stage(
+            "mesh/tsdf",
+            "3",
+            ("cpu", "cuda", "mps", "rocm"),
+            _mesh_tsdf,
+            memory_base_gb=1.0,
+            memory_per_photo_gb=0.004,
+        ),
+        Stage(
+            "mesh/textured",
+            "1",
+            ("cpu", "cuda", "mps", "rocm"),
+            _mesh_textured,
+            memory_base_gb=1.0,
+            memory_per_photo_gb=0.01,
+        ),
         Stage("datasheet/full", "2", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }

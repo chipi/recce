@@ -1,0 +1,170 @@
+"""The agent's stored settings and its service files (RFC-0020, steps 2 to 4).
+
+`agent.toml` holds the server, the token from pairing and the owner's limits; it is written with
+mode 600 (on Windows under %LOCALAPPDATA%, which only the user can read). The service files run
+`recon agent run` with no arguments, so everything they need is in `agent.toml`.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import sys
+import tomllib
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Settings:
+    server: str = ""
+    token: str = ""
+    name: str = ""
+    max_memory_gb: float | None = None
+    threads: int | None = None
+    stages: list[str] = field(default_factory=list)  # empty: every stage this machine can run
+    cache: str = ""
+
+
+def config_path() -> Path:
+    if os.environ.get("RECCE_AGENT_CONFIG"):
+        return Path(os.environ["RECCE_AGENT_CONFIG"]).expanduser()
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "recce" / "agent.toml"
+    return Path.home() / ".config" / "recce" / "agent.toml"
+
+
+def load(path: Path | None = None) -> Settings:
+    path = path or config_path()
+    if not path.is_file():
+        return Settings()
+    data = tomllib.loads(path.read_text())
+    known = {k: v for k, v in data.items() if k in Settings.__dataclass_fields__}
+    return Settings(**known)
+
+
+def _toml_value(v: object) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int | float):
+        return repr(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    text = str(v).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
+def save(settings: Settings, path: Path | None = None) -> Path:
+    path = path or config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"{k} = {_toml_value(v)}" for k, v in asdict(settings).items() if v not in (None, "")]
+    # Created private before the token is written into it.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if platform.system() != "Windows":
+        os.chmod(path, 0o600)
+    return path
+
+
+# Service files ------------------------------------------------------------------------------
+
+UNIT_NAME = "recce-agent.service"
+PLIST_LABEL = "net.recce.agent"
+
+
+def run_command() -> list[str]:
+    """The command a service runs: this Python, as the `recon` CLI would."""
+    return [sys.executable, "-m", "recon.cli", "agent", "run"]
+
+
+def systemd_unit(settings: Settings, config: Path) -> str:
+    """A systemd user unit. With a memory cap the kernel holds the agent to it, without swap, so a
+    shared machine is never pushed into swap by a render task (RFC-0020)."""
+    lines = [
+        "[Unit]",
+        "Description=Recce render agent",
+        "After=network-online.target",
+        "",
+        "[Service]",
+        "ExecStart=" + " ".join(run_command()),
+        f"Environment=RECCE_AGENT_CONFIG={config}",
+        "Restart=on-failure",
+        "RestartSec=10",
+        "Nice=15",
+        "IOWeight=50",
+    ]
+    if settings.threads:
+        lines += [
+            f"Environment=OMP_NUM_THREADS={settings.threads}",
+            f"Environment=RECCE_THREADS={settings.threads}",
+            f"CPUQuota={settings.threads * 100}%",
+        ]
+    if settings.max_memory_gb:
+        cap_mb = int(settings.max_memory_gb * 1000)
+        lines += [
+            f"MemoryHigh={int(cap_mb * 0.9)}M",
+            f"MemoryMax={cap_mb}M",
+            "MemorySwapMax=0",
+            "OOMPolicy=kill",
+        ]
+    lines += ["", "[Install]", "WantedBy=default.target", ""]
+    return "\n".join(lines)
+
+
+def launchd_plist(settings: Settings, config: Path, log: Path) -> str:
+    """A launchd agent. launchd cannot cap memory: on a Mac the cap is the agent's own promise."""
+    args = "".join(f"\n      <string>{a}</string>" for a in run_command())
+    env = {"RECCE_AGENT_CONFIG": str(config)}
+    if settings.threads:
+        env |= {"OMP_NUM_THREADS": str(settings.threads), "RECCE_THREADS": str(settings.threads)}
+    env_xml = "".join(f"\n      <key>{k}</key><string>{v}</string>" for k, v in env.items())
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key><string>{PLIST_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>{args}
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>{env_xml}
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardOutPath</key><string>{log}</string>
+    <key>StandardErrorPath</key><string>{log}</string>
+  </dict>
+</plist>
+"""
+
+
+def service_path() -> Path:
+    system = platform.system()
+    if system == "Darwin":
+        return Path.home() / "Library" / "LaunchAgents" / f"{PLIST_LABEL}.plist"
+    if system == "Linux":
+        return Path.home() / ".config" / "systemd" / "user" / UNIT_NAME
+    raise OSError(f"no service file for {system} yet: run `recon agent run` at logon")
+
+
+def start_commands() -> list[list[str]]:
+    """What starts the written service; printed, and run with `install --start`."""
+    system = platform.system()
+    if system == "Darwin":
+        return [["launchctl", "load", "-w", str(service_path())]]
+    user = os.environ.get("USER", "")
+    return [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "--now", UNIT_NAME],
+        # Keeps user services running after logout.
+        ["loginctl", "enable-linger", user],
+    ]
+
+
+def stop_commands() -> list[list[str]]:
+    if platform.system() == "Darwin":
+        return [["launchctl", "unload", "-w", str(service_path())]]
+    return [["systemctl", "--user", "disable", "--now", UNIT_NAME]]

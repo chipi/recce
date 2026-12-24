@@ -237,3 +237,19 @@ def test_a_leased_stage_shows_as_running_and_a_failed_one_as_failed(server, cloc
     assert _stages(server, job)[0] == {"stage": "mesh/tsdf", "state": "running", "attempts": 1}
     server.post(f"{B}/tasks/{task['task_id']}/fail", json={"agent_id": agent_id, "error": "x"})
     assert _stages(server, job)[0]["state"] == "failed"
+
+
+def test_an_agent_never_leases_more_than_its_memory_cap(server):
+    """RFC-0020: a task needs its stage's base plus a share per photograph; mesh/tsdf needs about
+    1 GB for the four-photograph scene."""
+    _job(server)
+    small = server.post(
+        f"{B}/agents/register",
+        json={"name": "small", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 0.5},
+    ).json()["agent_id"]
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": small}).status_code == 204
+    big = server.post(
+        f"{B}/agents/register",
+        json={"name": "big", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 4},
+    ).json()["agent_id"]
+    assert server.post(f"{B}/tasks/lease", json={"agent_id": big}).json()["stage"] == "mesh/tsdf"

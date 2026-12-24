@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 
 from ..stages import STAGES
+from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
 API = "/server/v1"
@@ -32,6 +33,8 @@ class Agent:
         cache_dir: Path | None = None,
         name: str | None = None,
         poll_s: float = 2.0,
+        machine: Machine | None = None,
+        allowed: list[str] | None = None,
     ) -> None:
         self.client = client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
@@ -39,19 +42,32 @@ class Agent:
         self.name = name or platform.node() or "agent"
         self.poll_s = poll_s
         self.agent_id: str | None = None
+        self.machine = machine
+        self.allowed = allowed or []
+
+    def offered(self) -> list[str]:
+        """The stages this agent registers: those its machine runs, narrowed by its owner."""
+        names = sorted(STAGES)
+        if self.machine is not None:
+            m = self.machine
+            names = [n for n in names if STAGES[n].runs_on(m.backends, m.arch, m.tools)]
+        if self.allowed:
+            names = [n for n in names if n in self.allowed]
+        return names
 
     def register(self) -> str:
         r = self.client.post(
             f"{API}/agents/register",
             json={
                 "name": self.name,
-                "backends": ["cpu"],
-                "memory_gb": None,
-                "stages": sorted(STAGES),
+                "backends": list(self.machine.backends) if self.machine else ["cpu"],
+                "memory_gb": self.machine.memory_gb if self.machine else None,
+                "stages": self.offered(),
             },
         )
         r.raise_for_status()
         self.agent_id = r.json()["agent_id"]
+        log.info("registered %s as %s: stages %s", self.name, self.agent_id, self.offered())
         return self.agent_id
 
     def fetch(self, sha256: str) -> Path:
