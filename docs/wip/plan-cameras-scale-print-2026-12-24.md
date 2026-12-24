@@ -94,6 +94,33 @@ What to ask the friend for (U1):
 - Sketchfab: upload from the Studio with the person's own API token, as a draft they publish
   themselves, with the datasheet's facts in the description.
 
+## 6. Stereo depth cameras (owner, 2026-12-24)
+
+The robot case: a robot carries a stereo depth camera, so Recce takes what such a camera records.
+The owner has two: a Luxonis OAK-D Lite (passive stereo: two mono cameras and a colour camera, no
+projector) and an Intel RealSense D435f (active stereo: two infrared cameras with a dot projector,
+and a colour camera). Their facts here are from memory and are checked when the tests start.
+
+- **Closest to the phone case**: colour photographs with a depth map each, in metres. Unlike the
+  phone there is usually no pose per frame (no ARKit), so the poses come from the photographs
+  (COLMAP), and the depth then gives what photographs alone cannot: true size without markers, and
+  a fused mesh on blank surfaces.
+- **What differs between cameras**: where depth comes from (passive stereo fails on blank walls;
+  an infrared projector fixes that indoors and washes out in sunlight); whether depth is aligned to
+  the colour camera or to the left infrared one (the recording carries the transform); the depth
+  range and noise (it grows with the square of distance); rolling or global shutter; an IMU or not.
+- **Input**: one neutral form first, a folder of colour images, depth images (16-bit, millimetres),
+  intrinsics and, when present, poses and IMU: the capture-set format the phone already uses,
+  extended with the depth-to-colour transform. Then readers for what the cameras write: RealSense
+  `.bag` recordings and the OAK's recordings. Their libraries' licences are checked first
+  (LICENSING.md).
+- **Pipeline**: a new Input step "Depth camera", and a workflow "Depth camera" (and "Robot" later,
+  with RFC-0019's link): poses from the photographs, scale from the depth, fused mesh and texture
+  as for the phone, dense mesh and splat as for cameras. The datasheet says where the scale came
+  from and how depth and photographs disagree.
+- **Tests**: set S6, the desk and one room with each camera, beside the iPhone's capture of the
+  same scene: registration, scale against the tape, surface noise against the phone's LiDAR.
+
 ## Order of work
 
 1. The photo-only model on screen: Fit frames it, the overlay does not cover it, the datasheet counts

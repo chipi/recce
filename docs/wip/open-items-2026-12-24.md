@@ -37,9 +37,9 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | GPU builds: NVIDIA on Linux x86-64 (pycolmap-cuda12), chosen by the installer; the DGX's GPU needs COLMAP built from source | later (owner: use what exists for now) |
 | A node that reaches the server but not the Studio (the DGX): the build served through the server | done: the X3 and the DGX installed from the server |
 | The one-line install on macOS | open |
-| The MacBook moved onto the Studio-served build (the owner runs the line: the agent's shell refuses a script piped into `sh`) | asks |
+| The MacBook moved onto the Studio-served build | done: the first macOS install; all three nodes on one build |
 | The X3 Studio updated, with `make dist` beside it | open |
-| `make ui` fails under nvm's Node 25 (`node --test tests/`); passes under Node 26 as in CI. Changing the test command is a gate change | asks |
+| `make ui` under Node 25 | done: the test command names its files |
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
 | Windows: PowerShell installer | open |
 
@@ -59,7 +59,7 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | Item | Status |
 |---|---|
 | Checkpoints inside long stages (Brush resume) | open |
-| Cancel a job (a stale server job kept the splat node busy while new ones waited) | asks: proposed |
+| Cancel a job | done: Brush stopped 16.7 s after a cancel on the real nodes; in-process stages finish their stage first |
 | A Retry button for a failed job | open |
 | OpenTelemetry logs and metrics from the Studio and nodes, shown in the Studio beside the nodes with small charts | open |
 | Grafana or Victoria integration | later |
@@ -68,10 +68,13 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| RAW develop stage (rawpy): set-wide settings, neutral copy for matching, graded copy for texture | asks: a conversation with the owner first, who develops RAW and has views on it (2026-12-24); ETH3D RAW (pipes, courtyard, facade) downloaded for tests |
+| Develop: the engine (recipes, group white balance and exposure, presets) | done |
+| Develop: RAW at import, renditions, the panel, presets store | doing |
+| Develop: the look in texturing, Lightroom XMP and LUT import, light groups from EXIF, vignetting, a clean timing | open |
 | Video frames from GoPro and other clips, chosen by sharpness and motion | open |
 | Camera grouping from EXIF (body, lens, size); wide and fisheye lenses | open |
 | GoPro (13 Pro and others), DJI, Insta360, Nikon, Sony, Fuji tested | blocked: the owner's sets (S5) |
+| Stereo depth cameras (OAK-D Lite, RealSense D435f): a Depth camera input and workflow; poses from the photographs, scale and fused mesh from the depth; set S6 | open (plan: cameras, scale, print, section 6) |
 
 ## Scale and reference points
 
@@ -113,7 +116,8 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| A workflow as a first-class concept: iPhone, DSLR RAW, underwater DSLR, each a named preset of every setting (develop, matching, products), managed and tuned by the person; relates to RFC-0013 (recipe selection) | asks: the owner raised it, 2026-12-24 |
+| Workflows: the model, seven shipped ones, a person's own with versions, the page and editor, node targets, project and import pickers | done; open: the editor's actions clicked through in a browser, a targeted job on real nodes, switching fused mesh and texture off with depth |
+| An ADR for workflows; RFC-0013 (recipe selection) brought in line | open |
 
 ## Later
 
