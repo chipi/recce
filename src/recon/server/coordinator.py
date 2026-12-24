@@ -410,10 +410,14 @@ class Coordinator:
 
     def heartbeat(self, task_id: str, agent_id: str | None = None) -> int:
         with self._lock, self._db:
-            self._held(task_id, agent_id)
+            row = self._held(task_id, agent_id)
+            now = self._clock()
             self._db.execute(
-                "UPDATE tasks SET lease_expires=? WHERE task_id=?",
-                (self._clock() + self.lease_s, task_id),
+                "UPDATE tasks SET lease_expires=? WHERE task_id=?", (now + self.lease_s, task_id)
+            )
+            # A node at work asks for nothing new; its heartbeat is what says it is alive.
+            self._db.execute(
+                "UPDATE agents SET last_seen=? WHERE agent_id=?", (now, row["agent_id"])
             )
         return self.lease_s
 

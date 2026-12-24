@@ -401,9 +401,15 @@ def test_nodes_show_state_task_and_queue_and_can_be_paused_and_unpaired(tmp_path
     assert view["queue"][0]["stage"] == "mesh/tsdf" and view["queue"][0]["can_run"] == ["x3"]
     assert view["offered_stages"] == ["mesh/tsdf"]
 
-    node.post(f"{B}/tasks/lease", json={"agent_id": agent})
+    task = node.post(f"{B}/tasks/lease", json={"agent_id": agent}).json()
     busy = studio.get(f"{B}/nodes").json()["nodes"][0]
     assert busy["state"] == "busy" and busy["task"]["stage"] == "mesh/tsdf"
+    # Working for ten minutes, heartbeating: still busy, never offline.
+    for _ in range(20):
+        clock.now += 30
+        node.post(f"{B}/tasks/{task['task_id']}/heartbeat", json={"agent_id": agent})
+    working = studio.get(f"{B}/nodes").json()["nodes"][0]
+    assert working["state"] == "busy" and working["last_seen_s"] < 1
 
     assert studio.post(f"{B}/nodes/{x3['id']}/pause").status_code == 200
     assert studio.get(f"{B}/nodes").json()["nodes"][0]["state"] == "paused"
