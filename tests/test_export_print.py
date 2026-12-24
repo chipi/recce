@@ -148,23 +148,77 @@ def test_a_shell_on_its_base_has_no_part_thinner_than_the_wall():
     assert report["print"]["thinner_than_wall"] is False
 
 
-def test_a_cut_that_comes_out_open_is_tried_again_beside_it(monkeypatch):
-    """A capped cut can come out open on a degenerate cross-section; a closed piece is tried for
-    a little to either side before the print is called open."""
+def _closed_with_a_pair_the_file_merges() -> trimesh.Trimesh:
+    """A closed box, 300 mm long, where one edge is split by two points 1e-7 apart: distinct in
+    memory, one point in an STL's 32-bit coordinates. A cut leaves such pairs on its plane."""
+    box = trimesh.creation.box(extents=(300, 60, 60))
+    box.apply_translation(-box.bounds[0])
+    a, b = box.faces[0][0], box.faces[0][1]
+    pa, pb = box.vertices[a], box.vertices[b]
+    m1 = pa + 0.5 * (pb - pa)
+    m2 = m1 + 1e-7 * (pb - pa) / np.linalg.norm(pb - pa)
+    verts = np.vstack([box.vertices, m1, m2])
+    i1, i2 = len(box.vertices), len(box.vertices) + 1
+    faces = []
+    for f in box.faces:
+        f = list(f)
+        hit = [k for k in range(3) if {f[k], f[(k + 1) % 3]} == {a, b}]
+        if not hit:
+            faces.append(f)
+            continue
+        k = hit[0]
+        p, q, r = f[k], f[(k + 1) % 3], f[(k + 2) % 3]
+        near, far = (i1, i2) if p == a else (i2, i1)
+        faces += [[p, near, r], [near, far, r], [far, q, r]]
+    return trimesh.Trimesh(verts, faces, process=False)
+
+
+def test_a_piece_is_closed_as_it_is_written_not_only_in_memory():
+    """Seen in CI and reproduced under load (2026-12-24): a piece closed in memory came back from
+    its STL with two triangles collapsed and two edges used four times."""
+    piece = _closed_with_a_pair_the_file_merges()
+    assert piece.is_watertight
+    # The hazard itself: written as it is, the file is not a closed surface.
+    back = trimesh.load(io.BytesIO(piece.export(file_type="stl")), file_type="stl")
+    assert not back.is_watertight
+
+    written = export.as_written(piece)
+    assert written.is_watertight
+    again = trimesh.load(io.BytesIO(written.export(file_type="stl")), file_type="stl")
+    assert again.is_watertight and len(again.faces) == len(written.faces)
+    assert np.allclose(again.extents, piece.extents)
+
+
+def test_a_flap_left_by_points_a_file_merges_is_removed():
+    """Captured under load (2026-12-24): after merging at the file's precision a piece kept two
+    triangles on the same three points, facing opposite ways. Each of their edges is doubled,
+    and the edge they share with the surface is used four times."""
+    box = trimesh.creation.box(extents=(300, 60, 60))
+    box.apply_translation(-box.bounds[0])
+    a, b = box.faces[0][0], box.faces[0][1]
+    pa, pb = box.vertices[a], box.vertices[b]
+    # Copies of a and b that 32 bits merge with them, and a third point 0.01 mm off the edge.
+    near_a, near_b = pa + 1e-7, pb + 1e-7
+    third = pa + 0.5 * (pb - pa) + np.array([0.0, 0.0, 0.01])
+    n = len(box.vertices)
+    verts = np.vstack([box.vertices, near_a, near_b, third])
+    flap = [[n, n + 1, n + 2], [n, n + 2, n + 1]]
+    piece = trimesh.Trimesh(verts, np.vstack([box.faces, flap]), process=False)
+    assert piece.is_watertight  # in memory the flap is its own closed scrap
+
+    written = export.as_written(piece)
+    assert written.is_watertight
+    assert len(written.faces) == len(box.faces) and len(written.vertices) == len(box.vertices)
+    again = trimesh.load(io.BytesIO(written.export(file_type="stl")), file_type="stl")
+    assert again.is_watertight
+
+
+def test_points_closer_than_a_printer_resolves_are_welded():
     box = trimesh.creation.box(extents=(100, 40, 40))
-    real = trimesh.intersections.slice_mesh_plane
-    origins = []
-
-    def leaky_first(mesh, normal, origin, **kw):
-        origins.append(float(np.dot(origin, np.abs(normal))))
-        cut = real(mesh, normal, origin, **kw)
-        if len(origins) == 1:
-            cut = trimesh.Trimesh(cut.vertices, cut.faces[:-1], process=False)
-        return cut
-
-    monkeypatch.setattr(trimesh.intersections, "slice_mesh_plane", leaky_first)
-    unit = np.eye(3)[0]
-    part = export._cut(box, 0.0 * unit, unit)
-    assert part.is_watertight
-    assert len(origins) == 2 and origins[1] != origins[0]
-    assert abs(origins[1] - origins[0]) < 0.01 * 100
+    doubled = np.vstack([box.vertices, box.vertices[:1] + 2e-5])
+    faces = box.faces.copy()
+    first = np.argwhere(faces == 0)[0]
+    faces[first[0], first[1]] = len(box.vertices)
+    piece = trimesh.Trimesh(doubled, faces, process=False)
+    assert not piece.is_watertight  # the two points are one corner, 0.02 microns apart
+    assert export.as_written(piece).is_watertight

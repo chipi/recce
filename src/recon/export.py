@@ -245,32 +245,49 @@ def _fill_down(occ, spec, mesh, origin, pitch):
     return footprint[:, :, None] & (z >= low[:, :, None]) & (z <= top[:, :, None])
 
 
-# How far a cut is moved, as a share of the model's size, when it comes out open.
-_CUT_NUDGES = (0.0, 1e-4, -1e-4, 1e-3, -1e-3)
-
-
 def _cut(mesh: trimesh.Trimesh, origin: np.ndarray, normal: np.ndarray) -> trimesh.Trimesh:
-    """Keep the side `normal` points to, capped so it stays closed; colours carried over.
-
-    The cap can come out open where the cross-section is degenerate. That was seen twice in whole
-    test runs and never alone (2026-12-24), its cause not found; a closed piece is tried for a
-    little to either side, and the first try's result stands when none closes."""
-    unit = normal / np.linalg.norm(normal)
-    reach = float(mesh.extents.max()) if len(mesh.vertices) else 0.0
-    cut = first = None
-    for nudge in _CUT_NUDGES if mesh.is_watertight else _CUT_NUDGES[:1]:
-        cut = trimesh.intersections.slice_mesh_plane(
-            mesh, normal, origin + nudge * reach * unit, cap=True
-        )
-        first = cut if first is None else first
-        if not len(cut.faces) or cut.is_watertight:
-            break
-    else:
-        cut = first
+    """Keep the side `normal` points to, capped so it stays closed; colours carried over."""
+    cut = trimesh.intersections.slice_mesh_plane(mesh, normal, origin, cap=True)
     if len(cut.vertices) and mesh.visual.kind == "vertex":
         _, idx = mesh.kdtree.query(cut.vertices)
         cut.visual.vertex_colors = mesh.visual.vertex_colors[idx]
     return cut
+
+
+# Points of a print closer than this, in millimetres, are one point: a tenth of a micron, far
+# under what a printer resolves and over what a file's 32-bit coordinates tell apart at 1 m.
+WELD_MM = 1e-4
+
+
+def as_written(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """The mesh as a print file holds it: points that a file cannot tell apart made one, and what
+    collapses with them removed.
+
+    A cut leaves clusters of points on its plane closer than a file's 32-bit coordinates tell
+    apart. Written as they are, triangles lose their area and their neighbours' edges are used
+    four times: closed in memory, not closed for a slicer. Two forms were captured under load
+    (2026-12-24): a triangle with two corners become one, and a flap, two triangles on the same
+    three points facing opposite ways. Points are welded on a grid of `WELD_MM`, collapsed
+    triangles go, and flaps cancel. A print is judged, and written, in this form."""
+    if not len(mesh.faces):
+        return mesh
+    grid = np.round(np.asarray(mesh.vertices, dtype=np.float64) / WELD_MM).astype(np.int64)
+    _, first, inverse = np.unique(grid, axis=0, return_index=True, return_inverse=True)
+    faces = inverse.reshape(-1)[np.asarray(mesh.faces)]
+    faces = faces[
+        (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
+    ]
+    # Faces on the same three points: an even number is a flap and cancels; an odd one leaves one.
+    _, where, count = np.unique(
+        np.sort(faces, axis=1), axis=0, return_index=True, return_counts=True
+    )
+    faces = faces[np.sort(where[count % 2 == 1])]
+    vertices = (grid[first] * WELD_MM).astype(np.float32).astype(np.float64)
+    out = trimesh.Trimesh(vertices, faces, process=False)
+    if mesh.visual.kind == "vertex":
+        out.visual.vertex_colors = np.asarray(mesh.visual.vertex_colors)[first]
+    out.remove_unreferenced_vertices()
+    return out
 
 
 def sized(mesh: trimesh.Trimesh, size_mm: float) -> trimesh.Trimesh:
@@ -364,7 +381,7 @@ def export(
         model, voxels, pitch, k = _voxel_solid(meshes, spec)
         solid = sized(model, spec.size_mm)
         voxel_mm = pitch * spec.size_mm / model.extents.max()
-        parts = pieces(solid, spec.bed_mm)
+        parts = [as_written(p) for p in pieces(solid, spec.bed_mm)]
         leaky = sum(not p.is_watertight for p in parts)
         shell = spec.fill == "shell"
         report["print"] = {
