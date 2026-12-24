@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
@@ -2392,6 +2392,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pycolmap" },
     { name = "pydantic" },
+    { name = "python-multipart" },
     { name = "scipy" },
     { name = "segno" },
     { name = "trimesh" },
@@ -2435,6 +2436,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pycolmap", specifier = ">=4.2.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "segno", specifier = ">=1.6.6" },
     { name = "torch", marker = "extra == 'gpu'", specifier = ">=2.16.0" },
