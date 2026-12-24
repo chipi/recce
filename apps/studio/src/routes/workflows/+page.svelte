@@ -5,7 +5,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type RenderNode, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { changed, choiceOptions, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { changed, choiceOptions, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Icon from '#lib/Icon.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
@@ -325,13 +325,15 @@
         <div class="fields">
           {#each step.settings as f (step.id + f.key)}
             {const value = $derived(state.settings[f.key] ?? '')}
-            <label class="field">{f.label}
+            {const num = $derived(f.type === 'number' ? numberField(f) : null)}
+            <label class="field">{num?.label ?? f.label}
               {#if f.type === 'choice'}
                 <select class="input" value={String(value)} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)}>
                   {#each choiceOptions(f, String(value)) as c (c)}<option value={c}>{c || 'None'}</option>{/each}
                 </select>
               {:else}
-                <input class="input" type={f.type === 'number' ? 'number' : 'text'} step="any" {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
+                <input class="input" type={f.type === 'number' ? 'number' : 'text'} step={num ? 1 : undefined} min={num?.min} max={num?.max} {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
+                {#if num?.hint}<small class="faint">{num.hint}</small>{/if}
               {/if}
             </label>
           {/each}

@@ -126,6 +126,9 @@ def catalogue(presets: Iterable[str] = ()) -> dict:
     """The phases and steps; a person's `presets` join the develop step's choices."""
     out = copy.deepcopy({"phases": PHASES, "steps": [public for public, _ in _STEPS]})
     for step in out["steps"]:
+        for setting in step["settings"]:
+            if setting["type"] == "number":
+                setting["min"], setting["max"] = _RANGES[setting["key"]]
         if step["id"] == "develop":
             for setting in step["settings"]:
                 setting["choices"] += presets

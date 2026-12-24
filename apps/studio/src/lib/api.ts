@@ -2,6 +2,9 @@
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
 import { shareBody, type ShareOptions } from './shares.ts';
+import { errorText } from './errors.ts';
+import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type TrashBatch } from './library.ts';
+import type { Inventory, VerifyResult } from './inventory.ts';
 import { parseFrame, splitFrames } from './sse.ts';
 
 export const API_BASE: string =
@@ -40,7 +43,7 @@ async function fail(res: Response): Promise<never> {
     /* no JSON body */
   }
   const text = typeof detail === 'string' ? detail : (detail as { message?: string })?.message ?? JSON.stringify(detail);
-  throw new ApiError(res.status, `${res.status} ${text}`);
+  throw new ApiError(res.status, errorText(res.status, text));
 }
 
 /** A render node as the Recce server sees it (RFC-0020). */
@@ -71,7 +74,7 @@ export type ServerLink = { server: string | null; reachable?: boolean; name?: st
 
 /** Workflows (recon.workflows): the catalogue of steps is the engine's; a workflow says which run. */
 export type SettingValue = string | number | null;
-export type SettingSpec = { key: string; label: string; type: 'choice' | 'number' | 'text'; choices?: string[]; default: SettingValue };
+export type SettingSpec = { key: string; label: string; type: 'choice' | 'number' | 'text'; choices?: string[]; default: SettingValue; min?: number; max?: number };
 export type Phase = { id: string; name: string };
 export type CatalogueStep = {
   id: string;
@@ -349,6 +352,8 @@ export interface ProjectRow {
   updated_at?: string;
   has_full_pass?: boolean;
   thumbnail?: string | null;
+  /** A person chose the picture: the 3D view's own does not replace it. */
+  picture_pinned?: boolean;
   workflow?: ProjectWorkflow | null;
 }
 
@@ -435,6 +440,8 @@ export interface Datasheet {
   kind?: string;
   scale?: { state?: string; statement?: string; reason?: string };
   products?: { kind: string; file?: string; path?: string }[];
+  /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
+  mesh?: { poses?: string | null };
   [key: string]: unknown;
 }
 
@@ -501,8 +508,9 @@ export const api = {
     window.open(url, '_blank');
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   },
-  setThumbnail: (id: string, jpeg: Blob) =>
-    fetch(`${API_BASE}/projects/${id}/thumbnail`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  setThumbnail: (id: string, jpeg: Blob, pinned = false) =>
+    fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  clearThumbnail: (id: string) => request<{ thumbnail: null }>(`/projects/${id}/thumbnail`, { method: 'DELETE' }),
   /** The project's picture as an object URL (the bearer header rules out a plain img src). */
   async thumbnailUrl(id: string, signal?: AbortSignal): Promise<string | null> {
     const res = await fetch(`${API_BASE}/projects/${id}/thumbnail`, { headers: authHeaders(), signal });
@@ -642,6 +650,35 @@ export const api = {
     });
     if (!res.ok) await fail(res);
     return res.blob();
+  },
+  photos: (id: string, filter: Filter, offset: number, limit: number, signal?: AbortSignal) =>
+    request<PhotoList>(`/projects/${id}/photos?${photoQuery(filter, offset, limit)}`, { signal }),
+  flagPhotos: (id: string, body: FlagBody) =>
+    request<{ changed: number; counts: Counts }>(`/projects/${id}/photos`, { method: 'PATCH', body: JSON.stringify(body) }),
+  photo: (id: string, runId: string, photoId: string, signal?: AbortSignal) =>
+    request<PhotoDetail>(`/projects/${id}/photos/${enc(runId)}/${enc(photoId)}`, { signal }),
+  deleteRejected: (id: string, run: string | null) =>
+    request<{ deleted: number; bytes: number; trash: unknown }>(`/projects/${id}/photos/delete-rejected`, run ? json({ run }) : { method: 'POST' }),
+  trash: (id: string, signal?: AbortSignal) => request<{ batches: TrashBatch[] }>(`/projects/${id}/trash`, { signal }),
+  restoreTrash: (id: string, batch: string) => send(`/projects/${id}/trash/${enc(batch)}/restore`, { method: 'POST' }),
+  deleteTrash: (id: string, batch: string) => send(`/projects/${id}/trash/${enc(batch)}`, { method: 'DELETE' }),
+  deleteRun: (id: string, runId: string) => send(`/projects/${id}/runs/${enc(runId)}`, { method: 'DELETE' }),
+  /** The path a photograph's row gives, fetched with the token. */
+  async thumbAt(path: string, signal?: AbortSignal): Promise<Blob> {
+    const url = path.startsWith('/api/') ? path : `${API_BASE}/${path.replace(/^\//, '')}`;
+    const res = await fetch(url, { headers: authHeaders(), signal });
+    if (!res.ok) await fail(res);
+    return res.blob();
+  },
+  runInventory: (id: string, runId: string, signal?: AbortSignal) =>
+    request<Inventory>(`/projects/${id}/runs/${enc(runId)}/inventory?items=false`, { signal }),
+  jobInventory: (id: string, jobId: string, items = false, signal?: AbortSignal) =>
+    request<Inventory>(`/projects/${id}/jobs/${enc(jobId)}/inventory?items=${items}`, { signal }),
+  /** Answers when every file is read, minutes on a large project. A failed check answers 200 with why. */
+  async verify(id: string): Promise<VerifyResult> {
+    const got = await request<VerifyResult & { detail?: string }>(`/projects/${id}/verify`, { method: 'POST' });
+    if (got.detail) throw new Error(got.detail);
+    return got;
   },
   importSources: () => request<ImportSource[]>('/import/sources'),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */

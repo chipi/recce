@@ -43,10 +43,22 @@ def test_the_catalogue_is_the_contracts_table():
                           "settings"}  # fmt: skip
         assert s["name"] and s["sub"]
         for setting in s["settings"]:
-            assert set(setting) <= {"key", "label", "type", "choices", "default"}
+            assert set(setting) <= {"key", "label", "type", "choices", "default", "min", "max"}
             assert setting["type"] in ("choice", "number", "text")
     develop = next(s for s in cat["steps"] if s["id"] == "develop")
     assert [(x["key"], x["default"]) for x in develop["settings"]] == [("look", None)]
+
+
+def test_each_number_setting_carries_its_range():
+    settings = [s for step in wf.catalogue()["steps"] for s in step["settings"]]
+    numbers = {s["key"]: (s["min"], s["max"]) for s in settings if s["type"] == "number"}
+    assert numbers == {
+        "min_confidence": (0, 2),
+        "resolution_level": (0, 6),
+        "splat_resolution": (640, 4096),
+        "splat_steps": (1000, 100000),
+    }
+    assert all("min" not in s for s in settings if s["type"] != "number")
 
 
 def test_the_system_set_resolves_and_never_switches_on_what_is_not_built():

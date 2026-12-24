@@ -292,3 +292,18 @@ def test_the_datasheet_names_what_the_model_was_made_from():
     assert datasheet._made_from({"inputs": listed}) == {"inputs": listed}
     assert datasheet._made_from({}) == {}
     assert datasheet._made_from({"inputs": "nonsense"}) == {}
+
+
+def test_the_datasheets_frame_follows_the_upright_the_pass_found():
+    from recon.stages import datasheet
+
+    model = {"name": "model", "up": None}
+    found = {"upright": {"determined": True, "method": "level camera axes"}}
+    assert datasheet._frame({"frame": model}, found) == {"frame": {"name": "model", "up": "+z"}}
+    # Not determined: the model was left as it came, and the frame says so.
+    unknown = {"upright": {"determined": False}}
+    assert datasheet._frame({"frame": model}, unknown) == {"frame": model}
+    # A phone's frame is the phone's: the pass does not turn it.
+    arkit = {"name": "arkit", "up": "+z"}
+    assert datasheet._frame({"frame": arkit}, {}) == {"frame": arkit}
+    assert datasheet._frame({}, found) == {}

@@ -245,9 +245,28 @@ def _fill_down(occ, spec, mesh, origin, pitch):
     return footprint[:, :, None] & (z >= low[:, :, None]) & (z <= top[:, :, None])
 
 
+# How far a cut is moved, as a share of the model's size, when it comes out open.
+_CUT_NUDGES = (0.0, 1e-4, -1e-4, 1e-3, -1e-3)
+
+
 def _cut(mesh: trimesh.Trimesh, origin: np.ndarray, normal: np.ndarray) -> trimesh.Trimesh:
-    """Keep the side `normal` points to, capped so it stays closed; colours carried over."""
-    cut = trimesh.intersections.slice_mesh_plane(mesh, normal, origin, cap=True)
+    """Keep the side `normal` points to, capped so it stays closed; colours carried over.
+
+    The cap can come out open where the cross-section is degenerate. That was seen twice in whole
+    test runs and never alone (2026-12-24), its cause not found; a closed piece is tried for a
+    little to either side, and the first try's result stands when none closes."""
+    unit = normal / np.linalg.norm(normal)
+    reach = float(mesh.extents.max()) if len(mesh.vertices) else 0.0
+    cut = first = None
+    for nudge in _CUT_NUDGES if mesh.is_watertight else _CUT_NUDGES[:1]:
+        cut = trimesh.intersections.slice_mesh_plane(
+            mesh, normal, origin + nudge * reach * unit, cap=True
+        )
+        first = cut if first is None else first
+        if not len(cut.faces) or cut.is_watertight:
+            break
+    else:
+        cut = first
     if len(cut.vertices) and mesh.visual.kind == "vertex":
         _, idx = mesh.kdtree.query(cut.vertices)
         cut.visual.vertex_colors = mesh.visual.vertex_colors[idx]

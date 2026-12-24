@@ -24,9 +24,10 @@ create table if not exists inventory (
   primary key (scope, scope_id, item_id, role)
 );
 create index if not exists inventory_of on inventory (scope_id);
+create index if not exists inventory_item on inventory (scope_id, item_id, role);
 """
 
-SCOPES = ("run", "import", "job")
+SCOPES = ("run", "import", "job", "cull")
 # The statuses of a file the receiver holds.
 HELD = ("verified", "duplicate", "unverified")
 _ARRIVED = (*HELD, "mismatch", "rejected")
@@ -80,7 +81,7 @@ def settle(conn: sqlite3.Connection, scope_id: str, stored: Iterable[dict]) -> N
         conn.execute(
             "delete from inventory where scope_id = ? and role = ?"
             " and status in ('missing', 'mismatch', 'rejected', 'dropped')"
-            " and (sha256 = ? or item_id = ?)",
+            " and (sha256 = ? or (item_id = ? and scope != 'cull'))",
             (scope_id, entry["role"], entry["sha256"], entry["item_id"]),
         )
 
@@ -130,11 +131,15 @@ def photo_files(photo: dict) -> Iterator[tuple[str, str, str | None]]:
             yield role, relative, record.get(f"{role}_sha256")
 
 
-def verify_files(project, progress: Callable[[int, int], None] | None = None) -> dict:
+def verify_files(
+    project,
+    progress: Callable[[int, int], None] | None = None,
+    photos: list[dict] | None = None,
+) -> dict:
     """Every stored original, depth map and confidence map against the catalog's hash.
 
     `progress(done, photographs)` is called after each photograph; it may raise to stop."""
-    photos = project.photos()
+    photos = project.photos() if photos is None else photos
     result: dict = {"checked": 0, "ok": 0, "mismatch": [], "missing": [], "unhashed": 0}
     for done, photo in enumerate(photos, 1):
         for role, relative, expected in photo_files(photo):
@@ -227,6 +232,7 @@ def reconcile(project, run_id: str, ledger: list[dict]) -> dict:
     by_hash, by_name = _held_files(project, run_id)
     with project.db() as conn:
         recorded = items(conn, ("run", "import"), run_id)
+        deleted = {(i["role"], i["sha256"]): i for i in items(conn, ("cull",), run_id)}
     refused = {(i["role"], i["sha256"]): i for i in recorded if i["status"] == "rejected"}
     damaged = {(i["role"], i["sha256"]) for i in recorded if i["status"] == "mismatch"}
     seen: Counter = Counter()
@@ -237,6 +243,8 @@ def reconcile(project, run_id: str, ledger: list[dict]) -> dict:
         if key in by_hash:
             seen[key] += 1
             status = "verified" if seen[key] <= len(by_hash[key]) else "duplicate"
+        elif key in deleted:  # not asked for again: the person removed it
+            status, reason = "dropped", deleted[key].get("reason")
         elif item.get("status"):
             status, reason = item["status"], item.get("reason")
         elif key in refused:
@@ -264,7 +272,8 @@ def record_ledger(project, run_id: str, scope: str, ledger: list[dict], found: d
     and what is not held is listed under the sender's own id."""
     with project.db() as conn:
         conn.execute(
-            "delete from inventory where scope_id = ? and status in ('missing', 'dropped')",
+            "delete from inventory where scope_id = ? and status in ('missing', 'dropped')"
+            " and scope != 'cull'",
             (run_id,),
         )
         for item, answer in zip(ledger, found["items"], strict=True):

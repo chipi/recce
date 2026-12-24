@@ -10,6 +10,7 @@ import type { PointBuffer } from './reducer.ts';
 import { camKey, isConfirmed } from './model.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+const FOV = 50;
 
 /** Colours from the theme's tokens; three.js cannot read CSS variables. */
 export interface SceneTheme {
@@ -139,13 +140,9 @@ export class StudioScene {
     this.renderer.setClearColor(0x000000, 0);
     host.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.01, 2000);
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.01, 2000);
     this.camera.position.set(3, -3, 2.5);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    // Exploring a model: the wheel zooms toward what is under the pointer, not the orbit centre.
-    this.controls.zoomToCursor = true;
-    this.controls.addEventListener('change', () => this.onViewChange?.());
+    this.controls = this.makeControls();
 
     this.grid = new THREE.GridHelper(20, 20, 0x2c3442, 0x1b2029);
     this.grid.rotation.x = Math.PI / 2; // GridHelper lies in xz; the grid lies in z = floor
@@ -184,6 +181,82 @@ export class StudioScene {
       this.renderer.render(this.scene, this.camera);
     };
     loop();
+  }
+
+  private makeControls() {
+    const controls = new OrbitControls(this.camera, this.renderer.domElement);
+    controls.enableDamping = true;
+    // Exploring a model: the wheel zooms toward what is under the pointer, not the orbit centre.
+    controls.zoomToCursor = true;
+    controls.addEventListener('change', () => this.onViewChange?.());
+    return controls;
+  }
+
+  private setUp(up: THREE.Vector3) {
+    if (this.camera.up.distanceToSquared(up) < 1e-6) return;
+    // OrbitControls reads the camera's up once, when it is made.
+    const target = this.controls.target.clone();
+    this.controls.dispose();
+    this.camera.up.copy(up);
+    this.controls = this.makeControls();
+    this.controls.target.copy(target);
+  }
+
+  /** The view's own lens and upright again, after a photograph's. */
+  level() {
+    this.setUp(new THREE.Vector3(0, 0, 1));
+    this.camera.fov = FOV;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.onViewChange?.();
+  }
+
+  /**
+   * Stands where the photograph was taken, looks the way it looked, with a lens that holds the
+   * whole photograph. `upright` says the frame's z is up: the view is then level, and a camera
+   * held sideways gives its width to the view's height. Otherwise the photograph's own up is up.
+   */
+  viewFromPhoto(key: string, upright: boolean): boolean {
+    const cam = this.markers.get(key)?.cam;
+    if (!cam?.position || !cam.orientation) return false;
+    const { x, y, z, w } = cam.orientation;
+    const q = new THREE.Quaternion(x, y, z, w);
+    // OpenCV camera axes: x right, y down, z forward.
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const down = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const at = new THREE.Vector3(cam.position.x, cam.position.y, cam.position.z);
+    // Orbiting turns around what the photograph shows, at about its distance.
+    const d = cam.depth_m || this.depthAhead(at, forward) || this.scale * 8;
+    this.setUp(upright ? new THREE.Vector3(0, 0, 1) : down.clone().negate());
+    const k = cam.intrinsics;
+    if (k?.fx && k.fy) {
+      let [wide, high] = [k.width / k.fx / 2, k.height / k.fy / 2];
+      if (upright && Math.abs(right.z) > Math.abs(down.z)) [wide, high] = [high, wide];
+      this.camera.fov = (2 * Math.atan(Math.max(high, wide / this.camera.aspect)) * 180) / Math.PI;
+    }
+    this.camera.position.copy(at);
+    this.controls.target.copy(at).addScaledVector(forward, d);
+    this.camera.near = d / 200;
+    this.camera.far = d * 500;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.onViewChange?.();
+    return true;
+  }
+
+  /** The median distance, along the view, of the matched points in front of a camera. */
+  private depthAhead(at: THREE.Vector3, forward: THREE.Vector3): number {
+    const pos = this.posAttr.array as Float32Array;
+    const v = new THREE.Vector3();
+    const found: number[] = [];
+    for (let i = 0; i < this.count; i += 1) {
+      v.fromArray(pos, i * 3).sub(at);
+      const along = v.dot(forward);
+      // Within about 35 degrees of the axis.
+      if (along > 0 && along * along > 0.67 * v.lengthSq()) found.push(along);
+    }
+    return found.sort((a, b) => a - b)[found.length >> 1] ?? 0;
   }
 
   private resize() {
@@ -618,6 +691,7 @@ export class StudioScene {
       for (let i = 0; i < this.count; i++) box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
     }
     if (box.isEmpty()) return;
+    this.level();
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
     // Far enough that the box's sphere fills about 85% of the narrower side of the view.

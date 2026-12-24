@@ -1,7 +1,7 @@
 <script lang="ts">
   // The scene and what sits on it (RC-05 section 6): caption, view buttons, legend, scale bar,
   // the empty and loading states. It owns the StudioScene and keeps it in step with the store.
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import { api } from '../api.ts';
   import { StudioScene, type Layers } from '../scene.ts';
   import { prefs, sceneTheme } from '../frame.svelte.ts';
@@ -51,7 +51,7 @@
   let fittedAt = 0;
 
   export function fit() {
-    scene?.fit(true);
+    if (!standAt(shownPhoto)) scene?.fit(true);
   }
   export function viewFrom(dir: [number, number, number]) {
     scene?.viewFrom(dir);
@@ -105,6 +105,7 @@
       const jpeg = await scene.snapshot();
       if (!jpeg) return;
       pictureAt = Date.now();
+      // A picture a person pinned answers 409: it stays.
       await api.setThumbnail(store.id, jpeg).catch(() => undefined);
     }, delayMs);
   }
@@ -172,7 +173,10 @@
     try {
       const buf = await api.file(store.id, p.path);
       if (kind === 'splat') await scene.setSplat(buf);
-      else await scene.swapMeshGlb(buf);
+      else {
+        await scene.swapMeshGlb(buf);
+        scene.level();
+      }
       shownProduct = kind;
     } catch (err) {
       store.error = `The ${productLabels[kind]?.toLowerCase() ?? kind} product did not load: ${(err as Error).message}`;
@@ -195,6 +199,22 @@
         meshShown = false;
         store.error = `The full pass mesh did not load: ${(err as Error).message}`;
       });
+  });
+
+  // A splat reads well only from near where a photograph was taken, so it is looked at from the
+  // photograph the timeline is on. A pass that placed the photographs itself has a frame of its
+  // own, where the preview's poses mean nothing.
+  const shownPhoto = $derived.by(() => {
+    if (shownProduct !== 'splat' || !store.datasheet?.mesh?.poses) return null;
+    const walk = cursorKeys ?? store.s.order;
+    for (let i = walk.length - 1; i >= 0; i -= 1) if (store.s.cams[walk[i]]?.position) return walk[i];
+    return null;
+  });
+  const standAt = (key: string | null) => !!key && !!scene?.viewFromPhoto(key, store.s.frameName.endsWith(' up'));
+  // Only another photograph moves the view: between steps it is the person's to orbit.
+  $effect(() => {
+    const key = shownPhoto;
+    untrack(() => standAt(key));
   });
 
   const bar = $derived(store.metric ? scaleBar(metresPerPx) : null);
@@ -277,7 +297,7 @@
   {#if s.received && coverage}
     <ul class="legend" aria-label="What the scene shows">
       {#each confirmedRuns as r (r.id)}<li><i class="dotk" style:background={runVar(r.i)}></i>Confirmed by the images, {r.id}</li>{/each}
-      <li><i class="dotk hollow"></i>Placed by the phone only</li>
+      {#if !store.cameraOnly}<li><i class="dotk hollow"></i>Placed by the phone only</li>{/if}
       {#each kinds as k (k)}<li><i class="dotk" style:background={gapVar(k)}></i>{gapLabel(k)}</li>{/each}
     </ul>
     <div class="scalebar" aria-label="Scale">

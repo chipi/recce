@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from recon.project import store as st
@@ -78,7 +79,15 @@ def test_detail_lists_runs_oldest_first_and_history_newest_first(tmp_path):
     d = project.detail()
     assert [r["run_id"] for r in d["runs"]] == [first, second]
     assert [r["photos"] for r in d["runs"]] == [2, 1]
-    assert set(d["runs"][0]) == {"run_id", "kind", "device", "started_at", "ended_at", "photos"}
+    assert set(d["runs"][0]) == {
+        "run_id",
+        "kind",
+        "device",
+        "started_at",
+        "ended_at",
+        "photos",
+        "rejected",
+    }
     assert d["photo_count"] == 3
     assert d["latest_photo"] == {"run_id": first, "photo_id": "000002.png"}
     assert len(d["history"]) == 50 and d["history"][0]["what"] == "event 59"
@@ -134,6 +143,26 @@ def test_a_project_being_created_is_not_listed_half_made(tmp_path, monkeypatch):
     assert seen == [["Already here"]]
     assert sorted(p.name for p in store.list()) == ["Already here", "Being made"]
     assert store.get(made.id).path == made.path
+
+
+def test_an_older_project_gains_the_list_columns_on_open_filled_from_its_records(tmp_path):
+    made = ProjectStore(tmp_path).create("Before the list")
+    run = made.create_run("capture_set", "phone", {})
+    made.store_photo(run, 1, "png", b"abc", "a" * 64, {"wall_ns": 1_767_225_600 * 10**9}, 4, 3)
+    made.store_photo(run, 2, "png", b"de", "b" * 64, {"source_name": "DSC_1.png"}, 4, 3)
+    with made.db() as conn:
+        for column in ("flag", "name", "taken", "bytes"):
+            conn.execute(f"alter table photos drop column {column}")
+    meta = made.recce_dir / "project.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "project": 2}))
+    st._migrated.clear()
+    project = ProjectStore(tmp_path).get(made.id)
+    first, second = project.photos(run)
+    assert (first["name"], first["bytes"], first["flag"]) == ("000001.png", 3, None)
+    assert first["taken"] == "2026-01-01T00:00:00Z"
+    # An import's capture time is in its file, not its record: left for the background pass.
+    assert (second["name"], second["bytes"], second["taken"]) == ("DSC_1.png", 2, None)
+    assert json.loads(meta.read_text())["project"] == st.PROJECT_SCHEMA == 3
 
 
 def test_an_older_project_gains_the_inventory_table_on_open(tmp_path):

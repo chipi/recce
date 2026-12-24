@@ -174,7 +174,10 @@ project, and the whole pipeline runs with a workflow behind it.
 | Item | Status |
 |---|---|
 | Every finding of the advisor and the scientific reviewer, with its status: [the review](review-2026-12-24.md) | doing |
-| A Library in the Studio (owner, 2026-12-24): every photograph of a project in a grid, as in Lightroom; cull (reject, restore, then delete rejected to the trash; a rejected photograph is left out of every pass and recorded as omitted); act on a selection (open in Develop, set as the picture, its information, its inventory status); the same for a whole run | open: next |
+| A Library in the Studio (owner, 2026-12-24): every photograph of a project in a grid, as in Lightroom; cull (reject, restore, then delete rejected to the trash; a rejected photograph is left out of every pass and recorded as omitted); act on a selection (open in Develop, set as the picture, its information, its inventory status); the same for a whole run | done: the grid, culling with undo, delete rejected to the trash and back, a run to the trash, the detail pane, the inventory on runs and jobs, Verify the originals; checked together on a throwaway Studio; open: on the owner's real projects, 20,000 photographs, Safari and Firefox |
+| A full pass without phone poses brings home no cameras: on camera and RAW projects the Live view's cameras, points and gap pins sit wrongly against the model, a splat cannot open from a photograph's position, and filmstrip thumbnails lie sideways | open: next |
+| A culled photograph sent again by a phone to a run still open is stored again, unflagged | open |
+| The intermittent failure of the split-print test (twice in whole-suite runs, never alone): cause not found; a cut that comes out open is tried again beside it | open |
 | A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points; named reference points | open |
 | Scale from markers states its uncertainty; several bars with one held back as a check | open |
 | An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: built except the Studio's screens for the inventory |

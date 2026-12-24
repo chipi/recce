@@ -7,6 +7,7 @@
   import { clearFrame, frame, prefs, setServer } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
   import JobProgress from '#lib/live/JobProgress.svelte';
+  import JobInventory from '#lib/JobInventory.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -122,6 +123,7 @@
           error={j.error}
           oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
         />
+        {#if j.job_id}<JobInventory project={info.id} job={j.job_id} state={j.state} />{/if}
         <dl class="kv facts">
           {#if j.created_at}<dt>Started</dt><dd>{when(j.created_at)}</dd>{/if}
           {#if j.server}<dt>Server</dt><dd>{j.server}</dd>{/if}

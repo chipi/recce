@@ -36,7 +36,7 @@ _ARCHIVE_FAULTS = (
     zipfile.BadZipFile, zlib.error, lzma.LZMAError, sqlite3.Error,
 )  # fmt: skip
 
-PROJECT_SCHEMA = 2  # 2: the inventory table (RFC-0022)
+PROJECT_SCHEMA = 3  # 2: the inventory table (RFC-0022); 3: the photograph list's columns
 # How long a connection waits for another one's write before it gives up.
 BUSY_TIMEOUT_S = 30.0
 HISTORY_LIMIT = 50
@@ -51,6 +51,7 @@ create table if not exists photos (
   run text not null, id text not null, idx integer not null, sha256 text not null,
   format text, lossy integer, width integer, height integer, taken_at text, sensor text,
   depth_file text, confidence_file text, record text not null,
+  flag text, name text, taken text, bytes integer,
   primary key (run, id)
 );
 create table if not exists priors (
@@ -77,11 +78,23 @@ create table if not exists history (
 
 # Columns added after the first catalogs were made: table -> column -> declaration.
 _ADDED_COLUMNS = {
+    "photos": {"flag": "text", "name": "text", "taken": "text", "bytes": "integer"},
     "jobs": {"stages": "text", "server_job": "text", "workflow": "text"},
     "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
 }
+# The list's columns of a photograph stored before them, from its record alone. An import's
+# capture time is in its file only and is filled later (recon.service.library_api).
+_FILL_COLUMNS = (
+    "update photos set name = coalesce(json_extract(record, '$.source_name'), id)"
+    " where name is null",
+    "update photos set bytes = json_extract(record, '$.bytes') where bytes is null",
+    "update photos set taken = strftime('%Y-%m-%dT%H:%M:%SZ',"
+    " json_extract(record, '$.wall_ns') / 1000000000, 'unixepoch')"
+    " where taken is null and json_extract(record, '$.wall_ns') > 0",
+)
 # What a project made before workflows was made with, and what a new one gets unless told.
 DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
+_picture_lock = threading.Lock()
 _migrated: set[tuple[str, int]] = set()
 _migrated_lock = threading.Lock()
 
@@ -141,6 +154,20 @@ def _import_summary(header: str | None) -> dict:
     return {"import": found} if isinstance(found, dict) else {}
 
 
+def _taken(record: dict) -> str | None:
+    """A new photograph's capture time: the import's reading of the file, else the phone's clock.
+    Empty when the sender knows none; None leaves it to be read from the file."""
+    if isinstance(record.get("taken"), str):
+        return record["taken"]
+    for key in ("wall_ns", "timestamp_ns"):
+        ns = record.get(key)
+        # Below this it is a clock that counts from a boot, not from 1970.
+        if type(ns) is int and ns > 10**18:
+            with contextlib.suppress(OverflowError, ValueError, OSError):
+                return datetime.fromtimestamp(ns / 1e9, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return ""
+
+
 def workflow_ref(found: object) -> dict:
     if (
         isinstance(found, dict)
@@ -167,6 +194,7 @@ class Project:
         self.tags: list[str] = list(meta.get("tags") or [])
         self.archived: bool = bool(meta.get("archived", False))
         self.workflow: dict = workflow_ref(meta.get("workflow"))
+        self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
         self._lock = threading.Lock()
         self._migrate()
 
@@ -232,6 +260,11 @@ class Project:
                             if "duplicate column" not in str(exc):
                                 raise
                 conn.executescript(inventory.SCHEMA)
+                for fill in _FILL_COLUMNS:
+                    conn.execute(fill)
+            from recon.project import library  # it is built on this module
+
+            library.repair(self)
             # A marker only: a project that cannot be written to still opens.
             with contextlib.suppress(OSError):
                 self._raise_schema()
@@ -243,12 +276,14 @@ class Project:
             "name": self.name,
             "created_at": self.created_at,
             "photo_count": self.photo_count(),
+            "rejected": self.rejected_count(),
             "latest_photo": self.latest_photo(),
             "tags": self.tags,
             "archived": self.archived,
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
             "thumbnail": self.thumbnail_at(),
+            "picture_pinned": self.picture_pinned,
             # The names are the workflow store's to give; the project holds only the reference.
             "workflow": {**self.workflow, "name": None, "latest_version": None},
         }
@@ -265,8 +300,26 @@ class Project:
             return None
         return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def set_thumbnail(self, jpeg: bytes) -> None:
-        atomic_write(self.thumbnail_path, jpeg)
+    def set_thumbnail(self, jpeg: bytes, pinned: bool = False) -> None:
+        """A picture a person chose is pinned; the 3D view's own then does not replace it."""
+        path = self.recce_dir / "project.json"
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            if meta.get("picture_pinned") and not pinned:
+                raise ProjectError("the project's picture is pinned")
+            atomic_write(self.thumbnail_path, jpeg)
+            if pinned:
+                atomic_write(path, json.dumps({**meta, "picture_pinned": True}, indent=2).encode())
+                self.picture_pinned = True
+
+    def clear_thumbnail(self) -> None:
+        path = self.recce_dir / "project.json"
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            meta.pop("picture_pinned", None)
+            atomic_write(path, json.dumps(meta, indent=2).encode())
+            self.thumbnail_path.unlink(missing_ok=True)
+            self.picture_pinned = False
 
     def updated_at(self) -> str:
         """When the project last changed: its catalog's last write."""
@@ -318,7 +371,9 @@ class Project:
         with self.db() as conn:
             runs = conn.execute(
                 "select r.id, r.kind, r.device, r.started_at, r.ended_at,"
-                " (select count(*) from photos p where p.run = r.id) as photos, r.header"
+                " (select count(*) from photos p where p.run = r.id) as photos,"
+                " (select count(*) from photos p where p.run = r.id and p.flag = 'rejected')"
+                " as rejected, r.header"
                 " from runs r order by r.rowid"
             ).fetchall()
             history = conn.execute(
@@ -334,6 +389,7 @@ class Project:
                     "started_at": r["started_at"],
                     "ended_at": r["ended_at"],
                     "photos": r["photos"],
+                    "rejected": r["rejected"],
                     **_import_summary(r["header"]),
                 }
                 for r in runs
@@ -344,6 +400,16 @@ class Project:
     def photo_count(self) -> int:
         with self.db() as conn:
             return conn.execute("select count(*) from photos").fetchone()[0]
+
+    def rejected_count(self) -> int:
+        with self.db() as conn:
+            sql = "select count(*) from photos where flag = 'rejected'"
+            return conn.execute(sql).fetchone()[0]
+
+    def has_photo(self, run_id: str, photo_id: str) -> bool:
+        with self.db() as conn:
+            sql = "select 1 from photos where run = ? and id = ?"
+            return conn.execute(sql, (run_id, photo_id)).fetchone() is not None
 
     def log(self, what: str, who: str = "studio", client: str | None = None) -> None:
         with self.db() as conn:
@@ -521,8 +587,8 @@ class Project:
             inventory.put(conn, scope, run_id, stored)
             conn.execute(
                 "insert into photos (run, id, idx, sha256, format, lossy, width, height,"
-                " taken_at, sensor, depth_file, confidence_file, record)"
-                " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " taken_at, sensor, depth_file, confidence_file, record, name, taken, bytes)"
+                " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     name,
@@ -537,6 +603,9 @@ class Project:
                     depth_file,
                     conf_file,
                     json.dumps(rec),
+                    str(rec.get("source_name") or name),
+                    _taken(rec),
+                    len(image),
                 ),
             )
             if pose:
@@ -814,7 +883,7 @@ class ProjectStore:
         folder name."""
         project = self.get(project_id)
         # Renditions are caches the recipes make again.
-        skip = {project.recce_dir / "renditions"}
+        skip = {project.recce_dir / "renditions", project.path / ".trash"}
         if not results:
             skip.add(project.recce_dir / "reconstructions")
         home = project.path.resolve()
@@ -847,6 +916,8 @@ class ProjectStore:
         staging.mkdir()
         try:
             folder = unpack(archive, staging)
+            # No export holds a trash; its listings would be carried out when the project opens.
+            shutil.rmtree(folder / ".trash", ignore_errors=True)
             meta_path = folder / "recce" / "project.json"
             meta = json.loads(meta_path.read_text())
             if any(p.id == meta["id"] for p in self.list()):

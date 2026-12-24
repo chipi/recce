@@ -34,14 +34,15 @@ export function projectInfo(): ProjectInfo {
 }
 
 /** The project's pages, in the order the top bar shows them. */
-export function projectTabs(id: string, path: string) {
+export function projectTabs(id: string, path: string, library = false) {
   const base = `/projects/${id}`;
   return [
-    { label: 'Live', href: base },
-    { label: 'Report', href: `${base}/report` },
-    { label: 'Jobs', href: `${base}/jobs` },
-    { label: 'Shares', href: `${base}/shares` },
-    { label: 'Import', href: `${base}/import` },
-    { label: 'Develop', href: `${base}/develop` }
+    { label: 'Live', href: base, icon: 'live' as const },
+    { label: 'Report', href: `${base}/report`, icon: 'report' as const },
+    { label: 'Jobs', href: `${base}/jobs`, icon: 'jobs' as const },
+    { label: 'Shares', href: `${base}/shares`, icon: 'shares' as const },
+    { label: 'Import', href: `${base}/import`, icon: 'import' as const },
+    ...(library ? [{ label: 'Library', href: `${base}/library`, icon: 'library' as const }] : []),
+    { label: 'Develop', href: `${base}/develop`, icon: 'develop' as const }
   ].map((t) => ({ ...t, on: t.href === base ? path === base : path.startsWith(t.href) }));
 }

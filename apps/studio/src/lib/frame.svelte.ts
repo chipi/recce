@@ -20,10 +20,13 @@ export interface Chip {
   text?: boolean;
 }
 
+export type TabIcon = 'live' | 'report' | 'jobs' | 'shares' | 'import' | 'library' | 'develop';
+
 export interface Tab {
   label: string;
   href: string;
   on: boolean;
+  icon?: TabIcon;
 }
 
 export interface Command {

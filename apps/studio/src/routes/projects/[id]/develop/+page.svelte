@@ -3,6 +3,7 @@
   // an optional look for the texture, compared with the photograph as imported.
   import { onMount, tick } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
+  import { page } from '$app/state';
   import { api, type Balance, type PhotoInfo, type DevelopPreset, type DevelopSample, type DevelopView, type KelvinTint, type LightGroup, type Recipe } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame, prefs, toggleSection } from '#lib/frame.svelte.ts';
@@ -247,7 +248,12 @@
     else error = `The presets did not load: ${(p.reason as Error).message}`;
     if (d.status === 'fulfilled') {
       view = d.value;
-      groupId = d.value.groups[0]?.id ?? '';
+      // A link from the Library names a group and a photograph of it.
+      const asked = page.url.searchParams;
+      const from = d.value.groups.find((g) => g.id === asked.get('group'));
+      const one = asked.get('photo');
+      if (from && one) picked[from.id] = one;
+      groupId = (from ?? d.value.groups[0])?.id ?? '';
     } else error = `The light groups did not load: ${(d.reason as Error).message}`;
   }
 
@@ -511,7 +517,7 @@
                 <ul class="facts">
                   <li><b>{facts.width} × {facts.height}</b> pixels · <b>{facts.megapixels}</b> MP · {facts.format}{facts.raw ? ' (RAW)' : ''} · {formatSize(facts.bytes / 1e6)}</li>
                   {#if facts.camera || facts.lens}<li><b>{facts.camera ?? 'Camera unknown'}</b>{facts.lens ? ` · ${facts.lens}` : ''}</li>{/if}
-                  {#if exposure.length}<li>{#each exposure as part, k (part)}{#if k} · {/if}<b>{part}</b>{/each}</li>{/if}
+                  {#if exposure.length}<li>{#each exposure as part, k (part)}{#if k}{' · '}{/if}<b>{part}</b>{/each}</li>{/if}
                   {#if facts.taken}<li>Taken <b>{facts.taken.replace('T', ' ')}</b></li>{/if}
                 </ul>
               {:else}

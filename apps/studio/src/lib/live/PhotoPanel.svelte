@@ -24,9 +24,15 @@
     {#if typeof cam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{cam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
   </dl>
   <p class="note">
-    {isConfirmed(cam)
-      ? "Confirmed by the images: points triangulated at the phone's poses land on this photograph."
-      : 'The phone placed this photograph; the images have not confirmed it. The held list says why.'}
+    {#if cam.placed_by === 'device'}
+      {isConfirmed(cam)
+        ? "Confirmed by the images: points triangulated at the phone's poses land on this photograph."
+        : 'The phone placed this photograph; the images have not confirmed it. The held list says why.'}
+    {:else}
+      {isConfirmed(cam)
+        ? 'Confirmed by the images: points triangulated from the photographs land on this one.'
+        : 'The images have not confirmed this photograph. The held list says why.'}
+    {/if}
   </p>
 </Panel>
 

@@ -12,13 +12,15 @@ one, in the order of the first build's path:
 
 | Surface | IA anchor | Visual ground truth |
 |---|---|---|
-| Library | §surfaces/library | The running Studio; RC-05 §8 |
+| Projects | §surfaces/projects | The running Studio; RC-05 §8 |
 | Pairing | §surfaces/pairing | The running Studio |
 | Live view | §surfaces/live | RC-M1, the running Studio |
 | Report | §surfaces/report | RC-M3, the running Studio |
 | Jobs | §surfaces/jobs | The running Studio |
 | Shares | §surfaces/shares | The running Studio; RC-M6 for the viewer |
 | Import | §surfaces/import | The running Studio |
+| Library | §surfaces/library | The running Studio: a project's photographs, culling, the trash |
+| Develop | §surfaces/develop | The running Studio |
 | Settings | §surfaces/settings | The running Studio |
 | The phone app | §surfaces/phone-capture | `apps/ios/` on a device; RC-05 §9 |
 

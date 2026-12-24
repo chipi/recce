@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -88,4 +88,15 @@ test('a node behind the server for a stage does not offer it', () => {
   assert.match(waitReason('s/dense', null, [old])!, /older than the server/);
   assert.equal(waitReason('s/dense', null, [old, node('new', 'idle')]), null);
   assert.match(waitReason('s/dense', ['x3'], [old, node('new', 'idle')])!, /None of the chosen/);
+});
+
+test('a number setting shows its range and the unit of its label', () => {
+  const f = { key: 'splat_resolution', label: 'Training size, pixels', type: 'number' as const, default: 1920 };
+  assert.deepEqual(numberField({ ...f, min: 640, max: 4096 }), { label: 'Training size', min: 640, max: 4096, hint: '640 to 4096 pixels' });
+  assert.equal(numberField(f).hint, 'pixels');
+});
+
+test('a reason that counts the attempts is not counted again', () => {
+  assert.equal(saysAttempt('attempt 3; before: x3 stopped answering, twice'), true);
+  assert.equal(saysAttempt('no node offers it'), false);
 });

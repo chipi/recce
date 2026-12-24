@@ -21,6 +21,8 @@ export class ProjectStore {
   readonly camList = $derived(this.s.order.map((k) => this.s.cams[k]));
   readonly placed = $derived(this.camList.filter((c) => c.position));
   readonly byDevice = $derived(this.camList.filter((c) => c.placed_by === 'device').length);
+  // A camera or RAW set: no pose and no depth came from a phone, so nothing is worded as if one did.
+  readonly cameraOnly = $derived(this.s.received > 0 && this.byDevice === 0 && !this.s.surface);
   readonly confirmed = $derived(this.camList.filter(isConfirmed));
   readonly reprojection = $derived(median(this.confirmed.map((c) => c.reprojection_px).filter((x): x is number => typeof x === 'number')));
   readonly perRun = $derived(

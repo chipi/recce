@@ -273,7 +273,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "9",
+            "10",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             outputs=("datasheet",),

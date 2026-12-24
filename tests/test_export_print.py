@@ -146,3 +146,25 @@ def test_a_shell_on_its_base_has_no_part_thinner_than_the_wall():
     spec = export.PrintSpec(size_mm=150, wall_mm=3)
     _, report = export.export(mesh.export(file_type="glb"), "m", ["stl"], spec, up="z")
     assert report["print"]["thinner_than_wall"] is False
+
+
+def test_a_cut_that_comes_out_open_is_tried_again_beside_it(monkeypatch):
+    """A capped cut can come out open on a degenerate cross-section; a closed piece is tried for
+    a little to either side before the print is called open."""
+    box = trimesh.creation.box(extents=(100, 40, 40))
+    real = trimesh.intersections.slice_mesh_plane
+    origins = []
+
+    def leaky_first(mesh, normal, origin, **kw):
+        origins.append(float(np.dot(origin, np.abs(normal))))
+        cut = real(mesh, normal, origin, **kw)
+        if len(origins) == 1:
+            cut = trimesh.Trimesh(cut.vertices, cut.faces[:-1], process=False)
+        return cut
+
+    monkeypatch.setattr(trimesh.intersections, "slice_mesh_plane", leaky_first)
+    unit = np.eye(3)[0]
+    part = export._cut(box, 0.0 * unit, unit)
+    assert part.is_watertight
+    assert len(origins) == 2 and origins[1] != origins[0]
+    assert abs(origins[1] - origins[0]) < 0.01 * 100

@@ -113,6 +113,17 @@ def _sfm_limits(sfm: dict) -> list[str]:
     return limits
 
 
+def _frame(snapshot: dict, sfm: dict) -> dict:
+    """The datasheet's `frame`. The preview's own frame has no up for a set without a phone's
+    gravity; when the pass turned the model upright, up is +z, whatever the preview knew."""
+    frame = snapshot.get("frame")
+    if not isinstance(frame, dict):
+        return {}
+    if frame.get("up") is None and sfm.get("upright", {}).get("determined") is True:
+        frame = {**frame, "up": "+z"}
+    return {"frame": frame}
+
+
 def _made_from(snapshot: dict) -> dict:
     """The datasheet's `inputs`: what the model was made from, by hash, and what was left out
     (RFC-0022). The Studio's list, printed as given; nothing when it sent none."""
@@ -217,8 +228,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     sheet.update(_made_from(snapshot))
     if sfm:
         sheet["sfm"] = sfm
-    if "frame" in snapshot:
-        sheet["frame"] = snapshot["frame"]
+    sheet.update(_frame(snapshot, sfm))
     out = workdir / "datasheet.json"
     out.write_text(json.dumps(sheet, indent=2))
     return {"datasheet": out}

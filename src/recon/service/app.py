@@ -43,10 +43,19 @@ from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import workflows as wf
-from recon.project import Project, ProjectError, ProjectStore, inventory, new_id
+from recon.project import Project, ProjectError, ProjectStore, inventory, library, new_id
 from recon.project.store import CopyMismatchError, atomic_write
 from recon.safe import UnsafeNameError, safe_name
-from recon.service import catalogs_api, client_json, develop_api, install, integrity, renditions
+from recon.service import (
+    catalogs_api,
+    client_json,
+    develop_api,
+    install,
+    integrity,
+    library_api,
+    renditions,
+    thumbnails,
+)
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
@@ -88,6 +97,7 @@ from recon.service.preview_api import (
     normalize_convention,
 )
 from recon.service.runtime import ProjectRuntime
+from recon.service.thumbnails import LARGE_THUMB_PX, THUMB_PX
 from recon.service.tls import TlsIdentity
 
 try:  # HEIC needs the opener; PNG and JPEG do not
@@ -98,8 +108,6 @@ except ImportError:  # pragma: no cover
     pass
 
 log = logging.getLogger("recon.service")
-# Long side of a scene thumbnail: enough to recognise a photograph in a camera frustum.
-THUMB_PX = 192
 
 MAX_UPLOAD_BYTES = limits.PHOTOGRAPH_BYTES
 MAX_IMPORT_PHOTOS = limits.PHOTOGRAPHS
@@ -484,7 +492,8 @@ def store_upload(
                 return {"photo_id": held_id, "sha256": sha}, False
         idx = record.get("index")
         if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
-            idx = max((k[0] for k in keys), default=0) + 1
+            used = max((k[0] for k in keys), default=0)
+            idx = max(used, library.highest_culled_index(project, run_id)) + 1
         if any(k[0] == idx for k in keys):
             raise HTTPException(409, f"index {idx} is taken by another photograph")
         if len(keys) >= limits.PHOTOGRAPHS:
@@ -818,7 +827,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
-        return _described(workflows, project_of(project_id).detail())
+        project = project_of(project_id)
+        detail = project.detail()
+        if (rt := runtimes.get(str(project.path))) is not None:
+            detail["preview_stale"] = rt.stale(library.rejected_keys(project))
+        else:
+            detail["preview_stale"] = False
+        return _described(workflows, detail)
 
     # The catalog (owner, 2026-12-24): rename, tag, archive, delete, export and import.
 
@@ -874,7 +889,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     thumbnail_max = 2 << 20
 
     @protected.put("/projects/{project_id}/thumbnail", dependencies=owner)
-    async def thumbnail_put(project_id: str, request: Request) -> dict:
+    async def thumbnail_put(project_id: str, request: Request, pinned: bool = False) -> dict:
         project = project_of(project_id)
         body = bytearray()
         async for chunk in request.stream():
@@ -883,8 +898,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 break
         if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
             raise HTTPException(422, "a JPEG of at most 2 MB")
-        await run_in_threadpool(project.set_thumbnail, bytes(body))
-        return {"thumbnail": project.thumbnail_at()}
+        try:
+            await run_in_threadpool(project.set_thumbnail, bytes(body), pinned)
+        except ProjectError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"thumbnail": project.thumbnail_at(), "picture_pinned": project.picture_pinned}
+
+    @protected.delete("/projects/{project_id}/thumbnail", dependencies=owner)
+    def thumbnail_delete(project_id: str) -> dict:
+        project = project_of(project_id)
+        project.clear_thumbnail()
+        return {"thumbnail": None, "picture_pinned": False}
 
     @protected.get("/projects/{project_id}/thumbnail")
     def thumbnail_get(project_id: str) -> FileResponse:
@@ -1067,10 +1091,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         else:
             rt.publish("photo_received", {"photo_id": photo["photo_id"]})
             rt.submit_photo(photo["path"], photo["record"], run_id, run["pose_convention"])
+        # As verified as its weakest file.
+        status = "verified" if set(statuses.values()) == {"verified"} else "unverified"
         return {
             "photo_id": photo["photo_id"],
             "sha256": photo["sha256"],
-            "status": "verified" if new else "duplicate",
+            "status": status if new else "duplicate",
             "files": integrity.answer_files(parts, hashes, statuses),
         }
 
@@ -1095,6 +1121,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if listed is None:
                 raise HTTPException(422, "manifest.sha256 is a list of the photographs' hashes")
             stored = {p["sha256"] for p in project.photos(run_id)}
+            # What the person deleted meanwhile arrived, and is not asked for again.
+            listed -= {s for r, s in library.culled(project, run_id) if r == "image"} - stored
             if listed != stored:
                 # The phone's queue survives a lost connection; this is where an unsent photo shows.
                 raise HTTPException(
@@ -1156,7 +1184,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         sha = hashlib.sha256(data).hexdigest()
         if sha in known:
             return "duplicates", None, sha
-        record: dict = {"source_name": source_name}
+        record: dict = {"source_name": source_name, "taken": iso(capture_time(path)) or ""}
         k = _intrinsics(path, data, size)
         if k is not None:
             record["intrinsics"] = k
@@ -2158,6 +2186,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, "server must be an http(s) URL")
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
+        if project.photo_count() == project.rejected_count():
+            raise HTTPException(409, "every photograph of the project is rejected")
         if project.running_job():
             raise HTTPException(409, "a job is already running for this project")
         ref = dict(project.workflow)
@@ -2330,13 +2360,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @api.get(
         "/projects/{project_id}/thumbs/{run_id}/{photo_id}", dependencies=[Depends(require_auth)]
     )
-    def thumb(project_id: str, run_id: str, photo_id: str) -> FileResponse:
-        """A small JPEG of one photograph for the scene; made on this machine, cached."""
+    def thumb(project_id: str, run_id: str, photo_id: str, size: int = THUMB_PX) -> FileResponse:
+        """A small JPEG of one photograph; made on this machine at first request, cached."""
+        if size not in (THUMB_PX, LARGE_THUMB_PX):
+            raise HTTPException(422, f"a thumbnail is {THUMB_PX} or {LARGE_THUMB_PX} px")
         project = project_of(project_id)
         # Only names the catalog holds: never a path built from the request.
         run_of(project, run_id)
-        known = {p["id"] for p in project.photos(run_id)}
-        if photo_id not in known:
+        if not project.has_photo(run_id, photo_id):
             raise HTTPException(404, "no such photograph")
         try:
             developed = renditions.developed_path(
@@ -2344,20 +2375,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             )
         except Exception as exc:  # LibRaw's errors have no common base with OSError
             raise HTTPException(404, "the photograph cannot be read") from exc
-        name = Path(photo_id).stem
-        if developed is not None:
-            name += "-" + developed.parent.parent.name.split("-")[0]
-        out = project.path / "recce" / "thumbs" / run_id / f"{name}.jpg"
+        recipe = None if developed is None else developed.parent.parent.name.split("-")[0]
+        name = thumbnails.name_of(Path(photo_id).stem, size, recipe)
+        out = project.path / "recce" / "thumbs" / run_id / name
         if not out.is_file():
             source = developed or renditions.original_path(project, run_id, photo_id)
-            limits.check_pixels(source, what="the photograph")
-            with Image.open(source) as im:
-                im = im.convert("RGB")
-                im.thumbnail((THUMB_PX, THUMB_PX))
-                buf = io.BytesIO()
-                im.save(buf, "JPEG", quality=80)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(out, buf.getvalue())
+            thumbnails.make(source, out, size)
         # The address stays when the recipe changes, so a developed one is asked for again.
         headers = {"Cache-Control": "no-cache"} if developed else None
         return FileResponse(out, media_type="image/jpeg", headers=headers)
@@ -2467,6 +2490,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
+    library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
 
     api.include_router(protected)
     app.include_router(api)

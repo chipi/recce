@@ -1,0 +1,39 @@
+"""A small JPEG of one photograph, in the sizes the scene and the Library ask for."""
+
+from __future__ import annotations
+
+import io
+import threading
+from pathlib import Path
+
+from PIL import Image
+
+from recon import limits
+from recon.project.store import atomic_write
+
+# Long side: enough to recognise a photograph in a camera frustum, and for a large grid cell.
+THUMB_PX = 192
+LARGE_THUMB_PX = 512
+# A large grid asks for dozens at once, each decoding a whole photograph.
+_slots = threading.Semaphore(3)
+
+
+def name_of(stem: str, size: int, recipe: str | None) -> str:
+    """The cache file's name; `recipe` last, where the pruning of old recipes reads it."""
+    name = stem if size == THUMB_PX else f"{stem}_{size}"
+    return f"{name}-{recipe}.jpg" if recipe else f"{name}.jpg"
+
+
+def make(source: Path, out: Path, size: int) -> None:
+    with _slots:
+        if out.is_file():
+            return
+        limits.check_pixels(source, what="the photograph")
+        with Image.open(source) as im:
+            im.draft("RGB", (size, size))  # a JPEG is decoded no larger than needed
+            small = im.convert("RGB")
+        small.thumbnail((size, size))
+        buf = io.BytesIO()
+        small.save(buf, "JPEG", quality=80)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(out, buf.getvalue())

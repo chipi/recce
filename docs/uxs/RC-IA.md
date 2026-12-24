@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.2 · 2026-12-24
+> Status · v0.3 · 2026-12-24
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -23,18 +23,55 @@ model" card.
 
 | Anchor | Surface | Route or place | Status |
 |---|---|---|---|
-| §surfaces/library | Library | `/` | Built |
+| §surfaces/projects | Projects | `/` | Built |
 | §surfaces/pairing | Pair a phone | `/pairing` | Built (code and address; QR planned) |
 | §surfaces/live | Live view | `/projects/{id}` | Built |
 | §surfaces/report | Report | `/projects/{id}/report` | Built, partial |
 | §surfaces/jobs | Jobs | `/projects/{id}/jobs` | Built |
 | §surfaces/shares | Shares | `/projects/{id}/shares` | Built: anonymous or protected, expiry, views |
 | §surfaces/import | Import | `/projects/{id}/import` | Built: folder, card or volume |
+| §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
+| §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
 | §surfaces/settings | Settings | `/settings` | Built |
 | §surfaces/phone-capture | The phone app: pair, projects, capture, settings | `apps/ios/` | Built |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
+
+## Library
+
+A project's photographs in one grid (§surfaces/library).
+
+- **Show:** one run or all of them; All, Picks or Rejected, each with its count for the chosen run
+  and search; "Needs attention" (held by the preview, or a damaged file), with its count; a search
+  by name; sorted by time taken, name or run; a thumbnail size, with or without names.
+- **Cull:** rejecting marks a photograph and removes nothing; a full pass leaves it out. Restore
+  takes the mark off, and Undo follows each change.
+- **Details:** one photograph larger, what its file says, its run, whether each of its files
+  arrived whole, and why it needs attention. A pane beside the grid; a sheet from the bottom below
+  900 px.
+- **Act on a selection:** reject, restore, open in Develop, set as the project's picture, select
+  the whole run.
+- **Trash:** "Delete rejected" and "Delete this run" move photographs to the project's trash; each
+  delete is a batch that is put back whole, or deleted for good.
+- **Verify the originals:** reads every original again and names those that no longer match or are
+  missing.
+- A picture set here stays until "Use the 3D view as the picture" in the project's menu on
+  Projects (§surfaces/projects).
+
+| Key | Does |
+|---|---|
+| Arrows, Page Up, Page Down, Home, End | Move the focus; with Shift, extend the selection |
+| Space | Select or unselect the focused photograph |
+| Cmd+A or Ctrl+A | Select everything the filter shows |
+| X | Reject |
+| U | Restore |
+| Enter | Details |
+| D | Open in Develop |
+| Esc | Clear the selection; with none, close the details |
+
+A click selects one, Shift-click a range, Cmd-click or Ctrl-click adds or removes one, and a
+double click opens the details.
 
 ## Topbar patterns
 
@@ -42,14 +79,14 @@ The top bar is contextual, not a global menu of surfaces (RC-05 §5).
 
 | Anchor | Pattern | Holds |
 |---|---|---|
-| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs (Live, Report, Jobs, Shares, Import), the state chips (run, preview or full pass, scale), the command palette, the theme, the Studio token |
-| §topbar-patterns/library | In the library and settings | The location, the command palette, the theme, the Studio token |
+| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Import, Library, Develop; below 1,440 px the icon alone, named by its tooltip), the state chips (run, preview or full pass, scale), the command palette, the theme, the Studio token |
+| §topbar-patterns/projects | On Projects and settings | The location, the command palette, the theme, the Studio token |
 
 A 401 from the engine opens the token prompt on any page.
 
 ## Navigation
 
-- From the library a person opens a project, creates one, or opens pairing or settings.
+- From Projects a person opens a project, creates one, or opens pairing or settings.
 - Inside a project the tabs move between pages; the scene's selection and the timeline's cursor
   belong to the Live page and reset elsewhere.
 - Every action on a page is a verb in the command palette (Cmd+K or Ctrl+K). The palette lists the
@@ -60,11 +97,11 @@ A 401 from the engine opens the token prompt on any page.
 
 | Path | Surface |
 |---|---|
-| `/` | Library |
+| `/` | Projects |
 | `/pairing` | Pair a phone |
 | `/settings` | Settings |
 | `/projects/{id}` | Live view |
-| `/projects/{id}/report`, `/jobs`, `/shares`, `/import` | A project's other pages |
+| `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
 
 The app is a single-page build with a fallback page, because project ids are runtime data. The API
 sits beside it at `/api/v1` ([RC-TA](../adr/RC-TA.md#contracts)).
@@ -120,6 +157,7 @@ hint goes in the control's title, not in a sentence beside it.
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
 | The Recce server address | Browser `localStorage` | `recce.studio.server` |
 | The phone's Studio token | The phone's Keychain | |
+| The Library's view: thumbnail size (`size`), names shown (`names`), the key hint (`hint`) | Browser `localStorage` | `recce.studio.library` |
 | A project's content | The project folder and its catalog | RC-03 §3 |
 
 ## Entry points
@@ -134,13 +172,16 @@ hint goes in the control's title, not in a sentence beside it.
 
 ```mermaid
 flowchart LR
-  LIB[Library] --> PRJ[Project: Live]
-  LIB --> PAIR[Pair a phone]
-  LIB --> SET[Settings]
+  PROJ[Projects] --> PRJ[Project: Live]
+  PROJ --> PAIR[Pair a phone]
+  PROJ --> SET[Settings]
   PRJ --> REP[Report]
   PRJ --> JOB[Jobs]
   PRJ --> SHR[Shares]
   PRJ --> IMP[Import]
+  PRJ --> LIB[Library]
+  PRJ --> DEV[Develop]
+  LIB --> DEV
   SHR -. publishes .-> VIEW[Share viewer]
   PH[Phone app] -. photographs .-> PRJ
 ```
@@ -154,6 +195,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.3, 2026-12-24.** The Library tab of a project, its keys and stored view; tabs with icons;
+  the projects page is called Projects (owner).
 - **v0.2, 2026-12-24.** Controls: one control for an exclusive choice, sliders that fill from
   zero, one height in a row, icons and colour before words (owner).
 - **v0.1, 2026-12-23.** First version, from RC-05 and the Studio's routes.

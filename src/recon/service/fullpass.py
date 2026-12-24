@@ -27,7 +27,7 @@ import pi_heif
 from PIL import Image, ImageOps
 
 from recon import develop, limits
-from recon.project import Project, inventory
+from recon.project import Project, inventory, library
 from recon.service import renditions
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
@@ -313,7 +313,7 @@ def _record_job(project: Project, job_id: str | None, rows: list[dict]) -> None:
         inventory.put(conn, "job", job_id, rows)
 
 
-def _check_originals(project: Project, publish, job_id: str | None) -> set:
+def _check_originals(project: Project, photos: list[dict], publish, job_id: str | None) -> set:
     """Every stored file against its hash, before anything is sent. A changed one stops the
     pass; returns the (run, photograph, role) of those that are gone."""
 
@@ -321,7 +321,7 @@ def _check_originals(project: Project, publish, job_id: str | None) -> set:
         if done % 25 == 0:  # lets a cancel in
             publish("running", 0.0)
 
-    found = inventory.verify_files(project, progress)
+    found = inventory.verify_files(project, progress, photos)
     if wrong := found["mismatch"]:
         inventory.record_verification(project, found)
         rows = [
@@ -352,10 +352,13 @@ def job_inputs(
     job_id: str | None = None,
 ) -> dict:
     """Upload what the job needs; returns the `inputs` of the job."""
-    photos = project.photos()
-    if not photos:
+    stored = project.photos()
+    if not stored:
         raise ServerError("the project has no photographs")
-    gone = _check_originals(project, publish, job_id)
+    photos = [p for p in stored if p["flag"] != library.REJECTED]
+    if not photos:
+        raise ServerError("every photograph of the project is rejected")
+    gone = _check_originals(project, photos, publish, job_id)
     asked = snapshot.get("working") or {}
     has_depth = any(p["depth_file"] for p in photos)
     long_side = _working_size(asked.get("long_side"), has_depth)
@@ -393,6 +396,9 @@ def job_inputs(
                     "tracking_state": rec.get("tracking_state"),
                 }
             )
+    for p in stored:
+        if p["flag"] == library.REJECTED:
+            sent.leave_out(p, library.REJECTED_REASON)
     _record_job(project, job_id, sent.rows)
     inputs: dict = {
         "intrinsics": put_blob(client, _json_bytes(intrinsics)),
@@ -414,7 +420,9 @@ def job_inputs(
 
 
 def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
-    if not (omitted := inputs.get("omitted")):
+    # What the person rejected was not meant to go in: it is no failure of the pass.
+    listed = inputs.get("omitted") or []
+    if not (omitted := [o for o in listed if o["reason"] != library.REJECTED_REASON]):
         return
     total = len(inputs["working_images"]) + len(omitted)
     said = f"{len(omitted)} of {total} photographs could not be prepared and are left out"

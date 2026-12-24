@@ -245,6 +245,7 @@
           <button role="menuitem" onclick={() => ((dialog = { kind: 'tags', p, value: (p.tags ?? []).join(', ') }), (menu = null))}>Tags</button>
           {#if workflows.length}<button role="menuitem" onclick={() => ((dialog = { kind: 'workflow', p, value: p.workflow?.id ?? '' }), (menu = null))}>Workflow…</button>{/if}
           <button role="menuitem" onclick={() => act(() => api.editProject(p.id, { archived: !p.archived }), p.archived ? 'Reopen' : 'Archive')}>{p.archived ? 'Reopen' : 'Archive'}</button>
+          {#if p.picture_pinned}<button role="menuitem" onclick={() => act(() => api.clearThumbnail(p.id), 'Picture')}>Use the 3D view as the picture</button>{/if}
           <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, true), 'Export')}>Export with results</button>
           <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, false), 'Export')}>Export photographs only</button>
           <button role="menuitem" class="danger" onclick={() => ((dialog = { kind: 'delete', p, value: '' }), (menu = null))}>Delete…</button>

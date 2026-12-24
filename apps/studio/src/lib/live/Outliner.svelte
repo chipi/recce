@@ -39,8 +39,10 @@
   const rows = $derived.by(() => {
     // The points buffer is not reactive; its tick is.
     void store.pointsTick;
+    const surface = { key: 'surface' as const, label: fullMesh ? 'Full pass mesh' : "Surface from the phone's depth", swatch: 'var(--sw-surface)', count: s.surface && !fullMesh ? `v${s.surface.version}` : '' };
     return [
-    { key: 'surface' as const, label: fullMesh ? 'Full pass mesh' : "Surface from the phone's depth", swatch: 'var(--sw-surface)', count: s.surface && !fullMesh ? `v${s.surface.version}` : '' },
+    // Without a phone's depth the preview draws no surface: there is no layer to show.
+    ...(fullMesh || !store.cameraOnly ? [surface] : []),
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.placed.length) },
     { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.openGaps.length) },
     { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: (store.points.xyz.length / 3).toLocaleString() }
@@ -73,7 +75,7 @@
 <Panel title="Photographs">
   <dl class="kv">
     <dt>Received</dt><dd>{s.received}</dd>
-    <dt>Placed by the phone</dt><dd>{store.byDevice}</dd>
+    {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd>{store.byDevice}</dd>{/if}
     <dt>Confirmed by the images</dt><dd>{store.confirmed.length}</dd>
     <dt>Reprojection error, median</dt><dd>{#if store.reprojection === null}<span class="unit">none yet</span>{:else}{store.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
     {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}

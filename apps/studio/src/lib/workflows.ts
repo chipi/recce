@@ -91,3 +91,14 @@ export function usedWords(used: UsedBy, elsewhere = 0): string {
   const n = Object.values(used).flat().length;
   return `used by ${n} ${n === 1 ? 'project' : 'projects'}${elsewhere > 0 ? ` +${elsewhere} in other catalogs` : ''}`;
 }
+
+/** A stage's reason that already counts the attempts, so the count is not said twice. */
+export const saysAttempt = (reason?: string) => !!reason && /\battempt \d+/.test(reason);
+
+/** A number setting's label, its bounds, and the hint beside it: the range, with the label's unit. */
+export function numberField(f: SettingSpec): { label: string; min?: number; max?: number; hint: string } {
+  const [label, unit] = f.label.split(', ', 2);
+  const { min, max } = f;
+  const hint = min === undefined || max === undefined ? (unit ?? '') : `${min} to ${max}${unit ? ` ${unit}` : ''}`;
+  return { label, min, max, hint };
+}

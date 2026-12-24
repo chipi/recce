@@ -26,6 +26,13 @@
   import { catalogs, followCatalogs } from '#lib/catalogs.svelte.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import { untrack } from 'svelte';
+  import Images from 'phosphor-svelte/lib/ImagesIcon';
+  import Broadcast from 'phosphor-svelte/lib/BroadcastIcon';
+  import ChartBar from 'phosphor-svelte/lib/ChartBarIcon';
+  import ListChecks from 'phosphor-svelte/lib/ListChecksIcon';
+  import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
+  import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
+  import Faders from 'phosphor-svelte/lib/FadersIcon';
   import CaretRight from 'phosphor-svelte/lib/CaretRightIcon';
 
   let { children } = $props();
@@ -113,6 +120,7 @@
       runCommand(shown[active]);
     }
   }
+  const tabIcons = { live: Broadcast, report: ChartBar, jobs: ListChecks, shares: ShareNetwork, import: DownloadSimple, library: Images, develop: Faders };
   const nav = [
     { href: '/', label: 'Projects', icon: Folders },
     { href: '/pairing', label: 'Pair a phone', icon: DeviceMobile },
@@ -143,7 +151,7 @@
     </nav>
     {#if frame.tabs.length}
       <nav class="tabs" aria-label="Project pages">
-        {#each frame.tabs as t (t.href)}<a href={t.href} class={[t.on && 'on']} aria-current={t.on ? 'page' : undefined}>{t.label}</a>{/each}
+        {#each frame.tabs as t (t.href)}<a href={t.href} class={[t.on && 'on']} aria-current={t.on ? 'page' : undefined} title={t.label}>{#if t.icon}<Icon of={tabIcons[t.icon]} size={14} on={t.on} />{/if}<span class="tablabel">{t.label}</span></a>{/each}
       </nav>
     {/if}
     {#if frame.chips.length}
@@ -249,16 +257,19 @@
   .crumbs a { color: var(--text-dim); }
   .crumbs a:hover { color: var(--text); text-decoration: none; }
   .crumbs b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  /* With the project's pages beside them the crumbs give way, the name ending in dots. */
+  .crumbs:has(~ .tabs) { flex-shrink: 1; }
+  .crumbs:has(~ .tabs) a { overflow: hidden; text-overflow: ellipsis; }
   .crumbs .sep { color: var(--text-faint); display: inline-flex; }
   .crumbs .nav { position: relative; display: inline-flex; align-items: center; gap: var(--sp-1); height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-2); }
   .crumbs .nav:hover { background: var(--bg-hover); }
   .crumbs .nav.on { color: var(--text); background: var(--bg-field); }
   .tabs { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; flex: none; }
-  .tabs a { height: 24px; display: inline-flex; align-items: center; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim); transition: background var(--dur-fast), color var(--dur-fast); }
+  .tabs a { position: relative; height: 24px; display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim); transition: background var(--dur-fast), color var(--dur-fast); }
   .tabs a:hover { color: var(--text); text-decoration: none; }
   .tabs a.on { background: var(--bg-raised); color: var(--text); box-shadow: var(--seg-shadow); }
     /* Chips give way first: whole chips drop off the end, never half of one. */
-  .chips { display: flex; flex-wrap: wrap; height: 24px; gap: var(--sp-2); align-items: center; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+  .chips { display: flex; flex-wrap: wrap; height: 24px; gap: var(--sp-2); align-items: center; min-width: 0; overflow: hidden; flex: 0 1000 auto; }
   .grow { flex: 1; }
   .iconbtn.warn { color: var(--warn-ink); }
   a.iconbtn:hover { text-decoration: none; }
@@ -285,12 +296,23 @@
   @media (max-width: 1400px) {
     .chips :global(.chip:nth-child(n + 3)) { display: none; }
   }
+  /* The project's pages show their icons alone here; the breadcrumbs keep their room. */
+  @media (max-width: 1439px) {
+    .tabs ~ .search .label { display: none; }
+    .tabs a { min-width: 32px; justify-content: center; padding: 0 var(--sp-2); }
+    .tablabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
   @media (max-width: 1100px) {
     .search .label { display: none; }
     .chips { display: none; }
   }
   @media (max-width: 960px) {
     .navlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  @media (max-width: 900px) {
+    .crumbs:has(~ .tabs) :is(.more, .sep) { display: none; }
+    .crumbs:has(~ .tabs) { max-width: none; }
+    .tabs ~ .search .kbd { display: none; }
   }
   @media (max-width: 700px) {
     .top { gap: var(--sp-2); padding: 0 var(--sp-3); }
@@ -304,7 +326,6 @@
     .shell { grid-template-rows: auto minmax(0, 1fr); }
     .top { flex-wrap: wrap; min-height: 48px; }
     .tabs { order: 1; flex: 1 0 100%; justify-content: space-between; overflow-x: auto; margin-bottom: var(--sp-2); }
-    .tabs a { padding: 0 var(--sp-2); }
   }
   /* The bar's icons stay on one row down to a 390 px phone. */
   @media (max-width: 440px) {

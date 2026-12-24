@@ -4,6 +4,8 @@
   // The engine reads the folder itself; nothing is uploaded through the browser.
   import { onMount } from 'svelte';
   import { api, ApiError, type ImportAnswer, type ImportRun, type ImportSource, type WorkflowSummary } from '#lib/api.ts';
+  import type { InventoryCounts } from '#lib/inventory.ts';
+  import InventoryLine from '#lib/InventoryLine.svelte';
   import { importError, sumImports } from '#lib/importing.ts';
   import ImportResult from '#lib/ImportResult.svelte';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
@@ -70,6 +72,20 @@
     }
   }
   const runs = $derived([...(info.detail?.runs ?? [])].reverse());
+
+  // What arrived whole, asked once for each run and again when it ends.
+  let inventories = $state<Record<string, InventoryCounts>>({});
+  const askedFor = new Set<string>();
+  $effect(() => {
+    const todo = runs.filter((r) => !askedFor.has(`${r.run_id}:${r.ended_at}`));
+    for (const r of todo) askedFor.add(`${r.run_id}:${r.ended_at}`);
+    void (async () => {
+      for (const r of todo) {
+        // A Studio without the route shows nothing.
+        await api.runInventory(info.id, r.run_id).then((i) => (inventories[r.run_id] = i), () => undefined);
+      }
+    })();
+  });
 </script>
 
 <Page title="Import photographs" lede="Bring photographs already on this computer into the project. A gap of half an hour between shots starts a new run, beside the phone's captures.">
@@ -142,6 +158,7 @@
             <span class="mono">{r.photos} <span class="unit">photographs</span></span>
             <span class="faint">{r.ended_at ? when(r.started_at) : 'open'}</span>
             {#if r.import?.stored !== undefined && !shownAbove.has(r.run_id)}<div class="wide"><ImportResult counts={r.import} /></div>{/if}
+            {#if inventories[r.run_id]?.declared}<div class="wide"><InventoryLine counts={inventories[r.run_id]} /></div>{/if}
           </div>
         {/each}
       </div>

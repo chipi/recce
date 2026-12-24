@@ -16,7 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
-from recon.project import Project, ProjectError
+from recon.project import Project, ProjectError, library
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
 from recon.service import renditions
@@ -67,6 +67,12 @@ class ProjectRuntime:
         self._replay: threading.Thread | None = None
         self._replay_checked = False
         self._replay_progress: tuple[int, int] | None = None
+        # What the session has said of each photograph: ("placed"|"confirmed"|"held", reason).
+        self.states: dict[tuple[str, str], tuple[str, str | None]] = {}
+        # Rejected photographs left out when the session was rebuilt, and whether one in it
+        # has since been deleted.
+        self._excluded: set[tuple[str, str]] = set()
+        self.removed = False
         # Runs that ended while older photographs were still being replayed.
         self._ends_waiting: list[str] = []
         # Kept in memory only: a bearer token for a Recce server is not written to the project.
@@ -117,11 +123,13 @@ class ProjectRuntime:
                 # The photograph in hand must still go in; the next one tries again.
                 log.warning("cannot rebuild the preview of %s", self.project.id, exc_info=True)
                 return
+            self._excluded = {(p["run"], p["id"]) for p in photos if p["flag"] == library.REJECTED}
             stored = [
                 p
                 for p in photos
                 # Held ones were never in the preview, or failed there.
                 if "held" not in p["record"]
+                and p["flag"] != library.REJECTED
                 and p["record"].get("intrinsics")
                 and (p["run"], p["id"]) not in self._fed
             ]
@@ -168,10 +176,47 @@ class ProjectRuntime:
     def _split(self) -> bool:
         return hasattr(self._ensure_session(), "place")
 
+    def stale(self, rejected: set[tuple[str, str]]) -> bool:
+        """Whether the live preview was built from another choice of photographs."""
+        with self._count_lock:
+            if self._session is None:
+                return False
+            return self.removed or bool(rejected & self._fed) or bool(self._excluded - rejected)
+
+    def forget(self, deleted: set[tuple[str, str]]) -> None:
+        """Photographs deleted from the project: a session they are in is out of date."""
+        with self._count_lock:
+            self.removed = self.removed or bool(deleted & self._fed)
+            for key in deleted:
+                self.states.pop(key, None)
+
+    def held(self) -> dict[tuple[str, str], str]:
+        """The photographs the session holds, with why."""
+        return {
+            k: reason or "held"
+            for k, (state, reason) in list(self.states.items())
+            if state == "held"
+        }
+
+    def _note(self, event_type: str, data: dict) -> None:
+        if event_type == "photo_held":
+            if run := data.get("run_id"):
+                self.states[run, data["photo_id"]] = ("held", data.get("reason"))
+            return
+        if event_type not in ("photo_placed", "photo_registered", "photo_confirmed"):
+            return
+        cam = data.get("camera") or {}
+        key = (cam.get("run_id"), cam.get("photo_id"))
+        if event_type == "photo_confirmed":
+            self.states[key] = ("confirmed", None)
+        elif event_type == "photo_registered" or key not in self.states:
+            self.states[key] = ("placed", None)
+
     def _emit(self, events: list[dict] | None) -> None:
         # start_run returns nothing: declaring a run changes no model.
         for event in events or []:
             event_type, data = split_event(event)
+            self._note(event_type, data)
             if "latency_s" in data and "latency_ms" not in data:
                 # The preview measures seconds; the UI and the build plan speak milliseconds.
                 data["latency_ms"] = round(data["latency_s"] * 1000, 1)
@@ -213,6 +258,7 @@ class ProjectRuntime:
 
         def held(exc: Exception) -> None:
             log.exception("preview failed for %s", photo_id)
+            self.states[run_id, photo_id] = ("held", PREVIEW_ERROR)
             try:
                 self.project.hold_photo(run_id, photo_id, PREVIEW_ERROR)
             except Exception:  # the catalog failing too must not hide the event

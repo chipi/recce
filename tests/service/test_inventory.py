@@ -105,6 +105,15 @@ def test_each_file_is_answered_with_the_studios_hash_and_a_status(client, projec
 def test_an_older_phone_is_answered_unverified_for_what_it_did_not_declare(client, project, run):
     got = upload(client, project, run, 1).json()
     assert [f["status"] for f in got["files"]] == ["unverified"] * 3
+    assert got["status"] == "unverified"
+
+
+def test_a_photograph_is_as_verified_as_its_weakest_file(client, project, run):
+    parts, meta, _ = photo(1)
+    assert send(client, project, run, parts, meta).json()["status"] == "verified"
+    parts, meta, _ = photo(2)
+    del meta["depth_sha256"]
+    assert send(client, project, run, parts, meta).json()["status"] == "unverified"
 
 
 def test_a_refused_photograph_is_on_record_with_its_reason(client, project, run):
