@@ -117,3 +117,22 @@ Close-ups of the desk are mixed: a box label reads better with refined poses, a 
 reads worse. 3 to 6% does not pay for the COLMAP model (18 minutes on the living room, mostly
 feature extraction); the full pass keeps the phone's poses. The measure is ours, a single number,
 and not a standard one.
+
+### Phase 6, step 3: partners by look-at point (2026-12-24, night)
+
+`session.PARTNERS_BY = "look_at"` (`preview_run.py --partners-by`) ranks partners by the distance
+between the points the cameras look at (centre plus median LiDAR depth) within 60 degrees, instead
+of the nearest cameras within 90. Offline, the same code both ways:
+
+| Capture | Partners | Confirmed | Too few tracks | No pairs | Disagrees | Points |
+|---|---|---|---|---|---|---|
+| Desk | centre | 83 | 4 | 1 | 1 | 10,775 |
+| Desk | look_at | 83 | 4 | 1 | 1 | 10,568 |
+| Living room | centre | 366 | 116 | 35 | 12 | 38,194 |
+| Living room | look_at | 367 | 114 | 35 | 13 | 39,435 |
+
+Gate not met: no-pairs stays 35, disagrees goes up by one. The default stays `centre`. The 35
+unpaired photographs come in runs of consecutive frames (44 to 48, 54 to 57, 88 to 92, 211 to
+220), which points at what the frames show (blank surfaces, motion blur), not at which partners
+were tried; not checked yet. The next step is to look at those frames before step 4 (LightGlue),
+whose dependencies wait on the owner's go to install into the project environment.

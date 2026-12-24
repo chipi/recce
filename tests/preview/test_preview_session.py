@@ -1,3 +1,4 @@
+import dataclasses
 import math
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from recon.capture_set import CaptureSetError, PoseConvention
 from recon.gaps import GapTracker
 from recon.model import Pose
 from recon.preview import PhotoMeta, PreviewError, PreviewSession, choose_pairs
+from recon.preview import session as session_mod
 from recon.preview.types import RunHeader
 
 AZ = [20, 30, 40, 50, 60, 70]
@@ -464,6 +466,32 @@ def test_choose_pairs_uses_priors_and_skips_opposite_views():
     photos = [at(0.0), at(5.0), at(0.1, 180.0), at(0.2), at(0.3)]
     assert choose_pairs(4, photos, k=2) == [3, 0]
     assert 2 not in choose_pairs(4, photos, k=10)
+
+
+def test_look_at_partners_prefer_a_camera_seeing_the_same_place(tmp_path, monkeypatch):
+    """Two cameras side by side looking apart see less in common than two far apart looking at the
+    same spot; by look-at point the second pair wins."""
+    from PIL import Image
+
+    def at(i: int, x: float, yaw_deg: float, depth_m: float) -> PhotoMeta:
+        a = math.radians(yaw_deg)
+        rot = (
+            (math.cos(a), 0.0, -math.sin(a)),
+            (0.0, 1.0, 0.0),
+            (math.sin(a), 0.0, math.cos(a)),
+        )
+        trans = (-rot[0][0] * x, -rot[1][0] * x, -rot[2][0] * x)
+        depth = tmp_path / f"d{i}.png"
+        Image.fromarray(np.full((4, 4), int(depth_m * 1000), np.uint16)).save(depth)
+        return dataclasses.replace(meta(i, pose=Pose(rot, trans)), depth_path=depth)
+
+    # Camera 2 at x=0 looks along +z to (0, 0, 2). Camera 0 sits beside it at x=0.3 but turned
+    # 50 degrees; camera 1 is 1 m away at x=1, turned toward the same spot.
+    toward = -math.degrees(math.atan2(1.0, 2.0))
+    photos = [at(0, 0.3, 50.0, 2.0), at(1, 1.0, toward, math.hypot(1.0, 2.0)), at(2, 0.0, 0.0, 2.0)]
+    assert choose_pairs(2, photos, k=1) == [0]
+    monkeypatch.setattr(session_mod, "PARTNERS_BY", "look_at")
+    assert choose_pairs(2, photos, k=1) == [1]
 
 
 def test_choose_pairs_without_priors_takes_the_latest():

@@ -43,6 +43,10 @@ pycolmap.logging.minloglevel = 2  # COLMAP logs INFO per photo; the preview repo
 
 PAIRS_PER_PHOTO = 20
 MAX_VIEW_ANGLE_DEG = 90.0
+# Partners by "centre" (the nearest cameras) or "look_at" (the nearest points the cameras look at:
+# centre plus the photograph's median LiDAR depth along its view; matching plan step 3).
+PARTNERS_BY = "centre"
+LOOK_AT_MAX_VIEW_ANGLE_DEG = 60.0
 MAX_FEATURES = 4000
 # SIFT's first octave: -1 doubles the working image before the first octave (COLMAP's default).
 SIFT_FIRST_OCTAVE = -1
@@ -83,17 +87,44 @@ def choose_pairs(
     me = photos[index]
     earlier = [j for j in range(index) if eligible is None or j in eligible]
     if me.pose is not None:
+        look = PARTNERS_BY == "look_at"
+        max_angle = LOOK_AT_MAX_VIEW_ANGLE_DEG if look else MAX_VIEW_ANGLE_DEG
+        mine = _look_at(me) if look else me.pose.centre
         ranked = []
         for j in earlier:
             other = photos[j]
             if other.pose is None:
                 continue
-            if _angle_deg(me.pose.view_direction, other.pose.view_direction) > MAX_VIEW_ANGLE_DEG:
+            if _angle_deg(me.pose.view_direction, other.pose.view_direction) > max_angle:
                 continue
-            ranked.append((math.dist(me.pose.centre, other.pose.centre), j))
+            ranked.append((math.dist(mine, _look_at(other) if look else other.pose.centre), j))
         if ranked:
             return [j for _, j in sorted(ranked)[:k]]
     return list(earlier)[-k:]
+
+
+_DEPTH_CACHE: dict[Path, float] = {}
+# Without depth, a photograph is taken to look this far.
+LOOK_AT_DEFAULT_M = 1.5
+
+
+def _median_depth(path: Path | None) -> float:
+    if path is None:
+        return LOOK_AT_DEFAULT_M
+    if path not in _DEPTH_CACHE:
+        try:
+            d = np.asarray(Image.open(path)).astype(np.float32) / 1000.0
+            valid = d[(d > 0.1) & (d < 10)]
+            _DEPTH_CACHE[path] = float(np.median(valid)) if valid.size else LOOK_AT_DEFAULT_M
+        except OSError:
+            _DEPTH_CACHE[path] = LOOK_AT_DEFAULT_M
+    return _DEPTH_CACHE[path]
+
+
+def _look_at(photo: PhotoMeta) -> tuple[float, float, float]:
+    depth = _median_depth(photo.depth_path)
+    c, v = photo.pose.centre, photo.pose.view_direction
+    return (c[0] + v[0] * depth, c[1] + v[1] * depth, c[2] + v[2] * depth)
 
 
 def _angle_deg(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:

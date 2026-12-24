@@ -108,12 +108,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--threads", type=int, help="CPU threads (default: every core but one)")
     ap.add_argument("--first-octave", type=int, help="override SIFT's first octave (-1 upsamples)")
     ap.add_argument("--features", type=int, help="override the most SIFT features per photograph")
+    ap.add_argument("--partners-by", choices=("centre", "look_at"), help="how partners are chosen")
     args = ap.parse_args(argv)
     compute.configure(args.threads)
     if args.first_octave is not None:
         session_mod.SIFT_FIRST_OCTAVE = args.first_octave
     if args.features:
         session_mod.MAX_FEATURES = args.features
+    if args.partners_by:
+        session_mod.PARTNERS_BY = args.partners_by
     if args.limit_deg:
         device_model.CONFIRM_MAX_REPROJ_DEG = args.limit_deg
     started = time.monotonic()
