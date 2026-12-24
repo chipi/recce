@@ -31,6 +31,8 @@ Step 0), or a module's own build.
 | [RFC-0017](RFC-0017-photo-identity-in-outgoing-documents.md) | Photo identity in outgoing documents | Draft v0.1 | Owner captures |
 | [RFC-0018](RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | The first build that needs a structured model |
 | [RFC-0019](RFC-0019-robot-link.md) | The robot link | Draft v0.1 | Owner captures (robotics-lab's first real capture sets) |
+| [RFC-0020](RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | Owner captures (the desk and the living room) |
 
-The nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there are
-verifications, not questions, and have no RFC.
+The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
+are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on
+the owner's captures (2026-12-24).
