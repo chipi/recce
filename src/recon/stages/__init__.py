@@ -122,7 +122,7 @@ STAGES: dict[str, Stage] = {
             "1",
             ("cpu", "cuda"),
             _mesh_openmvs,
-            tools=("openmvs", "pycolmap"),
+            tools=("openmvs",),
             memory_base_gb=4.0,
             memory_per_photo_gb=0.02,
         ),

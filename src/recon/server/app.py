@@ -244,8 +244,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(400, str(exc)) from exc
         params = dict(body.params)
         products = params.pop("products", ["mesh_textured"])
+        if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
+            raise HTTPException(400, "params.products must be a list of product names")
         unknown = sorted(set(products) - set(PRODUCTS))
-        if not isinstance(products, list) or unknown:
+        if unknown:
             raise HTTPException(400, f"params.products: unknown {unknown}; known {list(PRODUCTS)}")
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         try:

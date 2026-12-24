@@ -108,7 +108,8 @@ Each step ends with the advisor's review and the owner's look at the result.
 
 ### Step 1: products in the pipeline (2026-12-24, morning)
 
-One Studio full pass of the desk asking for `mesh_textured`, `mesh_dense` and `splat`, with three
+One Studio full pass of the desk asking for `mesh_textured`, `mesh_dense` and `splat` (through the
+Studio's API: its pages do not offer the dense products yet; that is step 3's card), with three
 paired agents (the X3: mesh, texture, sfm, OpenMVS; the MacBook: sfm, Brush, datasheet; the DGX:
 datasheet). The server placed `sfm/colmap` and `mesh/openmvs` on the X3 and `splat/brush` on the
 MacBook; the Studio stored `mesh_textured.glb` (15.0 MB), `mesh_dense.glb` (29.9 MB, texture
@@ -128,3 +129,13 @@ Found on the way, each fixed with a commit:
   `docker run` now.
 - The dev server and Studio run as launchd services on the MacBook, so they outlive the shell's
   two-hour limit.
+
+The advisor's review of step 1 (2026-12-24): fan-out and fan-in correct; fixed since: a failed
+product now cancels its queued sibling and the job's outputs hide the datasheet's stash; the
+refusal counts only agents seen in the last three minutes (`last_seen`, set on every lease
+request); a non-list `products` is a 400, not a 500; `mesh/openmvs` no longer asks for pycolmap.
+Left: `scripts/colmap_run.py` still has its own copy of `recon.sfm`'s steps; `recon.sfm` has no
+test on a small synthetic scene; agents fetch and upload whole blobs in memory (hundreds of MB for
+the living room's model); a container's cap is the owner's cap again on top of the agent's own
+process, so together they can reach twice it; `docker` runs on the default context, which on the
+Mac mini would be the production engine (an agent there must set `DOCKER_CONTEXT=dev`).

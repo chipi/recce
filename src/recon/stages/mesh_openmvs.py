@@ -42,6 +42,8 @@ def _runner(model: Path) -> tuple[list[str], str]:
     prefix = [
         "docker", "run", "--rm", "--user", uid, *limits,
         "-e", f"LD_LIBRARY_PATH={_IMAGE_LIBS}",
+        # The text model mounted over sparse/: InterfaceCOLMAP reads text, COLMAP 4's binary adds
+        # files it skips.
         "-v", f"{model}:/w", "-v", f"{model / 'sparse_txt'}:/w/sparse",
         "-w", "/w/mvs", OPENMVS_IMAGE,
     ]  # fmt: skip

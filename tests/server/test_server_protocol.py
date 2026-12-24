@@ -321,3 +321,54 @@ def test_an_unknown_product_is_refused(server):
     body = scene.upload_scene(server)
     body["params"] = {"products": ["hologram"]}
     assert server.post(f"{B}/jobs", json=body).status_code == 400
+
+
+def test_a_failed_product_cancels_its_sibling_and_hides_the_stash(server, tmp_path, monkeypatch):
+    import dataclasses
+
+    from recon.stages import STAGES
+
+    def boom(inputs, params, workdir):
+        raise RuntimeError("no GPU today")
+
+    fakes = {
+        "sfm/colmap": _fake_stage({"sfm_tar": b"tar", "sfm_stats": b"{}"}),
+        "mesh/openmvs": boom,
+        "splat/brush": _fake_stage({"splat_ply": b"ply"}),
+    }
+    for name, fn in fakes.items():
+        monkeypatch.setitem(STAGES, name, dataclasses.replace(STAGES[name], fn=fn))
+    every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "splat/brush",
+             "datasheet/full"]  # fmt: skip
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
+    agent.register()
+    body = scene.upload_scene(server)
+    body["params"] = {"products": ["mesh_textured", "mesh_dense", "splat"]}
+    job = server.post(f"{B}/jobs", json=body).json()["job_id"]
+    while agent.run_once():
+        pass
+    state = server.get(f"{B}/jobs/{job}").json()
+    assert state["state"] == "failed" and "no GPU today" in state["error"]
+    by_stage = {s["stage"]: s["state"] for s in state["stages"]}
+    assert by_stage["mesh/openmvs"] == "failed" and by_stage["splat/brush"] == "cancelled"
+    assert "_datasheet" not in state["outputs"]
+
+
+def test_products_must_be_a_list_of_names(server):
+    body = scene.upload_scene(server)
+    for bad in (7, None, "splat", [1]):
+        body["params"] = {"products": bad}
+        assert server.post(f"{B}/jobs", json=body).status_code == 400
+
+
+def test_only_agents_seen_lately_make_a_dense_product_possible(server, clock):
+    body = scene.upload_scene(server)
+    body["params"] = {"products": ["mesh_textured", "splat"]}
+    server.post(
+        f"{B}/agents/register",
+        json={"name": "gpu", "stages": ["sfm/colmap", "splat/brush"], "backends": ["mps"]},
+    )
+    assert server.post(f"{B}/jobs", json=body).status_code == 200
+    clock.now += 3600  # the GPU node has not asked for work in an hour
+    assert server.post(f"{B}/jobs", json=body).status_code == 409

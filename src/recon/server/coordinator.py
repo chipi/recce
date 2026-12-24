@@ -53,7 +53,13 @@ def recipe_stages(spec: dict) -> tuple[str, ...]:
     return ("mesh/tsdf", "mesh/textured", *sfm, *dense, "datasheet/full")
 
 
-_STAGE_STATE = {"queued": "queued", "leased": "running", "done": "done", "failed": "failed"}
+_STAGE_STATE = {
+    "queued": "queued",
+    "leased": "running",
+    "done": "done",
+    "failed": "failed",
+    "cancelled": "cancelled",
+}
 
 
 class JobError(ValueError):
@@ -83,6 +89,10 @@ class Coordinator:
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
+        # Added 2026-12-24: when an agent last asked for work, so a refusal counts only live ones.
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(agents)")}
+        if "last_seen" not in columns:
+            self._db.execute("ALTER TABLE agents ADD COLUMN last_seen REAL")
 
     # tokens
 
@@ -107,7 +117,8 @@ class Coordinator:
         agent_id = _new_id("agt")
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO agents VALUES (?,?,?,?,?,?)",
+                "INSERT INTO agents (agent_id, name, backends, memory_gb, stages, registered_at,"
+                " last_seen) VALUES (?,?,?,?,?,?,?)",
                 (
                     agent_id,
                     name,
@@ -115,17 +126,23 @@ class Coordinator:
                     memory_gb,
                     json.dumps(stages),
                     self._clock(),
+                    self._clock(),
                 ),
             )
         return agent_id
 
     # jobs
 
+    # An agent seen within this long counts as available (agents poll at most every 60 s).
+    LIVE_S = 180.0
+
     def offered_stages(self) -> set[str]:
-        """Every stage some registered agent offers (an agent registers again on each start, so
-        an agent no longer running still counts until the server's data is cleared)."""
+        """Every stage some live agent offers: one that registered or asked for work recently."""
+        since = self._clock() - self.LIVE_S
         with self._lock:
-            rows = self._db.execute("SELECT stages FROM agents").fetchall()
+            rows = self._db.execute(
+                "SELECT stages FROM agents WHERE COALESCE(last_seen, registered_at) >= ?", (since,)
+            ).fetchall()
         return {s for r in rows for s in json.loads(r["stages"])}
 
     def create_job(self, spec: dict[str, Any], mesh_inputs: dict[str, str], params: dict) -> str:
@@ -179,7 +196,7 @@ class Coordinator:
         out: dict[str, Any] = {
             "state": row["state"],
             "progress": min(1.0, (done or 0) / max(total_tasks, 1)),
-            "outputs": json.loads(row["outputs"]),
+            "outputs": {k: v for k, v in json.loads(row["outputs"]).items() if k != "_datasheet"},
             "stages": self._stages(recipe_stages(spec) if row["recipe"] == "e2e-1" else (), tasks),
         }
         if row["error"]:
@@ -220,9 +237,12 @@ class Coordinator:
             stages = set(json.loads(agent["stages"]))
             backends = set(json.loads(agent["backends"]))
             now = self._clock()
+            self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
             rows = self._db.execute(
-                "SELECT * FROM tasks WHERE state='queued' OR (state='leased' AND lease_expires<?)"
-                " ORDER BY created_at, seq",
+                "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
+                " WHERE j.state != 'failed'"
+                " AND (t.state='queued' OR (t.state='leased' AND t.lease_expires<?))"
+                " ORDER BY t.created_at, t.seq",
                 (now,),
             ).fetchall()
             memory = agent["memory_gb"]
@@ -292,9 +312,19 @@ class Coordinator:
         self._db.execute(
             "UPDATE tasks SET state='failed', error=? WHERE task_id=?", (error, row["task_id"])
         )
+        job = self._db.execute(
+            "SELECT outputs FROM jobs WHERE job_id=?", (row["job_id"],)
+        ).fetchone()
+        merged = json.loads(job["outputs"]) if job else {}
+        merged.pop("_datasheet", None)
         self._db.execute(
-            "UPDATE jobs SET state='failed', error=? WHERE job_id=?",
-            (f"{row['stage']}: {error}", row["job_id"]),
+            "UPDATE jobs SET state='failed', error=?, outputs=? WHERE job_id=?",
+            (f"{row['stage']}: {error}", json.dumps(merged), row["job_id"]),
+        )
+        # A sibling product still queued would run for a job nobody will collect.
+        self._db.execute(
+            "UPDATE tasks SET state='cancelled' WHERE job_id=? AND state='queued'",
+            (row["job_id"],),
         )
 
     def _advance(self, row: sqlite3.Row, outputs: dict[str, str]) -> None:
