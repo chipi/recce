@@ -146,3 +146,47 @@ def test_two_runs_with_the_same_photo_ids_both_fuse(tmp_path):
     span = [np.ptp(trimesh.load(p["mesh_ply"]).vertices[:, 0]) for p in (one, both)]
     # Run b's cameras continue along x, so fusing both runs makes a longer floor than run a alone.
     assert span[1] > span[0] + 1.0
+
+
+def _textured(tmp_path, with_images=True, params=None):
+    inputs = _inputs(tmp_path, with_images=with_images)
+    (tmp_path / "out").mkdir()
+    fused = STAGES["mesh/tsdf"].fn(inputs, {}, tmp_path / "out")
+    inputs["mesh_ply"] = fused["mesh_ply"]
+    (tmp_path / "tex").mkdir()
+    return STAGES["mesh/textured"].fn(inputs, params or {}, tmp_path / "tex")
+
+
+def test_textured_mesh_is_painted_from_the_working_images(tmp_path):
+    out = _textured(tmp_path)
+    stats = json.loads(out["texture_stats"].read_text())
+    assert stats["textured"] and stats["textured_share"] > 0.9
+    scene_ = trimesh.load(out["mesh_textured_glb"])
+    part = next(g for name, g in scene_.geometry.items() if name.startswith("view_"))
+    pixel = np.asarray(part.visual.material.baseColorTexture.convert("RGB"))[0, 0]
+    assert pixel[0] > 150 > pixel[1] + 100  # the images are red
+
+
+def test_working_images_smaller_than_the_photograph_scale_the_intrinsics(tmp_path):
+    from PIL import Image
+
+    inputs = _inputs(tmp_path, with_images=True)
+    for name in [n for n in inputs if n.startswith("image/")]:
+        Image.open(inputs[name]).resize((scene.W // 2, scene.H // 2)).save(inputs[name])
+    (tmp_path / "out").mkdir()
+    inputs["mesh_ply"] = STAGES["mesh/tsdf"].fn(inputs, {}, tmp_path / "out")["mesh_ply"]
+    (tmp_path / "tex").mkdir()
+    out = STAGES["mesh/textured"].fn(inputs, {}, tmp_path / "tex")
+    assert json.loads(out["texture_stats"].read_text())["textured_share"] > 0.9
+
+
+def test_without_working_images_there_is_no_textured_mesh_and_no_error(tmp_path):
+    out = _textured(tmp_path, with_images=False)
+    assert "mesh_textured_glb" not in out
+    assert json.loads(out["texture_stats"].read_text())["textured"] is False
+
+
+def test_target_faces_decimates_before_texturing(tmp_path):
+    out = _textured(tmp_path, params={"target_faces": 50})
+    stats = json.loads(out["texture_stats"].read_text())
+    assert stats["faces"] <= 50 < stats["fused_faces"]

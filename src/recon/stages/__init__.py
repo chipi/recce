@@ -40,6 +40,12 @@ def _mesh_tsdf(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str
     return run(inputs, params, workdir)
 
 
+def _mesh_textured(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
+    from .mesh_textured import run
+
+    return run(inputs, params, workdir)
+
+
 def _datasheet_full(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     from .datasheet import run
 
@@ -50,6 +56,7 @@ STAGES: dict[str, Stage] = {
     s.name: s
     for s in (
         Stage("mesh/tsdf", "3", ("cpu", "cuda", "mps", "rocm"), _mesh_tsdf),
+        Stage("mesh/textured", "1", ("cpu", "cuda", "mps", "rocm"), _mesh_textured),
         Stage("datasheet/full", "1", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }

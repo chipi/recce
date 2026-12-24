@@ -46,7 +46,7 @@ def sha(data: bytes) -> str:
 class FakeServer:
     """Contract 3 in memory: blobs, one job that runs then finishes, shares."""
 
-    def __init__(self, job_state="done", mesh=PLY) -> None:
+    def __init__(self, job_state="done", mesh=PLY, textured: bytes | None = None) -> None:
         self.blobs: dict[str, bytes] = {}
         self.puts: list[str] = []
         self.jobs: list[dict] = []
@@ -54,6 +54,7 @@ class FakeServer:
         self.polls = 0
         self.job_state = job_state
         self.mesh = mesh
+        self.textured = textured
 
     def client(self, server: str, token: str) -> httpx.Client:
         return httpx.Client(
@@ -88,6 +89,9 @@ class FakeServer:
             sheet = json.dumps(DATASHEET).encode()
             self.blobs[mesh_sha], self.blobs[sha(sheet)] = self.mesh, sheet
             outputs = {"mesh": mesh_sha, "datasheet": sha(sheet)}
+            if self.textured is not None:
+                self.blobs[sha(self.textured)] = self.textured
+                outputs["mesh_textured"] = sha(self.textured)
             return httpx.Response(200, json={"state": "done", "progress": 1, "outputs": outputs})
         if path == "shares":
             self.shares.append(json.loads(request.content))
@@ -145,6 +149,7 @@ def test_full_pass_sends_depth_and_poses_never_the_photographs(fclient, filled, 
 
     body = fake.jobs[0]
     assert body["kind"] == "full_pass" and body["recipe"] == "e2e-1"
+    assert body["params"] == {"min_confidence": 1}
     inputs = body["inputs"]
     assert set(inputs) == {
         "intrinsics",
@@ -322,3 +327,18 @@ def test_an_unexpected_error_fails_the_job_rather_than_leaving_it_running(tmp_pa
         upload(c, pid, run, 1)
         job = wait_for(c, pid, start(c, pid))
         assert job["state"] == "failed" and "database is locked" in job["error"]
+
+
+def test_a_textured_mesh_is_kept_as_a_product_and_never_shared(fclient, filled, fake):
+    fake.textured = b"glTF" + b"\0" * 60  # stands in for a GLB carrying crops of the photographs
+    job = wait_for(fclient, filled, start(fclient, filled))
+    textured = job["result"]["mesh_textured"]
+    assert textured.endswith("/products/mesh_textured.glb")
+    assert fclient.get(f"{API}/projects/{filled}/files/{textured}").content == fake.textured
+    sheet = fclient.get(f"{API}/projects/{filled}/datasheet").json()
+    kinds = {p["kind"]: p["path"] for p in sheet["products"]}
+    assert kinds["mesh_textured"] == textured and kinds["mesh"] != textured
+    resp = fclient.post(f"{API}/projects/{filled}/shares", json={"kind": "anonymous"})
+    assert resp.status_code == 200, resp.text
+    bundle = zipfile.ZipFile(io.BytesIO(fake.blobs[fake.shares[0]["bundle"]]))
+    assert bundle.read("mesh.glb") != fake.textured

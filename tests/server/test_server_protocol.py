@@ -9,7 +9,7 @@ from recon.server import ServerConfig, create_app
 B = "/server/v1"
 
 
-def _register(server, stages=("mesh/tsdf", "datasheet/full")):
+def _register(server, stages=("mesh/tsdf", "mesh/textured", "datasheet/full")):
     r = server.post(f"{B}/agents/register", json={"name": "a", "stages": list(stages)})
     return r.json()["agent_id"]
 
@@ -125,12 +125,15 @@ def test_job_rejects_missing_blobs(server):
 def test_full_job_with_in_process_agent(server, tmp_path):
     job = _job(server)
     agent = Agent(server, cache_dir=tmp_path / "agent")
-    assert agent.run_once() and agent.run_once()
+    assert agent.run_once() and agent.run_once() and agent.run_once()
     assert not agent.run_once()
 
     done = server.get(f"{B}/jobs/{job}").json()
     assert done["state"] == "done" and done["progress"] == 1.0
-    assert set(done["outputs"]) >= {"mesh", "datasheet"}
+    assert set(done["outputs"]) >= {"mesh", "datasheet", "texture_stats"}
+    texture = json.loads(server.get(f"{B}/blobs/{done['outputs']['texture_stats']}").content)
+    # The scene uploads no working images: nothing to texture, and the job still finishes.
+    assert texture["textured"] is False and "mesh_textured" not in done["outputs"]
 
     sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
     assert sheet["datasheet"] == 1
@@ -167,7 +170,7 @@ def test_same_inputs_reuse_the_mesh_by_cache_key(server, tmp_path):
     assert server.get(f"{B}/jobs/{first}").json()["state"] == "done"
 
     second = _job(server)
-    # The mesh task is a cache hit, so the only task left to lease is the datasheet.
+    # The mesh and texture tasks are cache hits, so the only task left to lease is the datasheet.
     lease = server.post(f"{B}/tasks/lease", json={"agent_id": agent.register()}).json()
     assert lease["stage"] == "datasheet/full" and lease["version"] == "1"
     assert server.get(f"{B}/jobs/{second}").json()["outputs"]["mesh"]
@@ -212,14 +215,17 @@ def test_a_job_lists_the_recipe_stages_in_order(server, tmp_path):
     waiting = {"state": "waiting", "attempts": 0}
     assert _stages(server, job) == [
         {"stage": "mesh/tsdf", "state": "queued", "attempts": 0},
+        {"stage": "mesh/textured", **waiting},
         {"stage": "datasheet/full", **waiting},
     ]
     agent = Agent(server, cache_dir=tmp_path / "agent")
     assert agent.run_once()
     assert [(s["stage"], s["state"], s["attempts"]) for s in _stages(server, job)] == [
         ("mesh/tsdf", "done", 1),
-        ("datasheet/full", "queued", 0),
+        ("mesh/textured", "queued", 0),
+        ("datasheet/full", "waiting", 0),
     ]
+    assert agent.run_once()
     assert agent.run_once()
     assert {s["state"] for s in _stages(server, job)} == {"done"}
 

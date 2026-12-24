@@ -331,6 +331,15 @@ class ProjectRuntime:
                     rel = mesh.relative_to(self.project.path).as_posix()
                     products.append({"kind": "mesh", "file": f"products/{mesh.name}", "path": rel})
                     break
+            textured = rec / "products" / "mesh_textured.glb"
+            if textured.is_file() and not any(p.get("kind") == "mesh_textured" for p in products):
+                products.append(
+                    {
+                        "kind": "mesh_textured",
+                        "file": "products/mesh_textured.glb",
+                        "path": textured.relative_to(self.project.path).as_posix(),
+                    }
+                )
             sheet["products"] = products
             return sheet
         return None

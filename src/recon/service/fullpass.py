@@ -29,6 +29,10 @@ log = logging.getLogger("recon.service")
 UPLOAD_SHARE = 0.2
 WORKING_LONG_SIDE = 1600  # the preview's working size (recon.preview.session)
 RECIPE = "e2e-1"
+# Medium-confidence depth too: on the owner's desk it filled the holes high confidence leaves
+# (231,877 against 174,486 triangles within 2.2 m), with flying pixels and depth beyond 3 m dropped
+# (overnight plan, phase 1).
+FUSION_PARAMS = {"min_confidence": 1}
 
 ClientFactory = Callable[[str, str], httpx.Client]
 
@@ -158,7 +162,10 @@ def run_full_pass(
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure."""
     inputs = job_inputs(project, client, snapshot, publish)
-    resp = client.post("jobs", json={"kind": "full_pass", "inputs": inputs, "recipe": RECIPE})
+    resp = client.post(
+        "jobs",
+        json={"kind": "full_pass", "inputs": inputs, "recipe": RECIPE, "params": FUSION_PARAMS},
+    )
     if resp.status_code not in (200, 201, 202):
         raise ServerError(f"POST jobs: HTTP {resp.status_code}")
     server_job = resp.json()["job_id"]
@@ -202,7 +209,13 @@ def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
     products.mkdir()
     (products / f"mesh.{ext}").write_bytes(mesh)
     (folder / "datasheet.json").write_bytes(datasheet_bytes)
+    base = Path("recce") / "reconstructions" / rec_id / "products"
+    result = {"reconstruction": rec_id, "mesh": (base / f"mesh.{ext}").as_posix()}
+    # The textured mesh carries crops of the photographs; it stays a product here and the share
+    # bundle keeps the plain mesh (RC-04 section 3.2: no photographs).
+    if outputs.get("mesh_textured"):
+        (products / "mesh_textured.glb").write_bytes(get_blob(client, outputs["mesh_textured"]))
+        result["mesh_textured"] = (base / "mesh_textured.glb").as_posix()
     project.set_reconstruction_status(rec_id, "done")
-    rel = Path("recce") / "reconstructions" / rec_id / "products" / f"mesh.{ext}"
-    scale = (datasheet.get("scale") or {}).get("state")
-    return {"reconstruction": rec_id, "mesh": rel.as_posix(), "scale_state": scale}
+    result["scale_state"] = (datasheet.get("scale") or {}).get("state")
+    return result

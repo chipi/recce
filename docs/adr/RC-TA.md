@@ -28,7 +28,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and backend only, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
-| §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); stages `mesh/tsdf` and `datasheet/full` on cpu, cuda, mps and rocm backends |
+| §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); stages `mesh/tsdf`, `mesh/textured` and `datasheet/full` on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 
 Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
@@ -69,11 +69,16 @@ engine's Python interface, is internal and stays in the
 - **Originals never travel** (constraint C4). A full-pass job's inputs are `{"intrinsics",
   "poses", "depth": [...], "confidence": [...], "preview": "<sha256>", "working_images": [...]}`
   by hash; `working_images` are the preview's reduced images and are optional (the TSDF needs
-  none).
+  none; `mesh/textured` paints the mesh with them and, without them, writes only its statistics).
 - **Depth confidence travels with depth.** `PhotoMeta.confidence_path` is an 8-bit PNG with
-  ARKit's 0, 1 and 2; `mesh/tsdf` keeps confidence 2 by default (`min_confidence`).
+  ARKit's 0, 1 and 2; `mesh/tsdf` keeps confidence 2 by default (`min_confidence`). The Studio's
+  full pass asks for 1: medium confidence within 3 m, flying pixels at depth edges dropped.
 - **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `prior` (the phone's poses, the
   default) or `preview` (registered poses, the prior for held photographs).
+- **The recipe `e2e-1`** is `mesh/tsdf`, then `mesh/textured` (the fused mesh decimated and
+  painted from the working images, with the poses it was fused with), then `datasheet/full`. The
+  textured mesh carries crops of the photographs: the Studio keeps it as the product
+  `mesh_textured`, and the share bundle keeps the plain mesh.
 - **A stage's version is in its cache key** (RC-03 §1): `Stage(name, version, backends, fn)`.
 - **The share bundle is data only:** `mesh.glb` and `about.json`, built from RC-04 §3.2's
   allow-list; the gateway serves one fixed viewer page of its own at `/s/{share_id}/`. A share id
@@ -212,7 +217,7 @@ class Stage:
     fn: StageFn
 
 
-STAGES: dict[str, Stage] = {"mesh/tsdf": ..., "datasheet/full": ...}
+STAGES: dict[str, Stage] = {"mesh/tsdf": ..., "mesh/textured": ..., "datasheet/full": ...}
 ```
 
 The build plan placed this interface in `src/recon/agent/stages.py` and typed `Stage` as the

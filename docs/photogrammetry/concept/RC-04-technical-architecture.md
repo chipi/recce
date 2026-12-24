@@ -476,7 +476,7 @@ src/recon/              # the engine package
   service/              # built: the Studio engine's FastAPI app, events, pairing, import, full-pass client
   server/               # built: the Recce server: coordinator, blob store, leases, shares
   agent/                # built: the render agent
-  stages/               # built: the stage registry (mesh/tsdf, datasheet/full)
+  stages/               # built: the stage registry (mesh/tsdf, mesh/textured, datasheet/full)
   share/                # built: the share gateway and the bundle format
   schemas/              # planned: JSON Schemas for every RC-03 document
   ingest/               # planned: files, EXIF, video frames, duplicates (EXIF calibration and
