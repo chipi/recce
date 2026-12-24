@@ -279,6 +279,13 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404, "no such job")
         return job
 
+    @app.post(f"{base}/jobs/{{job_id}}/cancel", dependencies=auth)
+    def cancel_job(job_id: str) -> dict:
+        state = coord.cancel_job(job_id)
+        if state is None:
+            raise HTTPException(404, "no such job")
+        return {"job_id": job_id, "state": state}
+
     # Agents and tasks
 
     def _token_sha(request: Request) -> str:

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from ..stages import STAGES
+from ..stages import STAGES, external
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
@@ -144,13 +144,16 @@ class Agent:
         if r.status_code == 204:
             return False
         task = r.json()
-        stop = threading.Event()
+        stop, lost = threading.Event(), threading.Event()
         beat = threading.Thread(
-            target=self._heartbeat, args=(task["task_id"], task["lease_s"], stop), daemon=True
+            target=self._heartbeat,
+            args=(task["task_id"], task["lease_s"], stop, lost),
+            daemon=True,
         )
         beat.start()
         try:
-            outputs = self._execute(task)
+            with external.stoppable(lost):
+                outputs = self._execute(task)
             stop.set()
             self.client.post(
                 f"{API}/tasks/{task['task_id']}/complete",
@@ -158,6 +161,10 @@ class Agent:
             ).raise_for_status()
         except Exception as exc:
             stop.set()
+            if lost.is_set():
+                # Cancelled or taken over: there is nobody to report this to.
+                log.info("task %s stopped and its result discarded", task["task_id"])
+                return True
             log.error("task %s failed: %s", task["task_id"], traceback.format_exc())
             self.client.post(
                 f"{API}/tasks/{task['task_id']}/fail",
@@ -174,10 +181,14 @@ class Agent:
             raise KeyError(f"agent has no stage {task['stage']!r}")
         inputs = {name: self.fetch(sha) for name, sha in task["inputs"].items()}
         with tempfile.TemporaryDirectory(prefix="recce-task-", dir=self.cache.parent) as tmp:
+            external.check()
             produced = stage.fn(inputs, task["params"], Path(tmp))
+            external.check()
             return {name: self.upload(path) for name, path in produced.items()}
 
-    def _heartbeat(self, task_id: str, lease_s: int, stop: threading.Event) -> None:
+    def _heartbeat(
+        self, task_id: str, lease_s: int, stop: threading.Event, lost: threading.Event
+    ) -> None:
         while not stop.wait(max(lease_s / 3, 0.05)):
             try:
                 r = self.client.post(
@@ -185,6 +196,7 @@ class Agent:
                 )
                 if r.status_code == 409:
                     log.warning("lease on %s was lost", task_id)
+                    lost.set()
                     return
             except httpx.HTTPError:
                 log.warning("heartbeat for %s failed; will retry", task_id)

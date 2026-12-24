@@ -46,6 +46,10 @@ class ServerError(Exception):
     """The Recce server refused a request or reported a failed job."""
 
 
+class JobCancelledError(Exception):
+    """The job was cancelled: here the thread stops, and nothing has failed."""
+
+
 def default_client_factory(server: str, token: str) -> httpx.Client:
     return httpx.Client(
         base_url=server.rstrip("/") + "/server/v1/",
@@ -106,6 +110,29 @@ def get_blob(client: httpx.Client, sha: str) -> bytes:
     if sha256_bytes(resp.content) != sha:
         raise ServerError(f"blob {sha[:12]} arrived with a different hash")
     return resp.content
+
+
+def cancel_server_job(client: httpx.Client, server_job: str, retry: bool = False) -> str:
+    """Ask the server to cancel; returns the state the server's job is in afterwards."""
+
+    def call() -> httpx.Response:
+        return client.post(f"jobs/{server_job}/cancel")
+
+    try:
+        resp = _retried(call, f"cancel job {server_job}") if retry else call()
+    except httpx.HTTPError as exc:
+        raise ServerError(f"the Recce server did not answer: {exc}") from exc
+    try:
+        answer = resp.json()
+    except ValueError:
+        answer = {}
+    # The server's own "no such job" means nothing is left to stop. Any other 404 is a server
+    # without the route, and the job still runs.
+    if resp.status_code == 404 and answer.get("detail") == "no such job":
+        return "cancelled"
+    if resp.status_code != 200:
+        raise ServerError(f"the Recce server did not cancel the job: HTTP {resp.status_code}")
+    return answer.get("state", "cancelled")
 
 
 def working_copy(path: Path, long_side: int = WORKING_LONG_SIDE) -> bytes | None:
@@ -191,11 +218,13 @@ def run_full_pass(
     timeout_s: float = 6 * 3600,
     products: list[str] | None = None,
     on_started: Callable[[str], None] | None = None,
+    check: Callable[[], None] | None = None,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
     `on_started` gets the server's job id once the job exists, to be recorded: a Studio that
-    restarts follows it again with `follow_job` instead of losing it."""
+    restarts follows it again with `follow_job` instead of losing it. `check` raises to stop the
+    following."""
     inputs = job_inputs(project, client, snapshot, publish)
     wanted = list(products or ["mesh_textured"])
     if not inputs["depth"]:
@@ -217,7 +246,7 @@ def run_full_pass(
     server_job = resp.json()["job_id"]
     if on_started is not None:
         on_started(server_job)
-    return follow_job(project, client, server_job, publish, poll_interval_s, timeout_s)
+    return follow_job(project, client, server_job, publish, poll_interval_s, timeout_s, check)
 
 
 def follow_job(
@@ -227,11 +256,14 @@ def follow_job(
     publish: Callable[..., None],
     poll_interval_s: float = 1.0,
     timeout_s: float = 6 * 3600,
+    check: Callable[[], None] | None = None,
 ) -> dict:
     """Poll the server's job to the end and store its outputs; returns the job's result."""
     deadline = time.monotonic() + timeout_s
     last: tuple[str | None, float, list | None] = (None, -1.0, None)
     while True:
+        if check is not None:
+            check()
         resp = _retried(lambda: client.get(f"jobs/{server_job}"), f"GET job {server_job}")
         if resp.status_code != 200:
             raise ServerError(f"GET job: HTTP {resp.status_code}")
@@ -245,6 +277,8 @@ def follow_job(
             last = (state, progress, stages)
         if state == "failed":
             raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
+        if state == "cancelled":
+            raise JobCancelledError("Cancelled on the Recce server")
         if state == "done":
             return _store_outputs(project, client, job)
         if time.monotonic() > deadline:

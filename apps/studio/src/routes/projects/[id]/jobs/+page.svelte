@@ -35,6 +35,16 @@
     }
   }
   const busy = $derived(jobs.some((j) => j.state === 'queued' || j.state === 'running'));
+  let cancelError = $state('');
+  async function cancel(jobId: string) {
+    cancelError = '';
+    try {
+      await api.cancelJob(info.id, jobId);
+    } catch (e) {
+      cancelError = `The job was not cancelled: ${(e as Error).message}`;
+    }
+    await load();
+  }
   // While a job runs, the list follows it; the server reports its stages every few seconds.
   $effect(() => {
     if (!busy) return;
@@ -92,6 +102,10 @@
     </Banner>
   {/if}
 
+  {#if cancelError}
+    <Banner ondismiss={() => (cancelError = '')}>{cancelError}</Banner>
+  {/if}
+
   {#if loaded && !jobs.length && !error}
     <EmptyState icon={HardDrives} title="No full pass yet">
       <p>A full pass rebuilds the model from every photograph on the Recce server and returns a mesh and a fuller datasheet. The preview keeps working meanwhile.</p>
@@ -101,7 +115,13 @@
   <div class="list">
     {#each jobs as j, i (j.job_id ?? i)}
       <Panel title={j.kind === 'full_pass' || !j.kind ? 'Full pass' : j.kind.replaceAll('_', ' ')} meta={j.job_id}>
-        <JobProgress state={j.state} progress={j.progress} stages={j.stages} error={j.error} />
+        <JobProgress
+          state={j.state}
+          progress={j.progress}
+          stages={j.stages}
+          error={j.error}
+          oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
+        />
         <dl class="kv facts">
           {#if j.created_at}<dt>Started</dt><dd>{when(j.created_at)}</dd>{/if}
           {#if j.server}<dt>Server</dt><dd>{j.server}</dd>{/if}

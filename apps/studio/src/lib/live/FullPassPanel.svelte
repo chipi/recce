@@ -95,7 +95,17 @@
 
 <Panel title="Full pass" meta="Recce server">
   {#if job}
-    <JobProgress state={job.state} progress={job.progress} stages={job.stages} error={job.state === 'failed' ? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.' : null} />
+    <JobProgress
+      state={job.state}
+      progress={job.progress}
+      stages={job.stages}
+      oncancel={() => store.cancelJob()}
+      error={job.state === 'failed'
+        ? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.'
+        : job.state === 'cancelled'
+          ? 'The job was cancelled. Finished stages are reused by the next full pass.'
+          : null}
+    />
     <p class="note"><a href={`/projects/${store.id}/jobs`}>All jobs of this project</a></p>
   {:else if store.fullMeshPath}
     <p class="note">The scene shows the full pass mesh.</p>

@@ -6,16 +6,33 @@
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
   import CircleDashed from 'phosphor-svelte/lib/CircleDashedIcon';
   import CircleNotch from 'phosphor-svelte/lib/CircleNotchIcon';
+  import MinusCircle from 'phosphor-svelte/lib/MinusCircleIcon';
 
-  let { state, progress, stages = [], error = null }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null } = $props();
-  const icon = (s: string) => (s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'running' ? CircleNotch : CircleDashed);
+  let {
+    state: jobState,
+    progress,
+    stages = [],
+    error = null,
+    oncancel
+  }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; oncancel?: () => Promise<unknown> } = $props();
+  let cancelling = $state(false);
+  const icon = (s: string) =>
+    s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'cancelled' ? MinusCircle : s === 'running' ? CircleNotch : CircleDashed;
+  async function cancel() {
+    cancelling = true;
+    try {
+      await oncancel?.();
+    } finally {
+      cancelling = false;
+    }
+  }
   // The engine names stages by their registry id; the person reads what they make.
   const STAGE_NAMES: Record<string, string> = { 'mesh/tsdf': 'Mesh from the depth maps', 'datasheet/full': 'Datasheet' };
 </script>
 
 <div class="job" aria-live="polite">
   <div class="line">
-    <span class={['chip small', state === 'done' && 'ok', state === 'failed' && 'err']}>{state}</span>
+    <span class={['chip small', jobState === 'done' && 'ok', jobState === 'failed' && 'err']}>{jobState}</span>
     <span class="mono">{Math.round(progress * 100)}%</span>
   </div>
   <div class="bar"><i style:width="{progress * 100}%"></i></div>
@@ -30,7 +47,10 @@
       {/each}
     </ol>
   {/if}
-  {#if error}<p class="note err">{error}</p>{/if}
+  {#if error}<p class={['note', jobState !== 'cancelled' && 'err']}>{error}</p>{/if}
+  {#if oncancel && (jobState === 'queued' || jobState === 'running')}
+    <button class="btn small stop" type="button" onclick={cancel} disabled={cancelling}>{cancelling ? 'Cancelling' : 'Cancel the job'}</button>
+  {/if}
 </div>
 
 <style>
@@ -45,6 +65,7 @@
   .stages li.running { color: var(--text); }
   .stages li.running .ic { color: var(--accent-ink); }
   .ic { display: inline-flex; }
+  .stop { justify-self: start; }
   .spin { animation: spin 1.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>

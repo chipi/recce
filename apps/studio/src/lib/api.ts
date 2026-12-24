@@ -164,7 +164,7 @@ export interface GapsDoc {
   frame?: { scale_state?: string };
 }
 
-export type JobState = 'queued' | 'running' | 'done' | 'failed';
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface JobStage {
   stage: string;
@@ -389,6 +389,8 @@ export const api = {
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
   fullPass: (id: string, server: string, server_token: string, products: string[] = ['mesh_textured']) =>
     request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, products })),
+  cancelJob: (id: string, jobId: string) =>
+    request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
   job: (id: string, jobId: string, signal?: AbortSignal) => request<Job>(`/projects/${id}/jobs/${jobId}`, { signal }),
   shares: (id: string, signal?: AbortSignal) => request<Share[]>(`/projects/${id}/shares`, { signal }),

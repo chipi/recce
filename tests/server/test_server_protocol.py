@@ -525,3 +525,63 @@ def test_jobs_of_two_projects_spread_over_nodes_or_queue_on_one(server):
     assert [(q["job_id"], q["stage"]) for q in queue] == [(j4, "mesh/tsdf")]
     states = {job: server.get(f"{B}/jobs/{job}").json()["state"] for job in (j1, j2, j3, j4)}
     assert states == {j1: "running", j2: "running", j3: "running", j4: "queued"}
+
+
+def _lease(server, agent_id):
+    return server.post(f"{B}/tasks/lease", json={"agent_id": agent_id})
+
+
+def test_cancelling_a_queued_job_stops_it_being_leased(server):
+    a = _register(server)
+    job = _job(server)
+
+    r = server.post(f"{B}/jobs/{job}/cancel")
+    assert r.status_code == 200 and r.json() == {"job_id": job, "state": "cancelled"}
+    assert _lease(server, a).status_code == 204
+
+    seen = server.get(f"{B}/jobs/{job}").json()
+    assert seen["state"] == "cancelled" and "error" not in seen
+    assert [s["state"] for s in seen["stages"]] == ["cancelled"] * 3
+    assert server.get(f"{B}/nodes").json()["queue"] == []
+
+
+def test_the_holder_of_a_cancelled_task_is_refused_and_nothing_follows(server):
+    a = _register(server)
+    job = _job(server)
+    task = _lease(server, a).json()["task_id"]
+
+    assert server.post(f"{B}/jobs/{job}/cancel").status_code == 200
+    who = {"agent_id": a}
+    assert server.post(f"{B}/tasks/{task}/heartbeat", json=who).status_code == 409
+    done = {**who, "outputs": {}}
+    assert server.post(f"{B}/tasks/{task}/complete", json=done).status_code == 409
+    failed = {**who, "error": "late"}
+    assert server.post(f"{B}/tasks/{task}/fail", json=failed).status_code == 409
+    assert _lease(server, a).status_code == 204
+    seen = server.get(f"{B}/jobs/{job}").json()
+    assert seen["state"] == "cancelled" and seen["progress"] == 0.0
+
+
+def test_cancelling_keeps_the_stages_already_done(server, tmp_path):
+    job = _job(server)
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    assert agent.run_once()
+    assert server.post(f"{B}/jobs/{job}/cancel").status_code == 200
+    seen = server.get(f"{B}/jobs/{job}").json()
+    assert [s["state"] for s in seen["stages"]] == ["done", "cancelled", "cancelled"]
+    assert not agent.run_once()
+
+
+def test_cancelling_a_finished_job_reports_its_real_state(server, tmp_path):
+    job = _job(server)
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    while agent.run_once():
+        pass
+    assert server.post(f"{B}/jobs/{job}/cancel").json() == {"job_id": job, "state": "done"}
+    assert server.get(f"{B}/jobs/{job}").json()["state"] == "done"
+
+
+def test_cancelling_an_unknown_job_is_a_404_and_needs_a_token(server):
+    assert server.post(f"{B}/jobs/job-x/cancel").status_code == 404
+    bare = TestClient(server.app)
+    assert bare.post(f"{B}/jobs/job-x/cancel").status_code == 401

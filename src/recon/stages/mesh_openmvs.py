@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import trimesh
 
 from recon.agent.capabilities import OPENMVS_IMAGE, tool_path
 
+from . import external
 from .sfm_colmap import unpack
 
 # In the image, the programs and the libraries they load (OpenMVS's and vcpkg's).
@@ -81,8 +82,11 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         shutil.rmtree(model / "sparse")
         shutil.copytree(model / "sparse_txt", model / "sparse")
     for argv in steps:
-        cmd = [*prefix, bin_ + argv[0], *argv[1:]]
-        done = subprocess.run(cmd, capture_output=True, text=True, cwd=model / "mvs")  # noqa: S603
+        cmd, container = [*prefix, bin_ + argv[0], *argv[1:]], None
+        if prefix:  # named, so that a cancelled task can remove it
+            container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"
+            cmd[2:2] = ["--name", container]
+        done = external.run(cmd, model / "mvs", container)
         if done.returncode != 0:
             tail = (done.stderr or done.stdout or "")[-1500:]
             raise RuntimeError(f"OpenMVS {argv[0]} failed ({done.returncode}): {tail}")

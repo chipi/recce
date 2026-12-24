@@ -131,6 +131,18 @@ export class ProjectStore {
     return key ? (this.s.cams[key] ?? null) : null;
   }
 
+  async cancelJob() {
+    const job = this.s.job;
+    if (!job) return;
+    try {
+      const { state } = await api.cancelJob(this.id, job.id);
+      // A job that finished first reports itself on the stream.
+      if (state === 'cancelled' && this.s.job?.id === job.id) this.s.job = { ...this.s.job, state };
+    } catch (e) {
+      this.error = `The job was not cancelled: ${(e as Error).message}`;
+    }
+  }
+
   /** Follows a job this page started; its status also arrives on the stream. */
   followJob(jobId: string) {
     this.s.job = { id: jobId, state: 'queued', progress: 0, stages: [] };

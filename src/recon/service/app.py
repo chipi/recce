@@ -35,6 +35,7 @@ from recon import export as model_export_mod
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
 from recon.service import install
+from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
@@ -42,6 +43,7 @@ from recon.service.calibration import intrinsics_from_exif
 from recon.service.events import EventBus
 from recon.service.fullpass import (
     ClientFactory,
+    JobCancelledError,
     ServerError,
     default_client_factory,
     follow_job,
@@ -1001,16 +1003,21 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    running: dict[str, jobs_mod.JobControl] = {}
+
+    def start_job(project: Project, rt: ProjectRuntime, job_id: str, server: str, token: str, **kw):
+        control = running[job_id] = jobs_mod.JobControl(project, rt, job_id, server, token)
+        threading.Thread(
+            target=_job_thread, args=(control,), kwargs=kw, name=f"fullpass-{job_id}", daemon=True
+        ).start()
+
     def _job_thread(
-        project: Project,
-        rt: ProjectRuntime,
-        job_id: str,
-        server: str,
-        token: str,
+        control: jobs_mod.JobControl,
         products: list[str] | None = None,
         resume: str | None = None,
     ):
         """Run a full pass, or with `resume` (the server's job id) follow one already started."""
+        project, rt, job_id = control.project, control.rt, control.job_id
         stages: list[dict] = []
 
         def publish(
@@ -1030,15 +1037,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         client = None
         try:
-            client = client_factory(server, token)
+            client = client_factory(control.server, control.token)
 
             def told(state, progress, new_stages=None):
+                control.check()
                 publish(state, progress, new_stages=new_stages)
 
             if resume:
-                result = follow_job(project, client, resume, told, poll_interval_s)
+                result = follow_job(
+                    project, client, resume, told, poll_interval_s, check=control.check
+                )
             else:
-                publish("running", 0.0)
+                told("running", 0.0)
                 rt.drain()
                 result = run_full_pass(
                     project,
@@ -1047,7 +1057,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     told,
                     poll_interval_s,
                     products=products,
-                    on_started=lambda sj: project.set_server_job(job_id, sj),
+                    on_started=lambda sj: control.posted(client, sj, notices),
+                    check=control.check,
                 )
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
@@ -1059,7 +1070,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 "Products: " + (", ".join(made) or "mesh"),
                 f"/projects/{project.id}",
             )
-        except (ServerError, httpx.HTTPError, OSError, KeyError, ValueError) as exc:
+        except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
+                ValueError) as exc:  # fmt: skip
+            if control.swallows(exc):
+                return
             log.warning("full pass %s failed: %r", job_id, exc)
             publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
             notices.add("job_failed", "error", f"Full pass of {project.name} failed",
@@ -1068,9 +1082,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except Exception as exc:
             # Anything else, such as a locked catalog, would end the thread with the job still
             # "running" for ever; the job fails with the reason and the traceback is logged.
+            if control.swallows(exc):
+                return
             log.exception("full pass %s failed unexpectedly", job_id)
             publish("failed", 0.0, error=f"{exc.__class__.__name__}: {exc}")
         finally:
+            running.pop(job_id, None)
             if client is not None:
                 client.close()
 
@@ -1092,12 +1109,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt = runtime(project)
         rt.server = (body.server, body.server_token)
         job_id = project.create_job("full_pass", body.server)
-        threading.Thread(
-            target=_job_thread,
-            args=(project, rt, job_id, body.server, body.server_token, body.products),
-            name=f"fullpass-{job_id}",
-            daemon=True,
-        ).start()
+        start_job(project, rt, job_id, body.server, body.server_token, products=body.products)
         return {"job_id": job_id}
 
     @protected.get("/projects/{project_id}/jobs")
@@ -1111,6 +1123,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return project.job(job_id)
         except ProjectError as exc:
             raise HTTPException(404, str(exc)) from exc
+
+    @protected.post("/projects/{project_id}/jobs/{job_id}/cancel")
+    def cancel_job(project_id: str, job_id: str) -> dict:
+        project = project_of(project_id)
+        try:
+            job = project.job(job_id)
+        except ProjectError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        state = job["state"]
+        if state in ("queued", "running"):
+            try:
+                state = jobs_mod.cancel(project, runtime(project), job, running.get(job_id),
+                                        nodes_mod.load(store.root), client_factory)  # fmt: skip
+            except ServerError as exc:
+                raise HTTPException(502, str(exc)) from exc
+        return {"job_id": job_id, "state": state}
 
     @protected.get("/projects/{project_id}/shares")
     def list_shares(project_id: str) -> list[dict]:
@@ -1298,14 +1326,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                         + "); start the full pass again: finished stages are reused.",
                     )  # fmt: skip
                     continue
-                threading.Thread(
-                    target=_job_thread,
-                    args=(project, runtime(project), job["job_id"], saved["server"],
-                          saved["token"]),
-                    kwargs={"resume": job["server_job"]},
-                    name=f"fullpass-{job['job_id']}",
-                    daemon=True,
-                ).start()  # fmt: skip
+                start_job(
+                    project,
+                    runtime(project),
+                    job["job_id"],
+                    saved["server"],
+                    saved["token"],
+                    resume=job["server_job"],
+                )
 
     try:
         resume_jobs()

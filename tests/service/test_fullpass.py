@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import threading
 import time
 import zipfile
 
@@ -52,6 +53,9 @@ class FakeServer:
         self.jobs: list[dict] = []
         self.shares: list[dict] = []
         self.polls = 0
+        self.cancels = 0
+        # What the cancel route answers instead of cancelling, when set.
+        self.cancel_answer: httpx.Response | None = None
         self.job_state = job_state
         self.mesh = mesh
         self.textured = textured
@@ -62,6 +66,26 @@ class FakeServer:
             base_url=server.rstrip("/") + "/server/v1/",
             headers={"Authorization": f"Bearer {token}"},
         )
+
+    def _cancel(self) -> httpx.Response:
+        self.cancels += 1
+        if self.cancel_answer is not None:
+            return self.cancel_answer
+        if self.job_state != "done":
+            self.job_state = "cancelled"
+        return httpx.Response(200, json={"job_id": "sj-1", "state": self.job_state})
+
+    def _early_answer(self) -> httpx.Response | None:
+        """The job's answer while it is not done."""
+        if self.job_state == "failed":
+            return httpx.Response(200, json={"state": "failed", "error": "no gpu"})
+        if self.job_state in ("running", "cancelled"):
+            stage = {"stage": "mesh/tsdf", "state": self.job_state, "attempts": 1}
+            body = {"state": self.job_state, "progress": 0.5, "stages": [stage]}
+            return httpx.Response(200, json=body)
+        if self.polls < 3:
+            return httpx.Response(200, json={"state": "running", "progress": 0.5})
+        return None
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {SERVER_TOKEN}"
@@ -79,12 +103,12 @@ class FakeServer:
         if path == "jobs" and request.method == "POST":
             self.jobs.append(json.loads(request.content))
             return httpx.Response(200, json={"job_id": "sj-1"})
+        if path == "jobs/sj-1/cancel":
+            return self._cancel()
         if path == "jobs/sj-1":
             self.polls += 1
-            if self.job_state == "failed":
-                return httpx.Response(200, json={"state": "failed", "error": "no gpu"})
-            if self.polls < 3:
-                return httpx.Response(200, json={"state": "running", "progress": 0.5})
+            if early := self._early_answer():
+                return early
             mesh_sha = sha(self.mesh)
             sheet = json.dumps(DATASHEET).encode()
             self.blobs[mesh_sha], self.blobs[sha(sheet)] = self.mesh, sheet
@@ -99,7 +123,7 @@ class FakeServer:
         return httpx.Response(404)
 
 
-def wait_for(client, project, job_id, want=("done", "failed"), timeout=30):
+def wait_for(client, project, job_id, want=("done", "failed", "cancelled"), timeout=30):
     # The limit is only how long to wait; it returns the moment the job settles. Under several
     # parallel `make check` runs the catalog's writes stalled for seconds on btrfs (2026-12-23),
     # and test_jobs_list_and_stages timed out at 10 s with the job at progress 1.0.
@@ -533,3 +557,118 @@ def test_the_model_export_is_a_zip_of_the_asked_formats(fclient, filled, fake):
     assert report["print"]["watertight"] and max(report["print"]["size_mm"]) == 80.0
     names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
     assert any(n.endswith(".obj") for n in names) and any(n.endswith(".stl") for n in names)
+
+
+def settled(job_id, timeout=30):
+    """The job's thread has ended."""
+    deadline = time.monotonic() + timeout
+    while any(t.name == f"fullpass-{job_id}" for t in threading.enumerate()):
+        assert time.monotonic() < deadline, "the job thread did not end"
+        time.sleep(0.02)
+
+
+def until(what, timeout=30):
+    deadline = time.monotonic() + timeout
+    while not what():
+        assert time.monotonic() < deadline, "did not happen"
+        time.sleep(0.02)
+
+
+def cancel(client, pid, job_id):
+    return client.post(f"{API}/projects/{pid}/jobs/{job_id}/cancel")
+
+
+def notice_kinds(client):
+    return [n["kind"] for n in client.app.state.notices.list(50)["notices"]]
+
+
+def test_cancelling_a_running_job_cancels_it_on_the_server(fclient, filled, fake):
+    fake.job_state = "running"
+    job_id = start(fclient, filled)
+    until(lambda: fake.polls >= 2)
+
+    got = cancel(fclient, filled, job_id)
+    assert got.status_code == 200 and got.json() == {"job_id": job_id, "state": "cancelled"}
+    assert fake.cancels == 1
+    settled(job_id)
+    job = fclient.get(f"{API}/projects/{filled}/jobs/{job_id}").json()
+    assert job["state"] == "cancelled" and job["error"] == "Cancelled on request"
+    assert [st["state"] for st in job["stages"]] == ["cancelled"]
+    assert "job_failed" not in notice_kinds(fclient)
+    # The project is free for the next pass.
+    fake.job_state = "done"
+    assert wait_for(fclient, filled, start(fclient, filled))["state"] == "done"
+
+
+def test_cancelling_during_the_upload_posts_no_job(fclient, filled, fake):
+    uploading, release = threading.Event(), threading.Event()
+    handle = fake.handle
+
+    def slow(request):
+        if request.method == "PUT":
+            uploading.set()
+            assert release.wait(20)
+        return handle(request)
+
+    fake.handle = slow
+    job_id = start(fclient, filled)
+    assert uploading.wait(20)
+    assert cancel(fclient, filled, job_id).json()["state"] == "cancelled"
+    release.set()
+    settled(job_id)
+    assert fake.jobs == [] and fake.cancels == 0
+    assert fclient.get(f"{API}/projects/{filled}/jobs/{job_id}").json()["state"] == "cancelled"
+    assert "job_failed" not in notice_kinds(fclient)
+
+
+def test_cancelling_while_the_job_is_being_posted_cancels_it_on_the_server(fclient, filled, fake):
+    fake.job_state = "running"
+    posting, release = threading.Event(), threading.Event()
+    handle = fake.handle
+
+    def slow(request):
+        if request.method == "POST" and request.url.path.endswith("/jobs"):
+            posting.set()
+            assert release.wait(20)
+        return handle(request)
+
+    fake.handle = slow
+    job_id = start(fclient, filled)
+    assert posting.wait(20)
+    assert cancel(fclient, filled, job_id).json()["state"] == "cancelled"
+    release.set()
+    settled(job_id)
+    assert fake.cancels == 1 and fake.polls == 0
+    assert fclient.get(f"{API}/projects/{filled}/jobs/{job_id}").json()["state"] == "cancelled"
+
+
+def test_a_job_cancelled_on_the_server_ends_ours_as_cancelled(fclient, filled, fake):
+    fake.job_state = "cancelled"
+    job_id = start(fclient, filled)
+    job = wait_for(fclient, filled, job_id)
+    settled(job_id)
+    assert job["state"] == "cancelled" and job["error"] == "Cancelled on the Recce server"
+    assert "job_failed" not in notice_kinds(fclient)
+
+
+def test_a_server_that_does_not_cancel_leaves_the_job_running(fclient, filled, fake):
+    fake.job_state = "running"
+    job_id = start(fclient, filled)
+    until(lambda: fake.polls >= 1)
+    url = f"{API}/projects/{filled}/jobs/{job_id}"
+    # An older server has no such route; its 404 is not "the job is gone".
+    fake.cancel_answer = httpx.Response(404, json={"detail": "Not Found"})
+    assert cancel(fclient, filled, job_id).status_code == 502
+    assert fclient.get(url).json()["state"] == "running"
+    fake.cancel_answer = httpx.Response(404, json={"detail": "no such job"})
+    assert cancel(fclient, filled, job_id).json()["state"] == "cancelled"
+    settled(job_id)
+    assert fclient.get(url).json()["state"] == "cancelled"
+
+
+def test_cancelling_a_finished_or_unknown_job(fclient, filled, fake):
+    job_id = start(fclient, filled)
+    wait_for(fclient, filled, job_id)
+    assert cancel(fclient, filled, job_id).json() == {"job_id": job_id, "state": "done"}
+    assert fake.cancels == 0
+    assert cancel(fclient, filled, "job-nope").status_code == 404

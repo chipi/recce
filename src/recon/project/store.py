@@ -491,11 +491,13 @@ class Project:
         error: str | None = None,
         stages: list[dict] | None = None,
     ) -> None:
-        """`stages` None leaves the stored list as it is."""
+        """`stages` None leaves the stored list as it is. A cancelled job stays cancelled, whatever
+        its thread reports while winding down."""
         with self.db() as conn:
             conn.execute(
                 "update jobs set state = ?, progress = ?, result = ?, error = ?,"
-                " stages = coalesce(?, stages) where id = ?",
+                " stages = coalesce(?, stages)"
+                " where id = ? and (state != 'cancelled' or ? = 'cancelled')",
                 (
                     state,
                     progress,
@@ -503,6 +505,7 @@ class Project:
                     error,
                     None if stages is None else json.dumps(stages),
                     job_id,
+                    state,
                 ),
             )
 
@@ -537,6 +540,11 @@ class Project:
         """The server's id for a job, so a restarted Studio can follow it again."""
         with self.db() as conn:
             conn.execute("update jobs set server_job = ? where id = ?", (server_job, job_id))
+
+    def server_job(self, job_id: str) -> str | None:
+        with self.db() as conn:
+            row = conn.execute("select server_job from jobs where id = ?", (job_id,)).fetchone()
+        return row["server_job"] if row else None
 
     def unfinished_jobs(self) -> list[dict]:
         """Jobs left queued or running, with the server's id where it was recorded."""

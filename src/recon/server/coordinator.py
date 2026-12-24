@@ -44,6 +44,7 @@ RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 # start from the shared COLMAP model (plan-products-and-nodes-2026-12-24).
 DENSE_PRODUCTS = {"mesh_dense": "mesh/openmvs", "splat": "splat/brush"}
 PRODUCTS = ("mesh_textured", *DENSE_PRODUCTS)
+_TERMINAL = ("done", "failed", "cancelled")
 
 
 def recipe_stages(spec: dict) -> tuple[str, ...]:
@@ -331,6 +332,30 @@ class Coordinator:
             row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             self._advance(row, json.loads(hit["outputs"]))
 
+    def cancel_job(self, job_id: str) -> str | None:
+        """Stop an unfinished job; returns the state it is in afterwards, None for no such job."""
+        with self._lock, self._db:
+            job = self._db.execute(
+                "SELECT state, outputs FROM jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
+            if job is None:
+                return None
+            if job["state"] in _TERMINAL:
+                return job["state"]
+            merged = json.loads(job["outputs"])
+            merged.pop("_datasheet", None)
+            self._db.execute(
+                "UPDATE jobs SET state='cancelled', outputs=? WHERE job_id=?",
+                (json.dumps(merged), job_id),
+            )
+            # A leased task too: its holder's next heartbeat or result is refused.
+            self._db.execute(
+                "UPDATE tasks SET state='cancelled', lease_expires=NULL"
+                " WHERE job_id=? AND state IN ('queued', 'leased')",
+                (job_id,),
+            )
+        return "cancelled"
+
     def job(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -348,15 +373,21 @@ class Coordinator:
             "state": row["state"],
             "progress": min(1.0, (done or 0) / max(total_tasks, 1)),
             "outputs": {k: v for k, v in json.loads(row["outputs"]).items() if k != "_datasheet"},
-            "stages": self._stages(recipe_stages(spec) if row["recipe"] == "e2e-1" else (), tasks),
+            "stages": self._stages(
+                recipe_stages(spec) if row["recipe"] == "e2e-1" else (),
+                tasks,
+                "cancelled" if row["state"] == "cancelled" else "waiting",
+            ),
         }
         if row["error"]:
             out["error"] = row["error"]
         return out
 
     @staticmethod
-    def _stages(recipe: tuple[str, ...], tasks: list[sqlite3.Row]) -> list[dict[str, Any]]:
-        """Every stage of the recipe in order; one with no task yet is still waiting."""
+    def _stages(
+        recipe: tuple[str, ...], tasks: list[sqlite3.Row], unstarted: str
+    ) -> list[dict[str, Any]]:
+        """Every stage of the recipe in order; one with no task yet is `unstarted`."""
         by_stage = {t["stage"]: t for t in tasks}
         names = recipe or tuple(by_stage)
         return [
@@ -364,7 +395,7 @@ class Coordinator:
                 "stage": name,
                 "state": _STAGE_STATE.get(by_stage[name]["state"], by_stage[name]["state"])
                 if name in by_stage
-                else "waiting",
+                else unstarted,
                 "attempts": by_stage[name]["attempts"] if name in by_stage else 0,
             }
             for name in names
@@ -397,7 +428,7 @@ class Coordinator:
                     return None
             rows = self._db.execute(
                 "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
-                " WHERE j.state != 'failed'"
+                " WHERE j.state NOT IN ('failed', 'cancelled')"
                 " AND (t.state='queued' OR (t.state='leased' AND t.lease_expires<?))"
                 " ORDER BY t.created_at, t.seq",
                 (now,),
@@ -437,7 +468,7 @@ class Coordinator:
         if row is None:
             raise KeyError(task_id)
         if row["state"] != "leased" or row["lease_expires"] < self._clock():
-            raise LeaseError("lease is not held (lapsed, completed or failed)")
+            raise LeaseError("lease is not held (lapsed, completed, failed or cancelled)")
         if agent_id is not None and row["agent_id"] != agent_id:
             raise LeaseError("lease is held by another agent")
         return row

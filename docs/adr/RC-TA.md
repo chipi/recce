@@ -117,7 +117,8 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
 | `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
-| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done or failed", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
+| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
+| `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
 | `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down) |
 | `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
@@ -169,6 +170,7 @@ E2E-1 issues them from a pairing code as in contract 2).
 | `GET /blobs/{sha256}` | | raw bytes |
 | `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1"}` | `{"job_id"}` |
 | `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
+| `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
 | `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204` |
 | `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |

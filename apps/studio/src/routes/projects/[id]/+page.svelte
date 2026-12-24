@@ -143,6 +143,9 @@
         label: 'Start a full pass with the dense mesh and the splat',
         run: () => ((fullExtras = ['mesh_dense', 'splat']), (fullOpen = true), (sheet = 'right'))
       },
+      ...(s.job?.state === 'queued' || s.job?.state === 'running'
+        ? [{ id: 'cancel', label: 'Cancel the running full pass', run: () => void store.cancelJob() }]
+        : []),
       { id: 'jobs', label: 'Open the jobs of this project', run: () => goto(`/projects/${info.id}/jobs`) },
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
       { id: 'report', label: 'Open the quality report', run: () => goto(`/projects/${info.id}/report`) },
