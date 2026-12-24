@@ -34,8 +34,35 @@
   let picked = $state<string | null>(null);
   let selectedGap = $state<string | null>(null);
   let cursor = $state<number | null>(null);
-  let layers = $state<Layers>({ surface: true, cameras: true, gaps: true, points: false });
+  let layers = $state<Layers>({ surface: true, cameras: true, gaps: true, points: false, frusta: false });
+  // What the view shows besides the model, remembered per project; the first time, the model alone,
+  // to turn and zoom. Coverage and cameras are a key (V, C) or a button away.
+  const viewKey = `recce.studio.view.${store.id}`;
+  let viewChosen = false;
+  $effect(() => {
+    if (viewChosen || !store.loaded) return;
+    viewChosen = true;
+    let saved: { cameras?: boolean; coverage?: boolean } | null = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(viewKey) ?? 'null');
+    } catch {
+      saved = null;
+    }
+    const coverage = saved?.coverage ?? false;
+    layers = { ...layers, cameras: coverage, gaps: coverage, frusta: saved?.cameras ?? false };
+  });
+  function setView(next: { cameras?: boolean; coverage?: boolean }) {
+    const coverage = next.coverage ?? (layers.cameras || layers.gaps);
+    const cameras = next.cameras ?? !!layers.frusta;
+    layers = { ...layers, cameras: coverage, gaps: coverage, frusta: cameras };
+    try {
+      localStorage.setItem(viewKey, JSON.stringify({ cameras, coverage }));
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+  }
   let fullOpen = $state(false);
+  let fullExtras = $state<string[]>([]);
   // A narrow window: the outliner and the inspector open as sheets over the scene.
   let sheet = $state<'left' | 'right' | null>(null);
   let narrow = $state(false);
@@ -86,6 +113,21 @@
     frame.commands = [
       { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => view?.fit() },
       { id: 'top', label: 'View from above', run: () => view?.viewFrom([0, 0, 1]) },
+      { id: 'front', label: 'View from the front', run: () => view?.viewFrom([0, -1, 0.35]) },
+      { id: 'side', label: 'View from the side', run: () => view?.viewFrom([1, 0, 0.35]) },
+      { id: 'model', label: 'Show the model alone', run: () => setView({ cameras: false, coverage: false }) },
+      {
+        id: 'cameras',
+        label: layers.frusta ? 'Hide the cameras' : 'Show the cameras with their photographs',
+        hint: 'C',
+        run: () => setView({ cameras: !layers.frusta })
+      },
+      {
+        id: 'coverage',
+        label: layers.cameras || layers.gaps ? 'Hide the coverage' : 'Show the coverage: what was seen, what is missing',
+        hint: 'V',
+        run: () => setView({ coverage: !(layers.cameras || layers.gaps) })
+      },
       { id: 'next-gap', label: 'Next gap', hint: 'G', run: nextGap },
       { id: 'live', label: 'Follow the capture live', run: () => (cursor = null) },
       {
@@ -94,6 +136,12 @@
         run: () => (layers = { ...layers, points: !layers.points })
       },
       { id: 'full', label: 'Start a full pass on the Recce server', run: () => ((fullOpen = true), (sheet = 'right')) },
+      {
+        id: 'full-all',
+        label: 'Start a full pass with the dense mesh and the splat',
+        run: () => ((fullExtras = ['mesh_dense', 'splat']), (fullOpen = true), (sheet = 'right'))
+      },
+      { id: 'jobs', label: 'Open the jobs of this project', run: () => goto(`/projects/${info.id}/jobs`) },
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
       { id: 'report', label: 'Open the quality report', run: () => goto(`/projects/${info.id}/report`) },
       { id: 'import', label: 'Import photographs from a folder', run: () => goto(`/projects/${info.id}/import`) }
@@ -122,6 +170,8 @@
     if ((t instanceof Element && t.closest('input, textarea, select, [contenteditable]')) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'f') view?.fit();
     else if (e.key === 'g') nextGap();
+    else if (e.key === 'c') setView({ cameras: !layers.frusta });
+    else if (e.key === 'v') setView({ coverage: !(layers.cameras || layers.gaps) });
     else if (e.key === 'Escape') {
       if (sheet) sheet = null;
       else if (picked) picked = null;
@@ -139,7 +189,7 @@
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {thumbs} {picked} {selectedGap} {cursor} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto}>
+    <SceneView bind:this={view} {store} {thumbs} {picked} {selectedGap} {cursor} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />
@@ -162,7 +212,7 @@
     {#if pickedCam}<PhotoPanel cam={pickedCam} {thumbs} onclose={() => (picked = null)} />{/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
-    <FullPassPanel {store} bind:open={fullOpen} />
+    <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} />
     <SharePanel bind:this={sharePanel} {store} />
     <DatasheetPanel {store} />
   </aside>

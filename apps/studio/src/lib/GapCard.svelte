@@ -2,7 +2,7 @@
   // A gap as a field shot card (RC-05 section 7.4): number, kind and priority, then Stand, Shoot,
   // Why and Seen, then what to do with it.
   import type { Camera, Gap } from './api.ts';
-  import { gapLabel, gapVar } from './model.ts';
+  import { gapLabel, gapVar, uprightTurn } from './model.ts';
   import { lazyThumb, type ThumbCache } from './thumbs.ts';
   import Ring from './Ring.svelte';
   import Icon from './Icon.svelte';
@@ -54,7 +54,7 @@
           {#if stand}
             <button
               class="thumb"
-              {@attach lazyThumb(thumbs, stand.cam.run_id, stand.cam.photo_id)}
+              {@attach lazyThumb(thumbs, stand.cam.run_id, stand.cam.photo_id, uprightTurn(stand.cam))}
               onclick={(e) => {
                 e.stopPropagation();
                 onstand(stand.cam);

@@ -27,9 +27,12 @@ export interface SceneTheme {
 
 export interface Layers {
   surface: boolean;
+  /** Coverage: the status dots, the walk and the hanging photo. */
   cameras: boolean;
   gaps: boolean;
   points: boolean;
+  /** Every photograph as a small camera with its picture, for exploring the model. */
+  frusta?: boolean;
 }
 
 const DEFAULT_THEME: SceneTheme = {
@@ -86,6 +89,9 @@ export class StudioScene {
   private markerGroup = new THREE.Group();
   private pathGroup = new THREE.Group();
   private photoGroup = new THREE.Group();
+  private frustumGroup = new THREE.Group();
+  private frustumTextures = new Map<string, THREE.Texture>();
+  private frustumSig = '';
   private gapGroup = new THREE.Group();
   private grid: THREE.GridHelper;
   private surface: THREE.Object3D | null = null;
@@ -135,13 +141,15 @@ export class StudioScene {
     this.camera.position.set(3, -3, 2.5);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    // Exploring a model: the wheel zooms toward what is under the pointer, not the orbit centre.
+    this.controls.zoomToCursor = true;
     this.controls.addEventListener('change', () => this.onViewChange?.());
 
     this.grid = new THREE.GridHelper(20, 20, 0x2c3442, 0x1b2029);
     this.grid.rotation.x = Math.PI / 2; // GridHelper lies in xz; the grid lies in z = floor
     this.scene.add(this.grid);
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
-    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup);
+    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup);
 
     const geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(new Float32Array(0), 3);
@@ -161,6 +169,8 @@ export class StudioScene {
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) this.pickAt(e.clientX, e.clientY);
       down = null;
     });
+    // A double-click on the model makes that point the centre the view turns around.
+    el.addEventListener('dblclick', (e) => this.orbitAround(e.clientX, e.clientY));
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
@@ -273,6 +283,8 @@ export class StudioScene {
     this.markerGroup.visible = l.cameras;
     this.photoGroup.visible = l.cameras;
     this.gapGroup.visible = l.gaps;
+    this.frustumGroup.visible = !!l.frusta;
+    if (l.frusta) this.redrawFrusta();
     this.applyCursor();
   }
 
@@ -317,6 +329,66 @@ export class StudioScene {
     }
     this.latest = latest;
     this.redrawPhotos();
+    if (this.layers.frusta) this.redrawFrusta();
+  }
+
+  /**
+   * Every placed photograph as a small camera: four thin edges from the centre to an image plane
+   * that shows the photograph, in the run's colour when the images confirmed it, grey when only
+   * the phone placed it. Sized with the scene; thumbnails load once and stay.
+   */
+  private redrawFrusta() {
+    const sig = [...this.markers.values()].map((m) => m.sig).join('|') + `@${this.scale}`;
+    if (sig === this.frustumSig) return;
+    this.frustumSig = sig;
+    clearGroup(this.frustumGroup, new Set(this.frustumTextures.values()));
+    const depth = this.scale * 0.4;
+    // Thumbnails come a few at a time; the cameras nearest the view's centre get theirs first.
+    const target = this.controls.target;
+    const order = [...this.markers].sort(
+      ([, a], [, b]) => a.mesh.position.distanceToSquared(target) - b.mesh.position.distanceToSquared(target)
+    );
+    for (const [key, m] of order) {
+      const cam = m.cam;
+      const k = cam.intrinsics;
+      if (!k || !cam.orientation || !cam.position) continue;
+      const corner = (u: number, v: number) => new THREE.Vector3(((u - k.cx) / k.fx) * depth, ((v - k.cy) / k.fy) * depth, depth);
+      const c = [corner(0, 0), corner(k.width, 0), corner(k.width, k.height), corner(0, k.height)];
+      const o = new THREE.Vector3();
+      const edges = [o, c[0], o, c[1], o, c[2], o, c[3], c[0], c[1], c[1], c[2], c[2], c[3], c[3], c[0]];
+      const colour = isConfirmed(cam) ? this.runColour(m.runIndex) : this.theme.unconfirmed;
+      const g = new THREE.Group();
+      g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges),
+        new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity: 0.85 })));
+      const plane = new THREE.BufferGeometry().setFromPoints([c[0], c[1], c[2], c[0], c[2], c[3]]);
+      plane.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2));
+      // See-through until its photograph arrives, so a crowd of cameras does not hide the model.
+      const mat = new THREE.MeshBasicMaterial({ color: 0x9aa3b2, side: THREE.DoubleSide, transparent: true, opacity: 0.12 });
+      g.add(new THREE.Mesh(plane, mat));
+      const hit = this.frustumTextures.get(key);
+      const apply = (t: THREE.Texture) => {
+        mat.map = t;
+        mat.color.set(0xffffff);
+        mat.opacity = 1;
+        mat.transparent = false;
+        mat.needsUpdate = true;
+      };
+      if (hit) apply(hit);
+      else
+        void this.thumbLoader?.(cam).then((url) => {
+          if (!url) return;
+          new THREE.TextureLoader().load(url, (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            this.frustumTextures.set(key, tex);
+            apply(tex);
+          });
+        });
+      g.position.set(cam.position.x, cam.position.y, cam.position.z);
+      const q = cam.orientation;
+      // The pose is camera-to-world (OpenCV axes), as for the hanging photo: the group's frame is the camera's.
+      g.quaternion.set(q.x, q.y, q.z, q.w);
+      this.frustumGroup.add(g);
+    }
   }
 
   /** Confirmed by the images: filled in the run's colour. Placed by the device only: a grey ring. */
@@ -509,26 +581,69 @@ export class StudioScene {
   }
 
   /** Frames the model once there is something to see; later calls only refit when asked. */
+  /** The model's extent without its stray fragments: per axis, the middle 90% of its vertices. */
+  private modelBox(): THREE.Box3 | null {
+    const root = this.mesh ?? this.surface;
+    if (!root) return null;
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+    const v = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const pos = mesh.isMesh ? (mesh.geometry.getAttribute('position') as THREE.BufferAttribute) : null;
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 20000));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        xs.push(v.x); ys.push(v.y); zs.push(v.z);
+      }
+    });
+    if (xs.length < 8) return null;
+    const q = (a: number[], f: number) => a.sort((p, r) => p - r)[Math.floor(f * (a.length - 1))];
+    return new THREE.Box3(
+      new THREE.Vector3(q(xs, 0.05), q(ys, 0.05), q(zs, 0.05)),
+      new THREE.Vector3(q(xs, 0.95), q(ys, 0.95), q(zs, 0.95))
+    );
+  }
+
   fit(force = false) {
     if (this.fitted && !force) return;
-    const box = new THREE.Box3();
-    for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
-    if (this.surface) box.expandByObject(this.surface);
-    else {
+    let box = this.modelBox();
+    if (!box) {
+      box = new THREE.Box3();
+      for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
       const pos = this.posAttr.array as Float32Array;
       for (let i = 0; i < this.count; i++) box.expandByPoint(new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
     }
-    if (this.mesh) box.expandByObject(this.mesh);
     if (box.isEmpty()) return;
     const centre = box.getCenter(new THREE.Vector3());
-    const r = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
+    const r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
+    // Far enough that the box's sphere fills about 85% of the narrower side of the view.
+    const vfov = (this.camera.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    const d = r / Math.sin(Math.min(vfov, hfov) / 2) / 0.85 * 0.62;
     this.controls.target.copy(centre);
-    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, -1.3, 1.2).multiplyScalar(r * 1.3));
-    this.camera.near = r / 200;
+    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, -1.3, 1.2).normalize().multiplyScalar(d));
+    this.camera.near = r / 500;
     this.camera.far = r * 100;
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.fitted = true;
+  }
+
+  /** Turn around the model's point under the pointer from now on. */
+  orbitAround(clientX: number, clientY: number) {
+    const root = this.mesh ?? this.surface;
+    if (!root) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = this.raycaster.intersectObject(root, true)[0];
+    if (!hit) return;
+    const shift = hit.point.clone().sub(this.controls.target);
+    this.controls.target.add(shift);
+    this.camera.position.add(shift);
+    this.controls.update();
   }
 
   /** Looks at the model from a direction (world vector), keeping its framing. */

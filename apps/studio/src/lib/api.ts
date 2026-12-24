@@ -283,8 +283,8 @@ export const api = {
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
-  fullPass: (id: string, server: string, server_token: string) =>
-    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token })),
+  fullPass: (id: string, server: string, server_token: string, products: string[] = ['mesh_textured']) =>
+    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, products })),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
   job: (id: string, jobId: string, signal?: AbortSignal) => request<Job>(`/projects/${id}/jobs/${jobId}`, { signal }),
   shares: (id: string, signal?: AbortSignal) => request<Share[]>(`/projects/${id}/shares`, { signal }),

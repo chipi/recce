@@ -12,6 +12,8 @@
   import Icon from '../Icon.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
+  import VideoCamera from 'phosphor-svelte/lib/VideoCameraIcon';
+  import MapPin from 'phosphor-svelte/lib/MapPinIcon';
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
 
@@ -24,6 +26,7 @@
     layers,
     stored = 0,
     onpick,
+    onview,
     tools
   }: {
     store: ProjectStore;
@@ -35,6 +38,8 @@
     /** Photographs the project holds, placed or not: the catalog's count. */
     stored?: number;
     onpick: (key: string | null) => void;
+    /** Turns the cameras or the coverage on and off. */
+    onview?: (next: { cameras?: boolean; coverage?: boolean }) => void;
     tools?: Snippet;
   } = $props();
 
@@ -145,6 +150,8 @@
 
   const bar = $derived(store.metric ? scaleBar(metresPerPx) : null);
   const s = $derived(store.s);
+  // The caption and the legend explain the coverage; with it off the view shows only the model.
+  const coverage = $derived(layers.cameras || layers.gaps);
   const caption = $derived.by(() => {
     if (!s.received) return null;
     const big =
@@ -164,7 +171,7 @@
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
 
-  {#if caption}
+  {#if caption && coverage}
     <div class="caption" aria-live="polite">
       <div class="big">{caption.big}</div>
       <div class="small">{caption.small}</div>
@@ -173,6 +180,12 @@
 
   <div class="viewtools">
     {@render tools?.()}
+    {#if onview}
+      <div class="seg" role="group" aria-label="Show on the model">
+        <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
+        <button aria-pressed={coverage} onclick={() => onview({ coverage: !coverage })} title="What was seen and what is missing: dots, gap pins, legend (V)"><Icon of={MapPin} /><span>Coverage</span></button>
+      </div>
+    {/if}
     <div class="seg" role="group" aria-label="View">
       <button onclick={fit} title="Fit (F)"><Icon of={CornersOut} /><span>Fit</span></button>
       <button onclick={() => viewFrom([0, 0, 1])}>Top</button>
@@ -205,7 +218,7 @@
     </EmptyState>
   {/if}
 
-  {#if s.received}
+  {#if s.received && coverage}
     <ul class="legend" aria-label="What the scene shows">
       {#each confirmedRuns as r (r.id)}<li><i class="dotk" style:background={runVar(r.i)}></i>Confirmed by the images, {r.id}</li>{/each}
       <li><i class="dotk hollow"></i>Placed by the phone only</li>
@@ -237,6 +250,7 @@
     height: 24px; border: 0; background: transparent; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim);
     cursor: pointer; display: inline-flex; align-items: center; gap: var(--sp-1); transition: background var(--dur-fast), color var(--dur-fast);
   }
+  .seg button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: var(--seg-shadow); }
   .seg button:hover { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
   .legend {
     position: absolute; left: var(--sp-4); bottom: var(--sp-4); right: 160px; margin: 0; list-style: none;

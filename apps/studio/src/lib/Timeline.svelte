@@ -3,7 +3,7 @@
   // Live, it follows the capture; moved or played, the scene shows the walk up to the cursor.
   import { tick } from 'svelte';
   import type { Camera } from './api.ts';
-  import { camKey } from './model.ts';
+  import { camKey, uprightTurn } from './model.ts';
   import { lazyThumb, type ThumbCache } from './thumbs.ts';
   import Icon from './Icon.svelte';
   import Play from 'phosphor-svelte/lib/PlayIcon';
@@ -105,8 +105,8 @@
   <div class="strip scroll" bind:this={strip}>
     {#each cams as c, i (camKey(c))}
       <button
-        class={['ph', i < at && 'in', i === at - 1 && 'now', camKey(c) === picked && 'sel', !c.position && 'unplaced']}
-        {@attach lazyThumb(thumbs, c.run_id, c.photo_id)}
+        class={['ph', uprightTurn(c) % 180 !== 0 && 'portrait', i < at && 'in', i === at - 1 && 'now', camKey(c) === picked && 'sel', !c.position && 'unplaced']}
+        {@attach lazyThumb(thumbs, c.run_id, c.photo_id, uprightTurn(c))}
         onclick={() => onpick(camKey(c))}
         aria-label="Photo {c.photo_id}, run {c.run_id}"
       >
@@ -149,5 +149,8 @@
   .compact { grid-template-rows: 36px minmax(0, 1fr); padding: 0 var(--sp-3); }
   .compact .ruler { display: none; }
   .compact .ph { width: 60px; height: 40px; }
+  /* Held upright: the tile is upright too, the same height. */
+  .ph.portrait { width: 54px; }
+  .compact .ph.portrait { width: 30px; }
   .compact .strip { padding: var(--sp-1) 2px var(--sp-2); }
 </style>

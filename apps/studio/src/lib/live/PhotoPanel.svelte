@@ -1,7 +1,7 @@
 <script lang="ts">
   // The picked photograph and what the engine knows about it.
   import type { Camera } from '../api.ts';
-  import { isConfirmed } from '../model.ts';
+  import { isConfirmed, uprightTurn } from '../model.ts';
   import { lazyThumb, type ThumbCache } from '../thumbs.ts';
   import Panel from '../ui/Panel.svelte';
   import Icon from '../Icon.svelte';
@@ -13,7 +13,7 @@
 
 <Panel title="Photograph">
   {#snippet actions()}<button class="iconbtn close" onclick={onclose} aria-label="Close the photograph"><Icon of={X} size={14} /></button>{/snippet}
-  {#key `${cam.run_id}/${cam.photo_id}`}<div class="photo" {@attach lazyThumb(thumbs, cam.run_id, cam.photo_id)}></div>{/key}
+  {#key `${cam.run_id}/${cam.photo_id}`}<div class="photo" {@attach lazyThumb(thumbs, cam.run_id, cam.photo_id, uprightTurn(cam))}></div>{/key}
   <dl class="kv">
     <dt>Photo</dt><dd>{cam.photo_id}</dd>
     <dt>Run</dt><dd>{cam.run_id}</dd>

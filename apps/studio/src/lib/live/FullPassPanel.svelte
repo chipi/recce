@@ -8,7 +8,19 @@
   import Icon from '../Icon.svelte';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
 
-  let { store, open = $bindable(false) }: { store: ProjectStore; open?: boolean } = $props();
+  let {
+    store,
+    open = $bindable(false),
+    extras = $bindable<string[]>([])
+  }: { store: ProjectStore; open?: boolean; extras?: string[] } = $props();
+  // Beyond the textured mesh, which every pass makes; each runs on a node that can (RFC-0020).
+  const optional = [
+    { id: 'mesh_dense', label: 'Dense mesh', note: 'OpenMVS: sharp where photographs overlap; holes on blank surfaces.' },
+    { id: 'splat', label: 'Splat', note: 'Brush: looks like the photographs near where you stood; needs a GPU node.' }
+  ];
+  function toggle(id: string) {
+    extras = extras.includes(id) ? extras.filter((x) => x !== id) : [...extras, id];
+  }
   let server = $state(prefs.server);
   let token = $state('');
   let error = $state('');
@@ -20,7 +32,7 @@
     error = '';
     try {
       setServer(server);
-      const { job_id } = await api.fullPass(store.id, server.trim(), token.trim());
+      const { job_id } = await api.fullPass(store.id, server.trim(), token.trim(), ['mesh_textured', ...extras]);
       token = '';
       open = false;
       store.followJob(job_id);
@@ -59,6 +71,13 @@
     <form class="form" onsubmit={start}>
       <label class="field">Server address<input class="input mono" required placeholder="http://host:port" bind:value={server} /></label>
       <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
+      <fieldset class="products">
+        <legend>Products</legend>
+        <label class="check"><input type="checkbox" checked disabled /> Textured mesh <span class="faint">always: the LiDAR surface painted from the photographs</span></label>
+        {#each optional as p (p.id)}
+          <label class="check"><input type="checkbox" checked={extras.includes(p.id)} onchange={() => toggle(p.id)} /> {p.label} <span class="faint">{p.note}</span></label>
+        {/each}
+      </fieldset>
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Cancel</button>
         <button class="btn primary" type="submit">Start</button>
@@ -76,6 +95,10 @@
   .note.first { margin-bottom: var(--sp-3); }
   .note { margin-top: var(--sp-2); }
   .form { display: grid; gap: var(--sp-3); }
+  .products { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); min-width: 0; }
+  .products legend { font-size: 12px; color: var(--text-dim); margin-bottom: var(--sp-1); }
+  .check { display: block; font-size: 13px; }
+  .check .faint { display: block; margin-left: 22px; color: var(--text-faint); font-size: 12px; }
   .acts { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
   .acts .btn { flex: 1; }
 </style>

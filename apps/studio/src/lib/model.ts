@@ -40,3 +40,20 @@ export function fullMeshProduct(products: Product[] | undefined): Product | null
   const held = (kind: string) => products?.find((p) => p.kind === kind && p.path) ?? null;
   return held('mesh_textured') ?? held('mesh');
 }
+
+/**
+ * How far to turn a photograph, clockwise in degrees, so it shows the way the phone was held.
+ * ARKit's frames are always in the sensor's landscape orientation; the pose says where the world's
+ * up (+z) falls in the image: towards its top (0), its right (turn 270), its bottom (180) or its
+ * left (90). Geometry keeps the frame as it is; only what a person looks at is turned.
+ */
+export function uprightTurn(cam: { orientation?: { x: number; y: number; z: number; w: number } | null }): 0 | 90 | 180 | 270 {
+  const q = cam.orientation;
+  if (!q) return 0;
+  const { x, y, z, w } = q;
+  // The camera's x (image right) and y (image down) axes in the world: rows of R^T, i.e. R's columns.
+  const xUp = 2 * (x * z - w * y); // world z of the camera's x axis
+  const yUp = 2 * (y * z + w * x); // world z of the camera's y axis
+  if (Math.abs(yUp) >= Math.abs(xUp)) return yUp < 0 ? 0 : 180;
+  return xUp > 0 ? 270 : 90;
+}
