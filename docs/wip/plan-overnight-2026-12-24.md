@@ -173,3 +173,12 @@ ship pinned inside the agent's package, not as recipes.
 - Correction to commit "fix(agent): run without pycolmap": its message says stages that need
   pycolmap are not offered where it is missing. No stage declares that need yet; none of today's
   three uses pycolmap.
+
+### Open3D's texture projection on the X3 (2026-12-24, morning)
+
+`scripts/texture_o3d.py` on the X3 (x86-64, where `project_images_to_albedo` runs). UVAtlas refused
+the fused mesh as non-manifold, even after dropping degenerate, duplicate and non-manifold edges and
+the triangles around non-manifold vertices; Open3D has no repair for those. With a plain grid atlas
+instead (two faces per square cell, 8,192 px), the desk took 1,073 s to project (recon.texture: 6 s
+on the MacBook) into a 44.8 MB GLB that renders dark and blurred: about 30 px per pair of faces is
+too little texture. Not a fair test of Open3D's blending, which needs chart-based UVs; not pursued.
