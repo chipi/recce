@@ -28,13 +28,14 @@ export function median(v: number[]): number | null {
 }
 
 export function isMetric(scaleState: string) {
-  return scaleState.startsWith('metric') || scaleState === 'scaled-by-markers';
+  return scaleState.startsWith('metric') || ['scaled-by-markers', 'from-markers', 'from-reference'].includes(scaleState);
 }
 
 /** RC-05 section 7.7, the scale chip's short form. */
 export function scaleShort(scaleState: string) {
   if (scaleState === 'metric-from-priors') return "Size from the phone's positions";
-  if (scaleState === 'scaled-by-markers') return 'True size from a scale bar';
+  if (scaleState === 'scaled-by-markers' || scaleState === 'from-markers') return 'True size from a scale bar';
+  if (scaleState === 'from-reference') return 'From your distance';
   if (scaleState.startsWith('metric')) return 'True size';
   if (scaleState === 'unknown') return 'Scale not read yet';
   return 'Size unknown';

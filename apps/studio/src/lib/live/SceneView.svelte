@@ -11,6 +11,9 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
+  import { Measurer } from '../measurer.svelte.ts';
+  import MeasureLayer from './MeasureLayer.svelte';
+  import Ruler from 'phosphor-svelte/lib/RulerIcon';
   import EmptyState from '../ui/EmptyState.svelte';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
   import VideoCamera from 'phosphor-svelte/lib/VideoCameraIcon';
@@ -20,6 +23,7 @@
 
   let {
     store,
+    measurer,
     thumbs,
     picked,
     selectedGap,
@@ -31,6 +35,7 @@
     tools
   }: {
     store: ProjectStore;
+    measurer: Measurer;
     thumbs: ThumbCache;
     picked: string | null;
     selectedGap: string | null;
@@ -50,11 +55,18 @@
   // The mesh in the view, by its file: a later pass brings another, in a frame of its own.
   let meshPath = $state<string | null>(null);
   const meshShown = $derived(meshPath !== null);
+  // What has finished loading: a point is only ever picked on a model that is on screen.
+  let loadedMesh = $state<string | null>(null);
+  let loadedSurface = $state<string | null>(null);
+  let frameTick = $state(0);
   // The view refits as the model doubles, up to 64 photographs; after that it is the person's.
   let fittedAt = 0;
 
   export function fit() {
     if (!standAt(shownPhoto)) scene?.fit(true);
+  }
+  export function frame(a: [number, number, number], b: [number, number, number]) {
+    scene?.frameSegment(a, b);
   }
   export function viewFrom(dir: [number, number, number]) {
     scene?.viewFrom(dir);
@@ -68,6 +80,8 @@
     s.thumbLoader = (cam) => thumbs.get(cam.run_id, cam.photo_id);
     s.onPick = (key) => onpick(key);
     s.onViewChange = () => (metresPerPx = s.metresPerPixel());
+    s.onFrame = () => (frameTick += 1);
+    s.onMeasureClick = (pick) => measurer.send({ type: 'pick', pick });
     // For automated screenshots (scripts/ and the e2e checks): views and picks by key.
     (window as unknown as { recceScene?: StudioScene }).recceScene = s;
     scene = s;
@@ -147,6 +161,9 @@
         const f = surfaceWanted;
         surfaceWanted = null;
         await scene.setSurfaceGlb(await api.file(store.id, f));
+        loadedSurface = f;
+        // The first surface of a capture settles which reconstruction a point would be on.
+        if (store.scale?.current.preview !== 'preview') await store.loadScale();
       }
     } catch (err) {
       store.error = `The surface did not load: ${(err as Error).message}`;
@@ -192,6 +209,7 @@
     const path = store.fullMeshPath;
     if (!scene || !path || meshPath === path) return;
     meshPath = path;
+    loadedMesh = null;
     api
       .file(store.id, path)
       .then(async (buf) => {
@@ -199,6 +217,7 @@
         await scene!.setMeshGlb(buf);
       })
       .then(() => {
+        loadedMesh = path;
         shownProduct = products[0]?.kind ?? null;
         takePicture(2500, true);
       })
@@ -228,7 +247,29 @@
     untrack(() => standAt(key));
   });
 
-  const bar = $derived(store.metric ? scaleBar(metresPerPx) : null);
+  const bar = $derived(store.factor !== null ? scaleBar(metresPerPx * store.factor) : null);
+
+  $effect(() => {
+    if (scene) scene.measuring = measurer.tool.on;
+  });
+  // The reconstruction of the model on screen: a point picked means that frame.
+  const shownRec = $derived(
+    meshPath
+      ? loadedMesh === meshPath
+        ? Measurer.shownIn(meshPath, null, null)
+        : null
+      : Measurer.shownIn(null, loadedSurface, store.scale?.current.preview ?? null)
+  );
+  $effect(() => {
+    const rec = shownRec;
+    untrack(() => {
+      measurer.shown = rec;
+      measurer.send({ type: 'model' });
+    });
+  });
+  $effect(() => {
+    measurer.available = shownRec !== null && (layers.surface || shownProduct === 'splat');
+  });
   const s = $derived(store.s);
   // The caption and the legend explain the coverage; with it off the view shows only the model.
   const coverage = $derived(layers.cameras || layers.gaps);
@@ -250,6 +291,7 @@
 
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
+  {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
 
   {#if caption && coverage}
     <div class="caption" aria-live="polite">
@@ -267,6 +309,14 @@
         {/each}
       </div>
     {/if}
+    <div class="seg" role="group" aria-label="Measure">
+      <button
+        aria-pressed={measurer.tool.on}
+        disabled={!measurer.available && !measurer.tool.on}
+        onclick={() => measurer.send({ type: 'toggle' })}
+        title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
+      ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
+    </div>
     {#if onview}
       <div class="seg" role="group" aria-label="Show on the model">
         <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
@@ -290,7 +340,7 @@
         <a class="btn" href="/pairing">Pair a phone</a>
       {/snippet}
     </EmptyState>
-  {:else if store.loaded && !s.received && !s.rebuilding && !store.error}
+  {:else if store.loaded && !s.received && !s.rebuilding && !store.error && !meshShown}
     <EmptyState overlay icon={DeviceMobile} title="No photographs yet">
       <p>Pair the phone and start a capture: each photograph appears here as it arrives, placed by the phone at once, and the gap list says what to shoot next.</p>
       <p class="faint">Or bring photographs you already have from the Import page.</p>
@@ -338,7 +388,8 @@
     cursor: pointer; display: inline-flex; align-items: center; gap: var(--sp-1); transition: background var(--dur-fast), color var(--dur-fast);
   }
   .seg button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: var(--seg-shadow); }
-  .seg button:hover { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
+  .seg button:hover:not(:disabled) { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
+  .seg button:disabled { opacity: .5; cursor: default; }
   .legend {
     position: absolute; left: var(--sp-4); bottom: var(--sp-4); right: 160px; margin: 0; list-style: none;
     display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--text-dim); pointer-events: none; font-size: var(--fs-sm);
@@ -353,7 +404,7 @@
   @media (max-width: 760px) {
     .caption { right: var(--sp-4); top: 56px; }
     .caption .big { font-size: var(--fs-xl); }
-    .viewtools { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); justify-content: space-between; }
+    .viewtools { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); justify-content: space-between; flex-wrap: wrap; }
     .seg button span { display: none; }
     .legend { display: none; }
   }

@@ -4,7 +4,8 @@
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-04 Technical Architecture](../photogrammetry/concept/RC-04-technical-architecture.md) v0.5 ·
 > [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
-> `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24)
+> `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24);
+> the Library, a pass's cameras, the print form and the phone's sending at commit 4202e9a (2026-12-24)
 > Anchors · §components/X · §contracts/X · §constraints · §stack · §map
 
 RC-TA says what is true about the architecture now: which components exist, what crosses between
@@ -22,7 +23,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 
 | Anchor | Component | Responsibility | Code | Status, 2026-12-23 |
 |---|---|---|---|---|
-| §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken | `apps/ios/` | Built. Pairs with a typed address and a six-digit code over plain HTTP; no QR, no TLS |
+| §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken; sends photographs taken elsewhere from the photo library or Files | `apps/ios/` | Built. Pairs by the Studio's QR code, pinning its certificate, or by a typed address and code; [what it sends in the background](#the-phones-sending) |
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
@@ -113,8 +114,8 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; `409` for the open one, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
 | `GET /storage` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts": {"originals", "results", "caches", "catalog"}}}` for the open catalog; `bytes` and `parts` are null while they are counted or when the folder is missing |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
-| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null, "workflow": {"id", "version", "name", "latest_version"}}]`; `name` and `latest_version` are null when the workflow no longer exists |
-| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
+| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
+| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`), oldest first, `history` (`at`, `who`, `what`), newest first, and [`preview_stale`](#the-library) |
 | `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422` |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
@@ -146,9 +147,20 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when the Studio has no token for it or the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first, with the token of the last full pass or of the saved server, so a restart does not strand a share; `409` when neither is that server, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
+| `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "runs", "photos"}`; phones may read |
+| `GET /projects/{id}/photos/{run_id}/{photo_id}` | | The list's row with `info` (the file's facts), `inventory` (its items) and `preview` (`{"state", "reason"}` or null); `404` for an unknown photograph; phones may read |
+| `GET /projects/{id}/thumbs/{run_id}/{photo_id}?size=` | | A JPEG with a long side of 192 px (the default) or 512 px; `422` for another size; phones may read |
+| `PATCH /projects/{id}/photos` | `{"photos": [{"run_id", "photo_id"}]}` or `{"select": {"run"?, "flag"?, "status"?, "q"?}}`, and `"flag": "rejected"` or null | `{"changed", "counts"}`; `422` unless exactly one of `photos` and `select` is given, for an unknown key in `select`, and past 50,000 photographs; `404` for an unknown photograph, and then nothing changes; the Studio's own token only |
+| `POST /projects/{id}/photos/delete-rejected` | `{"run"?}` | `{"deleted", "bytes", "trash": ".trash/photos/<batch>" or null}`; `404` for an unknown run; `409` while an import or a full pass runs; the Studio's own token only |
+| `DELETE /projects/{id}/runs/{run_id}` | | The whole run to the trash, answered as the row above; `409` while the run is open, or an import or a full pass runs; the Studio's own token only |
+| `GET /projects/{id}/trash` | | `{"batches": [{"id", "at", "photos", "bytes"}]}`, newest first; the Studio's own token only |
+| `POST /projects/{id}/trash/{batch}/restore` | | `{"restored", "skipped"}`; `404` for an unknown batch; the Studio's own token only |
+| `DELETE /projects/{id}/trash/{batch}` | | `{"removed", "bytes"}`: the batch is removed for good; the Studio's own token only |
+| `PUT /projects/{id}/thumbnail?pinned=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; the Studio's own token only |
+| `DELETE /projects/{id}/thumbnail` | | `{"thumbnail": null, "picture_pinned": false}`: takes the picture and its pin off; the Studio's own token only |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
-| `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes` |
+| `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes`; a number setting carries its range in the catalogue |
 | `POST /workflows` | `{"name", "from"?: {"id", "version"?}}` | The new workflow, a duplicate when `from` is given |
 | `PUT /workflows/{id}` | `{"name"?, "description"?, "steps"}` | The workflow as a new version, or the same one when nothing changes; `403` for a system workflow, `422` for steps that do not fit the catalogue |
 | `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects of any catalog that use it, or a catalog whose folder is missing (`?force=true` passes over the missing ones) |
@@ -208,10 +220,11 @@ where they start with `/projects` or a name under it.
 |---|---|---|---|
 | Health and pairing | `GET /health`, `POST /pair` | | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}` | | |
-| Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set the picture; export; import an archive |
+| Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
+| Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
 | Uploads and folder import | | Start an upload, send its files, finish it | `POST /projects/{id}/import`, `GET /import/sources` |
-| Views of a project | | Preview, gaps, advice, datasheet, pictures and thumbnails, product files, model export, events; `GET /events` | |
+| Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, the project's picture, product files, model export, events; `GET /events` | |
 | Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
@@ -272,8 +285,8 @@ code does.
   `depth_bytes`, `confidence_sha256` and `confidence_bytes` for the maps. The answer's `files` is
   `[{"role": "image"|"depth"|"confidence", "bytes", "sha256", "status"}]`, with `status`
   `verified` (the hash matched a declaration), `unverified` (none declared) or `duplicate`. The
-  top-level `status` is `verified` for a photograph stored by this request, declared or not, and
-  `duplicate` for one already held. A wrong hash or size stores nothing and answers `422` with
+  top-level `status` of a photograph stored by this request is as weak as its weakest file:
+  `verified` when every file is, else `unverified`; one already held is `duplicate`. A wrong hash or size stores nothing and answers `422` with
   `detail` `{"code": "hash_mismatch"|"size_mismatch", "role", "expected", "got", "message"}`; a
   declaration that is not a hash or a size is `422 invalid_declaration` with a `message`. A
   photograph already held with other maps, or none, is `409` `{"code": "map_conflict", "role",
@@ -297,9 +310,10 @@ code does.
 #### The inventory
 
 Each project's catalog holds the table `inventory(scope, scope_id, item_id, role, bytes, sha256,
-source_sha256, status, reason, at)` (`project/inventory.py`). The scope is `run`, `import` or `job`;
-`source_sha256` links a working or look copy to its original. Captures, run ends, uploads, imports
-and full passes write it.
+source_sha256, status, reason, at)` (`project/inventory.py`). The scope is `run`, `import`, `job` or
+`cull` (the files of photographs the person deleted, `dropped` with `deleted by the person`);
+`source_sha256` links a working or look copy to its original. Captures, run ends, uploads, imports,
+full passes and deletes write it.
 
 | Status | Means |
 |---|---|
@@ -330,12 +344,59 @@ all is well, `1` when a file is wrong or gone and `2` when there is no such proj
 A staged file that the upload answers `verified` arrived intact and is flushed in the staging
 folder; it is not yet imported into the project.
 
+#### The Library
+
+`project/library.py` and `service/library_api.py`: every photograph of a project, the person's flag
+on it, and the project's trash.
+
+**The list.** `run`, `flag` (`rejected` or `none`), `status` (an inventory status of the
+photograph's image, `held`, or `attention`) and `q` (part of the name, case-folded) filter it.
+`sort` is `taken` (the default; undated ones last), `name` or `run`; `limit` is 1 to 1,000 (200 by
+default). `total` counts what the filters match. `counts` is `{"all", "rejected", "held",
+"damaged"}` over the whole project; `filtered` is `{"all", "rejected", "picks", "attention"}` for
+the chosen `run` and `q`, the numbers beside the filters. `runs` is `[{"run_id", "label", "photos",
+"rejected", "started_at"}]`. A row of `photos` is:
+
+| Field | Is |
+| --- | --- |
+| `run_id`, `photo_id`, `name` | Which photograph, and the sender's name for it |
+| `taken`, `width`, `height`, `raw`, `bytes`, `has_depth` | Facts of the file; `taken` is null where unknown |
+| `flag` | `rejected` or null |
+| `held` | Why the preview holds it, or null |
+| `status` | The image's inventory status, or null |
+| `attention` | Why a person looks at it: a damaged, missing or refused file before a held photograph; or null |
+| `thumb`, `thumb_large` | The addresses of the two thumbnails |
+
+The capture time and size of a photograph stored before the catalog held them are read from its file
+on a thread of their own, started by the first list.
+
+**Rejecting** marks a photograph and moves nothing. A full pass leaves a rejected photograph out:
+it is recorded in the job's inventory and `inputs.omitted` as `omitted` with the reason `rejected by
+the person`, counts in the job's `result.omitted`, and does not count towards
+[`OMITTED_SHARE`](#the-full-pass). A pass over a project with every photograph rejected fails. A
+preview session built after the flag leaves it out too. A session already built does not change:
+`GET /projects/{id}` answers `preview_stale: true` when it holds a rejected or deleted photograph, or
+was built without one that is restored since.
+
+**The trash.** A delete moves files into one batch, `<project>/.trash/photos/<id>/`: `batch.json`
+(the state, what was moved, and every catalog row taken) and the files under `<run>/`, their
+thumbnails and renditions included. `batch.json` is written before the first file moves and says
+what is under way (`deleting`, `restoring`, `done`); a move that was cut off is finished when the
+project is next opened. A restored photograph comes back still rejected. One whose bytes the project
+holds again stays in the trash and counts as `skipped`; one whose number another photograph holds
+returns under a new number. A run's end reconciliation answers `dropped` for a deleted file, so a
+sender is not asked for it again.
+
+**The catalog's schema** is 3, recorded as `project` in `recce/project.json`. It adds `flag`, `name`,
+`taken` and `bytes` to the table `photos`; an older catalog gains them when it is opened.
+
 #### The full pass
 
 A phone's photograph (it has a pose, a tracking state or a depth map) stays in the sensor's pixels,
 which its intrinsics and depth are in. Any other stands upright, turned as its EXIF orientation says,
 in its thumbnail and in its working copy, which also carries what the file says of the camera. The
 preview says of such a camera `upright`, and `turn` when its pixels are the stored, unturned ones.
+The Studio UI turns only a phone capture's pixels.
 
 `service/fullpass.py`, before and after the job:
 
@@ -356,6 +417,31 @@ The datasheet's `inputs` block names what the model is made from: `photos` (`run
 `sha256`, `working_sha256`, `recipe`, and `look_sha256` where there is a look) and `omitted`
 (`stages/datasheet.py`). It is absent when the Studio sends no list.
 
+**The cameras a pass brings home.** `sfm/colmap` emits `sfm_cameras`: the model's cameras and at
+most 20,000 of its points as `[x, y, z, r, g, b]`, all in the frame the dense products are made in.
+Each camera has `position` (its centre) and `rotation`, the 3x3 camera-to-world matrix with OpenCV
+camera axes (x right, y down, z forward), the convention of the preview's cameras
+(`sfm.model_cameras`). The Studio checks the file, keeps it as the reconstruction's `cameras.json`
+and serves it at `GET /projects/{id}/full-pass/cameras`. Through the emitted cameras the sparse
+points reproject at a median of 0.082 px on a synthetic set and 0.261 px on ETH3D `pipes` (98.9%
+under 2 px; commit fd42eb4).
+
+`own_frame` is true when the pass solved its own cameras from photographs alone. `from_preview` then
+is the similarity fitted on the camera centres both hold (least median of squares, refit on the
+inliers), or null when fewer than three span a plane or the fit's RMS exceeds 20% of the cameras'
+spread. A pass at the phone's poses is in the preview's frame, and `from_preview` is the identity. On
+the 14 `pipes` RAW files the fit has scale 2.288 from 10 shared cameras and an RMS of 4.6% of the
+cameras' spread.
+
+#### Print export
+
+A print (`stl`, `3mf`) is judged and written in the form the file holds (`export.as_written`):
+points are welded on a grid of `WELD_MM` (0.0001 mm) and rounded to 32-bit coordinates, triangles
+that collapse go, and two triangles on the same three points cancel. A cut leaves points closer than
+a print file tells apart; written as they are, a piece closed in memory is open for a slicer.
+`report.json`'s `print.watertight` speaks of the pieces in this form, and no print file is written
+when one is open.
+
 **A missing catalog folder.** When the open catalog's folder is missing, `GET /projects`
 is empty and every write and single-project route answers `503`.
 
@@ -375,6 +461,25 @@ folder (`--projects-dir`, else `$RECCE_PROJECTS_DIR`, default `~/Recce`) as the 
 and copies the files listed above from its `.studio/`, leaving the old ones. Later,
 `--projects-dir` adds the catalog in that folder when new; the Studio opens the one last open. A
 missing catalog folder is never made again.
+
+#### The phone's sending
+
+**Add photographs** (`apps/ios/`) sends one staged upload per file through the system's background
+`URLSession`, with the same certificate pin as every other request. It keeps a record of the send on
+disk and prepares request bodies ahead: as many as fit in 2 GB or a fifth of the free space,
+whichever is less, and at most 500; a body larger than that goes alone.
+
+| With Recce closed | What happens |
+| --- | --- |
+| Bodies already handed to the system | Keep going behind another app, suspended or ended by the system; a woken app records the answers, prepares more and can finish the upload |
+| Files not yet prepared | Wait until Recce is opened |
+| Recce swiped away | The system's tasks are cancelled; the next launch hands them over again |
+| After the app was ended | Files from Files are prepared again from their bookmarks; library photographs not yet prepared are listed to be chosen again, and the upload finishes partially |
+
+The sending screen shows a count in a ring, the rate and time left, and a mosaic with a tile per
+photograph, lit when the Studio has it and red when it is refused, damaged or unreadable. The live
+capture queue sends only while the app is open. Not yet shown on a real phone.
+[apps/ios/README](https://github.com/chipi/recce/blob/main/apps/ios/README.md) holds the detail.
 
 ### contracts/server-api
 
@@ -403,7 +508,7 @@ database written by a newer one.
 | `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing; `403` for a node asking for what is not an input of its task, as `GET` |
 | `GET /blobs/{sha256}` | | raw bytes |
 | `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request; `409` when no paired node can run a dense stage |
-| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
+| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
 | `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
 | `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none; a task goes only to an agent that offers its stage at the server's version, and a task of a targeted stage only to a listed name; `404` for an unknown agent, `403` for another pairing's |
@@ -504,13 +609,25 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 5 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names) |
+| `sfm/colmap` | 6 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
 | `mesh/openmvs` | 2 | cpu, cuda | OpenMVS | `mesh_dense_glb` | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 11 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
+| `datasheet/full` | 12 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
+
+**Which photographs are matched** (`recon.sfm_pairs`, a set without poses). Every pair while the
+estimate (0.15 thread-seconds a pair at 8,000 features, each added thread worth half) fits
+`match_minutes` (30), and never above 200,000 pairs. Beyond that, each photograph with its
+neighbours in capture order and with the 40 most similar by a vocabulary tree built from the set's
+own SIFT descriptors: nothing is shipped or fetched. Matching is guided (a second search along each
+pair's geometry) on as many threads as its memory allows, 17 bytes times the two photographs'
+keypoint counts a thread; a node that cannot hold one matches unguided and says so in `sfm_stats`. Capture time comes from the working copies,
+which carry EXIF's `DateTimeOriginal`. After mapping, a second round continues the largest model
+with relaxed registration. `sfm_stats` lists the pieces (`models`), the photographs outside the
+largest with why (`unplaced`), and below 80% placed a `warning`; the datasheet then says so first
+in `limits` and `registration` carries `share` and `pieces`. A job may set `match_minutes`.
 
 **Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes;
 `stages/memory.py`):
@@ -576,7 +693,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
-| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app's pinning, mutual TLS and the server's TLS planned |
+| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. Mutual TLS and the server's TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
@@ -657,3 +774,10 @@ ADR (no RFC) once the first build confirms it:
   and archive checks, the transfer answers, the inventory and `verify`; declared stage outputs and
   parameters, the server's caps and `scrub`, schema 4, attempts and the restart report, memory-fitted
   camera stage, and the agent's cache cap and cleanup.
+- **2026-12-24.** Sets without poses: exhaustive matching within a time budget, retrieval beyond it,
+  capture order, a second registration round, and a pass that says which photographs it did not
+  place (`sfm/colmap` 6, `datasheet/full` 12).
+- **2026-12-24.** The Library: the photograph list, the person's flag, the trash and its routes,
+  who may call them, the inventory scope `cull`, thumbnails in two sizes, the pinned project picture,
+  catalog schema 3; a capture's status is as weak as its weakest file. A full pass's cameras and
+  their frame; the form a print is judged and written in; the phone's background sending.

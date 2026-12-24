@@ -11,14 +11,14 @@
 
 <Panel title="Datasheet" meta={sheet?.kind === 'full' ? 'full pass' : sheet ? 'preview' : ''}>
   {#if sheet}
-    {#if sheet.scale?.statement}<p class="statement">{sheet.scale.statement}</p>{/if}
+    {#if store.scale?.statement ?? sheet.scale?.statement}<p class="statement">{store.scale?.statement ?? sheet.scale?.statement}</p>{/if}
     <dl class="kv">
       {#if reg}<dt>Photographs registered</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>{/if}
       {#if mesh?.triangles}<dt>Mesh triangles</dt><dd>{mesh.triangles.toLocaleString()}</dd>{/if}
-      {#if mesh?.unit}<dt>Units</dt><dd>{mesh.unit}</dd>{/if}
+      {#if mesh?.unit}<dt>Units</dt><dd>{store.factor === null ? 'model units' : 'm'}</dd>{/if}
     </dl>
   {:else}
-    <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{store.s.scaleState}</span>.</p>
+    <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{store.scaleState}</span>.</p>
   {/if}
   <p class="note"><a href={`/projects/${store.id}/report`}>The full quality report</a></p>
 </Panel>

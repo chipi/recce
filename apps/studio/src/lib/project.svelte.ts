@@ -2,6 +2,7 @@
 // connection. Pages read it; the scene follows it. Create one per project id and dispose it.
 import { api, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
+import type { Scale } from './measure.ts';
 import { fromEngine, isMetric, median, stat } from './stats.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 import { drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
@@ -41,7 +42,12 @@ export class ProjectStore {
   readonly closedGaps = $derived(this.s.gaps.filter((g) => g.status?.state === 'closed'));
   readonly latPlaced = $derived(stat(this.s.latPlaced) ?? fromEngine(this.s.engineLatency?.received_to_placed));
   readonly latGaps = $derived(stat(this.s.latGaps) ?? fromEngine(this.s.engineLatency?.received_to_gaps_updated));
-  readonly metric = $derived(isMetric(this.s.scaleState));
+  /** The one answer to the size of the model shown (GET /scale): every surface reads this. */
+  scale = $state.raw<Scale | null>(null);
+  readonly scaleState = $derived(this.scale?.state ?? this.s.scaleState);
+  /** Metres per model unit, null while unknown. */
+  readonly factor = $derived(this.scale ? this.scale.factor : isMetric(this.s.scaleState) ? 1 : null);
+  readonly metric = $derived(this.factor !== null);
   readonly fullMeshPath = $derived.by(() => {
     if (this.datasheet?.kind !== 'full') return null;
     return fullMeshProduct(this.datasheet.products)?.path ?? null;
@@ -138,8 +144,13 @@ export class ProjectStore {
     } catch {
       sheet = null;
     }
+    await this.loadScale();
     this.pass = pass;
     this.datasheet = sheet;
+  }
+
+  async loadScale() {
+    this.scale = await api.scale(this.id, this.ctrl.signal).catch(() => null);
   }
 
   private apply(e: Sequenced) {

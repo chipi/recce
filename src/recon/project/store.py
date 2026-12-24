@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from recon.capture_set import sha256_file
-from recon.project import inventory
+from recon.project import inventory, measure
 from recon.project.archive import unpack
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -36,7 +36,8 @@ _ARCHIVE_FAULTS = (
     zipfile.BadZipFile, zlib.error, lzma.LZMAError, sqlite3.Error,
 )  # fmt: skip
 
-PROJECT_SCHEMA = 3  # 2: the inventory table (RFC-0022); 3: the photograph list's columns
+# 2: the inventory table (RFC-0022); 3: the photograph list's columns; 4: measurements and scale
+PROJECT_SCHEMA = 4
 # How long a connection waits for another one's write before it gives up.
 BUSY_TIMEOUT_S = 30.0
 HISTORY_LIMIT = 50
@@ -229,7 +230,7 @@ class Project:
 
     def init_catalog(self) -> None:
         with self.db() as conn:
-            conn.executescript(_SCHEMA + inventory.SCHEMA)
+            conn.executescript(_SCHEMA + inventory.SCHEMA + measure.SCHEMA)
         self._migrate()
 
     def _raise_schema(self) -> None:
@@ -259,7 +260,7 @@ class Project:
                             # Another process opened the same catalog and added it first.
                             if "duplicate column" not in str(exc):
                                 raise
-                conn.executescript(inventory.SCHEMA)
+                conn.executescript(inventory.SCHEMA + measure.SCHEMA)
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
             from recon.project import library  # it is built on this module

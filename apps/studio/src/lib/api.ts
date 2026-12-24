@@ -3,6 +3,7 @@
 // and the types can be tested under node.
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
+import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
 import { parseFrame, splitFrames } from './sse.ts';
@@ -478,6 +479,14 @@ export type Sequenced = StudioEvent & { seq?: number };
 const enc = encodeURIComponent;
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
+/** Two picked points as the routes take them: the coarser of each's screen and mesh detail. */
+const ends = (a: SurfacePick, b: SurfacePick) => ({
+  a: a.point,
+  b: b.point,
+  pixel: Math.max(a.pixel, b.pixel),
+  detail: Math.max(a.detail, b.detail)
+});
+
 /** For routes whose answer is not read: it may be empty. */
 async function send(path: string, init: RequestInit): Promise<void> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.body ? { 'Content-Type': 'application/json' } : {}) };
@@ -567,6 +576,31 @@ export const api = {
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
+  scale: (id: string, signal?: AbortSignal) => request<Scale>(`/projects/${id}/scale`, { signal }),
+  setScaleTrust: (id: string, reconstruction: string, trust: 'model' | 'reference') =>
+    request<Scale>(`/projects/${id}/scale`, { method: 'PUT', body: JSON.stringify({ reconstruction, trust }) }),
+  measurements: (id: string, signal?: AbortSignal) => request<{ measurements: Measurement[] }>(`/projects/${id}/measurements`, { signal }),
+  addMeasurement: (id: string, reconstruction: string, a: SurfacePick, b: SurfacePick) =>
+    request<Measurement>(`/projects/${id}/measurements`, json({ reconstruction, ...ends(a, b) })),
+  editMeasurement: (id: string, mid: string, edit: { name?: string; visible?: boolean }) =>
+    request<Measurement>(`/projects/${id}/measurements/${enc(mid)}`, { method: 'PATCH', body: JSON.stringify(edit) }),
+  deleteMeasurement: (id: string, mid: string) => send(`/projects/${id}/measurements/${enc(mid)}`, { method: 'DELETE' }),
+  references: (id: string, signal?: AbortSignal) => request<{ references: Reference[] }>(`/projects/${id}/scale-references`, { signal }),
+  setReference: (
+    id: string,
+    body: {
+      reconstruction: string;
+      a: Vec3;
+      b: Vec3;
+      pixel: number | null;
+      detail: number | null;
+      distance: string;
+      unit: string;
+      sigma?: number;
+      note?: string;
+    }
+  ) => request<{ id: string }>(`/projects/${id}/scale-reference`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteReference: (id: string, rid: string) => send(`/projects/${id}/scale-references/${enc(rid)}`, { method: 'DELETE' }),
   passCameras: (id: string, signal?: AbortSignal) => request<PassView>(`/projects/${id}/full-pass/cameras`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),

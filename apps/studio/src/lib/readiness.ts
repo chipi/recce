@@ -2,6 +2,7 @@
 // datasheet with its requirement stated beside it. A rule with nothing to read says unknown; it
 // never passes on what Recce did not measure.
 import type { Datasheet } from './api.ts';
+import type { Scale } from './measure.ts';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 
@@ -27,9 +28,11 @@ interface Registration {
   placed_by_images?: number;
 }
 
-export function stamps(sheet: Datasheet | null): Stamp[] {
+export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'checked' | 'statement'> | null = null): Stamp[] {
   const reg = (sheet?.registration ?? {}) as Registration;
-  const scale = sheet?.scale?.state ?? 'unknown';
+  // The Studio's answer counts the distances a person gave; the datasheet does not hold them.
+  const scale = sized?.state ?? sheet?.scale?.state ?? 'unknown';
+  const statement = sized?.statement ?? sheet?.scale?.statement;
   const mesh = sheet?.kind === 'full' && (sheet.products ?? []).some((p) => p.kind === 'mesh');
 
   const web: Stamp = {
@@ -42,8 +45,10 @@ export function stamps(sheet: Datasheet | null): Stamp[] {
 
   let measure: Stamp;
   const base = { id: 'measure', use: 'Measuring', requirement: 'A scale checked against a known length: a scale bar, markers or check points.' };
-  if (scale === 'scaled-by-markers' || scale === 'metric-checked') {
-    measure = { ...base, verdict: 'pass', because: sheet?.scale?.statement ?? 'The scale was checked against a reference.' };
+  if (scale === 'scaled-by-markers' || scale === 'metric-checked' || sized?.checked) {
+    measure = { ...base, verdict: 'pass', because: statement ?? 'The scale was checked against a reference.' };
+  } else if (scale === 'from-reference') {
+    measure = { ...base, verdict: 'unknown', because: statement ?? 'Sized from a distance nothing checked.' };
   } else if (scale === 'metric-from-priors') {
     measure = { ...base, verdict: 'unknown', because: "Sizes come from the phone's own positions; nothing checked them against a reference." };
   } else if (scale === 'unknown') {

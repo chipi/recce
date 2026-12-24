@@ -53,6 +53,7 @@ from recon.service import (
     install,
     integrity,
     library_api,
+    measure_api,
     pass_cameras,
     renditions,
     thumbnails,
@@ -834,6 +835,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             detail["preview_stale"] = rt.stale(library.rejected_keys(project))
         else:
             detail["preview_stale"] = False
+        # No runtime is made for a look at a project: without one the kept preview is read.
+        live = rt.snapshot if rt is not None else None
+        detail["scale"] = measure_api.Scales(project, live).answer()
         return _described(workflows, detail)
 
     # The catalog (owner, 2026-12-24): rename, tag, archive, delete, export and import.
@@ -2526,6 +2530,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
+    measure_api.add_routes(protected, project_of, runtime, owner)
 
     api.include_router(protected)
     app.include_router(api)

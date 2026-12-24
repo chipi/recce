@@ -9,6 +9,7 @@ import type { Camera, Gap } from './api.ts';
 import type { PointBuffer } from './reducer.ts';
 import { camKey, isConfirmed } from './model.ts';
 import { textureCorners } from './pass.ts';
+import { clipNear, isClick, pickSurface, type Pick, type Point2 } from './measure.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const FOV = 50;
@@ -133,6 +134,12 @@ export class StudioScene {
   onPick: ((key: string | null) => void) | null = null;
   /** Told when the view moves or resizes, for the scale bar. */
   onViewChange: (() => void) | null = null;
+  /** While measuring, a click picks on the surface instead of picking a photograph. */
+  measuring = false;
+  onMeasureClick: ((pick: Pick | null) => void) | null = null;
+  /** Told after a frame in which the camera or the view's size differed, for what is drawn over it. */
+  onFrame: (() => void) | null = null;
+  private frameSig = '';
 
   constructor(private host: HTMLElement) {
     // Transparent, so the view's own background (a token, per theme) shows behind the model.
@@ -161,16 +168,31 @@ export class StudioScene {
     this.scene.add(this.points);
     this.grow(4096);
 
-    // A click (not a drag) picks the photo marker under the pointer.
+    // A click (not a drag) picks the photo marker under the pointer, or a point to measure from.
     let down: { x: number; y: number } | null = null;
+    const pressed = new Set<number>();
+    let most = 0;
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
-    el.addEventListener('pointerup', (e) => {
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) this.pickAt(e.clientX, e.clientY);
-      down = null;
+    el.addEventListener('pointerdown', (e) => {
+      pressed.add(e.pointerId);
+      most = Math.max(most, pressed.size);
+      down = e.button === 0 && pressed.size === 1 ? { x: e.clientX, y: e.clientY } : null;
     });
-    // A double-click on the model makes that point the centre the view turns around.
-    el.addEventListener('dblclick', (e) => this.orbitAround(e.clientX, e.clientY));
+    const release = (e: PointerEvent) => {
+      pressed.delete(e.pointerId);
+      const at = { x: e.clientX, y: e.clientY };
+      if (e.type === 'pointerup' && down && isClick(down, at, e.pointerType === 'touch', most)) {
+        if (this.measuring) this.onMeasureClick?.(this.surfaceAt(at.x, at.y));
+        else this.pickAt(at.x, at.y);
+      }
+      down = null;
+      if (!pressed.size) most = 0;
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    // A double-click on the model makes that point the centre the view turns around. While
+    // measuring, two quick clicks are two points.
+    el.addEventListener('dblclick', (e) => !this.measuring && this.orbitAround(e.clientX, e.clientY));
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
@@ -180,6 +202,13 @@ export class StudioScene {
       if (this.pathsDirty) this.redrawPaths();
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      if (this.onFrame) {
+        const sig = `${this.camera.matrixWorld.elements}|${this.camera.projectionMatrix.elements}|${el.clientWidth}x${el.clientHeight}`;
+        if (sig !== this.frameSig) {
+          this.frameSig = sig;
+          this.onFrame();
+        }
+      }
     };
     loop();
   }
@@ -709,6 +738,55 @@ export class StudioScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.fitted = true;
+  }
+
+  // Measuring
+
+  /** The surface a point can be picked on: the mesh shown, or the loaded one under a splat. */
+  private get pickable(): THREE.Object3D | null {
+    if (this.splat) return this.mesh;
+    return this.layers.surface ? (this.mesh ?? this.surface) : null;
+  }
+
+  get measurable() {
+    return this.pickable !== null;
+  }
+
+  surfaceAt(clientX: number, clientY: number): Pick | null {
+    const root = this.pickable;
+    if (!root) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return pickSurface(this.raycaster, root, this.camera.fov, r.height);
+  }
+
+  /** Where a segment of the model is drawn, in the view's pixels; null when it is all behind. */
+  onScreen(a: [number, number, number], b: [number, number, number]): [Point2, Point2] | null {
+    this.camera.updateMatrixWorld();
+    const into = (p: [number, number, number]) => new THREE.Vector3(...p).applyMatrix4(this.camera.matrixWorldInverse);
+    const cut = clipNear(into(a), into(b), this.camera.near);
+    if (!cut) return null;
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    const [p, q] = cut.map((v) => {
+      v.applyMatrix4(this.camera.projectionMatrix);
+      return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h };
+    });
+    return [p, q];
+  }
+
+  /** Brings a measurement into the middle of the view, at a distance that shows all of it. */
+  frameSegment(a: [number, number, number], b: [number, number, number]) {
+    const p = new THREE.Vector3(...a);
+    const q = new THREE.Vector3(...b);
+    const target = p.clone().add(q).multiplyScalar(0.5);
+    const away = this.camera.position.clone().sub(this.controls.target).normalize();
+    const vfov = (this.camera.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    const d = Math.max((p.distanceTo(q) * 0.9) / Math.tan(Math.min(vfov, hfov) / 2), this.camera.near * 20);
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(away, d);
+    this.controls.update();
   }
 
   /** Turn around the model's point under the pointer from now on. */

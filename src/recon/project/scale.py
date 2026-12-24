@@ -1,0 +1,185 @@
+"""The size of a model from distances a person typed, and how sure that is.
+
+A model's lengths are in model units. A reference is two points of it and the real distance
+between them: factor = metres / model length. Its uncertainty is relative (a fraction), from two
+independent parts added in quadrature:
+
+- picking: each end is off by `end`, so the segment by sqrt(2) * `end`. `end` is the click
+  (2 screen pixels, when the Studio says what a pixel covered) with the mesh's own detail there
+  (half the picked triangle's edge, at most 1% of the segment), never below 0.2% of the segment;
+  0.5% of the segment when neither is known.
+- the typed distance: half a unit of the last digit typed, at most 1% of it (a person who types
+  "2" read a tape, not a figure good to half a metre), unless they say how good it is.
+
+Several references give the mean weighted by 1 / sigma^2. When they differ by more than their
+sigmas allow, the mean's sigma is widened by the Birge ratio sqrt(chi^2 / (n - 1)).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+
+UNITS = {"mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048}
+CLICK_PIXELS = 2.0
+_END_FLOOR = 0.002
+_END_UNKNOWN = 0.005
+_DETAIL_CAP = 0.01
+_TYPED_CAP = 0.01
+# Beyond these a set of references is said to disagree.
+_BIRGE_AGREES = 2.0
+_SPREAD_AGREES = 0.01
+_NUMBER = re.compile(r"\d{1,7}(?:\.\d{0,6})?|\.\d{1,6}")
+
+
+def typed(distance: str, unit: str) -> tuple[float, float]:
+    """(metres, sigma in metres) of a distance as typed; ValueError when it is not one."""
+    if unit not in UNITS:
+        raise ValueError(f"the unit is one of {', '.join(UNITS)}")
+    text = distance.strip().replace(",", ".")
+    if not _NUMBER.fullmatch(text) or not float(text) > 0:
+        raise ValueError("the distance is a number above zero, such as 2.45")
+    decimals = len(text.partition(".")[2])
+    metres = float(text) * UNITS[unit]
+    return metres, assumed_sigma(metres, 0.5 * 10**-decimals * UNITS[unit])
+
+
+def assumed_sigma(metres: float, last_digit: float) -> float:
+    return min(last_digit, _TYPED_CAP * metres)
+
+
+def of_metres(metres: float) -> float:
+    """The sigma of a distance that came as a number: by its shortest decimal form."""
+    text = f"{metres:.6f}".rstrip("0")
+    return assumed_sigma(metres, 0.5 * 10 ** -max(1, len(text.partition(".")[2])))
+
+
+def end_sigma(length: float, pixel: float | None, detail: float | None) -> float:
+    if pixel is None and detail is None:
+        return _END_UNKNOWN * length
+    click = CLICK_PIXELS * (pixel or 0.0)
+    mesh = min((detail or 0.0) / 2, _DETAIL_CAP * length)
+    return max(math.hypot(click, mesh), _END_FLOOR * length)
+
+
+@dataclass
+class Estimate:
+    factor: float  # metres per model unit
+    relative: float  # its standard uncertainty, as a fraction
+
+
+def estimate(
+    length: float, metres: float, sigma_m: float, pixel: float | None, detail: float | None
+) -> Estimate:
+    picking = math.sqrt(2) * end_sigma(length, pixel, detail) / length
+    return Estimate(metres / length, math.hypot(picking, sigma_m / metres))
+
+
+@dataclass
+class Combined:
+    factor: float
+    relative: float
+    spread: float  # the largest difference of one reference from the mean, as a fraction
+    agree: bool
+
+
+def combine(found: list[Estimate]) -> Combined:
+    weights = [1 / (e.factor * e.relative) ** 2 for e in found]
+    total = sum(weights)
+    mean = sum(w * e.factor for w, e in zip(weights, found, strict=True)) / total
+    sigma = math.sqrt(1 / total)
+    spread = max(abs(e.factor - mean) / mean for e in found)
+    birge = 0.0
+    if len(found) > 1:
+        chi2 = sum(w * (e.factor - mean) ** 2 for w, e in zip(weights, found, strict=True))
+        birge = math.sqrt(chi2 / (len(found) - 1))
+    agree = birge <= _BIRGE_AGREES or spread <= _SPREAD_AGREES
+    return Combined(mean, sigma * max(1.0, birge) / mean, spread, agree)
+
+
+# The engine's scale states, as the Studio's answer names them.
+_METRIC = {
+    "metric": "metric",
+    "metric-from-priors": "metric-from-priors",
+    "scaled-by-markers": "from-markers",
+}
+_OWN = {
+    "metric": "exact poses",
+    "metric-from-priors": "the phone's positions",
+    "from-markers": "the printed markers",
+}
+_OWN_STATEMENT = {
+    "metric": "True size, in metres, from exact poses.",
+    "metric-from-priors": (
+        "Metres from the device's own pose estimates; not checked against a reference."
+    ),
+    "from-markers": "True size, from the printed markers in the scene.",
+}
+
+
+def _percent(fraction: float) -> str:
+    return f"{abs(fraction) * 100:.1f}%"
+
+
+def effective(
+    base_state: str,
+    base_relative: float | None,
+    references: list[Estimate],
+    trust: str = "model",
+) -> dict:
+    """The one scale every surface shows: the model's own, or the person's distances.
+
+    A model already in metres keeps its own scale, and the references are a check of it, unless
+    the person chose to trust them."""
+    own = _METRIC.get(base_state)
+    found = combine(references) if references else None
+    n = len(references)
+    out: dict = {
+        "state": own or "arbitrary",
+        "factor": 1.0 if own else None,
+        "uncertainty": base_relative if own else None,
+        "references": n,
+        "agreement": found.spread if found and n > 1 else None,
+        "disagreement": found.factor - 1.0 if own and found else None,
+        "trust": trust if own and found else None,
+        "model_state": own or "arbitrary",
+        "checked": own == "from-markers",
+        "statement": _OWN_STATEMENT.get(own or "", "Size unknown."),
+    }
+    if found is None:
+        return out
+    if not found.agree:
+        apart = _percent(found.spread)
+        together = f"{n} distances you gave disagree: they differ by up to {apart}."
+    elif n > 1:
+        together = f"{n} references agree within {_percent(found.spread)}."
+    else:
+        together = "From one distance you gave: unchecked."
+    if own is None or trust == "reference":
+        out |= {
+            "state": "from-reference",
+            "factor": found.factor,
+            "uncertainty": found.relative,
+            "checked": n > 1 and found.agree,
+            "statement": together,
+        }
+        if own is not None:
+            out["statement"] += f" It differs from {_OWN[own]} by {_percent(found.factor - 1)}."
+        return out
+    difference = found.factor - 1.0
+    way = "longer" if difference > 0 else "shorter"
+    which = "your distance says" if n == 1 else "your distances say"
+    matches = found.agree and abs(difference) <= max(2 * found.relative, _SPREAD_AGREES)
+    out["checked"] = out["checked"] or matches
+    says = f"{which} {_percent(difference)} {way} than {_OWN[own]}"
+    # With a check to report, the model's own statement must not go on to say there is none.
+    out["statement"] = out["statement"].replace("; not checked against a reference", "")
+    out["statement"] += (
+        f" Checked: {says}, within the {_percent(2 * found.relative)} the pick can tell."
+        if matches
+        else f" But {says}."
+    )
+    if n > 1 and not found.agree:
+        out["statement"] += f" {together}"
+    return out

@@ -220,9 +220,9 @@ Built means in the tree with tests; the closing evidence below is a separate bar
 |---|---|---|
 | 1. Names, paths, limits, callers | `safe_name`, `resolve_within`, archive validation, key allow-lists, one limits module, the gate, a declared caller for every route on the Studio and the server | Limits per member; an installer offered only over TLS or a pin (§9): the server still serves it over plain HTTP |
 | 2. The phone's ledger, sender hashes, durability | The ledger, verified deletes, damaged photographs kept, the end of a run reconciled, per-file hashes on staged uploads, a repeatable finish, flushed originals | |
-| 3. The inventory and `verify` | The table, the run and job routes, `POST .../verify`, `recon verify`, read-back on import, the check before a full pass | `verify` on a schedule |
+| 3. The inventory and `verify` | The table, the run and job routes, `POST .../verify`, `recon verify`, read-back on import, the check before a full pass; a photograph the person rejected is `omitted` from a full pass with `rejected by the person`, and a deleted one is `dropped` with `deleted by the person` | `verify` on a schedule |
 | 4. Declared inputs, outputs, the blob check | Job items and omissions, stage outputs and parameter ranges, replacement of a damaged blob, `recon server scrub`, the job's inventory, checked products | |
-| 5. What a person sees | The phone's end-of-run line, the datasheet's `inputs` block | The Studio's screens: a run's card and a job's page |
+| 5. What a person sees | The phone's end-of-run line, the datasheet's `inputs` block, the Studio's inventory line on runs and jobs, a job's left-out list, Verify the originals | |
 | 6. Child processes | No network or capabilities for the OpenMVS container | Child processes with time and memory limits, in the Studio and in the stages |
 
 ## Alternatives considered

@@ -5,12 +5,14 @@
   import { goto } from '$app/navigation';
   import { api, type Camera, type Gap } from '#lib/api.ts';
   import { ProjectStore } from '#lib/project.svelte.ts';
+  import { Measurer } from '#lib/measurer.svelte.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { camKey } from '#lib/model.ts';
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
+  import type { Measurement } from '#lib/measure.ts';
   import SceneView from '#lib/live/SceneView.svelte';
   import Outliner from '#lib/live/Outliner.svelte';
   import PhotoPanel from '#lib/live/PhotoPanel.svelte';
@@ -21,6 +23,7 @@
   import SharePanel from '#lib/live/SharePanel.svelte';
   import ExportPanel from '#lib/live/ExportPanel.svelte';
   import DatasheetPanel from '#lib/live/DatasheetPanel.svelte';
+  import MeasurePanel from '#lib/live/MeasurePanel.svelte';
   import StatusBar from '#lib/live/StatusBar.svelte';
   import Timeline from '#lib/Timeline.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -32,6 +35,7 @@
   const info = projectInfo();
   const store = new ProjectStore(info.id);
   const thumbs = thumbCache(info.id);
+  const measurer = new Measurer(store);
 
   let picked = $state<string | null>(null);
   let selectedGap = $state<string | null>(null);
@@ -73,6 +77,7 @@
 
   onMount(() => {
     store.start();
+    void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
     const set = () => ((narrow = mq.matches), (phone = mp.matches));
@@ -101,10 +106,10 @@
     frame.chips = [
       {
         label: 'Scale',
-        value: scaleShort(s.scaleState),
+        value: scaleShort(store.scaleState),
         text: true,
         tone: store.metric ? undefined : 'warn',
-        title: store.datasheet?.scale?.statement ?? s.scaleState
+        title: store.scale?.statement ?? store.datasheet?.scale?.statement ?? s.scaleState
       },
       { label: 'Showing', value: store.fullMeshPath ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
       { label: 'Frame', value: s.frameName || 'unknown', title: 'The frame the model is in' },
@@ -115,6 +120,7 @@
     frame.commands = [
       { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => view?.fit() },
       { id: 'markers', label: 'Print scale markers (A4, true size)', run: () => void api.markerSheet() },
+      { id: 'measure', label: measurer.tool.on ? 'Stop measuring' : 'Measure between two points', hint: 'M', run: () => measurer.send({ type: 'toggle' }) },
       { id: 'top', label: 'View from above', run: () => view?.viewFrom([0, 0, 1]) },
       { id: 'front', label: 'View from the front', run: () => view?.viewFrom([0, -1, 0.35]) },
       { id: 'side', label: 'View from the side', run: () => view?.viewFrom([1, 0, 0.35]) },
@@ -152,6 +158,11 @@
   function pickPhoto(key: string | null) {
     picked = key;
   }
+  function frameMeasurement(m: Measurement) {
+    measurer.selected = m.id;
+    if (m.reconstruction === measurer.shown) view?.frame(m.a, m.b);
+    if (sheet && narrow) sheet = null;
+  }
   function selectGap(g: Gap) {
     selectedGap = selectedGap === g.id ? null : g.id;
   }
@@ -173,10 +184,13 @@
     if ((t instanceof Element && t.closest('input, textarea, select, [contenteditable]')) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'f') view?.fit();
     else if (e.key === 'g') nextGap();
+    else if (e.key === 'm' && (measurer.available || measurer.tool.on)) measurer.send({ type: 'toggle' });
     else if (e.key === 'c') setView({ cameras: !layers.frusta });
     else if (e.key === 'v') setView({ coverage: !(layers.cameras || layers.gaps) });
     else if (e.key === 'Escape') {
-      if (sheet) sheet = null;
+      if (measurer.form) measurer.form = null;
+      else if (measurer.tool.on) measurer.send({ type: 'escape' });
+      else if (sheet) sheet = null;
       else if (picked) picked = null;
       else selectedGap = null;
     }
@@ -189,10 +203,11 @@
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} />
+    <MeasurePanel {measurer} onframe={frameMeasurement} />
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {thumbs} {picked} {selectedGap} {cursor} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />

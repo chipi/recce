@@ -7,7 +7,8 @@
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { stamps } from '#lib/readiness.ts';
-  import { flat, scaleShort, when } from '#lib/stats.ts';
+  import type { Scale } from '#lib/measure.ts';
+  import { flat, isMetric, scaleShort, when } from '#lib/stats.ts';
   import { gapLabel, gapVar } from '#lib/model.ts';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -18,6 +19,7 @@
   const info = projectInfo();
   let sheet = $state<Datasheet | null>(null);
   let gaps = $state<GapsDoc | null>(null);
+  let sized = $state<Scale | null>(null);
   let loaded = $state(false);
   let error = $state('');
   let raw = $state(false);
@@ -25,12 +27,14 @@
   async function load(signal?: AbortSignal) {
     error = '';
     try {
-      const [s, g] = await Promise.all([
+      const [s, g, scale] = await Promise.all([
         api.datasheet(info.id, signal).catch((e) => (e instanceof ApiError && e.status === 404 ? null : Promise.reject(e))),
-        api.gaps(info.id, signal).catch(() => null)
+        api.gaps(info.id, signal).catch(() => null),
+        api.scale(info.id, signal).catch(() => null)
       ]);
       sheet = s;
       gaps = g;
+      sized = scale;
     } catch (e) {
       if (!signal?.aborted) error = (e as Error).message;
     } finally {
@@ -49,7 +53,10 @@
     frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Report' }];
   });
 
-  const list = $derived(stamps(sheet));
+  const list = $derived(stamps(sheet, sized));
+  const scaleState = $derived(sized?.state ?? sheet?.scale?.state ?? 'unknown');
+  const statement = $derived(sized?.statement ?? sheet?.scale?.statement);
+  const factor = $derived(sized ? sized.factor : isMetric(scaleState) ? 1 : null);
   const reg = $derived(sheet?.registration as { photos?: number; registered?: number; components?: number; component_sizes?: number[] } | undefined);
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
@@ -59,7 +66,7 @@
     const a = mesh?.bbox_min;
     const b = mesh?.bbox_max;
     if (!a || !b || a.length < 3 || b.length < 3) return null;
-    return [0, 1, 2].map((i) => (b[i] - a[i]).toFixed(2));
+    return [0, 1, 2].map((i) => ((b[i] - a[i]) * (factor ?? 1)).toFixed(2));
   });
 </script>
 
@@ -84,8 +91,8 @@
     <div class="cols">
       <article class="doc">
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
-        <h2>{scaleShort(sheet.scale?.state ?? 'unknown')}</h2>
-        {#if sheet.scale?.statement}<p class="lead">{sheet.scale.statement}</p>{/if}
+        <h2>{scaleShort(scaleState)}</h2>
+        {#if statement}<p class="lead">{statement}</p>{/if}
 
         <h3>What it holds</h3>
         <dl class="kv">
@@ -95,7 +102,7 @@
           {/if}
           {#if mesh?.triangles}<dt>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
           {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}
-          {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{mesh?.unit ?? 'units'}</span></dd>{/if}
+          {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{factor === null ? 'model units' : 'm'}</span></dd>{/if}
           {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
         </dl>
 

@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.3 · 2026-12-24
+> Status · v0.4 · 2026-12-24
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -24,7 +24,7 @@ model" card.
 | Anchor | Surface | Route or place | Status |
 |---|---|---|---|
 | §surfaces/projects | Projects | `/` | Built |
-| §surfaces/pairing | Pair a phone | `/pairing` | Built (code and address; QR planned) |
+| §surfaces/pairing | Pair a phone | `/pairing` | Built: a QR code, or a code and address |
 | §surfaces/live | Live view | `/projects/{id}` | Built |
 | §surfaces/report | Report | `/projects/{id}/report` | Built, partial |
 | §surfaces/jobs | Jobs | `/projects/{id}/jobs` | Built |
@@ -33,7 +33,9 @@ model" card.
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
 | §surfaces/settings | Settings | `/settings` | Built |
-| §surfaces/phone-capture | The phone app: pair, projects, capture, settings | `apps/ios/` | Built |
+| §surfaces/nodes | Render nodes | `/nodes` | Built |
+| §surfaces/workflows | Workflows | `/workflows` | Built |
+| §surfaces/phone-capture | The phone app: pair, projects, capture, add photographs, settings | `apps/ios/` | Built |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
@@ -45,7 +47,8 @@ A project's photographs in one grid (§surfaces/library).
 - **Show:** one run or all of them; All, Picks or Rejected, each with its count for the chosen run
   and search; "Needs attention" (held by the preview, or a damaged file), with its count; a search
   by name; sorted by time taken, name or run; a thumbnail size, with or without names.
-- **Cull:** rejecting marks a photograph and removes nothing; a full pass leaves it out. Restore
+- **Cull:** rejecting marks a photograph and removes nothing; a full pass leaves it out, and so
+  does a preview built afterwards. Restore
   takes the mark off, and Undo follows each change.
 - **Details:** one photograph larger, what its file says, its run, whether each of its files
   arrived whole, and why it needs attention. A pane beside the grid; a sheet from the bottom below
@@ -73,6 +76,15 @@ A project's photographs in one grid (§surfaces/library).
 A click selects one, Shift-click a range, Cmd-click or Ctrl-click adds or removes one, and a
 double click opens the details.
 
+## Live view
+
+What the scene (§surfaces/live) shows follows what the project has.
+
+- A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
+  splat's frame.
+- A project of photographs alone, without the phone's poses or depth, shows no depth surface
+  layer and no "Placed by the phone" count.
+
 ## Topbar patterns
 
 The top bar is contextual, not a global menu of surfaces (RC-05 §5).
@@ -80,7 +92,7 @@ The top bar is contextual, not a global menu of surfaces (RC-05 §5).
 | Anchor | Pattern | Holds |
 |---|---|---|
 | §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Import, Library, Develop; below 1,440 px the icon alone, named by its tooltip), the state chips (run, preview or full pass, scale), the command palette, the theme, the Studio token |
-| §topbar-patterns/projects | On Projects and settings | The location, the command palette, the theme, the Studio token |
+| §topbar-patterns/projects | On Projects, Pair a phone, Render nodes, Workflows and Settings | These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, the theme, the Studio token |
 
 A 401 from the engine opens the token prompt on any page.
 
@@ -100,6 +112,8 @@ A 401 from the engine opens the token prompt on any page.
 | `/` | Projects |
 | `/pairing` | Pair a phone |
 | `/settings` | Settings |
+| `/nodes` | Render nodes |
+| `/workflows` | Workflows |
 | `/projects/{id}` | Live view |
 | `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
 
@@ -156,6 +170,7 @@ hint goes in the control's title, not in a sentence beside it.
 | Theme | Browser `localStorage` | `recce.studio.theme` |
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
 | The Recce server address | Browser `localStorage` | `recce.studio.server` |
+| The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |
 | The phone's Studio token | The phone's Keychain | |
 | The Library's view: thumbnail size (`size`), names shown (`names`), the key hint (`hint`) | Browser `localStorage` | `recce.studio.library` |
 | A project's content | The project folder and its catalog | RC-03 §3 |
@@ -164,7 +179,7 @@ hint goes in the control's title, not in a sentence beside it.
 
 - **The Studio:** the built UI served by `recon studio --ui <build folder>`, opened in a browser
   (the Electron shell is planned).
-- **The phone:** the capture app, paired with a Studio by address and code.
+- **The phone:** the capture app, paired with a Studio by its QR code, or by address and code.
 - **A share link:** `/s/{share_id}/` on the share gateway, with nothing installed.
 - **An agent or a robot:** the HTTP API, `gaps.json`, and later the MCP tools; never a page.
 
@@ -195,6 +210,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.4, 2026-12-24.** The Render nodes and Workflows pages and the menu on pages outside a
+  project; QR pairing; the Live view's splat and camera-only behaviour and its stored layers.
 - **v0.3, 2026-12-24.** The Library tab of a project, its keys and stored view; tabs with icons;
   the projects page is called Projects (owner).
 - **v0.2, 2026-12-24.** Controls: one control for an exclusive choice, sliders that fill from

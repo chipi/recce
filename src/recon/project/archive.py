@@ -14,12 +14,13 @@ from contextlib import closing
 from pathlib import Path
 
 from recon import limits
+from recon.project import measure
 from recon.safe import resolve_within, safe_name
 
 _CATALOG = "recce/catalog.sqlite3"
 _TABLES = {
     "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history", "inventory",
-    "sqlite_sequence", "sqlite_stat1",
+    "measurements", "scale_references", "scale_trust", "sqlite_sequence", "sqlite_stat1",
 }  # fmt: skip
 _NEEDED = {"runs", "photos", "history"}
 # A server's ids go into request addresses; they may start with "_" or "-", unlike a file's name.
@@ -180,6 +181,7 @@ def _check_catalog(folder: Path) -> None:
             return [dict(r) for r in conn.execute(f"select * from {table}")]  # noqa: S608
 
         _check_rows(folder, rows)
+        _check_measured(rows)
         for i in rows("inventory"):
             _segment(i.get("scope_id"), "an inventory's run or job id")
 
@@ -205,6 +207,32 @@ def _check_rows(folder: Path, rows) -> None:
         _segment(s.get("id"), "a share id")
         if s.get("reconstruction") is not None:
             safe_name(s["reconstruction"], what="a share's reconstruction id")
+
+
+def _check_measured(rows) -> None:
+    for table in ("measurements", "scale_references"):
+        for r in rows(table):
+            _segment(r.get("id"), "a measurement's id")
+            safe_name(r.get("reconstruction"), what="a measurement's reconstruction id")
+            for end in ("a", "b"):
+                measure.point(json.loads(r.get(end) or "null"), "a measurement's point")
+            if not isinstance(r.get("name", r.get("note") or ""), str):
+                raise ArchiveError("a measurement's name is text")
+    _check_scale_rows(rows)
+
+
+def _check_scale_rows(rows) -> None:
+    for r in rows("scale_references"):
+        for key in ("distance_m", "sigma_m"):
+            if not isinstance(r.get(key), int | float) or not 0 < r[key] < 1e9:
+                raise ArchiveError(f"a scale reference's {key} is not a distance")
+        for key in ("pixel", "detail"):
+            if r.get(key) is not None and not isinstance(r[key], int | float):
+                raise ArchiveError(f"a scale reference's {key} is not a number")
+    for r in rows("scale_trust"):
+        safe_name(r.get("reconstruction"), what="a scale choice's reconstruction id")
+        if r.get("trust") not in measure.TRUSTS:
+            raise ArchiveError("a scale choice is the model's or the reference's")
 
 
 def _check_photo(p: dict) -> None:

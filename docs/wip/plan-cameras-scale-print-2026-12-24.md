@@ -145,6 +145,13 @@ and a colour camera). Their facts here are from memory and are checked when the 
   gives `wall_mm_actual`.
 - **Closed print.** A print that is not watertight is an error in the report (`print.error`), and no
   STL or 3MF is written.
+- **The file's own form** (`export.as_written`). A cut leaves points closer than a print file's
+  32-bit coordinates tell apart. Pieces are welded within 0.0001 mm (`WELD_MM`), collapsed triangles
+  and flaps removed, then judged and written in that form.
+- **Cameras brought home** (`stages/sfm_colmap.py`, `service/pass_cameras.py`). A full pass returns
+  its cameras and sparse points in its final frame. The Live view draws them and maps the preview's
+  layers onto them by a similarity fitted on the cameras both hold
+  ([RC-TA](../adr/RC-TA.md#the-full-pass)). Not yet seen on a real pass through the nodes.
 
 ## Order of work
 
