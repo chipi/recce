@@ -13,7 +13,13 @@
   let error = $state('');
   let server = $state('');
   let token = $state('');
-  let pairing = $state<{ code: string; expires_in_s: number; server: string } | null>(null);
+  let pairing = $state<Awaited<ReturnType<typeof api.nodePairCode>> | null>(null);
+  let copied = $state('');
+  async function copy(line: string) {
+    await navigator.clipboard.writeText(line);
+    copied = line;
+    setTimeout(() => (copied = ''), 2000);
+  }
   let pairError = $state('');
 
   // The full pass in order: what each stage makes, and which products need it.
@@ -131,6 +137,7 @@
             <dt>Memory</dt><dd>{n.memory_gb ?? '?'} GB allowed{n.machine.memory_total_gb ? ` of ${n.machine.memory_total_gb}` : ''}</dd>
             <dt>Can run</dt><dd>{n.backends.join(', ')}{n.machine.tools?.length ? ` · ${n.machine.tools.join(', ')}` : ''}</dd>
             <dt>Last seen</dt><dd>{ago(n.last_seen_s)}</dd>
+            <dt>Build</dt><dd class="mono">{n.machine.build ?? 'from a checkout'}{#if view.studio_build && n.machine.build && n.machine.build !== view.studio_build}<span class="err"> · this Studio ships {view.studio_build}: run the install line again</span>{/if}</dd>
             <dt>Tasks</dt><dd>{n.done} done{n.failed ? `, ${n.failed} failed` : ''}</dd>
           </dl>
           <div class="chips">{#each n.stages as st (st)}<span class="chip mono">{st}</span>{/each}</div>
@@ -167,15 +174,26 @@
     </Panel>
 
     <Panel title="Add a node">
-      <p class="note">On the machine to add: install Recce, pair it with a one-time code, and install the service that keeps it running. The node only connects out to the server.</p>
+      <p class="note">One line on the machine to add (Linux or macOS): it installs this Studio's own build of Recce, checked by hash, pairs it with a one-time code, and starts the service that keeps it running. The node only connects out.</p>
       <div class="acts"><button class="btn primary" onclick={newCode}>Get a pairing code</button></div>
       {#if pairError}<p class="note err">{pairError}</p>{/if}
       {#if pairing}
         <p>Code <b class="mono code">{pairing.code}</b> <span class="faint">valid {Math.round(pairing.expires_in_s / 60)} min, once</span></p>
-        <pre class="mono cmd">recon agent pair {pairing.server} {pairing.code} \
-  --name my-node --max-memory-gb 8 --threads 4
-recon agent install --start</pre>
-        <p class="note">Limits are optional: <span class="mono">--stages</span> narrows what it offers; on a Mac mini add <span class="mono">--docker-context dev</span>. On Linux the service is a systemd user unit with the memory cap enforced; on a Mac a launchd agent.</p>
+        {#if pairing.install.length}
+          {#each pairing.install as i, k (i.studio)}
+            {#if k === 1}<p class="note">Or, if the node reaches this Studio at another address:</p>{/if}
+            <div class="line">
+              <pre class="mono cmd">{i.line}</pre>
+              <button class="btn small" onclick={() => copy(i.line)}>{copied === i.line ? 'Copied' : 'Copy'}</button>
+            </div>
+          {/each}
+          {#if pairing.install.every((i) => /\/\/(127\.|localhost|\[::1\])/.test(i.studio))}
+            <p class="note err">This Studio answers only on this machine, so the line works only here. To add another machine, start the Studio with <span class="mono">--host</span> set to an address that machine can reach.</p>
+          {/if}
+          <p class="note">Build <span class="mono">{pairing.build}</span>. Options go at the end: <span class="mono">--name</span>, <span class="mono">--max-memory-gb 8</span>, <span class="mono">--threads 4</span>, <span class="mono">--stages</span> to narrow what it offers; on a Mac mini <span class="mono">--docker-context dev</span>. Run the line again to move a node to this Studio's current build.</p>
+        {:else}
+          <p class="note err">This Studio has no agent build to hand out: run <span class="mono">make dist</span> in its folder, then get a new code.</p>
+        {/if}
       {/if}
     </Panel>
   {/if}
@@ -211,6 +229,8 @@ recon agent install --start</pre>
   .queue { width: 100%; border-collapse: collapse; font-size: 13px; }
   .queue th, .queue td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
   .cmd { background: var(--bg-field); padding: var(--sp-3); border-radius: var(--r-2); overflow-x: auto; font-size: 12px; white-space: pre; }
+  .line { display: flex; gap: var(--sp-2); align-items: start; min-width: 0; }
+  .line .cmd { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
   .code { font-size: var(--fs-xl); letter-spacing: .08em; }
   .err { color: var(--error-ink); }
   .form { display: grid; gap: var(--sp-3); }

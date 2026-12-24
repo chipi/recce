@@ -158,11 +158,18 @@ def start_commands() -> list[list[str]]:
     """What starts the written service; printed, and run with `install --start`."""
     system = platform.system()
     if system == "Darwin":
-        return [["launchctl", "load", "-w", str(service_path())]]
+        # unload first (an error when not loaded is fine), so a reinstall runs the new plist.
+        return [
+            ["launchctl", "unload", str(service_path())],
+            ["launchctl", "load", "-w", str(service_path())],
+        ]
     user = os.environ.get("USER", "")
     return [
         ["systemctl", "--user", "daemon-reload"],
-        ["systemctl", "--user", "enable", "--now", UNIT_NAME],
+        ["systemctl", "--user", "enable", UNIT_NAME],
+        # restart, not start: an agent already running must pick up the new unit and settings
+        # (the DGX's reinstall left the old process running, 2026-12-24).
+        ["systemctl", "--user", "restart", UNIT_NAME],
         # Keeps user services running after logout.
         ["loginctl", "enable-linger", user],
     ]

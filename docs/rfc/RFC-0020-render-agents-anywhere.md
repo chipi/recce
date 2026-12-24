@@ -78,7 +78,23 @@ tools only as external processes), and the owner's rule that shared machines are
    COLMAP, OpenMVS and the splat trainer inside, pinned. Windows runs the images through Docker
    Desktop or WSL2.
 
-Steps 1 to 4 are built first; step 5 follows once the stages that need external tools exist.
+6. **One line, from the Studio.** A node installs the build its Studio runs, never the repository's
+   latest (owner, 2026-12-24: versions must match, and a public repository is not the source of
+   trust). `make dist` writes the Studio's agent build: the Recce wheel, the requirements pinned to
+   `uv.lock` with their hashes, the installer and a manifest (build id, sha256 of each file). The
+   Studio serves them at `/install/agent.sh` and `/install/agent/<file>` without its token, since
+   the pairing code is what admits a node. With a pairing code the Render nodes page shows one
+   line per address the Studio answers on:
+   `curl -fsSL --insecure --pinnedpubkey sha256//<pin> https://<studio>/install/agent.sh | sh -s -- <server> <code>`.
+   The Studio's certificate is its own, so the line pins its key (curl still refuses a different
+   key); the script checks every file against the manifest, installs uv if missing, installs the
+   build into `~/.local/share/recce-agent` (a package with no build for the machine is skipped and
+   named), pairs, and installs and restarts the service. Each node reports its build, and the page
+   flags a node whose build differs from the Studio's. uv itself, Python and the pinned packages
+   still come from their public indexes, checked by hash where the lock has one.
+
+Steps 1 to 4 are built first; step 5 follows once the stages that need external tools exist; step 6
+is built.
 
 ## Alternatives considered
 
@@ -115,6 +131,11 @@ stages its owner allows; the DGX under a memory cap the kernel enforces, with pr
 unchanged; one full pass split across them; both agents still running after the shell that
 installed them is gone. Stage sets that differ by capability wait for the first x86-only or
 CUDA-only stage.
+
+The one-line install (step 6): on the X3, from a test Studio over HTTPS, the line installed build
+`ee49d5ea9d25-dirty` checked by hash, paired, restarted the service onto it, and the node reported
+that build; a wrong pin fails (curl exit 90) and no pin fails (exit 60). A node must reach the
+Studio to install: the DGX reaches only the server's port, so it cannot yet.
 
 Closing gate: owner captures (the desk and the living room).
 

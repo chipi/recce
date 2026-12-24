@@ -1,5 +1,5 @@
 # Run `make` or `make help` to list targets.
-.PHONY: help setup lint format test ui docs docs-serve docs-check check clean
+.PHONY: help setup lint format test ui docs docs-serve docs-check check clean dist
 
 help:
 	@echo "Recce development targets:"
@@ -13,6 +13,7 @@ help:
 	@echo "  make docs-serve   live-reload docs at http://127.0.0.1:8000"
 	@echo "  make docs-check   scripts/check_docs.sh (links, voice, artifact rules, data leaks)"
 	@echo "  make check        lint + test + ui + docs + docs-check (the full local gate)"
+	@echo "  make dist         the render-agent package a Studio serves: wheel, pinned requirements"
 	@echo "  make clean        remove caches and build output"
 
 setup:
@@ -59,6 +60,16 @@ check:
 	done; \
 	echo ""; \
 	if [ $$fail -eq 0 ]; then echo "CHECK: PASS"; else echo "CHECK: FAIL"; exit 1; fi
+
+# What a Studio ships to its render nodes (RFC-0020, install): this Recce as a wheel, the
+# dependencies pinned to uv.lock, and a manifest with the wheel's sha256 the installer checks.
+dist:
+	rm -rf dist/agent && mkdir -p dist/agent
+	uv build --wheel --out-dir dist/agent
+	uv export --frozen --no-dev --no-emit-project --format requirements-txt -o dist/agent/requirements.txt
+	cp scripts/install-agent.sh dist/agent/agent.sh
+	uv run python scripts/dist_manifest.py dist/agent
+	@echo "dist: DONE"
 
 clean:
 	rm -rf site build dist .pytest_cache .pytest-tmp .ruff_cache .coverage htmlcov

@@ -54,13 +54,13 @@ export type RenderNode = {
   stages: string[];
   backends: string[];
   memory_gb: number | null;
-  machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; host?: string };
+  machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; build?: string | null; host?: string };
   task: { job_id: string; stage: string; created_at: number; attempts: number } | null;
   done: number;
   failed: number;
 };
 export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[] };
-export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[] };
+export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[]; studio_build?: string | null };
 export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
 
 /** A notice the Studio keeps (recon.service.notices). */
@@ -337,7 +337,11 @@ export const api = {
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
   nodeAction: (id: string, action: 'pause' | 'resume') => request<unknown>(`/nodes/${id}/${action}`, { method: 'POST' }),
   unpairNode: (id: string) => request<unknown>(`/nodes/${id}`, { method: 'DELETE' }),
-  nodePairCode: () => request<{ code: string; expires_in_s: number; server: string }>('/nodes/pair-code', { method: 'POST' }),
+  nodePairCode: () =>
+    request<{ code: string; expires_in_s: number; server: string; build: string | null; install: { studio: string; line: string }[] }>(
+      '/nodes/pair-code',
+      { method: 'POST' }
+    ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
   fullPass: (id: string, server: string, server_token: string, products: string[] = ['mesh_textured']) =>

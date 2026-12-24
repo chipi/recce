@@ -448,3 +448,29 @@ def test_without_depth_the_dense_mesh_stands_in_for_the_textured_one(monkeypatch
         with pytest.raises(fp.ServerError):
             fp.run_full_pass(None, Client(), {}, lambda *a: None, products=asked)  # type: ignore[arg-type]
         assert posted["params"]["products"] == sent
+
+
+def test_a_photo_only_pass_keeps_its_dense_mesh_as_the_mesh(tmp_path):
+    """Without depth there is no fused mesh: the dense mesh is the project's mesh (the no-LiDAR desk
+    finished every stage and the Studio failed it, 2026-12-24)."""
+    from recon.project import ProjectStore
+    from recon.service import fullpass as fp
+
+    dense, sheet = b"glTF-dense", json.dumps(DATASHEET).encode()
+    blobs = {sha(dense): dense, sha(sheet): sheet}
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=blobs[r.url.path.split("/")[-1]])
+        ),
+        base_url="http://s/server/v1/",
+    )
+    project = ProjectStore(tmp_path).create("Desk, no LiDAR")
+    got = fp._store_outputs(
+        project, client, {"outputs": {"mesh_dense_glb": sha(dense), "datasheet": sha(sheet)}}
+    )
+    assert got["mesh"].endswith("products/mesh.glb") and got["mesh_dense"].endswith(
+        "products/mesh_dense.glb"
+    )
+    assert (project.path / got["mesh"]).read_bytes() == dense
+    with pytest.raises(fp.ServerError):
+        fp._store_outputs(project, client, {"outputs": {"datasheet": sha(sheet)}})

@@ -33,6 +33,7 @@ from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
+from recon.service import install
 from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
@@ -366,6 +367,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     source_roots: list[Path] | None = None,
     tls: TlsIdentity | None = None,
     hosts: Callable[[], list[str]] | None = None,
+    agent_dist: Path | None = None,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     store = ProjectStore(projects_dir)
@@ -809,7 +811,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/nodes")
     def nodes_list() -> dict:
-        return relay(lambda c: c.get("nodes"))
+        built = install.manifest(agent_dist or install.default_dist())
+        return {**relay(lambda c: c.get("nodes")), "studio_build": built and built.get("build")}
 
     @protected.post("/nodes/{node_id}/{action}")
     def node_action(node_id: str, action: str) -> dict:
@@ -822,7 +825,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return relay(lambda c: c.delete(f"nodes/{node_id}"))
 
     @protected.post("/nodes/pair-code")
-    def node_pair_code() -> dict:
+    def node_pair_code(request: Request) -> dict:
         saved = nodes_mod.load(store.root)
         if saved is None:
             raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
@@ -830,7 +833,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             code = nodes_mod.pair_code(saved["server"])
         except nodes_mod.NoServerError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return {**code, "server": saved["server"]}
+        # The one line to run on the new node, per address this Studio answers on there.
+        used_port = port or request.url.port or 80
+        pin = install.curl_pin(tls)
+        studios = [f"{scheme}://{h}:{used_port}" for h in phone_hosts_now()]
+        built = install.manifest(agent_dist or install.default_dist())
+        return {
+            **code,
+            "server": saved["server"],
+            "build": built and built.get("build"),
+            "install": [
+                {"studio": s, "line": install.install_line(s, pin, saved["server"], code["code"])}
+                for s in studios
+            ]
+            if built
+            else [],
+        }
 
     @protected.get("/notifications")
     def notifications(limit: int = 50) -> dict:
@@ -1138,6 +1156,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     api.include_router(protected)
     app.include_router(api)
+    install.add_routes(app, agent_dist or install.default_dist(), tls)
     if ui_dir is not None:
         mount_ui(app, ui_dir)
 
@@ -1170,8 +1189,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 if not job.get("server_job") or saved is None or saved["server"] != job["server"]:
                     project.update_job(
                         job["job_id"], "failed", 0.0,
-                        error="The Studio restarted and cannot follow this job (no saved server "
-                        "for it); start the full pass again: finished stages are reused.",
+                        error="The Studio restarted and cannot follow this job ("
+                        + ("its server job was not recorded" if not job.get("server_job")
+                           else "no Recce server is saved" if saved is None
+                           else "its server is no longer the saved one")
+                        + "); start the full pass again: finished stages are reused.",
                     )  # fmt: skip
                     continue
                 threading.Thread(

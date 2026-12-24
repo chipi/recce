@@ -233,9 +233,11 @@ def follow_job(
 
 def _store_outputs(project: Project, client: httpx.Client, job: dict) -> dict:
     outputs = job.get("outputs") or {}
-    if "mesh" not in outputs or "datasheet" not in outputs:
+    # Without depth there is no fused mesh: the dense one is the project's mesh.
+    mesh_key = outputs.get("mesh") or outputs.get("mesh_dense_glb")
+    if not mesh_key or "datasheet" not in outputs:
         raise ServerError("the job finished without a mesh and a datasheet")
-    mesh = get_blob(client, outputs["mesh"])
+    mesh = get_blob(client, mesh_key)
     datasheet_bytes = get_blob(client, outputs["datasheet"])
     try:
         datasheet = json.loads(datasheet_bytes)

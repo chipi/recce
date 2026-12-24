@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import platform
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +26,15 @@ API = "/server/v1"
 def default_cache_dir() -> Path:
     data = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
     return data / "agent"
+
+
+def installed_build() -> str | None:
+    """The build a Studio's installer put here (scripts/install-agent.sh keeps the manifest beside
+    the environment); None for an agent run from a checkout."""
+    try:
+        return json.loads((Path(sys.prefix) / "recce-build.json").read_text()).get("build")
+    except (OSError, ValueError):
+        return None
 
 
 class Agent:
@@ -89,6 +100,7 @@ class Agent:
         report = {
             "host": platform.node(),
             "version": __version__,
+            "build": installed_build(),
             "python": platform.python_version(),
         }
         if m is not None:
