@@ -121,6 +121,31 @@ and a colour camera). Their facts here are from memory and are checked when the 
 - **Tests**: set S6, the desk and one room with each camera, beside the iPhone's capture of the
   same scene: registration, scale against the tape, surface noise against the phone's LiDAR.
 
+## Cameras, working size, upright and print as built
+
+- **Working size** (`service/fullpass.py`). A full pass sends copies with a long side of 1600 px
+  when the project has depth and 3200 px when it has none, never upscaled. A `working_size` from
+  640 to 8192 px overrides it. The datasheet's provenance records the size and the JPEG quality.
+- **Camera grouping** (`sfm.py`, photographs without poses). Each photograph is turned upright, and
+  its working copy carries make, model, lens, focal length and size as taken. One camera per group
+  of equal values and size.
+- **Camera model** (`stages/camera_meta.py`), unless the pass names one: `OPENCV_FISHEYE` for
+  GoPro, DJI Osmo Action and Insta360, and for anything under 14 mm (35 mm equivalent);
+  `SIMPLE_RADIAL` for a set under 30 photographs of a camera that says nothing about itself;
+  `OPENCV` otherwise.
+- **Upright** (`sfm.py`). The vertical comes from the cameras' level image axes, from the plane of a
+  ring of cameras, or, when all look one way, from a path that shows a flight over the ground. When
+  none of these decides, the model is not turned, and the datasheet says "Orientation not
+  determined".
+- **Left out.** With phone poses on at least half the photographs, the rest are not used, and the
+  datasheet counts them.
+- **Print export frames** (`export.py`). A product GLB is y-up; Recce's working frame and its PLY
+  files are z-up; GLB, OBJ and PLY exports are y-up; STL and 3MF are z-up.
+- **Wall.** A shell wall is a whole, odd number of voxels, never thinner than asked; the report
+  gives `wall_mm_actual`.
+- **Closed print.** A print that is not watertight is an error in the report (`print.error`), and no
+  STL or 3MF is written.
+
 ## Order of work
 
 1. The photo-only model on screen: Fit frames it, the overlay does not cover it, the datasheet counts

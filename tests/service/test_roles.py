@@ -10,6 +10,17 @@ from svc_helpers import AUTH, HEADER, LiveServer, collect_events, make_app
 API = "/api/v1"
 
 OWNER_ONLY = [
+    ("PATCH", "projects/{project}", {"name": "Renamed"}),
+    ("PUT", "projects/{project}/thumbnail", None),
+    ("POST", "projects/{project}/full-pass", {}),
+    ("POST", "projects/{project}/jobs/job-x/cancel", None),
+    ("POST", "projects/{project}/shares", {}),
+    ("DELETE", "projects/{project}/shares/share-x", None),
+    ("POST", "notifications/read", {}),
+    ("POST", "develop/presets", {"name": "Mine", "recipe": {}}),
+    ("DELETE", "develop/presets/none", None),
+    ("PUT", "projects/{project}/develop/none", {}),
+    ("POST", "projects/{project}/develop/none/reset", None),
     ("POST", "server", {"server": "http://elsewhere.test", "token": "t"}),
     ("DELETE", "server", None),
     ("POST", "nodes/pair-code", None),

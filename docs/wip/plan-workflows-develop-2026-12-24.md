@@ -56,7 +56,7 @@ A step that is not built is shown as such and cannot be switched on.
   "description": "RAW from a housed camera, with strobes or lights.",
   "based_on": null,
   "steps": {
-    "develop": {"on": true, "settings": {"preset": "underwater-lights", "look": null}},
+    "develop": {"on": true, "settings": {"look": "underwater-lights"}},
     "sfm": {"on": true, "settings": {"pairs": "auto"}, "nodes": null},
     "dense": {"on": true, "settings": {}, "nodes": ["x3"]}
   }
@@ -116,7 +116,7 @@ as the camera's own.
 ### Recipe
 
 ```json
-{"recipe": 2, "wb": [r, g, b], "exposure": 0, "temperature": 0, "tint": 0, "contrast": 0,
+{"recipe": 3, "wb": [r, g, b], "light": null, "exposure": 0, "temperature": 0, "tint": 0, "contrast": 0,
  "highlights": 0, "shadows": 0, "whites": 0, "blacks": 0, "saturation": 0, "red": 0, "dehaze": 0,
  "grade": [0, 0, 0, 0, 0, 0, 0, 0, 0],
  "curve": [[0, 0], [1, 1]], "curve_r": [[0, 0], [1, 1]], "curve_g": [[0, 0], [1, 1]],
@@ -133,6 +133,34 @@ as the camera's own.
   120, 180, 240, 270 and 300 degrees. At 1 a band turns by 30 degrees, doubles its saturation or
   gains half its luminance.
 - A version 1 recipe, without the tone, curve and HSL fields, loads with them neutral.
+
+## The develop model as built
+
+Where this section and the text above differ, this one is the code
+(`src/recon/develop.py`, `service/develop_api.py`, `service/renditions.py`, `workflows.py`).
+
+- **Recipe version 3.** The recipe above gains `light`: null, or an absolute white balance
+  `[kelvin, tint]` that no camera has turned into `wb` yet, which an imported Lightroom edit
+  carries. A group resolves it through its camera's matrix into `wb`; without a matrix (no RAW)
+  it is dropped.
+- **Matching holds white balance and exposure only**, for the whole group; a photograph without
+  RAW data also keeps `temperature` and `tint` as its white balance. `PUT` answers 422 for anything
+  else.
+- **A preset is a look.** The look is the preset on the group's level: the group's white balance
+  unless the preset states one, and the preset's exposure added to the group's. A preset that changes
+  nothing makes no look. A person's preset is saved without a `wb`.
+- **Migration.** A group stored before version 3 keeps white balance and exposure in `matching`;
+  the rest moves to `look`, unless the group has a look of its own.
+- **Auto exposure** brings the median towards middle grey, brightens only as far as the 99th
+  percentile stays under 0.95 of white, and stays within 2 EV.
+- **Red** of a RAW photograph is applied to the camera's red channel, ahead of the colour matrix.
+  LibRaw does not rescale a frame by its own maximum.
+- **A balance beyond Kelvin and tint** (strong underwater light) answers `out_of_range: true` with
+  the multipliers in `white_balance`, and the Kelvin and tint are the nearest they reach.
+- **The workflow's develop step has one setting, `look`**, a preset's id or null. A workflow that
+  carries the older `preset` reads it as its look.
+- **The look set** travels with a full pass as `look_images` and reaches the texture and the splat.
+  Matching reads the neutral copies only.
 
 ## Server
 

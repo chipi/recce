@@ -17,6 +17,10 @@ removes devices, or destroys. 401 is a token that is unknown or removed.
 | read `/catalogs` | create, open, rename, remove catalogs |
 | | pause, resume, unpair nodes; a node pair code |
 | | start phone pairing (and its QR); list, remove phones |
+| preview a develop recipe; read a white balance | rename, tag, archive a project; set its picture |
+| | start or cancel a full pass; publish or remove a share |
+| | save, import, delete develop presets; change or reset a recipe |
+| | mark notifications read |
 """
 
 import hashlib

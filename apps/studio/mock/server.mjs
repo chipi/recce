@@ -248,6 +248,13 @@ function glb() {
   return Buffer.concat([head, ch(j.length, 'JSON'), j, ch(bin.length, 'BIN\0'), bin]);
 }
 
+// ---- paired phones (times are epoch seconds) -----------------------------------------------------
+const NOW_S = Date.now() / 1000;
+const pairings = new Map([
+  { id: '3f9c1a2b7d40', client_name: 'iPhone', paired_at: NOW_S - 3 * 86400, last_used_at: NOW_S - 120 },
+  { id: 'b7e05c9d1a66', client_name: 'Old iPhone', paired_at: null, last_used_at: null }
+].map((p) => [p.id, p]));
+
 // ---- http ----------------------------------------------------------------------------------------
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
@@ -262,6 +269,12 @@ async function api(req, res, path) {
   if (path === '/pairing/start' && req.method === 'POST') {
     const code = String(100000 + Math.floor(Math.random() * 900000));
     return json(res, 200, { code, expires_in_s: 300, addresses: [`http://127.0.0.1:${PORT}`, 'http://192.168.1.20:8765'], fingerprint: null, scheme: 'http' });
+  }
+  if (path === '/pairings' && req.method === 'GET') return json(res, 200, { pairings: [...pairings.values()] });
+  const pm = path.match(/^\/pairings\/([^/]+)$/);
+  if (pm && req.method === 'DELETE') {
+    if (!pairings.delete(pm[1])) return json(res, 404, { detail: 'no such paired phone' });
+    return json(res, 200, { removed: pm[1] });
   }
   if (path === '/projects' && req.method === 'GET')
     return json(res, 200, [...projects.values()].map(summary));

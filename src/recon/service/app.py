@@ -747,7 +747,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         archived: bool | None = None
         workflow: WorkflowRef | None = None
 
-    @protected.patch("/projects/{project_id}")
+    @protected.patch("/projects/{project_id}", dependencies=owner)
     def project_edit(project_id: str, body: ProjectEdit) -> dict:
         project = project_of(project_id)
         chosen = _chosen(workflows, body.workflow)
@@ -792,7 +792,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # The project's picture: the Studio takes it from the 3D view once a model is on screen.
     thumbnail_max = 2 << 20
 
-    @protected.put("/projects/{project_id}/thumbnail")
+    @protected.put("/projects/{project_id}/thumbnail", dependencies=owner)
     async def thumbnail_put(project_id: str, request: Request) -> dict:
         project = project_of(project_id)
         body = await request.body()
@@ -1596,7 +1596,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     class ReadBody(BaseModel):
         ids: list[str] | None = None  # none: all
 
-    @protected.post("/notifications/read")
+    @protected.post("/notifications/read", dependencies=owner)
     def notifications_read(body: ReadBody) -> dict:
         return {"marked": notices.mark_read(body.ids), **notices.list(0)}
 
@@ -1740,7 +1740,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if client is not None:
                 client.close()
 
-    @protected.post("/projects/{project_id}/full-pass")
+    @protected.post("/projects/{project_id}/full-pass", dependencies=owner)
     def full_pass(project_id: str, body: FullPassBody, request: Request) -> dict:
         may_name_a_server(request, body.server, body.server_token)
         with switch_lock:
@@ -1791,7 +1791,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except ProjectError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    @protected.post("/projects/{project_id}/jobs/{job_id}/cancel")
+    @protected.post("/projects/{project_id}/jobs/{job_id}/cancel", dependencies=owner)
     def cancel_job(project_id: str, job_id: str) -> dict:
         project = project_of(project_id)
         try:
@@ -1842,7 +1842,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             x["views"] = views.get(x["share_id"]) if used[x["share_id"]] else None
         return shares
 
-    @protected.delete("/projects/{project_id}/shares/{share_id}")
+    @protected.delete("/projects/{project_id}/shares/{share_id}", dependencies=owner)
     def revoke_share(project_id: str, share_id: str) -> dict:
         project = project_of(project_id)
         share = next((x for x in project.shares() if x["share_id"] == share_id), None)
@@ -1880,7 +1880,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.log(f"removed share {share_id}")
         return {"ok": True, "revoked_at": revoked_at}
 
-    @protected.post("/projects/{project_id}/shares")
+    @protected.post("/projects/{project_id}/shares", dependencies=owner)
     def create_share(project_id: str, body: ShareBody, request: Request) -> dict:
         may_name_a_server(request, body.server, body.server_token)
         project = project_of(project_id)
@@ -2064,7 +2064,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise CatalogError("an upload into this catalog is not finished")
 
     catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
-    develop_api.add_routes(protected, project_of, workflows, presets)
+    develop_api.add_routes(protected, project_of, workflows, presets, owner)
 
     api.include_router(protected)
     app.include_router(api)

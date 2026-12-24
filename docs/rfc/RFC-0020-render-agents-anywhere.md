@@ -98,8 +98,30 @@ tools only as external processes), and the owner's rule that shared machines are
    page flags a node whose build differs from the Studio's. Builds are CPU builds; GPU builds of
    COLMAP (NVIDIA on Linux x86-64) are a later choice in the installer.
 
-Steps 1 to 4 are built first; step 5 follows once the stages that need external tools exist; step 6
-is built.
+7. **The protocol between server, nodes and Studios** (built; the routes are in
+   [RC-TA §contracts/server-api](../adr/RC-TA.md)).
+   - **Roles.** A pairing code makes a `node` token or a `studio` token
+     (`recon server pair-code --studio`); each takes only its own routes. A node reads the inputs
+     of the task it holds and uploads only while it holds one. A token from before roles keeps every
+     right until it is paired again.
+   - **Versions.** The server's `/health` answers `protocol` (`recon.SERVER_PROTOCOL`) and
+     `version`. An agent refuses a server of another protocol and asks before it gives up its old
+     pairing. A node registers the version of each stage it offers and gets no task of a stage at
+     another version than the server's; a job's stage that no live node can take reads "waiting for
+     a node" with the reason. The database records a schema number, and an older server refuses a
+     newer one.
+   - **Leases.** `agent_id` is required on every task call. A lapsed lease is collected when jobs or
+     nodes are read or work is asked for. A node retries a dropped connection for about two minutes
+     and reports a network or node failure as retryable, so the task is queued again, up to three
+     attempts; a failure of the stage itself fails the job. A late heartbeat or result counts while
+     no other node has the task.
+   - **Cache.** `recon server cache --clear [--stage S]` stops the reuse of stored results.
+   - **Inputs.** A job carries `look_images` where a light group has a look, for the texture and the
+     splat.
+   - **Update order.** The server, then the nodes with the install line, then the Studios.
+
+Steps 1 to 4 are built first; step 5 follows once the stages that need external tools exist; steps 6
+and 7 are built.
 
 ## Alternatives considered
 
@@ -142,6 +164,12 @@ and the X3 and the DGX (Linux ARM64) from the server: each installed build `4439
 40 s with every file checked, paired, restarted its service onto it and reported that build; a
 wrong pin fails (curl exit 90) and no pin fails (exit 60). Sizes served: 341 MB (Linux x86-64),
 216 MB (Linux ARM64), 198 MB (macOS). The macOS install is not yet run.
+
+The protocol (step 7) is covered by tests and **not yet shown on real nodes**: a `node` token
+refused on a Studio's routes and a `studio` token on a node's; a node one stage version behind
+getting no task, with the reason shown; a node killed mid-stage and its task taken up again; a
+dropped network during a stage costing no job; a server updated before its nodes, each refusing or
+waiting in words until updated.
 
 Closing gate: owner captures (the desk and the living room).
 

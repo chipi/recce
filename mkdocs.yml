@@ -102,6 +102,7 @@ nav:
           - "RFC-0019 The robot link": rfc/RFC-0019-robot-link.md
           - "RFC-0020 Render agents anywhere": rfc/RFC-0020-render-agents-anywhere.md
           - "RFC-0021 Shared render capacity": rfc/RFC-0021-shared-render-capacity.md
+          - "RFC-0022 Integrity and hostile payloads": rfc/RFC-0022-integrity-and-hostile-payloads.md
   - Live lidar scouting:
       - live-lidar/concept/index.md
       - LL-01 Vision: live-lidar/concept/LL-01-vision.md

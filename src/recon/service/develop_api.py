@@ -451,7 +451,9 @@ def add_routes(  # noqa: C901 - a route table in one closure
     project_of: Callable[[str], Project],
     workflows: wf.WorkflowStore,
     presets: PresetStore,
+    owner: list | None = None,
 ) -> None:
+    """`owner` guards every route that writes: a paired phone reads and previews only."""
     linears = _Linears()
 
     def members(project: Project, group_id: str) -> list[dict]:
@@ -476,7 +478,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
     def preset_list() -> dict:
         return {"presets": presets.all()}
 
-    @router.post("/develop/presets")
+    @router.post("/develop/presets", dependencies=owner)
     def preset_create(body: PresetBody) -> dict:
         name = body.name.strip()
         if not name or len(name) > wf.MAX_NAME_CHARS:
@@ -485,7 +487,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
         return presets.create(name, recipe_from(body.recipe))
 
-    @router.post("/develop/presets/import")
+    @router.post("/develop/presets/import", dependencies=owner)
     async def preset_import(file: UploadFile = File(...), kind: str = "look") -> dict:  # noqa: B008
         """A preset from a Lightroom sidecar or a developed photograph that carries its settings."""
         if kind not in renditions.KINDS:
@@ -498,7 +500,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         name = develop_import.name_for(file.filename or "")
         return {"preset": presets.create(name, recipe), "report": report}
 
-    @router.delete("/develop/presets/{preset_id}")
+    @router.delete("/develop/presets/{preset_id}", dependencies=owner)
     def preset_delete(preset_id: str) -> dict:
         presets.delete(preset_id)
         return {"deleted": preset_id}
@@ -517,7 +519,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             "originals_mb": round(total / 1e6, 3),
         }
 
-    @router.put("/projects/{project_id}/develop/{group_id}")
+    @router.put("/projects/{project_id}/develop/{group_id}", dependencies=owner)
     def group_put(project_id: str, group_id: str, body: GroupBody) -> dict:
         project = project_of(project_id)
         photos = members(project, group_id)
@@ -557,7 +559,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         project.log(f"develop: {group_id} changed, preset {preset}")
         return group_out(project, group_id, photos)
 
-    @router.post("/projects/{project_id}/develop/{group_id}/reset")
+    @router.post("/projects/{project_id}/develop/{group_id}/reset", dependencies=owner)
     def group_reset(project_id: str, group_id: str) -> dict:
         project = project_of(project_id)
         photos = members(project, group_id)

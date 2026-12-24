@@ -32,18 +32,24 @@ while it shows. "Also from higher or lower" shows once a run, after the 30th pho
 span less than 0.3 m. The thresholds are estimates (`Sources/CaptureHints.swift`).
 
 **Add photographs** sends original files, never a converted copy, one at a time (`Sources/PhotoSending.swift`):
-`POST /projects/{id}/uploads`, one `.../uploads/{run_id}/files` per file (with `index`, its place in the batch,
-from 1), then `.../finish`. From the library it asks for the RAW representation first, so a ProRAW photograph goes
-as its DNG. A lost connection or a busy Studio is tried three more times. A file over 200 MB (413) or refused (422)
-is left out and the rest go. A lost connection, a full disk (507) or an unavailable Studio (503) stops the send after
-the retries. Cancel completes the file in flight. In each of these cases, and when a file cannot be read on the
-phone, the app finishes with `?partial=true`. When the app holds an acknowledgement for every file and the finish
-answers 409 with `missing_indices`, it sends those files once more, then finishes, partially if some are still
-missing. A 404 on any upload call stops the send and claims nothing: the person sends again.
+`POST /projects/{id}/uploads` with the number of files, one `.../uploads/{run_id}/files` per file (with `index`,
+its place in the batch, from 1), then `.../finish`. From the library it asks for the RAW representation first, so a
+ProRAW photograph goes as its DNG.
 
-The result is a headline and one line. The headline counts what the Studio imported; the line says what was not
-sent, grouped by reason, and what the Studio did not store (already in the project, unreadable, failed). The counts
-come from the import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
+- A lost connection, or a busy or unavailable Studio, is tried three more times.
+- A file over 200 MB (413) or one the Studio refuses is left out, and the rest go.
+- A lost connection, a full disk (507), an unavailable Studio (503) or a lost pairing (401) stops the send.
+- Cancel lets the file in flight complete.
+- When a file did not go, for any of these reasons or because the phone cannot read it, the app finishes with
+  `?partial=true`.
+- When the app holds an acknowledgement for every file and the finish answers 409 with `missing_indices`, it sends
+  those files once more, then finishes, partially if some are still missing.
+- A 404 on any upload call stops the send and claims nothing: the person sends again.
+
+The result is a headline and one line, and claims no more than the Studio confirmed. The headline counts what the
+Studio imported (what it received, until the import is counted); the line says what was not sent, grouped by
+reason, and what the Studio did not store (already in the project, unreadable, failed). The counts come from the
+import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
 (`Sources/UploadReport.swift`). The upload runs while the app is open, and keeps the screen on.
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
@@ -67,8 +73,7 @@ the reload waits. A Studio without `/catalogs` shows no catalog.
 were open when it switched. A held run keeps everything on the phone, and each is tried once more when the open
 catalog changes, after pairing again, at launch and when the app comes to the front. The capture screen, the
 end-of-run screen and "On this phone" say that it waits. The catalog a run records, from the answer to its start,
-only words that: "waits for the Studio to open (name)". A run whose end the Studio refuses for another reason
-keeps its rejected photographs on the phone until they are deleted in Settings.
+only words that: "waits for the Studio to open (name)".
 
 **One ARKit world per app session.** The capture session pauses between runs and is never reset, so "Capture
 the gaps" draws the Studio's gaps where they are in the room. A relaunch starts a new world: gaps from an
@@ -92,8 +97,9 @@ sha256 list, first intrinsics, ended). The queue sends the photographs one at a 
 retries with a growing delay (1 s up to 30 s) while the Studio is unreachable; nothing is lost to a dropped
 connection or a relaunch. A photograph's folder is deleted as soon as the Studio acknowledges it. End never
 waits: the run is marked ended on the phone, and the queue ends it at the Studio once its last photograph is
-there, then deletes the run's folder. A photograph the Studio rejects (a 4xx other than 401, 408 and 429) is
-parked as `.rejected`. Settings, "On this phone", lists every run still on the phone with what it has left to
+there (a refusal of the end other than 404 is not asked again), then deletes the run's folder. A photograph the
+Studio rejects (a 4xx other than 401, 404, 408 and 429) is parked as `.rejected`, and a run that holds one keeps
+its folder, however the run closed, until the rejected photographs are deleted in Settings. Settings, "On this phone", lists every run still on the phone with what it has left to
 send, its rejected photographs and its size; a run's unsent photographs can be dropped there, and rejected
 ones deleted. Upload **Live** (the default) makes Video wait while more than five frames wait, so the
 Studio's feedback keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames

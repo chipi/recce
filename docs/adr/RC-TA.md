@@ -1,6 +1,6 @@
 # RC-TA: Technical architecture reference
 
-> Status · v0.1 · 2026-12-23
+> Status · v0.1 · 2026-12-24
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-04 Technical Architecture](../photogrammetry/concept/RC-04-technical-architecture.md) v0.5 ·
 > [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
@@ -26,13 +26,13 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
-| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and backend only, not cost or privacy; the web module is not built |
+| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory and the job's node targets, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); stages `mesh/tsdf`, `mesh/textured` and `datasheet/full` on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 
 Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
-imports it), the develop module, the recipe loader, the export module, the Electron shell, the
+imports it), the recipe loader, the Electron shell, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
 
 **Deployments** (RC-04 §3.1). The laptop alone runs the Studio engine, a Recce server and an
@@ -68,11 +68,14 @@ engine's Python interface, is internal and stays in the
   never a bare array for a pose. Point clouds stay flat arrays (`xyz`, `rgb`).
 - **Originals never travel** (constraint C4). A full-pass job's inputs are `{"intrinsics",
   "poses", "depth": [...], "confidence": [...], "preview": "<sha256>", "working_images": [...]}`
-  by hash; `working_images` are the preview's reduced images and are optional (the TSDF needs
-  none; `mesh/textured` paints the mesh with them and, without them, writes only its statistics).
+  by hash. `working_images` are reduced, re-encoded copies (long side 1600 px with depth, 3200 px
+  without, never upscaled) and are optional for the TSDF; `mesh/textured` paints the mesh with them
+  and, without them, writes only its statistics. `look_images`, the same photographs developed by a
+  light group's look, are read by the texture and the splat.
 - **Depth confidence travels with depth.** `PhotoMeta.confidence_path` is an 8-bit PNG with
   ARKit's 0, 1 and 2; `mesh/tsdf` keeps confidence 2 by default (`min_confidence`). The Studio's
-  full pass asks for 1: medium confidence within 3 m, flying pixels at depth edges dropped.
+  full pass asks for 1: medium confidence within 3 m. Flying pixels at depth edges are dropped at
+  every confidence.
 - **Which poses fuse.** `mesh/tsdf` takes a `poses` param: `prior` (the phone's poses, the
   default) or `preview` (registered poses, the prior for held photographs).
 - **The recipe `e2e-1`** is `mesh/tsdf`, then `mesh/textured` (the fused mesh decimated and
@@ -117,18 +120,27 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG, HEIC and camera RAW from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use or an unknown workflow; a chosen workflow is recorded in each run's header |
+| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "not_imported", "unreadable_folders", "message"?}`; the engine reads JPEG, PNG, HEIC and camera RAW from the folder and every folder under it on its own computer (hidden and system folders are passed over, links are not followed), at most 50,000 files; `not_imported` counts those over the limit (`message` says so) and `unreadable_folders` the folders it could not open. It skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. `503` with `Retry-After` while another import runs; `422` for a folder that is the file system's root, the home folder or above it, holds no photograph or cannot be read, or an unknown workflow; a chosen workflow is recorded in each run's header |
 | `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
+| `POST /projects/{id}/uploads` | `{"device"?, "count"?, "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends |
+| `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and `index` (optional, the file's place in the batch) | `{"photo_id", "sha256", "bytes"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `413` over 200 MB, `422` for a file that is not a photograph or past 50,000 files, `507` when the disk is full |
+| `POST /projects/{id}/uploads/{upload_id}/finish?partial=` | | `{"run_id", "photos", "runs", "missing", "refused": [name]}`; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
-| `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "...", "products"?}` | `{"job_id"}`; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used |
+| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`) with `report.json`, repeated in the `X-Recce-Export` header; `409` without a finished full pass; `422` for options out of range, and when only print formats are asked and no print file is made (it is not watertight) |
+| `GET /server` | | `{"server": null}`, or `{"server", "reachable": false, "error"}`, or `{"server", "reachable": true, "name", "version", "warning"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
+| `POST /server` | `{"server", "token"}` | As `GET /server` |
+| `DELETE /server` | | `{"server": null}` |
+| `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
+| `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
+| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; `403` when a paired phone names a server |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down) |
-| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
-| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); without a server in the body the saved or last used one, and `403` when a paired phone names one |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when the Studio has no token for it or the server does not say |
+| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first, with the token of the last full pass or of the saved server, so a restart does not strand a share; `409` when neither is that server, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
@@ -181,8 +193,31 @@ pose whose model is in a frame of its own and is not drawn.
 The phone talks only to this API (pair, read the open catalog, start a run, send photos, end the
 run).
 
-**Who changes catalogs.** `POST`, `PATCH` and `DELETE` under `/catalogs` take only the Studio's
-own token; a paired phone's gets `403`. When the open catalog's folder is missing, `GET /projects`
+**Who may call what.** There are two kinds of token: the Studio's own (the launch token) and a
+paired phone's. A phone is refused (`403`) where a route reads the machine's disk, changes where
+photographs go, admits or removes devices, or destroys; `401` is a token that is unknown or removed.
+The table is the one in `src/recon/service/auth.py`.
+
+| A paired phone may | Only the Studio's own token may |
+|---|---|
+| Read `/projects`, a project, its preview, gaps, advice | Delete, export, import a project |
+| Create a project and a run; send photographs, end a run | Import a folder; list `/import/sources` |
+| Upload files and finish an upload | Save or forget the server (`/server`) |
+| Read events (project and Studio) | Name a server in a full pass or a share |
+| Read `/workflows` and one workflow | Create, save, import, delete workflows |
+| Read `/catalogs` | Create, open, rename, remove catalogs |
+| | Pause, resume, unpair nodes; a node pair code |
+| | Start phone pairing (and its QR); list, remove phones |
+| Preview a develop recipe; read a white balance | Rename, tag, archive a project; set its picture |
+| | Start or cancel a full pass; publish or remove a share |
+| | Save, import, delete develop presets; change or reset a group's recipe |
+| | Mark notifications read |
+
+The guard lists the refused routes; every other route accepts either token. A route added without
+a guard is open to a phone: [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) §9 turns
+that default round.
+
+**A missing catalog folder.** When the open catalog's folder is missing, `GET /projects`
 is empty and every write and single-project route answers `503`.
 
 **The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
@@ -194,7 +229,8 @@ this.
 **Where a Studio keeps things.** The Studio's home (`--home`, `$RECCE_STUDIO_HOME`, default
 `~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `server.json`, `workflows/`,
 `develop-presets/`, `notices.jsonl`, `marker-sheets` and `catalogs.json`. A catalog's folder holds
-its projects, `.trash`, `.exports` and `.uploads`. One Studio process serves a home, held by a
+its projects, `.trash`, `.exports` and `.uploads`; a multipart body spools to `.uploads/tmp` on
+that disk, not to the system's temporary folder. One Studio process serves a home, held by a
 lock. The first start of a home takes the projects
 folder (`--projects-dir`, else `$RECCE_PROJECTS_DIR`, default `~/Recce`) as the catalog "Default"
 and copies the files listed above from its `.studio/`, leaving the old ones. Later,
@@ -210,30 +246,51 @@ when they differ.
 Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's;
 E2E-1 issues them from a pairing code as in contract 2).
 
+**Roles.** A pairing code carries a role, `node` (the default) or `studio`
+(`recon server pair-code --studio`), and the token has it. Jobs, nodes and shares take a `studio`
+token; registering, leasing and reporting on tasks take a `node` token; the other role gets `403`.
+A `node` token reads only the inputs of the tasks it holds and uploads only while it holds one, and
+acts only on its own agents. A token from before roles keeps every right until it is paired again.
+
+**Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
+`GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
+Studio's `GET /server` warns. Update in this order: the server, then the nodes (with the install
+line), then the Studios. The database records a schema number (2), and an older server refuses a
+database written by a newer one.
+
 | Method and path | Body | Answer |
 |---|---|---|
-| `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs |
-| `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing |
+| `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs; `403` for a node that holds no task |
+| `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing; `403` for a node asking for what is not an input of its task, as `GET` |
 | `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}}}` | `{"job_id"}`; `400` for targets of another shape or an unknown stage; a targeted stage waits for its nodes |
-| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}}}` | `{"job_id"}`; `400` for targets of another shape or an unknown stage; a targeted stage waits for its nodes |
+| `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?}`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
 | `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
-| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204`; a task of a targeted stage goes only to an agent registered under a listed name |
-| `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
-| `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
-| `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |
+| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version"}` or `204`; a task goes only to an agent that offers its stage at the server's version, and a task of a targeted stage only to a listed name; `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
+| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"name": "<sha256>"}}` | `{"ok": true}`; the same result sent again is accepted |
+| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job |
+| `GET /nodes` | | `{"nodes": [...], "queue": [...], "offered_stages": [...], "live_s"}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's) |
+| `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}` |
+| `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing |
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
 | `GET /shares` | | `[{"share_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first |
 | `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
 
-The server also answers three routes the table above does not list (from `src/recon/server/app.py`):
+A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
+again, and fails its job after three attempts. A lapsed lease stays the agent's until another is
+given the task, so a late heartbeat or result counts. A done task's result is reused by cache key
+(input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
+
+The server also answers these routes (from `src/recon/server/app.py`), besides the agent build
+under `/install/` (RFC-0020):
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /health` | | `{"ok": true, "name": "..."}` |
-| `POST /pairing/start` | | Only from the server's own machine (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint": null, "scheme": "http"}` |
-| `POST /pair` | `{"code": "...", "client_name": "..."}` | `{"token", "server_name", "fingerprint": null, "scheme": "http"}`; single use; a wrong code is `403`, and repeated wrong codes void the code |
+| `GET /health` | | `{"ok": true, "name": "...", "version", "protocol"}`; no token |
+| `POST /pairing/start` | `{"role"?: "studio" or "node"}` | Only from the server's own machine (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint": null, "scheme": "http", "role"}` |
+| `POST /pair` | `{"code": "...", "client_name": "...", "replaces"?: "<old token>"}` | `{"token", "server_name", "fingerprint": null, "scheme": "http", "role", "protocol"}`; single use; a wrong code is `403`, and repeated wrong codes void the code; `replaces` ends the old pairing and keeps its pause |
 
 The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
 (a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
@@ -326,7 +383,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 Every RFC is Draft v0.1. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
-test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware.
+test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit.
 
 | RFC | Title | Status | Closes into | Closing gate |
 |---|---|---|---|---|
@@ -351,6 +408,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.1 | ADR (pending) | Two Studios joined by invitation to one server |
+| [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 
 ### ADRs
 
@@ -382,3 +440,7 @@ ADR (no RFC) once the first build confirms it:
   and stack from RC-04 v0.5; the map lists the nineteen RFCs opened from RC-04 §12.
 - **2026-12-24.** The engine API gains catalogs, storage and the Studio's event stream; the
   Studio's state moves from the projects folder to its home (ADR-0004, first phase).
+- **2026-12-24.** The engine API gains uploads, the server link, paired phones and model export,
+  and the table of who may call what; folder import reads subfolders. The server API gains token
+  roles, the protocol number, stage versions at registration and lease, the lease reaper and
+  retryable failures.

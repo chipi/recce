@@ -33,8 +33,9 @@ Step 0), or a module's own build.
 | [RFC-0019](RFC-0019-robot-link.md) | The robot link | Draft v0.1 | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | Owner captures (the desk and the living room) |
 | [RFC-0021](RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.1 | Two Studios joined by invitation to one server |
+| [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | A capture with corrupted transfers; a crafted archive refused |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on
 the owner's captures (2026-12-24). RFC-0021 opened the same day from the owner's question on sharing
-render hardware.
+render hardware. RFC-0022 opened the same day from the integrity audit.
