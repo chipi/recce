@@ -242,6 +242,20 @@ class Coordinator:
             self._db.execute("UPDATE tokens SET paused=? WHERE token_sha256=?", (int(paused), sha))
             return True
 
+    def replace_token(self, old_sha256: str, new_sha256: str) -> bool:
+        """The old pairing gives way to the new one: its pause carries over and its token stops."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT paused FROM tokens WHERE token_sha256=?", (old_sha256,)
+            ).fetchone()
+            if row is None:
+                return False
+            self._db.execute(
+                "UPDATE tokens SET paused=? WHERE token_sha256=?", (row["paused"], new_sha256)
+            )
+            self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (old_sha256,))
+            return True
+
     def unpair(self, node_id: str) -> bool:
         """The node's token stops working; it shows as offline and then drops from the list."""
         with self._lock, self._db:

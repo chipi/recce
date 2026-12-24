@@ -39,6 +39,9 @@ MAX_SHARE_LIFETIME_S = 365 * 86400
 class PairBody(BaseModel):
     code: str
     client_name: str = "client"
+    # A node pairing again (its installer run twice) sends its old token, which this pairing
+    # replaces: one entry per node, its pause kept.
+    replaces: str | None = None
 
 
 class JobBody(BaseModel):
@@ -204,6 +207,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         pairing["code"] = None  # single use
         token = secrets.token_urlsafe(32)
         coord.add_token(_hash_token(token), body.client_name)
+        if body.replaces:
+            coord.replace_token(_hash_token(body.replaces), _hash_token(token))
         return {
             "token": token,
             "server_name": cfg.server_name,

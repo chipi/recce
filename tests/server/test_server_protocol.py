@@ -466,3 +466,38 @@ def test_photographs_without_depth_make_the_dense_products_from_the_images(
     assert sheet["scale"]["state"] == "arbitrary" and sheet["mesh"]["triangles"] == 12
     assert [p["kind"] for p in sheet["products"]] == ["mesh_dense"]
     assert any("photographs alone" in limit for limit in sheet["limits"])
+
+
+def test_pairing_again_retires_the_old_pairing(tmp_path, clock):
+    """A node that pairs again (the installer run twice) proves its old token and replaces it, so
+    the node list keeps one entry, paused if the old one was; a wrong old token retires nothing."""
+    from fastapi.testclient import TestClient
+
+    from recon.server.app import create_app
+    from recon.server.config import ServerConfig
+
+    app = create_app(ServerConfig(root=tmp_path / "s", bundles_dir=tmp_path / "b"), clock)
+    studio, node = TestClient(app), TestClient(app)
+
+    def pair(client, name, replaces=None):
+        code = client.post(f"{B}/pairing/start").json()["code"]
+        body = {"code": code, "client_name": name} | ({"replaces": replaces} if replaces else {})
+        token = client.post(f"{B}/pair", json=body).json()["token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+        client.post(f"{B}/agents/register", json={"name": name, "stages": ["mesh/tsdf"],
+                    "backends": ["cpu"], "memory_gb": 8})  # fmt: skip
+        return token
+
+    pair(studio, "studio")
+    old = pair(node, "x3")
+    (first,) = [n for n in studio.get(f"{B}/nodes").json()["nodes"] if n["name"] == "x3"]
+    studio.post(f"{B}/nodes/{first['id']}/pause")
+    pair(node, "x3", replaces=old)
+    x3s = [n for n in studio.get(f"{B}/nodes").json()["nodes"] if n["name"] == "x3"]
+    assert len(x3s) == 1 and x3s[0]["id"] != first["id"] and x3s[0]["state"] == "paused"
+    assert (
+        TestClient(app, headers={"Authorization": f"Bearer {old}"}).get(f"{B}/nodes").status_code
+        == 401
+    )
+    pair(node, "x3", replaces="not-a-token")
+    assert len([n for n in studio.get(f"{B}/nodes").json()["nodes"] if n["name"] == "x3"]) == 2

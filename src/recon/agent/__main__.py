@@ -84,9 +84,10 @@ def run(s: settings_mod.Settings) -> None:
 
 def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
     name = s.name or platform.node() or socket.gethostname()
-    r = httpx.post(
-        server.rstrip("/") + "/server/v1/pair", json={"code": code, "client_name": name}, timeout=30
-    )
+    body = {"code": code, "client_name": name}
+    if s.token and s.server == server.rstrip("/"):
+        body["replaces"] = s.token  # paired before: this pairing replaces that one
+    r = httpx.post(server.rstrip("/") + "/server/v1/pair", json=body, timeout=30)
     if r.status_code != 200:
         sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")
     s.server, s.token, s.name = server.rstrip("/"), r.json()["token"], name
