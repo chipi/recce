@@ -14,6 +14,7 @@
   import SceneView from '#lib/live/SceneView.svelte';
   import Outliner from '#lib/live/Outliner.svelte';
   import PhotoPanel from '#lib/live/PhotoPanel.svelte';
+  import AdvicePanel from '#lib/live/AdvicePanel.svelte';
   import GapList from '#lib/live/GapList.svelte';
   import FullPassPanel from '#lib/live/FullPassPanel.svelte';
   import SharePanel from '#lib/live/SharePanel.svelte';
@@ -159,6 +160,7 @@
   <aside class="right scroll" aria-label="Inspector">
     <div class="sheethead"><b>Gaps and details</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     {#if pickedCam}<PhotoPanel cam={pickedCam} {thumbs} onclose={() => (picked = null)} />{/if}
+    <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
     <FullPassPanel {store} bind:open={fullOpen} />
     <SharePanel bind:this={sharePanel} {store} />

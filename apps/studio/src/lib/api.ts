@@ -43,6 +43,11 @@ async function fail(res: Response): Promise<never> {
   throw new ApiError(res.status, `${res.status} ${text}`);
 }
 
+/** What to change in the next capture (recon.advice). */
+export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
+export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
+export type Advice = { kind: CaptureKind; summary: string; items: AdviceItem[]; photos: number };
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
   if (init.body) headers['Content-Type'] = 'application/json';
@@ -276,6 +281,8 @@ export const api = {
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
+  advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
+    request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
   fullPass: (id: string, server: string, server_token: string) =>
     request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token })),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
