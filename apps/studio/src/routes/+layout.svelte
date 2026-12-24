@@ -19,6 +19,7 @@
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import Folders from 'phosphor-svelte/lib/FoldersIcon';
   import Gear from 'phosphor-svelte/lib/GearIcon';
+  import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import CaretRight from 'phosphor-svelte/lib/CaretRightIcon';
 
   let { children } = $props();
@@ -93,6 +94,7 @@
   const nav = [
     { href: '/', label: 'Projects', icon: Folders },
     { href: '/pairing', label: 'Pair a phone', icon: DeviceMobile },
+    { href: '/nodes', label: 'Render nodes', icon: HardDrives },
     { href: '/settings', label: 'Settings', icon: Gear }
   ];
 </script>

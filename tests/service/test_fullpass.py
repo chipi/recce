@@ -394,3 +394,15 @@ def test_the_saved_server_and_its_nodes(tmp_path):
         assert c.post(f"{API}/nodes/abc/reboot").status_code == 404
         assert c.delete(f"{API}/nodes/abc").json() == {"unpaired": True}
         assert ("POST", "nodes/abc/pause") in seen and ("DELETE", "nodes/abc") in seen
+
+
+def test_a_full_pass_uses_the_saved_server_when_none_is_given(fclient, filled):
+    assert fclient.post(f"{API}/projects/{filled}/full-pass", json={}).status_code == 409
+    body = {"server": SERVER, "token": SERVER_TOKEN}
+    fclient.post(f"{API}/server", json=body)
+    job = wait_for(
+        fclient,
+        filled,
+        fclient.post(f"{API}/projects/{filled}/full-pass", json={}).json()["job_id"],
+    )
+    assert job["state"] == "done"

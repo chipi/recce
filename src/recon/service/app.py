@@ -129,8 +129,9 @@ class EndBody(BaseModel):
 
 
 class FullPassBody(BaseModel):
-    server: str
-    server_token: str
+    # Both empty: the server saved on the Nodes page (recon.service.nodes).
+    server: str = ""
+    server_token: str = ""
     # mesh_textured always; mesh_dense (OpenMVS) and splat (Brush) when a node can render them.
     products: list[str] = Field(default_factory=lambda: ["mesh_textured"])
 
@@ -867,6 +868,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.post("/projects/{project_id}/full-pass")
     def full_pass(project_id: str, body: FullPassBody) -> dict:
         project = project_of(project_id)
+        if not body.server and not body.server_token:
+            saved = nodes_mod.load(store.root)
+            if saved is None:
+                raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
+            link = {"server": saved["server"], "server_token": saved["token"]}
+            body = body.model_copy(update=link)
         if not body.server.startswith(("http://", "https://")):
             raise HTTPException(422, "server must be an http(s) URL")
         if project.photo_count() == 0:

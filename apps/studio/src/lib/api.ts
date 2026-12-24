@@ -43,6 +43,26 @@ async function fail(res: Response): Promise<never> {
   throw new ApiError(res.status, `${res.status} ${text}`);
 }
 
+/** A render node as the Recce server sees it (RFC-0020). */
+export type NodeState = 'idle' | 'busy' | 'paused' | 'offline';
+export type RenderNode = {
+  id: string;
+  name: string;
+  paired_as: string;
+  state: NodeState;
+  last_seen_s: number;
+  stages: string[];
+  backends: string[];
+  memory_gb: number | null;
+  machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; host?: string };
+  task: { job_id: string; stage: string; created_at: number; attempts: number } | null;
+  done: number;
+  failed: number;
+};
+export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[] };
+export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[] };
+export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
+
 /** What to change in the next capture (recon.advice). */
 export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
 export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
@@ -281,6 +301,13 @@ export const api = {
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
+  serverLink: (signal?: AbortSignal) => request<ServerLink>('/server', { signal }),
+  saveServer: (server: string, token: string) => request<ServerLink>('/server', json({ server, token })),
+  forgetServer: () => request<ServerLink>('/server', { method: 'DELETE' }),
+  nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
+  nodeAction: (id: string, action: 'pause' | 'resume') => request<unknown>(`/nodes/${id}/${action}`, { method: 'POST' }),
+  unpairNode: (id: string) => request<unknown>(`/nodes/${id}`, { method: 'DELETE' }),
+  nodePairCode: () => request<{ code: string; expires_in_s: number; server: string }>('/nodes/pair-code', { method: 'POST' }),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
   fullPass: (id: string, server: string, server_token: string, products: string[] = ['mesh_textured']) =>

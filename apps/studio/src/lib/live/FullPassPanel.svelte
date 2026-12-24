@@ -23,6 +23,19 @@
   }
   let server = $state(prefs.server);
   let token = $state('');
+  // The server saved on the Nodes page: then no address or token is asked for here.
+  let saved = $state<string | null>(null);
+  let offered = $state<string[] | null>(null);
+  $effect(() => {
+    if (!open) return;
+    void api.serverLink().then((l) => (saved = l.server && l.reachable ? l.server : null)).catch(() => (saved = null));
+    void api.nodes().then((v) => (offered = v.offered_stages)).catch(() => (offered = null));
+  });
+  // A product shows as available only when a live node offers every stage it needs.
+  const needs: Record<string, string[]> = { mesh_dense: ['sfm/colmap', 'mesh/openmvs'], splat: ['sfm/colmap', 'splat/brush'] };
+  function missing(id: string) {
+    return offered === null ? [] : (needs[id] ?? []).filter((s) => !offered!.includes(s));
+  }
   let error = $state('');
   const job = $derived(store.s.job);
   const busy = $derived(job?.state === 'queued' || job?.state === 'running');
@@ -31,8 +44,11 @@
     e.preventDefault();
     error = '';
     try {
-      setServer(server);
-      const { job_id } = await api.fullPass(store.id, server.trim(), token.trim(), ['mesh_textured', ...extras]);
+      const products = ['mesh_textured', ...extras.filter((p) => missing(p).length === 0)];
+      if (!saved) setServer(server);
+      const { job_id } = saved
+        ? await api.fullPass(store.id, '', '', products)
+        : await api.fullPass(store.id, server.trim(), token.trim(), products);
       token = '';
       open = false;
       store.followJob(job_id);
@@ -58,6 +74,14 @@
   });
 </script>
 
+{#snippet product(p: { id: string; label: string; note: string })}
+  <label class={['check', missing(p.id).length > 0 && 'off']}>
+    <input type="checkbox" checked={extras.includes(p.id) && missing(p.id).length === 0} disabled={missing(p.id).length > 0} onchange={() => toggle(p.id)} />
+    {p.label}
+    <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span>
+  </label>
+{/snippet}
+
 <Panel title="Full pass" meta="Recce server">
   {#if job}
     <JobProgress state={job.state} progress={job.progress} stages={job.stages} error={job.state === 'failed' ? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.' : null} />
@@ -69,13 +93,17 @@
   {/if}
   {#if open}
     <form class="form" onsubmit={start}>
-      <label class="field">Server address<input class="input mono" required placeholder="http://host:port" bind:value={server} /></label>
-      <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
+      {#if saved}
+        <p class="note">Sent to <span class="mono">{saved}</span> (<a href="/nodes">render nodes</a>).</p>
+      {:else}
+        <label class="field">Server address<input class="input mono" required placeholder="http://host:port" bind:value={server} /></label>
+        <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
+      {/if}
       <fieldset class="products">
         <legend>Products</legend>
         <label class="check"><input type="checkbox" checked disabled /> Textured mesh <span class="faint">always: the LiDAR surface painted from the photographs</span></label>
         {#each optional as p (p.id)}
-          <label class="check"><input type="checkbox" checked={extras.includes(p.id)} onchange={() => toggle(p.id)} /> {p.label} <span class="faint">{p.note}</span></label>
+          {@render product(p)}
         {/each}
       </fieldset>
       <div class="acts">
@@ -98,6 +126,7 @@
   .products { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); min-width: 0; }
   .products legend { font-size: 12px; color: var(--text-dim); margin-bottom: var(--sp-1); }
   .check { display: block; font-size: 13px; }
+  .check.off { color: var(--text-faint); }
   .check .faint { display: block; margin-left: 22px; color: var(--text-faint); font-size: 12px; }
   .acts { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
   .acts .btn { flex: 1; }
