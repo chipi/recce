@@ -64,7 +64,6 @@
     }
   }
   let fullOpen = $state(false);
-  let fullExtras = $state<string[]>([]);
   // A narrow window: the outliner and the inspector open as sheets over the scene.
   let sheet = $state<'left' | 'right' | null>(null);
   let narrow = $state(false);
@@ -139,11 +138,6 @@
         run: () => (layers = { ...layers, points: !layers.points })
       },
       { id: 'full', label: 'Start a full pass on the Recce server', run: () => ((fullOpen = true), (sheet = 'right')) },
-      {
-        id: 'full-all',
-        label: 'Start a full pass with the dense mesh and the splat',
-        run: () => ((fullExtras = ['mesh_dense', 'splat']), (fullOpen = true), (sheet = 'right'))
-      },
       ...(s.job?.state === 'queued' || s.job?.state === 'running'
         ? [{ id: 'cancel', label: 'Cancel the running full pass', run: () => void store.cancelJob() }]
         : []),
@@ -219,7 +213,7 @@
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
     <WorkflowNote {info} />
-    <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} stored={info.detail?.photo_count ?? 0} />
+    <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />
     <SharePanel bind:this={sharePanel} {store} />
     <ExportPanel {store} name={info.detail?.name ?? 'model'} />
     <DatasheetPanel {store} />

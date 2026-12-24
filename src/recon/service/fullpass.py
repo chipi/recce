@@ -243,7 +243,7 @@ def run_full_pass(
     wanted = list(products or ["mesh_textured"])
     if not inputs["depth"]:
         # No depth, no fused surface: the dense mesh stands in for the textured one.
-        wanted = [p for p in wanted if p != "mesh_textured"] or ["mesh_dense"]
+        wanted = [p for p in wanted if p not in ("mesh_textured", "mesh")] or ["mesh_dense"]
     body = {
         "kind": "full_pass",
         "inputs": inputs,

@@ -469,8 +469,9 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
-  fullPass: (id: string, server: string, server_token: string, products: string[] = ['mesh_textured']) =>
-    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, products })),
+  /** The products and node targets come from the project's workflow unless `products` is given. */
+  fullPass: (id: string, server: string, server_token: string, products?: string[]) =>
+    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, ...(products ? { products } : {}) })),
   cancelJob: (id: string, jobId: string) =>
     request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),

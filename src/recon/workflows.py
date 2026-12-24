@@ -259,6 +259,8 @@ def products_and_targets(resolved: dict) -> tuple[list[str], dict[str, list[str]
     wanted = (("mesh_textured", {"fused", "texture"}), ("mesh_dense", {"dense"}),
               ("splat", {"splat"}))  # fmt: skip
     products = [name for name, needs in wanted if needs <= on]
+    if "fused" in on and "texture" not in on:
+        products.insert(0, "mesh")  # the fused mesh without its texture
     targets = {
         _BY_ID[sid]["stage"]: list(step["nodes"])
         for sid, step in resolved.items()

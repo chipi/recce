@@ -343,3 +343,36 @@ def test_the_sources_route_lists_cards_and_volumes_under_the_mount_roots(tmp_pat
         },
         {"path": str(stick), "label": "STICK", "kind": "volume", "photographs": 1},
     ]
+
+
+def test_photographs_sent_from_a_phone_or_a_browser_become_an_import(client, project, app):
+    """The phone's library, a card reader on the phone, or the browser's own computer: files are
+    sent one by one and imported like a folder (owner, 2026-12-24)."""
+    base = f"{API}/projects/{project}/uploads"
+    start = client.post(base, json={"device": "iPhone", "count": 2, "workflow": {"id": "dslr"}})
+    assert start.status_code == 200, start.text
+    upload = start.json()["run_id"]
+    red, blue = jpeg_bytes((200, 10, 10)), jpeg_bytes((10, 10, 200))
+    for name, data in (("IMG_0001.JPG", red), ("../IMG_0002.jpg", blue), ("IMG_0001.JPG", red)):
+        got = client.post(f"{base}/{upload}/files", files={"file": (name, data, "image/jpeg")})
+        assert got.status_code == 200, got.text
+        assert got.json()["bytes"] == len(data) and len(got.json()["sha256"]) == 64
+    refused = client.post(
+        f"{base}/{upload}/files", files={"file": ("notes.txt", b"x", "text/plain")}
+    )
+    assert refused.status_code == 422
+    done = client.post(f"{base}/{upload}/finish").json()
+    assert done["photos"] == 2
+    run = settle(client, project, done["run_id"])
+    assert run["photos"] == 2 and run["device"] == "iPhone"
+    assert client.get(f"{API}/projects/{project}").json()["photo_count"] == 2
+    # The staging folder is gone, and the upload cannot be finished twice.
+    assert not any((app.state.store.root / ".uploads").glob("*"))
+    assert client.post(f"{base}/{upload}/finish").status_code == 404
+    assert client.post(f"{base}/nope/files", files={"file": ("a.jpg", red)}).status_code == 404
+
+
+def test_an_upload_with_nothing_in_it_is_refused(client, project):
+    base = f"{API}/projects/{project}/uploads"
+    upload = client.post(base, json={}).json()["run_id"]
+    assert client.post(f"{base}/{upload}/finish").status_code == 422

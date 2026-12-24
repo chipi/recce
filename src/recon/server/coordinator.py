@@ -43,7 +43,8 @@ RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 # Products a full pass can make beyond the textured mesh, and the stage that renders each; both
 # start from the shared COLMAP model (plan-products-and-nodes-2026-12-24).
 DENSE_PRODUCTS = {"mesh_dense": "mesh/openmvs", "splat": "splat/brush"}
-PRODUCTS = ("mesh_textured", *DENSE_PRODUCTS)
+# "mesh" is the fused mesh without its texture; "mesh_textured" is both.
+PRODUCTS = ("mesh_textured", "mesh", *DENSE_PRODUCTS)
 _TERMINAL = ("done", "failed", "cancelled")
 
 
@@ -53,7 +54,14 @@ def recipe_stages(spec: dict) -> tuple[str, ...]:
     sfm = ("sfm/colmap",) if dense else ()
     # Without depth there is no surface to fuse: the photographs alone, then the dense products.
     has_depth = (spec.get("counts") or {}).get("depth_maps", 1)
-    lidar = ("mesh/tsdf", "mesh/textured") if has_depth else ()
+    # With depth, the fusion and its texture run only when asked for (a job that names no
+    # products is the textured mesh, as before products existed).
+    products = spec.get("products", ("mesh_textured",))
+    lidar: tuple[str, ...] = ()
+    if has_depth and "mesh_textured" in products:
+        lidar = ("mesh/tsdf", "mesh/textured")
+    elif has_depth and "mesh" in products:
+        lidar = ("mesh/tsdf",)
     return (*lidar, *sfm, *dense, "datasheet/full")
 
 
@@ -537,19 +545,7 @@ class Coordinator:
         spec = json.loads(job["spec"])
         merged = json.loads(job["outputs"])
         if row["stage"] == "mesh/tsdf":
-            task_params = json.loads(row["params"])
-            inputs = {**json.loads(row["inputs"]), "mesh_ply": outputs["mesh_ply"]}
-            # min_confidence shapes the mesh it paints; carried so the datasheet can state it.
-            params = {
-                "poses": task_params.get("poses", FUSION_POSES_DEFAULT),
-                "min_confidence": task_params.get("min_confidence", FUSION_MIN_CONFIDENCE_DEFAULT),
-            }
-            merged |= {"mesh": outputs["mesh_glb"], "mesh_ply": outputs["mesh_ply"]}
-            # Saved before the next task: a cache hit advances it at once and reads them.
-            self._db.execute(
-                "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
-            )
-            self._add_task(row["job_id"], 1, "mesh/textured", inputs, params)
+            self._after_tsdf(row, spec, merged, outputs)
         elif row["stage"] == "mesh/textured":
             texture_inputs, texture_params = json.loads(row["inputs"]), json.loads(row["params"])
             inputs = {
@@ -573,22 +569,8 @@ class Coordinator:
                 },
             }
             merged["texture_stats"] = outputs["texture_stats"]
-            # The datasheet waits for every product; what it needs so far is kept on the job.
-            merged["_datasheet"] = {"inputs": inputs, "params": params}
-            self._db.execute(
-                "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
-            )
-            if "sfm/colmap" in recipe_stages(spec):
-                sfm_inputs = {
-                    k: v
-                    for k, v in texture_inputs.items()
-                    if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
-                }
-                self._add_task(
-                    row["job_id"], 2, "sfm/colmap", sfm_inputs, {"poses": texture_params["poses"]}
-                )
-            else:
-                self._add_datasheet(row["job_id"])
+            self._after_surface(row["job_id"], spec, merged, inputs, params, texture_inputs,
+                                texture_params["poses"])  # fmt: skip
         elif row["stage"] == "sfm/colmap":
             merged["sfm_stats"] = outputs["sfm_stats"]
             self._db.execute(
@@ -619,6 +601,53 @@ class Coordinator:
                 "UPDATE jobs SET state='done', outputs=? WHERE job_id=?",
                 (json.dumps(merged), row["job_id"]),
             )
+
+    def _after_tsdf(self, row: sqlite3.Row, spec: dict, merged: dict, outputs: dict) -> None:
+        task_params = json.loads(row["params"])
+        inputs = {**json.loads(row["inputs"]), "mesh_ply": outputs["mesh_ply"]}
+        # min_confidence shapes the mesh it paints; carried so the datasheet can state it.
+        params = {
+            "poses": task_params.get("poses", FUSION_POSES_DEFAULT),
+            "min_confidence": task_params.get("min_confidence", FUSION_MIN_CONFIDENCE_DEFAULT),
+        }
+        merged |= {"mesh": outputs["mesh_glb"], "mesh_ply": outputs["mesh_ply"]}
+        if "mesh/textured" not in recipe_stages(spec):
+            # The fused mesh alone: on to the dense products or the datasheet.
+            sheet_inputs = {"mesh_ply": merged["mesh_ply"], "mesh_glb": merged["mesh"]}
+            if inputs.get("preview"):
+                sheet_inputs["preview"] = inputs["preview"]
+            sheet_params = {
+                "job_id": row["job_id"], "counts": spec.get("counts", {}), "fusion": params,
+            }  # fmt: skip
+            self._after_surface(row["job_id"], spec, merged, sheet_inputs, sheet_params,
+                                inputs, params["poses"])  # fmt: skip
+            return
+        # Saved before the next task: a cache hit advances it at once and reads them.
+        self._db.execute(
+            "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
+        )
+        self._add_task(row["job_id"], 1, "mesh/textured", inputs, params)
+
+    def _after_surface(
+        self, job_id: str, spec: dict, merged: dict, sheet_inputs: dict, sheet_params: dict,
+        source_inputs: dict, poses: str,
+    ) -> None:  # fmt: skip
+        """The fused surface is done (with or without its texture): the camera model for the
+        dense products comes next, or the datasheet. The datasheet waits for every product; what
+        it needs so far is kept on the job."""
+        merged["_datasheet"] = {"inputs": sheet_inputs, "params": sheet_params}
+        self._db.execute("UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), job_id))
+        stages = recipe_stages(spec)
+        if "sfm/colmap" in stages:
+            sfm_inputs = {
+                k: v
+                for k, v in source_inputs.items()
+                if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
+            }
+            seq = stages.index("sfm/colmap")
+            self._add_task(job_id, seq, "sfm/colmap", sfm_inputs, {"poses": poses})
+        else:
+            self._add_datasheet(job_id)
 
     def _add_datasheet(self, job_id: str) -> None:
         """The last task: the datasheet, with every product the job made."""

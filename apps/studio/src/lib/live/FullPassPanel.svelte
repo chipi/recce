@@ -11,26 +11,33 @@
   let {
     store,
     open = $bindable(false),
-    extras = $bindable<string[]>([]),
-    stored = 0
-  }: { store: ProjectStore; open?: boolean; extras?: string[]; stored?: number } = $props();
+    stored = 0,
+    workflow = null
+  }: { store: ProjectStore; open?: boolean; stored?: number; workflow?: { id: string; version: number; name: string | null } | null } = $props();
   // Imported photographs the preview cannot place still make a full pass (from the photographs
   // alone), so a stored photograph is enough to start one.
   const photographs = $derived(Math.max(store.s.received, stored));
-  // Beyond the textured mesh, which every pass makes; each runs on a node that can (RFC-0020).
-  const optional = [
-    { id: 'mesh_dense', label: 'Dense mesh', note: 'OpenMVS: sharp where photographs overlap; holes on blank surfaces.' },
-    { id: 'splat', label: 'Splat', note: 'Brush: looks like the photographs near where you stood; needs a GPU node.' }
-  ];
-  // Photographs with depth (a phone's LiDAR) can make the textured mesh; others are built from
-  // the photographs alone, so the dense mesh leads.
+  // The products come from the project's workflow (owner, 2026-12-24): the panel shows what it
+  // will make and sends none of its own.
   const hasDepth = $derived(store.camList.some((c) => c.depth_m && c.depth_m > 0));
+  let steps = $state<Record<string, { on: boolean }> | null>(null);
   $effect(() => {
-    if (open && !hasDepth && !extras.includes('mesh_dense')) extras = [...extras, 'mesh_dense'];
+    if (!open || !workflow) return;
+    api
+      .workflow(workflow.id, workflow.version)
+      .then((w) => (steps = w.steps))
+      .catch(() => (steps = null));
   });
-  function toggle(id: string) {
-    extras = extras.includes(id) ? extras.filter((x) => x !== id) : [...extras, id];
-  }
+  const on = (id: string) => !!steps?.[id]?.on;
+  const makes = $derived(
+    steps === null
+      ? []
+      : [
+          hasDepth && on('fused') && { id: 'mesh', label: on('texture') ? 'Textured mesh' : 'Fused mesh', note: 'the LiDAR surface' + (on('texture') ? ', painted from the photographs' : '') },
+          on('dense') && { id: 'mesh_dense', label: 'Dense mesh', note: 'OpenMVS: sharp where photographs overlap; holes on blank surfaces' },
+          on('splat') && { id: 'splat', label: 'Splat', note: 'Brush: looks like the photographs near where you stood' }
+        ].filter((p): p is { id: string; label: string; note: string } => !!p)
+  );
   let server = $state(prefs.server);
   let token = $state('');
   // The server saved on the Nodes page: then no address or token is asked for here.
@@ -54,12 +61,8 @@
     e.preventDefault();
     error = '';
     try {
-      const extra = extras.filter((p) => missing(p).length === 0);
-      const products = hasDepth ? ['mesh_textured', ...extra] : extra.length ? extra : ['mesh_dense'];
       if (!saved) setServer(server);
-      const { job_id } = saved
-        ? await api.fullPass(store.id, '', '', products)
-        : await api.fullPass(store.id, server.trim(), token.trim(), products);
+      const { job_id } = saved ? await api.fullPass(store.id, '', '') : await api.fullPass(store.id, server.trim(), token.trim());
       token = '';
       open = false;
       store.followJob(job_id);
@@ -85,13 +88,6 @@
   });
 </script>
 
-{#snippet product(p: { id: string; label: string; note: string })}
-  <label class={['check', missing(p.id).length > 0 && 'off']}>
-    <input type="checkbox" checked={extras.includes(p.id) && missing(p.id).length === 0} disabled={missing(p.id).length > 0} onchange={() => toggle(p.id)} />
-    {p.label}
-    <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span>
-  </label>
-{/snippet}
 
 <Panel title="Full pass" meta="Recce server">
   {#if job}
@@ -121,15 +117,16 @@
         <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
       {/if}
       <fieldset class="products">
-        <legend>Products</legend>
-        {#if hasDepth}
-          <label class="check"><input type="checkbox" checked disabled /> Textured mesh <span class="faint">always: the LiDAR surface painted from the photographs</span></label>
-        {:else}
-          <p class="note">These photographs carry no depth (an action camera, a DSLR): the model is built from the photographs alone, and its size is unknown until a known distance sets it.</p>
+        <legend>Products, from the workflow{workflow?.name ? ` ${workflow.name}` : ''}</legend>
+        {#if !hasDepth}
+          <p class="note">These photographs carry no depth (an action camera, a DSLR): the model is built from the photographs alone, and its size is unknown until markers or a known distance set it.</p>
         {/if}
-        {#each optional as p (p.id)}
-          {@render product(p)}
+        {#each makes as p (p.id)}
+          <p class={['made', missing(p.id).length > 0 && 'off']}><b>{p.label}</b> <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span></p>
+        {:else}
+          <p class="note">{steps === null ? 'The workflow decides the products.' : 'This workflow makes no product from these photographs: switch one on in Workflows.'}</p>
         {/each}
+        <p class="note"><a href="/workflows">Change what a workflow makes</a></p>
       </fieldset>
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Cancel</button>
@@ -150,10 +147,9 @@
   .note { margin-top: var(--sp-2); }
   .form { display: grid; gap: var(--sp-3); }
   .products { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); min-width: 0; }
+  .made { margin: 0; font-size: 13px; }
+  .made.off { color: var(--error-ink); }
   .products legend { font-size: 12px; color: var(--text-dim); margin-bottom: var(--sp-1); }
-  .check { display: block; font-size: 13px; }
-  .check.off { color: var(--text-faint); }
-  .check .faint { display: block; margin-left: 22px; color: var(--text-faint); font-size: 12px; }
   .acts { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
   .acts .btn { flex: 1; }
 </style>

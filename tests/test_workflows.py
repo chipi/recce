@@ -213,7 +213,7 @@ def test_products_and_targets():
         return wf.products_and_targets(wf.resolve({"steps": steps}))
 
     assert of() == (["mesh_textured"], {})
-    assert of(texture={"on": False}) == ([], {})
+    assert of(texture={"on": False}) == (["mesh"], {})
     assert of(fused={"on": False}, dense={"on": True}, splat={"on": True}) == (
         ["mesh_dense", "splat"],
         {},

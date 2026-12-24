@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import shutil
 import socket
 import threading
 import time
@@ -907,41 +908,123 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if not files:
             raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
         chosen = _chosen(workflows, body.workflow)
+        return begin_import(project, files, chosen, {"source": "folder", "folder": str(folder)})
+
+    def begin_import(
+        project: Project,
+        files: list[Path],
+        chosen: dict | None,
+        origin: dict,
+        device: str = "import",
+        staging: Path | None = None,
+    ) -> dict:
+        """Runs for these files, grouped by capture session, imported on a thread; `staging` is a
+        folder of uploaded copies to remove when the import ends."""
+        folder = origin.get("folder") or origin["source"]
         groups = group_runs(files, {p: capture_time(p) for p in files})
         rt = runtime(project)
         if not rt.import_lock.acquire(blocking=False):
             raise HTTPException(409, "an import is already running for this project")
+
+        def work(made: list[tuple[str, list[Path]]]) -> None:
+            try:
+                _import_thread(project, rt, made)
+            finally:
+                if staging is not None:
+                    shutil.rmtree(staging, ignore_errors=True)
+
         try:
             made: list[tuple[str, list[Path]]] = []
             answer = []
             for group in groups:
-                header: dict = {
-                    "source": "folder",
-                    "folder": str(folder),
-                    "import": {"found": len(group["files"])},
-                }
+                header: dict = {**origin, "import": {"found": len(group["files"])}}
                 if group["from"] is None:
                     header["undated"] = True
                 else:
                     header["captured"] = {"from": iso(group["from"]), "to": iso(group["to"])}
                 if chosen:
                     header["workflow"] = chosen
-                run_id = project.create_run("capture_set", "import", header)
+                run_id = project.create_run("capture_set", device, header)
                 project.log(f"started run {run_id}; importing from {folder}, no pose convention")
                 rt.submit_start(run_id, header)
                 made.append((run_id, group["files"]))
                 extra = {k: header[k] for k in ("captured", "undated") if k in header}
                 answer.append({"run_id": run_id, "found": len(group["files"]), **extra})
             threading.Thread(
-                target=_import_thread,
-                args=(project, rt, made),
-                name=f"import-{made[0][0]}",
-                daemon=True,
+                target=work, args=(made,), name=f"import-{made[0][0]}", daemon=True
             ).start()
         except BaseException:
             rt.import_lock.release()
             raise
         return {"run_id": made[0][0], "found": len(files), "runs": answer}
+
+    # Photographs sent file by file: from the phone's library, a card reader on the phone, or the
+    # browser's own computer (owner, 2026-12-24). They are staged, then imported like a folder.
+    uploads: dict[str, dict] = {}
+    uploads_lock = threading.Lock()
+
+    class UploadStart(BaseModel):
+        workflow: WorkflowRef | None = None
+        device: str = "upload"
+        count: int | None = None
+
+    def upload_of(project_id: str, upload_id: str) -> dict:
+        with uploads_lock:
+            entry = uploads.get(upload_id)
+        if entry is None or entry["project"] != project_id:
+            raise HTTPException(404, "no such upload")
+        return entry
+
+    @protected.post("/projects/{project_id}/uploads")
+    def upload_start(project_id: str, body: UploadStart) -> dict:
+        project = project_of(project_id)
+        chosen = _chosen(workflows, body.workflow)
+        upload_id = new_id("upl")
+        folder = store.root / ".uploads" / upload_id
+        folder.mkdir(parents=True)
+        with uploads_lock:
+            uploads[upload_id] = {
+                "project": project.id, "folder": folder, "workflow": chosen,
+                "device": body.device.strip()[:60] or "upload", "names": {},
+            }  # fmt: skip
+        return {"run_id": upload_id}
+
+    @protected.post("/projects/{project_id}/uploads/{upload_id}/files")
+    async def upload_file(project_id: str, upload_id: str, file: UploadFile = File(...)) -> dict:  # noqa: B008
+        entry = upload_of(project_id, upload_id)
+        name = Path(file.filename or "").name
+        if Path(name).suffix.lower() not in IMPORT_SUFFIXES:
+            raise HTTPException(
+                422, f"{name or 'the file'} is not a photograph (JPEG, PNG, HEIC or RAW)"
+            )
+        if len(entry["names"]) >= MAX_IMPORT_PHOTOS and name not in entry["names"]:
+            raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
+        target = entry["folder"] / name
+        part = target.with_suffix(target.suffix + ".part")
+        digest, size = hashlib.sha256(), 0
+        with part.open("wb") as out:
+            while chunk := await file.read(1 << 20):
+                out.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+        part.replace(target)
+        entry["names"][name] = digest.hexdigest()
+        return {"photo_id": name, "sha256": digest.hexdigest(), "bytes": size}
+
+    @protected.post("/projects/{project_id}/uploads/{upload_id}/finish")
+    def upload_finish(project_id: str, upload_id: str) -> dict:
+        entry = upload_of(project_id, upload_id)
+        project = project_of(project_id)
+        files = sorted(entry["folder"] / n for n in entry["names"])
+        if not files:
+            raise HTTPException(422, "the upload holds no photographs")
+        started = begin_import(
+            project, files, entry["workflow"], {"source": "upload"},
+            device=entry["device"], staging=entry["folder"],
+        )  # fmt: skip
+        with uploads_lock:
+            uploads.pop(upload_id, None)
+        return {"run_id": started["run_id"], "photos": len(files), "runs": started["runs"]}
 
     @protected.get("/import/sources")
     def import_sources() -> list[dict]:

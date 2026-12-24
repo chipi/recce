@@ -671,3 +671,55 @@ def test_the_datasheet_task_carries_the_workflow(server, tmp_path):
     assert done["state"] == "done"
     sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
     assert sheet["provenance"] == {"workflow": {"id": "iphone", "version": 1}}
+
+
+def test_with_depth_the_products_asked_for_decide_the_stages(server, tmp_path, monkeypatch):
+    """A workflow that switches the fused mesh or its texture off is honoured (owner,
+    2026-12-24: the server ran both whatever was asked)."""
+    import dataclasses
+
+    from recon.stages import STAGES
+
+    fakes = {
+        "sfm/colmap": {"sfm_tar": b"tar", "sfm_stats": b'{"points": 3}'},
+        "mesh/openmvs": {"mesh_dense_glb": trimesh_box()},
+    }
+    for name, produced in fakes.items():
+        monkeypatch.setitem(
+            STAGES, name, dataclasses.replace(STAGES[name], fn=_fake_stage(produced))
+        )
+    every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "datasheet/full"]
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
+    agent.register()
+
+    def run(products):
+        body = scene.upload_scene(server)
+        body["params"] = {"products": products}
+        job = server.post(f"{B}/jobs", json=body).json()["job_id"]
+        stages = [s["stage"] for s in _stages(server, job)]
+        while agent.run_once():
+            pass
+        done = server.get(f"{B}/jobs/{job}").json()
+        assert done["state"] == "done", done
+        sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
+        return stages, set(done["outputs"]), {p["kind"] for p in sheet["products"]}
+
+    # The fused mesh without its texture.
+    stages, outputs, kinds = run(["mesh"])
+    assert stages == ["mesh/tsdf", "datasheet/full"]
+    assert "mesh" in outputs and "mesh_textured" not in outputs and "mesh_textured" not in kinds
+    # The dense mesh alone, from photographs that happen to have depth: no fusion at all.
+    stages, outputs, kinds = run(["mesh_dense"])
+    assert stages == ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
+    assert "mesh_dense_glb" in outputs and "mesh" not in outputs
+    # Nothing asked for is refused.
+    body = scene.upload_scene(server)
+    body["params"] = {"products": []}
+    assert server.post(f"{B}/jobs", json=body).status_code == 400
+
+
+def trimesh_box() -> bytes:
+    import trimesh
+
+    return trimesh.creation.box().export(file_type="glb")

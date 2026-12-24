@@ -183,6 +183,24 @@ def _job_settings(params: dict) -> dict:
     return found
 
 
+def _products(params: dict, has_depth: bool) -> list[str]:
+    """The products a job asks for, checked against what its photographs allow."""
+    products = params.pop("products", ["mesh_textured"] if has_depth else ["mesh_dense"])
+    if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
+        raise HTTPException(400, "params.products must be a list of product names")
+    unknown = sorted(set(products) - set(PRODUCTS))
+    if unknown:
+        raise HTTPException(400, f"params.products: unknown {unknown}; known {list(PRODUCTS)}")
+    if not has_depth:
+        if "mesh_textured" in products or "mesh" in products:
+            raise HTTPException(400, "the fused mesh needs depth; these photographs have none")
+        if not products:
+            raise HTTPException(400, "without depth, ask for mesh_dense or splat")
+    elif not products:
+        raise HTTPException(400, f"params.products: ask for at least one of {list(PRODUCTS)}")
+    return products
+
+
 def create_app(  # noqa: C901 -- one closure holds the route table
     config: ServerConfig | None = None, clock: Callable[[], float] = time.time
 ) -> FastAPI:
@@ -289,19 +307,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(400, str(exc)) from exc
         # Photographs without depth (an action camera, a DSLR) make the dense products only.
         has_depth = bool(body.inputs.get("depth"))
-        products = params.pop("products", ["mesh_textured"] if has_depth else ["mesh_dense"])
-        if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
-            raise HTTPException(400, "params.products must be a list of product names")
-        unknown = sorted(set(products) - set(PRODUCTS))
-        if unknown:
-            raise HTTPException(400, f"params.products: unknown {unknown}; known {list(PRODUCTS)}")
-        if not has_depth:
-            if "mesh_textured" in products:
-                raise HTTPException(
-                    400, "the textured mesh is fused from depth; these photographs have none"
-                )
-            if not products:
-                raise HTTPException(400, "without depth, ask for mesh_dense or splat")
+        products = _products(params, has_depth)
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         spec |= settings
         try:
