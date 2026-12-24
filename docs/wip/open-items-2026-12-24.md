@@ -169,6 +169,14 @@ project, and the whole pipeline runs with a workflow behind it.
 | A server hands a task only to a node whose version of that stage matches | open |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 
+## From the reviews of 2026-12-24
+
+| Item | Status |
+|---|---|
+| Every finding of the advisor and the scientific reviewer, with its status: [the review](review-2026-12-24.md) | doing |
+| A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points; named reference points | open |
+| Scale from markers states its uncertainty; several bars with one held back as a check | open |
+
 ## Later
 
 | Item | Status |
