@@ -17,12 +17,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from recon import develop
+from recon import develop, develop_import
 from recon import workflows as wf
 from recon.develop import Recipe
 from recon.project import Project, new_id
@@ -375,6 +375,19 @@ def add_routes(  # noqa: C901 - a route table in one closure
         if body.kind not in renditions.KINDS:
             raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
         return presets.create(name, body.kind, recipe_from(body.recipe))
+
+    @router.post("/develop/presets/import")
+    async def preset_import(file: UploadFile = File(...), kind: str = "look") -> dict:  # noqa: B008
+        """A preset from a Lightroom sidecar or a developed photograph that carries its settings."""
+        if kind not in renditions.KINDS:
+            raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
+        data = await file.read(64 << 20)
+        try:
+            recipe, report = develop_import.recipe_from(data)
+        except develop_import.NoSettingsError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        name = develop_import.name_for(file.filename or "")
+        return {"preset": presets.create(name, kind, recipe), "report": report}
 
     @router.delete("/develop/presets/{preset_id}")
     def preset_delete(preset_id: str) -> dict:

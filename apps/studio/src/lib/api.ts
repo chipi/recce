@@ -511,6 +511,14 @@ export const api = {
   developPresets: (signal?: AbortSignal) => request<{ presets: DevelopPreset[] }>('/develop/presets', { signal }),
   saveDevelopPreset: (preset: { name: string; kind: DevelopPreset['kind']; recipe: Recipe }) =>
     request<DevelopPreset>('/develop/presets', json(preset)),
+  /** A preset from a Lightroom sidecar (.xmp) or a developed photograph that carries its settings. */
+  async importDevelopPreset(file: File, kind: DevelopPreset['kind']): Promise<{ preset: DevelopPreset; report: { read: string[]; approximate: string[]; skipped: string[] } }> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_BASE}/develop/presets/import?kind=${kind}`, { method: 'POST', body: form, headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return res.json();
+  },
   deleteDevelopPreset: (id: string) => request<{ deleted: string }>(`/develop/presets/${enc(id)}`, { method: 'DELETE' }),
   develop: (id: string, signal?: AbortSignal) => request<DevelopView>(`/projects/${id}/develop`, { signal }),
   saveLightGroup: (id: string, groupId: string, edit: { preset?: string; matching?: Recipe; look?: Recipe | null }) =>

@@ -477,3 +477,23 @@ def test_a_real_nef_is_imported_and_developed(client, project, app, tmp_path):
         assert im.size == (1600, 1064)
     body = {"photo_id": "000001.nef", "recipe": NEUTRAL}
     assert preview(client, project, run_id, body).status_code == 200
+
+
+def test_a_preset_is_loaded_from_a_lightroom_sidecar_or_a_developed_photograph(client):
+    """Import a look: the settings in a sidecar or in an exported photograph become a preset,
+    with a report of what was read and what was skipped (owner, 2026-12-24)."""
+    xmp = (b'<x:xmpmeta><rdf:Description crs:Exposure2012="+0.50" crs:Contrast2012="+30"'
+           b' crs:Clarity2012="+10"/></x:xmpmeta>')  # fmt: skip
+    got = client.post(f"{API}/develop/presets/import?kind=look",
+                      files={"file": ("Reef_warm.xmp", xmp, "application/xml")})  # fmt: skip
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["preset"]["name"] == "Reef warm" and body["preset"]["kind"] == "look"
+    assert not body["preset"]["system"] and body["preset"]["recipe"]["contrast"] == 0.3
+    assert body["report"]["read"] == ["Exposure", "Contrast"]
+    assert body["report"]["skipped"] == ["Clarity"]
+    listed = client.get(f"{API}/develop/presets").json()["presets"]
+    assert any(p["id"] == body["preset"]["id"] for p in listed)
+    plain = {"file": ("a.jpg", b"\xff\xd8plain", "image/jpeg")}
+    refused = client.post(f"{API}/develop/presets/import", files=plain)
+    assert refused.status_code == 422 and "XMP" in refused.json()["detail"]

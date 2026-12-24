@@ -243,6 +243,24 @@
     }, 'The preset was not saved');
   }
 
+  // A preset from someone's edit: a sidecar, or an exported photograph with its settings inside.
+  let lookInput = $state<HTMLInputElement>();
+  function importLook(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !recipe) return;
+    void guarded(async () => {
+      const { preset, report } = await api.importDevelopPreset(file, editing);
+      presets = [...presets, preset];
+      setRecipe(applyPreset(preset.recipe, recipe!, level));
+      const parts = [`Loaded “${preset.name}”: ${report.read.join(', ') || 'no settings we use'}.`];
+      if (report.approximate.length) parts.push(`Approximate: ${report.approximate.join(', ')}.`);
+      if (report.skipped.length) parts.push(`Not carried over: ${report.skipped.join(', ')}.`);
+      saved = parts.join(' ');
+    }, 'The file gave no preset');
+  }
+
   function deletePreset(p: DevelopPreset) {
     if (!confirm(`Delete the preset “${p.name}”?`)) return;
     void guarded(async () => {
@@ -340,7 +358,8 @@
           <section>
             <div class="headrow">
               <h2 class="head">Preset</h2>
-              <button type="button" class="btn small" disabled title="Lightroom presets and LUTs: next">Import a look…</button>
+              <button type="button" class="btn small" title="From a Lightroom sidecar (.xmp) or a developed photograph that carries its settings" onclick={() => lookInput?.click()}>Load from a file…</button>
+              <input type="file" accept=".xmp,.jpg,.jpeg,.tif,.tiff,.dng" hidden bind:this={lookInput} onchange={importLook} />
             </div>
             <Segmented
               label="Preset"
