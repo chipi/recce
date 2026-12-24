@@ -20,6 +20,7 @@
   import Folders from 'phosphor-svelte/lib/FoldersIcon';
   import Gear from 'phosphor-svelte/lib/GearIcon';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
+  import FlowArrow from 'phosphor-svelte/lib/FlowArrowIcon';
   import Notifications from '#lib/Notifications.svelte';
   import CaretRight from 'phosphor-svelte/lib/CaretRightIcon';
 
@@ -36,6 +37,7 @@
   const globalCommands: Command[] = [
     { id: 'projects', label: 'Go to projects', run: () => goto('/') },
     { id: 'pair', label: 'Pair a phone', run: () => goto('/pairing') },
+    { id: 'workflows', label: 'Open workflows', run: () => goto('/workflows') },
     { id: 'settings', label: 'Open settings', run: () => goto('/settings') },
     { id: 'theme', label: 'Switch to the other theme', hint: 'light, dark', run: () => setTheme(prefs.theme === 'dark' ? 'light' : 'dark') },
     { id: 'token', label: 'Set the Studio token', run: () => openToken() }
@@ -96,6 +98,7 @@
     { href: '/', label: 'Projects', icon: Folders },
     { href: '/pairing', label: 'Pair a phone', icon: DeviceMobile },
     { href: '/nodes', label: 'Render nodes', icon: HardDrives },
+    { href: '/workflows', label: 'Workflows', icon: FlowArrow },
     { href: '/settings', label: 'Settings', icon: Gear }
   ];
 </script>
@@ -105,7 +108,7 @@
 <div class="shell">
   <header class="top">
     <a class="brand" href="/" aria-label="Recce Studio, projects"><i></i><span>Recce</span></a>
-    <nav class="crumbs" aria-label="Where you are">
+    <nav class={['crumbs', !frame.crumbs.length && 'menubar']} aria-label="Where you are">
       {#if frame.crumbs.length}
         {#each frame.crumbs as c, i (i)}
           {#if i}<span class={['sep', i > 1 && 'more']}><Icon of={CaretRight} size={12} /></span>{/if}
@@ -113,7 +116,7 @@
         {/each}
       {:else}
         {#each nav as n (n.href)}
-          <a href={n.href} class={['nav', path === n.href && 'on']} aria-current={path === n.href ? 'page' : undefined}><Icon of={n.icon} on={path === n.href} />{n.label}</a>
+          <a href={n.href} class={['nav', path === n.href && 'on']} aria-current={path === n.href ? 'page' : undefined}><Icon of={n.icon} on={path === n.href} /><span class="navlabel">{n.label}</span></a>
         {/each}
       {/if}
     </nav>
@@ -217,11 +220,13 @@
     background: conic-gradient(from 210deg, var(--accent), var(--new), var(--truth), var(--accent));
   }
   .crumbs { display: flex; gap: var(--sp-2); align-items: center; color: var(--text-dim); white-space: nowrap; overflow: hidden; min-width: 0; flex: 0 0 auto; max-width: 34vw; }
+  /* The five pages keep their names whole; a narrow window shows their icons. */
+  .crumbs.menubar { max-width: none; flex: 0 1 auto; overflow-x: auto; }
   .crumbs a { color: var(--text-dim); }
   .crumbs a:hover { color: var(--text); text-decoration: none; }
   .crumbs b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   .crumbs .sep { color: var(--text-faint); display: inline-flex; }
-  .crumbs .nav { display: inline-flex; align-items: center; gap: var(--sp-1); height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-2); }
+  .crumbs .nav { position: relative; display: inline-flex; align-items: center; gap: var(--sp-1); height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-2); }
   .crumbs .nav:hover { background: var(--bg-hover); }
   .crumbs .nav.on { color: var(--text); background: var(--bg-field); }
   .tabs { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; flex: none; }
@@ -259,6 +264,9 @@
   @media (max-width: 1100px) {
     .search .label { display: none; }
     .chips { display: none; }
+  }
+  @media (max-width: 960px) {
+    .navlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   }
   @media (max-width: 700px) {
     .top { gap: var(--sp-2); padding: 0 var(--sp-3); }

@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason } from '../src/lib/workflows.ts';
+import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
+
+const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
+  id, phase: 'geometry', name: id, sub: '', kind: 'optional', runs_on: 'node', stage: `s/${id}`, built: true, settings: [], ...over
+});
+const catalogue: Catalogue = {
+  phases: [{ id: 'geometry', name: 'Geometry' }],
+  steps: [
+    step('sfm', { kind: 'always', settings: [{ key: 'pairs', label: 'Pairs', type: 'choice', choices: ['auto', 'all'], default: 'auto' }] }),
+    step('dense')
+  ]
+};
+const node = (name: string, state: RenderNode['state'], stages = ['s/dense']) => ({ id: name, name, state, stages }) as RenderNode;
+
+test('a draft has every step, always ones on, settings at their defaults', () => {
+  const d = draftOf(catalogue, {});
+  assert.deepEqual(d.sfm, { on: true, settings: { pairs: 'auto' }, nodes: null });
+  assert.equal(d.dense.on, false);
+  assert.equal(stepsOn(catalogue, d), 1);
+});
+
+test('a draft differs by a switch, a setting or the nodes, not by their order or by stated defaults', () => {
+  const saved = { dense: { on: true, settings: {}, nodes: ['a', 'b'] } };
+  const d = draftOf(catalogue, saved);
+  assert.equal(changed(catalogue, saved, d), false);
+  d.dense.nodes = ['b', 'a'];
+  assert.equal(changed(catalogue, saved, d), false);
+  d.sfm.settings.pairs = 'all';
+  assert.equal(changed(catalogue, saved, d), true);
+  assert.equal(changed(catalogue, saved, { ...draftOf(catalogue, saved), dense: { on: false, settings: {}, nodes: ['a', 'b'] } }), true);
+  assert.equal(changed(catalogue, saved, { ...draftOf(catalogue, saved), dense: { on: true, settings: {}, nodes: null } }), true);
+});
+
+test('unticking the last named node goes back to any node', () => {
+  assert.deepEqual(toggleNode(null, 'a'), ['a']);
+  assert.deepEqual(toggleNode(['a'], 'b'), ['a', 'b']);
+  assert.equal(toggleNode(['a'], 'a'), null);
+});
+
+test('a step waits when no node offers its stage, or none it may go to is up', () => {
+  assert.match(waitReason('s/dense', null, []) ?? '', /offers s\/dense/);
+  assert.match(waitReason('s/dense', null, [node('a', 'offline'), node('b', 'paused')]) ?? '', /offline or paused/);
+  assert.equal(waitReason('s/dense', null, [node('a', 'busy')]), null);
+  assert.match(waitReason('s/dense', ['a'], [node('a', 'offline'), node('b', 'idle')]) ?? '', /chosen nodes/);
+  assert.match(waitReason('s/dense', ['gone'], [node('b', 'idle')]) ?? '', /would wait/);
+  assert.equal(waitReason('s/dense', ['b'], [node('a', 'offline'), node('b', 'idle')]), null);
+});
+
+test('a named node this Studio does not know is still listed', () => {
+  assert.deepEqual(targetsOf('s/dense', ['gone'], []), [{ name: 'gone', state: null, offers: false }]);
+});
+
+test('the default is iphone among the system workflows, else the first of them', () => {
+  const w = (id: string, system: boolean) => ({ id, system }) as WorkflowSummary;
+  assert.equal(defaultWorkflowId([w('mine', false), w('dslr', true), w('iphone', true)]), 'iphone');
+  assert.equal(defaultWorkflowId([w('mine', false), w('dslr', true)]), 'dslr');
+  assert.equal(defaultWorkflowId([]), '');
+});
+
+test('only versions behind the latest that projects run are older runs', () => {
+  const p = [{ id: 'x', name: 'X' }];
+  assert.deepEqual(olderRuns({ '1': p, '2': [], '3': p }, 3), [{ version: 1, projects: p }]);
+});

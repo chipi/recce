@@ -63,6 +63,40 @@ export type QueuedTask = { job_id: string; stage: string; waiting_s: number; nee
 export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[]; studio_build?: string | null };
 export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
 
+/** Workflows (recon.workflows): the catalogue of steps is the engine's; a workflow says which run. */
+export type SettingValue = string | number | null;
+export type SettingSpec = { key: string; label: string; type: 'choice' | 'number' | 'text'; choices?: string[]; default: SettingValue };
+export type Phase = { id: string; name: string };
+export type CatalogueStep = {
+  id: string;
+  phase: string;
+  name: string;
+  sub: string;
+  kind: 'always' | 'optional';
+  runs_on: 'studio' | 'node' | 'phone';
+  stage: string | null;
+  built: boolean;
+  settings: SettingSpec[];
+};
+export type Catalogue = { phases: Phase[]; steps: CatalogueStep[] };
+/** `nodes`: null means any node that offers the stage. */
+export type StepState = { on: boolean; settings: Record<string, SettingValue>; nodes: string[] | null };
+export type WorkflowSteps = Record<string, StepState>;
+export type UsedBy = Record<string, { id: string; name: string }[]>;
+export type WorkflowSummary = { id: string; name: string; system: boolean; version: number; description: string; used_by: UsedBy };
+export type Workflow = {
+  id: string;
+  name: string;
+  system: boolean;
+  version: number;
+  versions: number[];
+  description: string;
+  based_on: unknown;
+  steps: WorkflowSteps;
+};
+export type WorkflowList = { catalogue: Catalogue; workflows: WorkflowSummary[] };
+export type ProjectWorkflow = { id: string; version: number; name: string; latest_version: number };
+
 /** A notice the Studio keeps (recon.service.notices). */
 export type Notice = { id: string; at: number; kind: string; level: 'info' | 'success' | 'warning' | 'error'; title: string; detail: string; link: string; read: boolean };
 export type NoticeList = { notices: Notice[]; unread: number };
@@ -200,6 +234,7 @@ export interface ProjectRow {
   updated_at?: string;
   has_full_pass?: boolean;
   thumbnail?: string | null;
+  workflow?: ProjectWorkflow | null;
 }
 
 export interface RunRow {
@@ -327,7 +362,7 @@ export const api = {
     const res = await fetch(`${API_BASE}/projects/${id}/thumbnail`, { headers: authHeaders(), signal });
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
-  editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean }) =>
+  editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean; workflow?: { id: string; version?: number } }) =>
     request<ProjectRow>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) }),
   deleteProject: (id: string, confirm: string) =>
     request<{ deleted: string }>(`/projects/${id}?confirm=${encodeURIComponent(confirm)}`, { method: 'DELETE' }),
@@ -368,7 +403,7 @@ export const api = {
     return (await res.json()) as ProjectRow;
   },
   project: (id: string, signal?: AbortSignal) => request<ProjectDetail>(`/projects/${id}`, { signal }),
-  createProject: (name: string) => request<{ id: string }>('/projects', json({ name })),
+  createProject: (name: string, workflow?: { id: string }) => request<{ id: string }>('/projects', json({ name, workflow })),
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
   datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
@@ -398,7 +433,33 @@ export const api = {
     request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
-  importFolder: (id: string, folder: string) => request<{ run_id: string; found: number; runs: ImportRun[] }>(`/projects/${id}/import`, json({ folder })),
+  importFolder: (id: string, folder: string, workflow?: { id: string }) =>
+    request<{ run_id: string; found: number; runs: ImportRun[] }>(`/projects/${id}/import`, json({ folder, workflow })),
+  workflows: (signal?: AbortSignal) => request<WorkflowList>('/workflows', { signal }),
+  workflow: (id: string, version?: number, signal?: AbortSignal) =>
+    request<Workflow>(`/workflows/${enc(id)}${version === undefined ? '' : `?version=${version}`}`, { signal }),
+  createWorkflow: (name: string, from?: { id: string; version?: number }) => request<Workflow>('/workflows', json({ name, from })),
+  saveWorkflow: (id: string, edit: { name?: string; description?: string; steps: WorkflowSteps }) =>
+    request<Workflow>(`/workflows/${enc(id)}`, { method: 'PUT', body: JSON.stringify(edit) }),
+  async deleteWorkflow(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/workflows/${enc(id)}`, { method: 'DELETE', headers: authHeaders() });
+    if (!res.ok) await fail(res);
+  },
+  async exportWorkflow(id: string, name: string) {
+    const res = await fetch(`${API_BASE}/workflows/${enc(id)}/export`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${name}.workflow.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
+  async importWorkflow(file: File): Promise<Workflow> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_BASE}/workflows/import`, { method: 'POST', body: form, headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return (await res.json()) as Workflow;
+  },
   importSources: () => request<ImportSource[]>('/import/sources'),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */
   async thumb(id: string, runId: string, photoId: string): Promise<string | null> {

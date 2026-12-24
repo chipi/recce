@@ -29,6 +29,9 @@
   --gap-thin-angle: #e07be0; --gap-other: #9aa3b2;
   --unconfirmed: #8a93a3; --pin-stroke: #0c0f14; --pin-text: #0c0f14;
   --sw-surface: linear-gradient(135deg, #b9a58a, #6f7f8f); --sw-points: linear-gradient(135deg, #c9a77a, #6f8fa8);
+  /* The workflow's six phases; each is also text, so it holds 4.5:1 on its own tint. */
+  --phase-input: #7cc4ff; --phase-prepare: #ffb36b; --phase-geometry: #b79cff; --phase-products: #5ee0a0;
+  --phase-colour: #f08bd0; --phase-deliver: #5ce0e6;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -48,6 +51,8 @@
   --gap-thin-angle: #c050c0; --gap-other: #7c8594;
   --unconfirmed: #7c8594; --pin-stroke: #ffffff; --pin-text: #10141a;
   --sw-surface: linear-gradient(135deg, #a8916f, #5f6f80); --sw-points: linear-gradient(135deg, #b8915e, #5f7f98);
+  --phase-input: #155a9f; --phase-prepare: #8a4200; --phase-geometry: #5b35b0; --phase-products: #08663c;
+  --phase-colour: #9c2670; --phase-deliver: #0a6065;
   color-scheme: light;
 }
 

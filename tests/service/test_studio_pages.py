@@ -19,7 +19,7 @@ def test_project_detail_and_library_rows(client, project, run):
     d = client.get(f"/api/v1/projects/{project}").json()
     assert set(d) == {
         "id", "name", "created_at", "photo_count", "latest_photo", "runs", "history",
-        "tags", "archived", "updated_at", "has_full_pass", "thumbnail",
+        "tags", "archived", "updated_at", "has_full_pass", "thumbnail", "workflow",
     }  # fmt: skip
     assert d["photo_count"] == 2 and d["latest_photo"] == {"run_id": run, "photo_id": "000002.png"}
     assert d["runs"][0]["run_id"] == run and d["runs"][0]["device"] == "test"

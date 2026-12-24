@@ -17,6 +17,7 @@
   import AdvicePanel from '#lib/live/AdvicePanel.svelte';
   import GapList from '#lib/live/GapList.svelte';
   import FullPassPanel from '#lib/live/FullPassPanel.svelte';
+  import WorkflowNote from '#lib/live/WorkflowNote.svelte';
   import SharePanel from '#lib/live/SharePanel.svelte';
   import ExportPanel from '#lib/live/ExportPanel.svelte';
   import DatasheetPanel from '#lib/live/DatasheetPanel.svelte';
@@ -217,6 +218,7 @@
     {#if pickedCam}<PhotoPanel cam={pickedCam} {thumbs} onclose={() => (picked = null)} />{/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
+    <WorkflowNote {info} />
     <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} stored={info.detail?.photo_count ?? 0} />
     <SharePanel bind:this={sharePanel} {store} />
     <ExportPanel {store} name={info.detail?.name ?? 'model'} />

@@ -1,0 +1,400 @@
+"""Workflows: the step catalogue, the system set, and a person's own under the projects folder.
+
+A workflow holds only the steps that differ from the catalogue's defaults; `resolve` gives every
+step. The catalogue is fixed by the engine, and a setting is listed only when something honours it,
+or, for the develop step, when the next build does.
+"""
+
+import copy
+import json
+import re
+import threading
+from pathlib import Path
+
+from recon.project.store import atomic_write, new_id, now_iso
+
+MAX_NAME_CHARS = 200
+MAX_DESCRIPTION_CHARS = 2000
+MAX_TEXT_CHARS = 200
+_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+PHASES = [
+    {"id": pid, "name": pid.capitalize()}
+    for pid in ("input", "prepare", "geometry", "products", "colour", "deliver")
+]
+
+
+def _step(phase, sid, name, sub, kind, runs_on, stage=None, built=True, on=False, settings=()):
+    public = {
+        "id": sid,
+        "phase": phase,
+        "name": name,
+        "sub": sub,
+        "kind": kind,
+        "runs_on": runs_on,
+        "stage": stage,
+        "built": built,
+        "settings": list(settings),
+    }
+    return public, kind == "always" or on
+
+
+_DEVELOP = (
+    {"key": "preset", "label": "Preset", "type": "text", "default": "neutral"},
+    {"key": "look", "label": "Look", "type": "text", "default": None},
+)
+_PAIRS = (
+    {"key": "pairs", "label": "Pairs", "type": "choice", "choices": ["auto"], "default": "auto"},
+)
+_CONFIDENCE = (
+    {"key": "min_confidence", "label": "Lowest depth confidence", "type": "number", "default": 1},
+)
+# ARKit's depth confidence: low, medium, high.
+_RANGES = {"min_confidence": (0, 2)}
+
+_STEPS = [
+    _step("input", "photos", "Photographs", "Stills from a camera or card", "always", "studio"),
+    _step("input", "video", "Video", "Clips to take frames from", "optional", "studio",
+          built=False),
+    _step("input", "phone", "Phone capture", "Photographs with depth and pose", "optional",
+          "phone"),
+    _step("prepare", "develop", "Develop RAW", "Colour from the originals", "optional", "studio",
+          built=False, settings=_DEVELOP),
+    _step("prepare", "frames", "Extract frames", "Sharp stills from video", "optional", "studio",
+          built=False),
+    _step("prepare", "groups", "Group by light", "One setting per kind of light", "always",
+          "studio", built=False),
+    _step("geometry", "preview", "Live preview", "Cameras and gaps as photographs arrive",
+          "optional", "studio", on=True),
+    _step("geometry", "sfm", "Cameras and matching", "Where each photograph was taken", "always",
+          "node", "sfm/colmap", settings=_PAIRS),
+    _step("geometry", "scale", "Scale and references", "True size from markers and bars",
+          "optional", "node", on=True),
+    _step("products", "fused", "Fused mesh", "Surface from the depth maps", "optional", "node",
+          "mesh/tsdf", on=True, settings=_CONFIDENCE),
+    _step("products", "dense", "Dense mesh", "Surface from the photographs", "optional", "node",
+          "mesh/openmvs"),
+    _step("products", "splat", "Splat", "Gaussian splat for viewing", "optional", "node",
+          "splat/brush"),
+    _step("colour", "texture", "Texture", "Photographs painted on the mesh", "optional", "node",
+          "mesh/textured", on=True),
+    _step("colour", "range", "Colour by range", "Colour corrected for distance", "optional", "node",
+          built=False),
+    _step("deliver", "sheet", "Datasheet", "What is known and what is not", "always", "node",
+          "datasheet/full"),
+    _step("deliver", "share", "Share link", "A page anyone with the link opens", "optional",
+          "studio", on=True),
+    _step("deliver", "print", "Print and export", "Files for other tools and printers",
+          "optional", "studio", on=True),
+]  # fmt: skip
+
+_BY_ID = {public["id"]: public for public, _ in _STEPS}
+_ON = {public["id"]: on for public, on in _STEPS}
+
+
+class WorkflowError(ValueError):
+    """The workflow, or the request about it, does not fit the catalogue."""
+
+
+class UnknownWorkflowError(WorkflowError):
+    """No workflow, or no version of one, by that id."""
+
+
+class SystemWorkflowError(WorkflowError):
+    """A system workflow is never changed or deleted."""
+
+
+def catalogue() -> dict:
+    return copy.deepcopy({"phases": PHASES, "steps": [public for public, _ in _STEPS]})
+
+
+def _value(sid: str, setting: dict, value: object) -> object:
+    key, kind = setting["key"], setting["type"]
+    where = f"{sid}.{key}"
+    if value is None and setting["default"] is None:
+        return None
+    if kind == "choice":
+        if value not in setting["choices"]:
+            raise WorkflowError(f"{where} must be one of {setting['choices']}")
+    elif kind == "number":
+        low, high = _RANGES[key]
+        if type(value) is not int or not low <= value <= high:
+            raise WorkflowError(f"{where} must be a whole number from {low} to {high}")
+    elif not isinstance(value, str) or not value or len(value) > MAX_TEXT_CHARS:
+        raise WorkflowError(f"{where} must be text of 1 to {MAX_TEXT_CHARS} characters")
+    return value
+
+
+def _nodes(step: dict, nodes: object) -> list[str] | None:
+    if nodes is None:
+        return None
+    if step["stage"] is None:
+        raise WorkflowError(f"{step['id']} has no stage of its own on a node: nodes must be null")
+    if (
+        not isinstance(nodes, list)
+        or not nodes
+        or not all(isinstance(n, str) and n.strip() and len(n) <= MAX_TEXT_CHARS for n in nodes)
+    ):
+        raise WorkflowError(f"{step['id']}.nodes must be null or a list of node names")
+    return list(dict.fromkeys(nodes))
+
+
+def _resolved(sid: str, given: object) -> dict:
+    step = _BY_ID[sid]
+    if not isinstance(given, dict):
+        raise WorkflowError(f"step {sid} must be an object")
+    if unknown := sorted(set(given) - {"on", "settings", "nodes"}):
+        raise WorkflowError(f"step {sid}: unknown field {unknown}")
+    on = given.get("on", _ON[sid])
+    if not isinstance(on, bool):
+        raise WorkflowError(f"{sid}.on must be true or false")
+    if step["kind"] == "always" and not on:
+        raise WorkflowError(f"{sid} is mandatory and cannot be switched off")
+    if step["kind"] == "optional" and on and not step["built"]:
+        raise WorkflowError(f"{sid} is not built yet and cannot be switched on")
+    settings = given.get("settings", {})
+    if not isinstance(settings, dict):
+        raise WorkflowError(f"{sid}.settings must be an object")
+    known = {s["key"]: s for s in step["settings"]}
+    if unknown := sorted(set(settings) - set(known)):
+        raise WorkflowError(f"step {sid}: unknown setting {unknown}")
+    filled = {
+        key: _value(sid, s, settings[key]) if key in settings else s["default"]
+        for key, s in known.items()
+    }
+    return {"on": on, "settings": filled, "nodes": _nodes(step, given.get("nodes"))}
+
+
+def resolve(workflow: dict) -> dict:
+    """Every step of the catalogue with `on`, `settings` (defaults filled) and `nodes`."""
+    steps = workflow.get("steps", {})
+    if not isinstance(steps, dict):
+        raise WorkflowError("steps must be an object")
+    if unknown := sorted(set(steps) - set(_BY_ID)):
+        raise WorkflowError(f"unknown step {unknown}")
+    return {sid: _resolved(sid, steps.get(sid, {})) for sid in _BY_ID}
+
+
+def _differences(steps: dict) -> dict:
+    """What of a workflow's steps differs from the catalogue's defaults, checked."""
+    defaults = resolve({})
+    out = {}
+    for sid, step in resolve({"steps": steps}).items():
+        base = defaults[sid]
+        diff: dict = {}
+        if step["on"] != base["on"]:
+            diff["on"] = step["on"]
+        if changed := {k: v for k, v in step["settings"].items() if v != base["settings"][k]}:
+            diff["settings"] = changed
+        if step["nodes"] is not None:
+            diff["nodes"] = step["nodes"]
+        if diff:
+            out[sid] = diff
+    return out
+
+
+def _system(wid: str, name: str, description: str, **steps: dict) -> dict:
+    return {
+        "id": wid,
+        "name": name,
+        "system": True,
+        "version": 1,
+        "description": description,
+        "based_on": None,
+        "steps": _differences(steps),
+    }
+
+
+# Photographs without depth: the surface comes from the dense mesh.
+_NO_DEPTH = {"fused": {"on": False}, "texture": {"on": False}, "dense": {"on": True}}
+
+
+def _preset(name: str) -> dict:
+    return {"develop": {"settings": {"preset": name}}}
+
+
+SYSTEM_WORKFLOWS = [
+    _system("iphone", "iPhone with LiDAR", "Photographs with depth and pose from the phone.",
+            phone={"on": True}),
+    _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
+    _system("action", "Action camera", "Wide-angle stills from an action camera.", **_NO_DEPTH),
+    _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH),
+    _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
+            **_NO_DEPTH, **_preset("underwater-lights")),
+    _system("uw-action", "Underwater action camera", "An action camera under water.",
+            **_NO_DEPTH, **_preset("underwater-lights")),
+    _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
+]  # fmt: skip
+_SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
+
+
+def products_and_targets(resolved: dict) -> tuple[list[str], dict[str, list[str]]]:
+    """The products a server job asks for, and the nodes named for each stage."""
+    on = {sid for sid, step in resolved.items() if step["on"]}
+    wanted = (("mesh_textured", {"fused", "texture"}), ("mesh_dense", {"dense"}),
+              ("splat", {"splat"}))  # fmt: skip
+    products = [name for name, needs in wanted if needs <= on]
+    targets = {
+        _BY_ID[sid]["stage"]: list(step["nodes"])
+        for sid, step in resolved.items()
+        if step["on"] and step["nodes"]
+    }
+    return products, targets
+
+
+_RAW = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw"}
+_VIDEO = {".mp4", ".mov", ".m4v", ".insv"}
+
+
+def suggest(files: list) -> dict:
+    """A first proposal for what these files were taken with, from their names alone."""
+    suffixes = {Path(f).suffix.lower() for f in files}
+    if suffixes & _RAW:
+        return {"id": "dslr", "reason": "the files include RAW photographs"}
+    if suffixes & _VIDEO:
+        return {"id": "action", "reason": "the files include video"}
+    return {"id": "camera", "reason": "the files are photographs from a camera"}
+
+
+def _text(value: object, what: str, limit: int, empty: bool = False) -> str:
+    if not isinstance(value, str) or len(value.strip()) > limit or not (empty or value.strip()):
+        raise WorkflowError(f"{what} must be {0 if empty else 1} to {limit} characters")
+    return value.strip()
+
+
+class WorkflowStore:
+    """System workflows from the package, a person's from `.studio/workflows/`, every version."""
+
+    def __init__(self, root: Path) -> None:
+        self.folder = root / ".studio" / "workflows"
+        self._lock = threading.RLock()
+
+    def _path(self, wid: str) -> Path:
+        return self.folder / f"{wid}.json"
+
+    def _history(self, wid: str) -> list[dict]:
+        if wid in _SYSTEM:
+            return [copy.deepcopy(_SYSTEM[wid])]
+        if not isinstance(wid, str) or not _ID.fullmatch(wid):
+            raise UnknownWorkflowError(f"no workflow {wid}")
+        try:
+            versions = json.loads(self._path(wid).read_text())["versions"]
+        except FileNotFoundError:
+            raise UnknownWorkflowError(f"no workflow {wid}") from None
+        return [{"id": wid, "system": False, **v} for v in versions]
+
+    def get(self, wid: str, version: int | None = None) -> dict:
+        history = self._history(wid)
+        if version is None:
+            return history[-1]
+        for doc in history:
+            if doc["version"] == version:
+                return doc
+        raise UnknownWorkflowError(f"workflow {wid} has no version {version}")
+
+    def versions(self, wid: str) -> list[int]:
+        return [d["version"] for d in self._history(wid)]
+
+    def latest(self) -> list[dict]:
+        """The latest version of each: the system set, then a person's by name."""
+        own = []
+        for path in self.folder.glob("*.json"):
+            try:
+                own.append(self.get(path.stem))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # a damaged file hides one workflow, it does not fail the listing
+        own.sort(key=lambda w: (w["name"].lower(), w["id"]))
+        return [copy.deepcopy(w) for w in SYSTEM_WORKFLOWS] + own
+
+    def _write(self, wid: str, history: list[dict]) -> None:
+        versions = [{k: v for k, v in d.items() if k not in ("id", "system")} for d in history]
+        doc = {"id": wid, "versions": versions}
+        atomic_write(self._path(wid), json.dumps(doc, indent=2).encode())
+
+    def _fresh_id(self, name: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
+        while True:
+            wid = new_id(slug or "workflow")
+            if wid not in _SYSTEM and not self._path(wid).exists():
+                return wid
+
+    def _new(self, wid: str, name: str, description: str, based_on, steps: dict) -> dict:
+        first = {
+            "version": 1,
+            "name": name,
+            "description": description,
+            "based_on": based_on,
+            "steps": steps,
+            "saved_at": now_iso(),
+        }
+        self._write(wid, [first])
+        return self.get(wid)
+
+    def create(self, name: str, source: dict | None = None) -> dict:
+        """A new workflow from the defaults, or a duplicate of `source`: {id, version?}."""
+        name = _text(name, "name", MAX_NAME_CHARS)
+        with self._lock:
+            description, based_on, steps = "", None, {}
+            if source is not None:
+                of = self.get(source["id"], source.get("version"))
+                description, steps = of["description"], of["steps"]
+                based_on = {"id": of["id"], "version": of["version"]}
+            return self._new(self._fresh_id(name), name, description, based_on, steps)
+
+    def save(
+        self, wid: str, steps: dict, name: str | None = None, description: str | None = None
+    ) -> dict:
+        """A new version, unless nothing changes."""
+        if wid in _SYSTEM:
+            raise SystemWorkflowError("a system workflow cannot be changed: duplicate it")
+        with self._lock:
+            history = self._history(wid)
+            last = history[-1]
+            changed = {
+                "name": last["name"] if name is None else _text(name, "name", MAX_NAME_CHARS),
+                "description": last["description"]
+                if description is None
+                else _text(description, "description", MAX_DESCRIPTION_CHARS, empty=True),
+                "steps": _differences(steps),
+            }
+            if all(last[k] == v for k, v in changed.items()):
+                return last
+            new = {**last, **changed, "version": last["version"] + 1, "saved_at": now_iso()}
+            self._write(wid, [*history, new])
+            return self.get(wid)
+
+    def delete(self, wid: str) -> None:
+        if wid in _SYSTEM:
+            raise SystemWorkflowError("a system workflow cannot be deleted")
+        with self._lock:
+            self._history(wid)
+            self._path(wid).unlink()
+
+    def export(self, wid: str, version: int | None = None) -> dict:
+        doc = self.get(wid, version)
+        keys = ("id", "name", "system", "version", "description", "based_on", "steps")
+        return {k: doc[k] for k in keys}
+
+    def import_document(self, doc: object) -> dict:
+        """An exported file as a person's workflow: its id when that is free, else a new one."""
+        if not isinstance(doc, dict) or not isinstance(doc.get("steps"), dict):
+            raise WorkflowError("not a Recce workflow: it needs a name and steps")
+        name = _text(doc.get("name"), "name", MAX_NAME_CHARS)
+        description = _text(
+            doc.get("description") or "", "description", MAX_DESCRIPTION_CHARS, empty=True
+        )
+        steps = _differences(doc["steps"])
+        based_on = doc.get("based_on")
+        if not (
+            isinstance(based_on, dict)
+            and isinstance(based_on.get("id"), str)
+            and type(based_on.get("version")) is int
+        ):
+            based_on = None
+        with self._lock:
+            wid = doc.get("id")
+            if not (isinstance(wid, str) and _ID.fullmatch(wid)) or (
+                wid in _SYSTEM or self._path(wid).exists()
+            ):
+                wid = self._fresh_id(name)
+            return self._new(wid, name, description, based_on, steps)

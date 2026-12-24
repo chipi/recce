@@ -1,5 +1,6 @@
 import json
 
+import pytest
 import scene
 from fastapi.testclient import TestClient
 
@@ -585,3 +586,88 @@ def test_cancelling_an_unknown_job_is_a_404_and_needs_a_token(server):
     assert server.post(f"{B}/jobs/job-x/cancel").status_code == 404
     bare = TestClient(server.app)
     assert bare.post(f"{B}/jobs/job-x/cancel").status_code == 401
+
+
+def _named(server, name, stages=("mesh/tsdf", "mesh/textured", "datasheet/full")):
+    r = server.post(f"{B}/agents/register", json={"name": name, "stages": list(stages)})
+    return r.json()["agent_id"]
+
+
+def _targeted(server, targets, **params):
+    body = scene.upload_scene(server)
+    body["params"] = {"targets": targets, **params}
+    return server.post(f"{B}/jobs", json=body)
+
+
+def _lease(server, agent):
+    return server.post(f"{B}/tasks/lease", json={"agent_id": agent})
+
+
+@pytest.mark.parametrize(
+    "targets",
+    [
+        ["a"],
+        {"mesh/tsdf": "a"},
+        {"mesh/tsdf": []},
+        {"mesh/tsdf": [""]},
+        {"mesh/tsdf": [1]},
+        {"mesh/nope": ["a"]},
+        None,
+    ],
+)
+def test_bad_targets_are_refused(server, targets):
+    r = _targeted(server, targets)
+    assert r.status_code == 400 and "targets" in r.json()["detail"]
+
+
+def test_a_targeted_stage_is_leased_only_to_the_named_node(server):
+    other, wanted = _named(server, "other"), _named(server, "x3")
+    job = _targeted(server, {"mesh/tsdf": ["x3"]}).json()["job_id"]
+    assert _lease(server, other).status_code == 204
+    task = _lease(server, wanted).json()
+    assert task["stage"] == "mesh/tsdf" and "targets" not in task["params"]
+    assert server.get(f"{B}/jobs/{job}").json()["state"] == "running"
+
+
+def test_the_queue_respects_targets_and_unknown_nodes_wait(server):
+    other = _named(server, "other")
+    job = _targeted(server, {"mesh/tsdf": ["absent"]})
+    assert job.status_code == 200
+    assert _lease(server, other).status_code == 204
+    queued = server.get(f"{B}/nodes").json()["queue"]
+    assert [q["can_run"] for q in queued] == [[]]
+
+
+def test_the_queue_names_only_the_targeted_node(server):
+    _named(server, "other")
+    _targeted(server, {"mesh/tsdf": ["other", "absent"]})
+    queued = server.get(f"{B}/nodes").json()["queue"]
+    assert [q["can_run"] for q in queued] == [["other"]]
+
+
+def test_a_targeted_dense_stage_nobody_offers_waits_instead_of_being_refused(server):
+    body = scene.upload_scene(server)
+    body["params"] = {"products": ["splat"]}
+    assert server.post(f"{B}/jobs", json=body).status_code == 409
+    body["params"]["targets"] = {s: ["gone"] for s in ("sfm/colmap", "splat/brush")}
+    assert server.post(f"{B}/jobs", json=body).status_code == 200
+
+
+@pytest.mark.parametrize("workflow", ["iphone", {"id": "iphone"}, {"id": 1, "version": 1}])
+def test_a_bad_workflow_record_is_refused(server, workflow):
+    body = scene.upload_scene(server)
+    body["params"] = {"workflow": workflow}
+    assert server.post(f"{B}/jobs", json=body).status_code == 400
+
+
+def test_the_datasheet_task_carries_the_workflow(server, tmp_path):
+    body = scene.upload_scene(server)
+    body["params"] = {"workflow": {"id": "iphone", "version": 1}}
+    job = server.post(f"{B}/jobs", json=body).json()["job_id"]
+    agent = Agent(server, cache_dir=tmp_path / "agent")
+    while agent.run_once():
+        pass
+    done = server.get(f"{B}/jobs/{job}").json()
+    assert done["state"] == "done"
+    sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
+    assert sheet["provenance"] == {"workflow": {"id": "iphone", "version": 1}}

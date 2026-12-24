@@ -173,7 +173,11 @@ def test_full_pass_sends_depth_and_poses_never_the_photographs(fclient, filled, 
 
     body = fake.jobs[0]
     assert body["kind"] == "full_pass" and body["recipe"] == "e2e-1"
-    assert body["params"] == {"min_confidence": 1, "products": ["mesh_textured"]}
+    assert body["params"] == {
+        "min_confidence": 1,
+        "products": ["mesh_textured"],
+        "workflow": {"id": "iphone", "version": 1},
+    }
     inputs = body["inputs"]
     assert set(inputs) == {
         "intrinsics",

@@ -3,7 +3,7 @@
   // for each capture session.
   // The engine reads the folder itself; nothing is uploaded through the browser.
   import { onMount } from 'svelte';
-  import { api, type ImportRun, type ImportSource } from '#lib/api.ts';
+  import { api, type ImportRun, type ImportSource, type WorkflowSummary } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
@@ -16,11 +16,16 @@
   const info = projectInfo();
   let folder = $state('');
   let error = $state('');
+  let failed = $state(false);
   let started = $state<{ run_id: string; found: number; runs: ImportRun[] } | null>(null);
   let sources = $state<ImportSource[]>([]);
+  let workflows = $state<WorkflowSummary[]>([]);
+  // Empty: this import follows the project's workflow.
+  let workflow = $state('');
 
   onMount(() => {
     api.importSources().then((l) => (sources = l), () => (sources = []));
+    api.workflows().then((l) => (workflows = l.workflows), (e) => (error = `The workflows did not load: ${(e as Error).message}`));
     return clearFrame;
   });
   $effect(() => {
@@ -47,11 +52,13 @@
   async function submit(e: Event) {
     e.preventDefault();
     error = '';
+    failed = false;
     try {
-      started = await api.importFolder(info.id, folder.trim());
+      started = await api.importFolder(info.id, folder.trim(), workflow ? { id: workflow } : undefined);
       await info.reload();
     } catch (err) {
-      error = (err as Error).message;
+      failed = true;
+      error = `The import did not start: ${(err as Error).message}`;
     }
   }
   const runs = $derived([...(info.detail?.runs ?? [])].reverse());
@@ -76,6 +83,14 @@
     <label class="field grow">Folder on this computer
       <input class="input mono" required placeholder="/home/you/Pictures/site-visit" bind:value={folder} disabled={running} />
     </label>
+    {#if workflows.length}
+      <label class="field">Workflow
+        <select class="input" bind:value={workflow} disabled={running}>
+          <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : ''}</option>
+          {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <button class="btn primary" type="submit" disabled={running || !folder.trim()}><Icon of={FolderOpen} />Import</button>
   </form>
   <p class="note hint">JPEG, PNG and HEIC, up to 5,000 a folder, in name order. A photograph the project already holds is skipped. A phone over USB is not read; pair it instead.</p>
@@ -84,7 +99,7 @@
     <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
   </Banner>
 
-  {#if error}<Banner ondismiss={() => (error = '')}>The import did not start: {error}</Banner>{/if}
+  {#if error}<Banner tone={failed ? 'err' : 'warn'} ondismiss={() => (error = '')}>{error}</Banner>{/if}
 
   {#if started}
     <Panel title="This import" meta={started.found + ' found'}>

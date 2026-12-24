@@ -103,19 +103,19 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=..."}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null}`; single use |
-| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null}]` |
+| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "latest_photo": {"run_id", "photo_id"} or null, "workflow": {"id", "version", "name", "latest_version"}}]`; `name` and `latest_version` are null when the workflow no longer exists |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`), oldest first, and `history` (`at`, `who`, `what`), newest first |
-| `POST /projects` | `{"name"}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`) |
+| `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) under `$RECCE_PROJECTS_DIR` (default `~/Recce`); the workflow defaults to `iphone`, an unknown one is `422` |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id"}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256"}`; the preview runs after the answer |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {...}, "cameras": {...}}` | `{"ok": true}` |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path"}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use |
+| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}]}`; the engine reads JPEG, PNG and HEIC from the folder on its own computer, skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run), and ends each run. `run_id` is the first run. Each run's row in `GET /projects/{id}` carries `import`: `{"found", "stored", "duplicates", "unreadable", "failed"}`. `409` while another import runs, `422` for a folder it cannot use or an unknown workflow; a chosen workflow is recorded in each run's header |
 | `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
-| `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "..."}` | `{"job_id"}` |
+| `POST /projects/{id}/full-pass` | `{"server": "http://...", "server_token": "...", "products"?}` | `{"job_id"}`; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -123,6 +123,14 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server and null when the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first: `409` when the server in hand is another one, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
+| `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
+| `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}}]}` |
+| `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes` |
+| `POST /workflows` | `{"name", "from"?: {"id", "version"?}}` | The new workflow, a duplicate when `from` is given |
+| `PUT /workflows/{id}` | `{"name"?, "description"?, "steps"}` | The workflow as a new version, or the same one when nothing changes; `403` for a system workflow, `422` for steps that do not fit the catalogue |
+| `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects while any uses it |
+| `GET /workflows/{id}/export` | | The workflow as a JSON attachment |
+| `POST /workflows/import` | multipart: `file` | The workflow, under a new id when its own is taken; never a system workflow |
 
 ### contracts/event-stream
 
@@ -168,11 +176,11 @@ E2E-1 issues them from a pairing code as in contract 2).
 | `PUT /blobs/{sha256}` | raw bytes | `201`; the store refuses bytes whose hash differs |
 | `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing |
 | `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1"}` | `{"job_id"}` |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"photos": [{"sha256", "meta"}], "depth": [...], "preview": "<sha256 of snapshot JSON>"}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}}}` | `{"job_id"}`; `400` for targets of another shape or an unknown stage; a targeted stage waits for its nodes |
 | `GET /jobs/{job_id}` | | `{"state", "progress", "stages": [{"stage", "state", "attempts"}], "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}}`; stages in recipe order |
 | `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...]}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204` |
+| `POST /tasks/lease` | `{"agent_id"}` | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60}` or `204`; a task of a targeted stage goes only to an agent registered under a listed name |
 | `POST /tasks/{task_id}/heartbeat` | | `{"lease_s": 60}` |
 | `POST /tasks/{task_id}/complete` | `{"outputs": {"name": "<sha256>"}}` | `{"ok": true}` |
 | `POST /tasks/{task_id}/fail` | `{"error"}` | `{"ok": true}` |

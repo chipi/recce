@@ -25,6 +25,7 @@ from ..share.access import (
     remove_share_files,
 )
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
+from ..stages import STAGES
 from .config import ServerConfig
 from .coordinator import PRODUCTS, Coordinator, JobError, LeaseError
 from .store import BlobStore, HashMismatchError, is_sha256
@@ -148,6 +149,40 @@ def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, st
     return named, counts
 
 
+def _check_targets(targets: object) -> None:
+    """`{stage: [node name, ...]}`, each list with a name in it."""
+    if not isinstance(targets, dict):
+        raise ValueError("params.targets must be an object of stage to node names")
+    if unknown := sorted(set(targets) - set(STAGES)):
+        raise ValueError(f"params.targets: unknown stage {unknown}")
+    for stage, names in targets.items():
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(isinstance(n, str) and n for n in names)
+        ):
+            raise ValueError(f"params.targets[{stage}] must be a list of node names")
+
+
+def _job_settings(params: dict) -> dict:
+    """What of a job's params is about the job, not about a stage: taken out of them, so that
+    neither reaches a task's cache key."""
+    found: dict = {}
+    if "targets" in params:
+        _check_targets(params["targets"])
+        found["targets"] = params.pop("targets")
+    if "workflow" in params:
+        ref = params.pop("workflow")
+        if not (
+            isinstance(ref, dict)
+            and isinstance(ref.get("id"), str)
+            and type(ref.get("version")) is int
+        ):
+            raise ValueError("params.workflow must be an id and a version")
+        found["workflow"] = {"id": ref["id"], "version": ref["version"]}
+    return found
+
+
 def create_app(  # noqa: C901 -- one closure holds the route table
     config: ServerConfig | None = None, clock: Callable[[], float] = time.time
 ) -> FastAPI:
@@ -246,11 +281,12 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(400, "only kind=full_pass with recipe=e2e-1 is supported")
         if body.params.get("poses", "preview") not in ("preview", "prior"):
             raise HTTPException(400, "params.poses must be 'preview' or 'prior'")
+        params = dict(body.params)
         try:
+            settings = _job_settings(params)
             mesh_inputs, counts = _task_inputs(body.inputs, store)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        params = dict(body.params)
         # Photographs without depth (an action camera, a DSLR) make the dense products only.
         has_depth = bool(body.inputs.get("depth"))
         products = params.pop("products", ["mesh_textured"] if has_depth else ["mesh_dense"])
@@ -267,6 +303,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             if not products:
                 raise HTTPException(400, "without depth, ask for mesh_dense or splat")
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
+        spec |= settings
         try:
             return {"job_id": coord.create_job(spec, mesh_inputs, params)}
         except JobError as exc:

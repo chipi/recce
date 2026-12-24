@@ -5,6 +5,7 @@
   // next time it asks for work, within a few seconds.
   import { onMount } from 'svelte';
   import { api, type NodesView, type RenderNode, type ServerLink } from '#lib/api.ts';
+  import { stateWords } from '#lib/workflows.ts';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
 
@@ -31,7 +32,6 @@
     { stage: 'splat/brush', what: 'Gaussian splat (Brush, GPU)', product: 'Splat' },
     { stage: 'datasheet/full', what: 'The datasheet', product: 'Every pass' }
   ];
-  const stateWords: Record<string, string> = { idle: 'Idle', busy: 'Working', paused: 'Paused', offline: 'Offline' };
 
   async function refresh() {
     try {

@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 import trimesh
 
 from recon.stages import datasheet
@@ -34,3 +35,13 @@ def test_a_photo_only_pass_sized_by_markers_says_so(tmp_path):
     assert sheet["scale"]["markers"]["metres_per_unit"] == 0.4
     assert sheet["mesh"]["unit"] == "m"
     assert any("agree with it within 0.4%" in line for line in sheet["limits"])
+
+
+@pytest.mark.parametrize("workflow", [{"id": "drone", "version": 2}, None])
+def test_the_datasheet_says_which_workflow_made_it(tmp_path, workflow):
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    params = {"workflow": workflow} if workflow else {}
+    out = datasheet.run({"mesh_dense_glb": glb}, params, tmp_path)
+    sheet = json.loads(out["datasheet"].read_text())
+    assert sheet.get("provenance") == ({"workflow": workflow} if workflow else None)

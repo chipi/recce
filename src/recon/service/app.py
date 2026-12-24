@@ -9,7 +9,8 @@ import socket
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -32,6 +33,7 @@ from recon import __version__, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
+from recon import workflows as wf
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
 from recon.service import install
@@ -84,6 +86,7 @@ THUMB_PX = 192
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_IMPORT_PHOTOS = 5000
+MAX_WORKFLOW_BYTES = 1 << 20
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
 
@@ -120,8 +123,25 @@ class PairBody(BaseModel):
     client_name: str = "client"
 
 
+class WorkflowRef(BaseModel):
+    id: str
+    version: int | None = None  # none: the latest
+
+
 class ProjectBody(BaseModel):
     name: str
+    workflow: WorkflowRef | None = None
+
+
+class WorkflowBody(BaseModel):
+    name: str
+    source: WorkflowRef | None = Field(None, alias="from")
+
+
+class WorkflowSave(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    steps: dict
 
 
 class RunBody(BaseModel):
@@ -139,12 +159,13 @@ class FullPassBody(BaseModel):
     # Both empty: the server saved on the Nodes page (recon.service.nodes).
     server: str = ""
     server_token: str = ""
-    # mesh_textured always; mesh_dense (OpenMVS) and splat (Brush) when a node can render them.
-    products: list[str] = Field(default_factory=lambda: ["mesh_textured"])
+    # mesh_textured, mesh_dense (OpenMVS) and splat (Brush); none: the project's workflow says.
+    products: list[str] | None = None
 
 
 class ImportBody(BaseModel):
     folder: str
+    workflow: WorkflowRef | None = None  # for this import's photographs; none: the project's
 
 
 class ShareBody(BaseModel):
@@ -164,6 +185,57 @@ def _check_share_options(body: ShareBody) -> None:
         raise HTTPException(422, "only a protected share takes a password")
     if body.expires_in_s is not None and not 0 < body.expires_in_s <= 365 * 86400:
         raise HTTPException(422, "the lifetime is between 1 second and 365 days")
+
+
+@contextmanager
+def _workflow_errors() -> Iterator[None]:
+    try:
+        yield
+    except wf.UnknownWorkflowError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except wf.SystemWorkflowError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except wf.WorkflowError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _chosen(workflows: wf.WorkflowStore, ref: WorkflowRef | None) -> dict | None:
+    """The workflow a request body names, with its version pinned; 422 when there is none."""
+    if ref is None:
+        return None
+    try:
+        found = workflows.get(ref.id, ref.version)
+    except wf.WorkflowError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"id": found["id"], "version": found["version"]}
+
+
+def _described(workflows: wf.WorkflowStore, row: dict) -> dict:
+    """A project's row or detail with its workflow's names; both null when it is gone."""
+    ref = row["workflow"]
+    try:
+        latest = workflows.get(ref["id"])
+    except wf.UnknownWorkflowError:
+        return row
+    try:
+        name = workflows.get(ref["id"], ref["version"])["name"]
+    except wf.UnknownWorkflowError:
+        name = latest["name"]
+    row["workflow"] = {**ref, "name": name, "latest_version": latest["version"]}
+    return row
+
+
+def _from_workflow(workflows: wf.WorkflowStore, ref: dict) -> tuple[list[str], dict]:
+    """A full pass's products and job params from the project's workflow at its version."""
+    try:
+        resolved = wf.resolve(workflows.get(ref["id"], ref["version"]))
+    except wf.WorkflowError as exc:
+        raise HTTPException(
+            409, f"the project's workflow cannot be used ({exc}): choose another"
+        ) from exc
+    products, targets = wf.products_and_targets(resolved)
+    params = {**resolved["fused"]["settings"], "workflow": ref}
+    return products, params | ({"targets": targets} if targets else {})
 
 
 def _num(d: dict, key: str) -> float:
@@ -374,6 +446,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     store = ProjectStore(projects_dir)
+    workflows = wf.WorkflowStore(store.root)
     auth = Auth(store.root / ".studio" / "tokens.json", launch_token, clock)
     bus = EventBus()
     factory = preview_factory or default_preview_factory
@@ -472,11 +545,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/projects")
     def list_projects() -> list[dict]:
-        return [p.summary() for p in store.list()]
+        return [_described(workflows, p.summary()) for p in store.list()]
 
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
-        return project_of(project_id).detail()
+        return _described(workflows, project_of(project_id).detail())
 
     # The catalog (owner, 2026-12-24): rename, tag, archive, delete, export and import.
 
@@ -484,15 +557,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         name: str | None = None
         tags: list[str] | None = None
         archived: bool | None = None
+        workflow: WorkflowRef | None = None
 
     @protected.patch("/projects/{project_id}")
     def project_edit(project_id: str, body: ProjectEdit) -> dict:
         project = project_of(project_id)
+        chosen = _chosen(workflows, body.workflow)
         try:
-            project.update_meta(body.name, body.tags, body.archived)
+            project.update_meta(body.name, body.tags, body.archived, chosen)
         except ProjectError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return project.summary()
+        return _described(workflows, project.summary())
 
     @protected.delete("/projects/{project_id}")
     def project_delete(project_id: str, confirm: str = "") -> dict:
@@ -629,12 +704,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise HTTPException(422, str(exc)) from exc
         finally:
             tmp.unlink(missing_ok=True)
-        return project.summary()
+        return _described(workflows, project.summary())
 
     @protected.post("/projects")
     def create_project(body: ProjectBody) -> dict:
+        chosen = _chosen(workflows, body.workflow)
         try:
-            return {"id": store.create(body.name).id}
+            return {"id": store.create(body.name, chosen).id}
         except ProjectError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -811,6 +887,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         files = sorted(found, key=lambda p: p.name)[:MAX_IMPORT_PHOTOS]
         if not files:
             raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG or HEIC)")
+        chosen = _chosen(workflows, body.workflow)
         groups = group_runs(files, {p: capture_time(p) for p in files})
         rt = runtime(project)
         if not rt.import_lock.acquire(blocking=False):
@@ -828,6 +905,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     header["undated"] = True
                 else:
                     header["captured"] = {"from": iso(group["from"]), "to": iso(group["to"])}
+                if chosen:
+                    header["workflow"] = chosen
                 run_id = project.create_run("capture_set", "import", header)
                 project.log(f"started run {run_id}; importing from {folder}, no pose convention")
                 rt.submit_start(run_id, header)
@@ -862,6 +941,89 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt = runtime(project_of(project_id))
         seq = bus.last_seq(project_id)
         return {**rt.gaps(), "seq": seq}
+
+    # Workflows (recon.workflows): the system set and a person's own.
+
+    def used_by() -> dict[str, dict[str, list[dict]]]:
+        out: dict[str, dict[str, list[dict]]] = {}
+        for p in store.list():
+            versions = out.setdefault(p.workflow["id"], {})
+            versions.setdefault(str(p.workflow["version"]), []).append({"id": p.id, "name": p.name})
+        return out
+
+    def one_workflow(wid: str, version: int | None = None) -> dict:
+        doc = workflows.get(wid, version)
+        keys = ("id", "name", "system", "version", "description", "based_on")
+        return {
+            **{k: doc[k] for k in keys},
+            "versions": workflows.versions(wid),
+            "steps": wf.resolve(doc),
+        }
+
+    @protected.get("/workflows")
+    def workflow_list() -> dict:
+        uses = used_by()
+        keys = ("id", "name", "system", "version", "description")
+        return {
+            "catalogue": wf.catalogue(),
+            "workflows": [
+                {**{k: w[k] for k in keys}, "used_by": uses.get(w["id"], {})}
+                for w in workflows.latest()
+            ],
+        }
+
+    @protected.post("/workflows")
+    def workflow_create(body: WorkflowBody) -> dict:
+        source = _chosen(workflows, body.source)
+        with _workflow_errors():
+            return one_workflow(workflows.create(body.name, source)["id"])
+
+    @protected.post("/workflows/import")
+    async def workflow_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
+        data = await file.read(MAX_WORKFLOW_BYTES + 1)
+        if len(data) > MAX_WORKFLOW_BYTES:
+            raise HTTPException(422, "a workflow file is at most 1 MB")
+        try:
+            doc = json.loads(data)
+        except ValueError as exc:
+            raise HTTPException(422, f"not a JSON file: {exc}") from exc
+        with _workflow_errors():
+            return one_workflow(workflows.import_document(doc)["id"])
+
+    @protected.get("/workflows/{workflow_id}")
+    def workflow_get(workflow_id: str, version: int | None = None) -> dict:
+        with _workflow_errors():
+            return one_workflow(workflow_id, version)
+
+    @protected.put("/workflows/{workflow_id}")
+    def workflow_save(workflow_id: str, body: WorkflowSave) -> dict:
+        with _workflow_errors():
+            workflows.save(workflow_id, body.steps, body.name, body.description)
+            return one_workflow(workflow_id)
+
+    @protected.delete("/workflows/{workflow_id}")
+    def workflow_delete(workflow_id: str) -> dict:
+        with _workflow_errors():
+            if not workflows.get(workflow_id)["system"]:
+                using = [p.name for p in store.list() if p.workflow["id"] == workflow_id]
+                if using:
+                    raise HTTPException(
+                        409,
+                        f"the workflow is used by {', '.join(using)}: move them to another first",
+                    )
+            workflows.delete(workflow_id)
+        return {"deleted": workflow_id}
+
+    @protected.get("/workflows/{workflow_id}/export")
+    def workflow_export(workflow_id: str, version: int | None = None) -> Response:
+        with _workflow_errors():
+            doc = workflows.export(workflow_id, version)
+        name = f"{doc['id']}.recce-workflow.json"
+        return Response(
+            json.dumps(doc, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     # The Recce server and its render nodes (recon.service.nodes)
 
@@ -1015,6 +1177,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         control: jobs_mod.JobControl,
         products: list[str] | None = None,
         resume: str | None = None,
+        params: dict | None = None,
     ):
         """Run a full pass, or with `resume` (the server's job id) follow one already started."""
         project, rt, job_id = control.project, control.rt, control.job_id
@@ -1059,6 +1222,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     products=products,
                     on_started=lambda sj: control.posted(client, sj, notices),
                     check=control.check,
+                    params=params,
                 )
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
@@ -1106,10 +1270,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, "the project has no photographs")
         if project.running_job():
             raise HTTPException(409, "a job is already running for this project")
+        ref = dict(project.workflow)
+        products, params = _from_workflow(workflows, ref)
         rt = runtime(project)
         rt.server = (body.server, body.server_token)
-        job_id = project.create_job("full_pass", body.server)
-        start_job(project, rt, job_id, body.server, body.server_token, products=body.products)
+        job_id = project.create_job("full_pass", body.server, ref)
+        start_job(
+            project,
+            rt,
+            job_id,
+            body.server,
+            body.server_token,
+            products=products if body.products is None else body.products,
+            params=params,
+        )
         return {"job_id": job_id}
 
     @protected.get("/projects/{project_id}/jobs")

@@ -46,7 +46,7 @@ create table if not exists reconstructions (
 );
 create table if not exists jobs (
   id text primary key, kind text not null, state text not null, progress real not null,
-  result text, error text, created_at text not null, server text, stages text
+  result text, error text, created_at text not null, server text, stages text, workflow text
 );
 create table if not exists shares (
   id text primary key, url text not null, kind text not null, created_at text not null,
@@ -59,9 +59,11 @@ create table if not exists history (
 
 # Columns added after the first catalogs were made: table -> column -> declaration.
 _ADDED_COLUMNS = {
-    "jobs": {"stages": "text", "server_job": "text"},
+    "jobs": {"stages": "text", "server_job": "text", "workflow": "text"},
     "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
 }
+# What a project made before workflows was made with, and what a new one gets unless told.
+DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
 _migrated: set[tuple[str, int]] = set()
 _migrated_lock = threading.Lock()
 
@@ -95,6 +97,16 @@ def _import_summary(header: str | None) -> dict:
     return {"import": found} if isinstance(found, dict) else {}
 
 
+def _workflow_ref(found: object) -> dict:
+    if (
+        isinstance(found, dict)
+        and isinstance(found.get("id"), str)
+        and type(found.get("version")) is int
+    ):
+        return {"id": found["id"], "version": found["version"]}
+    return dict(DEFAULT_WORKFLOW)
+
+
 class Project:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -106,6 +118,7 @@ class Project:
         # project without deleting it.
         self.tags: list[str] = list(meta.get("tags") or [])
         self.archived: bool = bool(meta.get("archived", False))
+        self.workflow: dict = _workflow_ref(meta.get("workflow"))
         self._lock = threading.Lock()
         self._migrate()
 
@@ -174,6 +187,8 @@ class Project:
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
             "thumbnail": self.thumbnail_at(),
+            # The names are the workflow store's to give; the project holds only the reference.
+            "workflow": {**self.workflow, "name": None, "latest_version": None},
         }
 
     @property
@@ -200,7 +215,11 @@ class Project:
         return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def update_meta(
-        self, name: str | None = None, tags: list[str] | None = None, archived: bool | None = None
+        self,
+        name: str | None = None,
+        tags: list[str] | None = None,
+        archived: bool | None = None,
+        workflow: dict | None = None,
     ) -> None:
         """Rename, retag, archive or reopen; written whole, so a reader never sees half."""
         path = self.recce_dir / "project.json"
@@ -222,6 +241,9 @@ class Project:
             meta["tags"] = self.tags = clean
         if archived is not None:
             meta["archived"] = self.archived = archived
+        if workflow is not None:
+            meta["workflow"] = self.workflow = _workflow_ref(workflow)
+            self.log(f"workflow: {workflow['id']} version {workflow['version']}")
         atomic_write(path, json.dumps(meta, indent=2).encode())
         self.log(f"catalog: name={self.name!r} tags={self.tags} archived={self.archived}")
 
@@ -472,13 +494,13 @@ class Project:
 
     # jobs and shares
 
-    def create_job(self, kind: str, server: str) -> str:
+    def create_job(self, kind: str, server: str, workflow: dict | None = None) -> str:
         job_id = new_id("job")
         with self.db() as conn:
             conn.execute(
-                "insert into jobs (id, kind, state, progress, created_at, server)"
-                " values (?, ?, 'queued', 0, ?, ?)",
-                (job_id, kind, now_iso(), server),
+                "insert into jobs (id, kind, state, progress, created_at, server, workflow)"
+                " values (?, ?, 'queued', 0, ?, ?, ?)",
+                (job_id, kind, now_iso(), server, json.dumps(workflow) if workflow else None),
             )
         return job_id
 
@@ -701,7 +723,7 @@ class ProjectStore:
         project.log(f"imported from an export as {project.id}")
         return project
 
-    def create(self, name: str) -> Project:
+    def create(self, name: str, workflow: dict | None = None) -> Project:
         name = name.strip()
         if not name or len(name) > 200:
             raise ProjectError("name must be 1 to 200 characters")
@@ -721,6 +743,7 @@ class ProjectStore:
             "purpose": "measurement",
             "stays_home": True,
             "default_workflow": None,
+            "workflow": _workflow_ref(workflow),
             "frame": {"id": None, "georeference": None},
         }
         (staging / "recce" / "project.json").write_text(json.dumps(meta, indent=2))

@@ -219,6 +219,7 @@ def run_full_pass(
     products: list[str] | None = None,
     on_started: Callable[[str], None] | None = None,
     check: Callable[[], None] | None = None,
+    params: dict | None = None,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
@@ -234,7 +235,7 @@ def run_full_pass(
         "kind": "full_pass",
         "inputs": inputs,
         "recipe": RECIPE,
-        "params": {**FUSION_PARAMS, "products": wanted},
+        "params": {**FUSION_PARAMS, **(params or {}), "products": wanted},
     }
     resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):

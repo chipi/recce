@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type ProjectRow } from '#lib/api.ts';
+  import { api, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
+  import { defaultWorkflowId } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
   import { lazyThumb, thumbCache, type ThumbCache } from '#lib/thumbs.ts';
   import { when } from '#lib/stats.ts';
@@ -28,7 +29,10 @@
   let tag = $state<string | null>(null);
   let sortBy = $state<'recent' | 'name'>('recent');
   let menu = $state<string | null>(null);
-  let dialog = $state<{ kind: 'rename' | 'tags' | 'delete'; p: ProjectRow; value: string } | null>(null);
+  let dialog = $state<{ kind: 'rename' | 'tags' | 'delete' | 'workflow'; p: ProjectRow; value: string } | null>(null);
+  let workflows = $state<WorkflowSummary[]>([]);
+  let workflowError = $state('');
+  let workflow = $state('');
   let busy = $state('');
   let importInput = $state<HTMLInputElement>();
   const allTags = $derived([...new Set(rows.flatMap((p) => p.tags ?? []))].sort((a, b) => a.localeCompare(b)));
@@ -53,6 +57,7 @@
     dialog = null;
     if (d.kind === 'rename') await act(() => api.editProject(d.p.id, { name: d.value }), 'Rename');
     else if (d.kind === 'tags') await act(() => api.editProject(d.p.id, { tags: d.value.split(',') }), 'Tags');
+    else if (d.kind === 'workflow') await act(() => api.editProject(d.p.id, { workflow: { id: d.value } }), 'Workflow');
     else await act(() => api.deleteProject(d.p.id, d.value), 'Delete');
   }
   async function importFile(e: Event) {
@@ -74,9 +79,19 @@
       loaded = true;
     }
   }
+  async function loadWorkflows() {
+    try {
+      workflows = (await api.workflows()).workflows;
+      workflowError = '';
+      if (!workflows.some((w) => w.id === workflow)) workflow = defaultWorkflowId(workflows);
+    } catch (e) {
+      workflowError = (e as Error).message;
+    }
+  }
   $effect(() => {
     void auth.token;
     load();
+    void loadWorkflows();
   });
   // One cache per project: each card shows that project's latest photograph.
   const caches = new Map<string, ThumbCache>();
@@ -93,7 +108,7 @@
     e.preventDefault();
     if (!name.trim()) return;
     try {
-      const { id } = await api.createProject(name.trim());
+      const { id } = await api.createProject(name.trim(), workflow ? { id: workflow } : undefined);
       name = '';
       await goto(`/projects/${id}`);
     } catch (err) {
@@ -172,12 +187,26 @@
     </Banner>
   {/if}
 
+  {#if workflowError}
+    <Banner tone="warn">
+      The workflows did not load: {workflowError}
+      {#snippet action()}<button class="btn small" onclick={loadWorkflows}>Try again</button>{/snippet}
+    </Banner>
+  {/if}
+
   <div class="grid">
     <form class="card new" onsubmit={create}>
       <span class="tile add"><Icon of={Plus} size={28} /></span>
       <label class="field">New project
         <input class="input" placeholder="Name of the place" bind:value={name} />
       </label>
+      {#if workflows.length}
+        <label class="field">Workflow
+          <select class="input" bind:value={workflow}>
+            {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
       <button class="btn primary" type="submit" disabled={!name.trim()}>Create project</button>
     </form>
 
@@ -188,6 +217,7 @@
         <div class="menu" role="menu">
           <button role="menuitem" onclick={() => ((dialog = { kind: 'rename', p, value: p.name }), (menu = null))}>Rename</button>
           <button role="menuitem" onclick={() => ((dialog = { kind: 'tags', p, value: (p.tags ?? []).join(', ') }), (menu = null))}>Tags</button>
+          {#if workflows.length}<button role="menuitem" onclick={() => ((dialog = { kind: 'workflow', p, value: p.workflow?.id ?? '' }), (menu = null))}>Workflow…</button>{/if}
           <button role="menuitem" onclick={() => act(() => api.editProject(p.id, { archived: !p.archived }), p.archived ? 'Reopen' : 'Archive')}>{p.archived ? 'Reopen' : 'Archive'}</button>
           <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, true), 'Export')}>Export with results</button>
           <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, false), 'Export')}>Export photographs only</button>
@@ -207,6 +237,7 @@
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
         </span>
+        {#if p.workflow}<span class="flow">Workflow: {p.workflow.name}</span>{/if}
         {#if p.tags?.length || p.has_full_pass || p.archived}
           <span class="badges">
             {#if p.has_full_pass}<span class="badge ok">full pass</span>{/if}
@@ -227,14 +258,21 @@
         <label class="field">New name<input class="input" required bind:value={dialog.value} /></label>
       {:else if dialog.kind === 'tags'}
         <label class="field">Tags, separated by commas<input class="input" placeholder="home, lidar, gopro" bind:value={dialog.value} /></label>
+      {:else if dialog.kind === 'workflow'}
+        <label class="field">Workflow of {dialog.p.name}
+          <select class="input" required bind:value={dialog.value}>
+            {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+          </select>
+        </label>
+        <p class="note">Results already made stay as they are until the project is run again.</p>
       {:else}
         <p>Delete <b>{dialog.p.name}</b>? It leaves the Studio; its folder moves to the trash folder in the projects folder, where it can be recovered by hand.</p>
         <label class="field">Type its name to confirm<input class="input" required bind:value={dialog.value} /></label>
       {/if}
       <div class="acts">
         <button class="btn" type="button" onclick={() => (dialog = null)}>Cancel</button>
-        <button class={['btn', dialog.kind === 'delete' ? 'danger' : 'primary']} type="submit" disabled={dialog.kind === 'delete' && dialog.value !== dialog.p.name}>
-          {dialog.kind === 'rename' ? 'Rename' : dialog.kind === 'tags' ? 'Save tags' : 'Delete'}
+        <button class={['btn', dialog.kind === 'delete' ? 'danger' : 'primary']} type="submit" disabled={(dialog.kind === 'delete' && dialog.value !== dialog.p.name) || (dialog.kind === 'workflow' && (!dialog.value || dialog.value === dialog.p.workflow?.id))}>
+          {dialog.kind === 'rename' ? 'Rename' : dialog.kind === 'tags' ? 'Save tags' : dialog.kind === 'workflow' ? 'Change workflow' : 'Delete'}
         </button>
       </div>
     </form>
@@ -269,6 +307,7 @@
   .menu button { text-align: left; font: inherit; font-size: 13px; padding: 6px 10px; border: 0; background: transparent; color: var(--text); border-radius: var(--r-1); cursor: pointer; }
   .menu button:hover { background: var(--bg-hover); }
   .menu .danger, .btn.danger { color: var(--error-ink); }
+  .flow { font-size: var(--fs-sm); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badges { display: flex; flex-wrap: wrap; gap: 4px; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }
   .badge.ok { color: var(--truth-ink); border-color: var(--truth); }

@@ -151,6 +151,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
             }
         )
+    if params.get("workflow"):
+        sheet["provenance"] = {"workflow": params["workflow"]}
     if sfm:
         sheet["sfm"] = sfm
     if "frame" in snapshot:

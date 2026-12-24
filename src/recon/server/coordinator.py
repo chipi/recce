@@ -221,6 +221,7 @@ class Coordinator:
                 able = [
                     n["name"] for n in nodes
                     if row["stage"] in n["stages"]
+                    and self._targeted(row, n["name"])
                     and (n["memory_gb"] is None or need <= n["memory_gb"])
                 ]  # fmt: skip
                 out.append({"job_id": row["job_id"], "stage": row["stage"],
@@ -285,7 +286,9 @@ class Coordinator:
         # A dense product nobody can render is refused now rather than left waiting; the textured
         # mesh's stages run anywhere and may wait for the first agent to pair.
         heavy = [s for s in recipe_stages(spec) if s not in RECIPE_E2E1_STAGES]
-        missing = [s for s in heavy if s not in self.offered_stages()]
+        # A stage aimed at named nodes waits for them: they may be off now.
+        offered = self.offered_stages() | set(spec.get("targets", ()))
+        missing = [s for s in heavy if s not in offered]
         if missing:
             raise JobError(f"no paired render agent can run {', '.join(missing)}")
         job_id = _new_id("job")
@@ -409,6 +412,12 @@ class Coordinator:
         photos = (json.loads(job["spec"]).get("counts") or {}).get("photos", 0) if job else 0
         return STAGES[row["stage"]].memory_gb(photos)
 
+    def _targeted(self, row: sqlite3.Row, agent_name: str) -> bool:
+        """Whether the task's job lets the node of this name run its stage."""
+        job = self._db.execute("SELECT spec FROM jobs WHERE job_id=?", (row["job_id"],)).fetchone()
+        names = json.loads(job["spec"]).get("targets", {}).get(row["stage"]) if job else None
+        return names is None or agent_name in names
+
     def lease(self, agent_id: str) -> dict[str, Any] | None:
         with self._lock, self._db:
             agent = self._db.execute(
@@ -436,6 +445,8 @@ class Coordinator:
             memory = agent["memory_gb"]
             for row in rows:
                 if row["stage"] not in stages or not backends & set(STAGES[row["stage"]].backends):
+                    continue
+                if not self._targeted(row, agent["name"]):
                     continue
                 if memory is not None and self._need_gb(row) > memory:
                     continue  # RFC-0020: never more than the agent's owner allows
@@ -618,5 +629,9 @@ class Coordinator:
         for name in ("mesh_dense_glb", "splat_ply", "sfm_stats"):
             if name in merged:
                 inputs[name] = merged[name]
-        seq = len(recipe_stages(json.loads(job["spec"]))) - 1
-        self._add_task(job_id, seq, "datasheet/full", inputs, base["params"])
+        spec = json.loads(job["spec"])
+        params = dict(base["params"])
+        if "workflow" in spec:
+            params["workflow"] = spec["workflow"]
+        seq = len(recipe_stages(spec)) - 1
+        self._add_task(job_id, seq, "datasheet/full", inputs, params)

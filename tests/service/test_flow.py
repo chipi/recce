@@ -29,6 +29,12 @@ def test_project_folder_follows_rc03(client, tmp_path):
             "updated_at": listed[0]["updated_at"],
             "has_full_pass": False,
             "thumbnail": None,
+            "workflow": {
+                "id": "iphone",
+                "version": 1,
+                "name": "iPhone with LiDAR",
+                "latest_version": 1,
+            },
         }
     ]
     assert client.post(f"{API}/projects", json={"name": "   "}).status_code == 422
