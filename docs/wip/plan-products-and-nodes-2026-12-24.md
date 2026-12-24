@@ -156,3 +156,29 @@ open edges, 12 tracking disagreements, 30 far and 10 single-view parts; on the d
 capture stayed at one height. Not yet seen on the phone: the X3 Studio the phone pairs with runs
 the code from before this step, and deploying it is the owner's go.
 
+
+## Requests queued from the owner's review (2026-12-24, midday)
+
+In the order they came; each becomes a step with its own gate.
+
+1. **Notifications in the Studio:** a job done or failed, a node offline or back, a run's matching
+   caught up, a product nobody can render; shown in the Studio, kept as a list.
+2. **Projects as a catalog** (like Lightroom's): name, tag, close, delete and other actions on a
+   page of their own.
+3. **The phone's project list:** a few recent projects, a new one, and a button to find others;
+   less text.
+4. **Runs that do not belong:** a run is checked against the project (photographs matched, where
+   the phone thinks it is); one that shares nothing asks whether it is a new place; a run of the
+   same place from another session is aligned by its photographs, and the phone keeps ARKit's
+   world map between sessions. Today runs in one app session share ARKit's world; across sessions
+   they do not, and nothing detects a run of another room.
+5. **Captures without depth** (GoPro, DSLR): `sfm/colmap` from the photographs alone (no device
+   poses), then the dense mesh and the splat from it; the textured LiDAR mesh is offered only
+   when the photographs carry depth; lens correction for wide and fisheye lenses; scale.
+6. **Jobs that survive failures:** checkpoints inside a long stage (Brush saves and resumes from a
+   step), a Retry in the Studio; the Studio following a job again after it restarts (done: the
+   server's job id is recorded).
+7. **Observability with OpenTelemetry:** nodes and the server send logs, metrics and traces
+   (OTLP); the Studio has a small log and trace viewer by node, job and stage; one setting sends
+   it all to Grafana with VictoriaLogs and VictoriaMetrics where there is one.
+8. **The phone's photographs upright,** as the Studio's are now.
