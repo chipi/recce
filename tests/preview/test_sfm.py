@@ -76,3 +76,33 @@ def test_the_vertical_comes_from_level_camera_axes():
         rotations.append(np.stack([x, np.cross(fwd, x), fwd]))
     turn = sfm.upright_rotation(rotations)
     assert np.allclose(turn, np.eye(3), atol=1e-6)
+
+
+def test_markers_seen_in_a_photo_only_model_give_it_metres(tmp_path, monkeypatch):
+    """With printed markers in view the model comes out in metres (recon.markers). The synthetic
+    scene holds no sheet, so the markers' corners are given in model units."""
+    import pycolmap
+
+    from recon import markers
+
+    images = [sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(sc.arc_centre(az)))
+              for i, az in enumerate(range(0, 80, 10))]  # fmt: skip
+    assert sfm.build_from_images(images, tmp_path / "plain", features=2000)["scale"] == "arbitrary"
+
+    def found(projections, images, min_views=3):
+        side = markers.SIDE_MM / 1000 / 0.5  # the sheet in a model where one unit is 0.5 m
+        bar = markers.BAR_MM / 1000 / 0.5
+        square = np.array([[0, 0, 0], [side, 0, 0], [side, side, 0], [0, side, 0]], float)
+        return markers.Found({0: square, 1: np.add(square, [0, bar, 0])}, {0: 5, 1: 5})
+
+    monkeypatch.setattr(markers, "locate", found)
+    sized = sfm.build_from_images(images, tmp_path / "sized", features=2000)
+    assert sized["scale"] == "scaled-by-markers"
+    assert abs(sized["markers"]["metres_per_unit"] - 0.5) < 1e-6
+    assert set(sized["markers"]["reference_points"]) == {"0", "1"}
+    # Every copy of the model was scaled alike: the plain model, the undistorted one, the text.
+    a = pycolmap.Reconstruction(tmp_path / "sized" / "sparse" / "0")
+    b = pycolmap.Reconstruction(tmp_path / "sized" / "undistorted" / "sparse_txt")
+    ca = sorted(np.linalg.norm(img.projection_center()) for img in a.images.values())
+    cb = sorted(np.linalg.norm(img.projection_center()) for img in b.images.values())
+    assert np.allclose(ca, cb, atol=1e-6)

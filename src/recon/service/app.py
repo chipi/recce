@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from recon import __version__
+from recon import __version__, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon.project import Project, ProjectError, ProjectStore, new_id
@@ -504,6 +504,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             rt.shutdown()
         moved = store.remove(project.id)
         return {"deleted": project.id, "kept_in": str(moved)}
+
+    # Scale markers to print (recon.markers): each sheet a fresh pair of IDs, so sheets in one
+    # scene never share an ID; 25 sheets before the 4x4 dictionary's 50 IDs run out.
+    @protected.get("/markers/sheet.pdf")
+    def marker_sheet(first: int | None = None) -> Response:
+        if first is None:
+            counter = store.root / ".studio" / "marker-sheets"
+            counter.parent.mkdir(parents=True, exist_ok=True)
+            used = int(counter.read_text() or 0) if counter.is_file() else 0
+            first = (2 * used) % 50
+            counter.write_text(str(used + 1))
+        if first < 0 or first > 48 or first % 2:
+            raise HTTPException(422, "first must be an even ID from 0 to 48")
+        return Response(
+            markers.sheet_pdf(first),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="recce-markers-{first}.pdf"'},
+        )
 
     # The project's picture: the Studio takes it from the 3D view once a model is on screen.
     thumbnail_max = 2 << 20

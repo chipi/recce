@@ -43,30 +43,50 @@ def _surface(inputs: dict[str, Path]) -> trimesh.Trimesh:
     return trimesh.Trimesh()
 
 
+def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str, list[str]]:
+    """The scale state, and the limits a reader is told about the size and the source."""
+    if from_photos:
+        state = sfm.get("scale", "arbitrary")
+    else:
+        state = snapshot.get("scale_state", "arbitrary")
+    by_markers = sfm.get("markers") if state == "scaled-by-markers" else None
+    source = _SOURCE_LIMIT[from_photos]
+    if by_markers:
+        source = "Built from the photographs alone, sized by printed markers; surfaces without "
+        source += "texture are missing."
+    limits = ["Coverage was not computed in this pass.", source]
+    if by_markers and by_markers.get("check") is not None:
+        limits.append(
+            f"Scale from {by_markers['markers']} printed markers ({by_markers['from']}); the "
+            f"markers' sides agree with it within {by_markers['check'] * 100:.1f}%."
+        )
+    elif state != "arbitrary":
+        limits.append("No accuracy check: no reference or check points were given.")
+    return state, limits
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
     counts = params.get("counts", {})
     fusion = params.get("fusion") or {}
     from_photos = "mesh_ply" not in inputs  # no depth: the photographs alone
-    state = "arbitrary" if from_photos else snapshot.get("scale_state", "arbitrary")
+    sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
+    state, limits = _scale_and_limits(from_photos, sfm, snapshot)
     mesh = _surface(inputs)
     verts = np.asarray(mesh.vertices) if len(mesh.vertices) else np.zeros((1, 3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
-    sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
     if from_photos and "images" in sfm:
         registered = int(sfm["images"])  # the preview places nothing without depth; COLMAP did
     metric = state.startswith("metric") or state == "scaled-by-markers"
-    limits = ["Coverage was not computed in this pass.", _SOURCE_LIMIT[from_photos]]
-    if state != "arbitrary":
-        limits.append("No accuracy check: no reference or check points were given.")
 
     sheet: dict[str, Any] = {
         "datasheet": 1,
         "reconstruction": "rec-" + str(params.get("job_id", "unknown")).removeprefix("job-"),
         "kind": "full",
         "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "scale": {"state": state, "statement": STATEMENTS.get(state, "Size unknown.")},
+        "scale": {"state": state, "statement": STATEMENTS.get(state, "Size unknown.")}
+        | ({"markers": sfm["markers"]} if sfm.get("markers") else {}),
         "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},
         "mesh": {
             "vertices": len(verts),

@@ -305,6 +305,15 @@ export const api = {
     return await res.blob();
   },
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
+  /** A sheet of scale markers (recon.markers), opened for printing; each sheet a new pair of IDs. */
+  async markerSheet(first?: number) {
+    const q = first === undefined ? '' : `?first=${first}`;
+    const res = await fetch(`${API_BASE}/markers/sheet.pdf${q}`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    const url = URL.createObjectURL(await res.blob());
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  },
   setThumbnail: (id: string, jpeg: Blob) =>
     fetch(`${API_BASE}/projects/${id}/thumbnail`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
   /** The project's picture as an object URL (the bearer header rules out a plain img src). */

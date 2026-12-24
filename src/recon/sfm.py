@@ -18,6 +18,7 @@ import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
+from recon import markers
 from recon.preview import compute
 
 # Refine poses and triangulate again this many times: each round lets tracks the device's pose noise
@@ -205,6 +206,34 @@ def _make_upright(rec: pycolmap.Reconstruction) -> None:
     rec.transform(pycolmap.Sim3d(1.0, pycolmap.Rotation3d(turn), -centre))
 
 
+def _scale_by_markers(out: Path) -> dict | None:
+    """Printed markers in the undistorted photographs give the model metres (recon.markers): the
+    model in `out` (sparse/0 and undistorted/) is scaled in place. None when no marker is seen."""
+    und = out / "undistorted"
+    rec = pycolmap.Reconstruction(und / "sparse")
+    projections, images = {}, {}
+    for img in rec.images.values():
+        k = rec.cameras[img.camera_id].calibration_matrix()
+        projections[img.name] = k @ img.cam_from_world().matrix()
+        images[img.name] = und / "images" / img.name
+    found = markers.locate(projections, images)
+    got = markers.scale(found)
+    if got is None:
+        return None
+    factor = got["metres_per_unit"]
+    sim = pycolmap.Sim3d(factor, pycolmap.Rotation3d(np.eye(3)), np.zeros(3))
+    rec.transform(sim)
+    rec.write(und / "sparse")
+    rec.write_text(und / "sparse_txt")
+    model = pycolmap.Reconstruction(out / "sparse" / "0")
+    model.transform(sim)
+    model.write(out / "sparse" / "0")
+    got["reference_points"] = {
+        str(mid): (c.mean(axis=0) * factor).round(4).tolist() for mid, c in found.corners.items()
+    }
+    return got
+
+
 def build_from_images(
     images: list[Path], out: Path, features: int = 8000, sequential_over: int = 150
 ) -> dict:
@@ -262,9 +291,16 @@ def build_from_images(
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
+    by_markers = _scale_by_markers(out)
+    if by_markers is not None:
+        rec = pycolmap.Reconstruction(out / "sparse" / "0")
     cams = [
         {"model": c.model.name, "params": [round(p, 2) for p in c.params]}
         for c in rec.cameras.values()
     ]
-    return {**stats(rec), "photos": len(images), "models": len(models), "cameras": cams,
-            "scale": "arbitrary"}  # fmt: skip
+    scale = (
+        {"scale": "scaled-by-markers", "markers": by_markers}
+        if by_markers
+        else {"scale": "arbitrary"}
+    )
+    return {**stats(rec), "photos": len(images), "models": len(models), "cameras": cams, **scale}

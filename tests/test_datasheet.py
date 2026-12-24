@@ -19,3 +19,18 @@ def test_a_photo_only_pass_counts_what_colmap_registered(tmp_path):
     )
     sheet = json.loads(next(iter(out.values())).read_text())
     assert sheet["registration"] == {"photos": 89, "registered": 88}
+
+
+def test_a_photo_only_pass_sized_by_markers_says_so(tmp_path):
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    stats = tmp_path / "sfm.json"
+    stats.write_text(json.dumps({"images": 40, "scale": "scaled-by-markers", "markers": {
+        "metres_per_unit": 0.4, "spread": None, "from": "bars", "bars": 1, "markers": 2,
+        "check": 0.004}}))  # fmt: skip
+    out = datasheet.run({"mesh_dense_glb": glb, "sfm_stats": stats}, {}, tmp_path)
+    sheet = json.loads(next(iter(out.values())).read_text())
+    assert sheet["scale"]["state"] == "scaled-by-markers"
+    assert sheet["scale"]["markers"]["metres_per_unit"] == 0.4
+    assert sheet["mesh"]["unit"] == "m"
+    assert any("agree with it within 0.4%" in line for line in sheet["limits"])

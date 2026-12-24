@@ -3,7 +3,7 @@
   // around one ProjectStore. This page owns only the layout, the selection and the sheets.
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import type { Camera, Gap } from '#lib/api.ts';
+  import { api, type Camera, type Gap } from '#lib/api.ts';
   import { ProjectStore } from '#lib/project.svelte.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
@@ -112,6 +112,7 @@
   $effect(() => {
     frame.commands = [
       { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => view?.fit() },
+      { id: 'markers', label: 'Print scale markers (A4, true size)', run: () => void api.markerSheet() },
       { id: 'top', label: 'View from above', run: () => view?.viewFrom([0, 0, 1]) },
       { id: 'front', label: 'View from the front', run: () => view?.viewFrom([0, -1, 0.35]) },
       { id: 'side', label: 'View from the side', run: () => view?.viewFrom([1, 0, 0.35]) },
@@ -212,7 +213,7 @@
     {#if pickedCam}<PhotoPanel cam={pickedCam} {thumbs} onclose={() => (picked = null)} />{/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
-    <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} />
+    <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} stored={info.detail?.photo_count ?? 0} />
     <SharePanel bind:this={sharePanel} {store} />
     <DatasheetPanel {store} />
   </aside>

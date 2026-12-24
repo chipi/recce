@@ -314,3 +314,12 @@ def test_the_project_picture_is_kept_and_served(client, project):
     assert client.get(url).content == jpeg
     row = next(p for p in client.get("/api/v1/projects").json() if p["id"] == project)
     assert row["thumbnail"]
+
+
+def test_marker_sheets_are_pdfs_with_fresh_ids(client):
+    first = client.get("/api/v1/markers/sheet.pdf")
+    second = client.get("/api/v1/markers/sheet.pdf")
+    assert first.content.startswith(b"%PDF") and first.headers["content-type"] == "application/pdf"
+    assert "recce-markers-0.pdf" in first.headers["content-disposition"]
+    assert "recce-markers-2.pdf" in second.headers["content-disposition"]
+    assert client.get("/api/v1/markers/sheet.pdf?first=3").status_code == 422

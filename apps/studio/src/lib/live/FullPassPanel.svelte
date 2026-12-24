@@ -11,8 +11,12 @@
   let {
     store,
     open = $bindable(false),
-    extras = $bindable<string[]>([])
-  }: { store: ProjectStore; open?: boolean; extras?: string[] } = $props();
+    extras = $bindable<string[]>([]),
+    stored = 0
+  }: { store: ProjectStore; open?: boolean; extras?: string[]; stored?: number } = $props();
+  // Imported photographs the preview cannot place still make a full pass (from the photographs
+  // alone), so a stored photograph is enough to start one.
+  const photographs = $derived(Math.max(store.s.received, stored));
   // Beyond the textured mesh, which every pass makes; each runs on a node that can (RFC-0020).
   const optional = [
     { id: 'mesh_dense', label: 'Dense mesh', note: 'OpenMVS: sharp where photographs overlap; holes on blank surfaces.' },
@@ -124,7 +128,8 @@
     </form>
   {:else}
     <div class="acts">
-      <button class="btn primary" onclick={() => (open = true)} disabled={busy || !store.s.received}><Icon of={HardDrives} />Start a full pass</button>
+      <button class="btn primary" onclick={() => (open = true)} disabled={busy || !photographs}><Icon of={HardDrives} />Start a full pass</button>
+      <button class="btn" onclick={() => api.markerSheet().catch((e) => (error = (e as Error).message))} title="A sheet of two markers 150 mm apart: lay it in view and the model comes out in metres">Print scale markers</button>
     </div>
   {/if}
   {#if error}<p class="note err">{error}</p>{/if}
