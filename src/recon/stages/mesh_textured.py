@@ -16,6 +16,7 @@ The mesh is decimated first (`target_faces`), so the file opens on a phone: 400,
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -69,8 +70,13 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         )
         return {"texture_stats": stats_path}
 
-    mesh = o3d.io.read_triangle_mesh(str(inputs["mesh_ply"]))
+    # An agent stores inputs by hash without a suffix, and Open3D reads by suffix.
+    ply = workdir / "fused.ply"
+    shutil.copyfile(inputs["mesh_ply"], ply)
+    mesh = o3d.io.read_triangle_mesh(str(ply))
     fused_faces = len(mesh.triangles)
+    if fused_faces == 0:
+        raise ValueError("the fused mesh has no faces")
     target = int(params.get("target_faces", DEFAULT_TARGET_FACES))
     if target and fused_faces > target:
         mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target)

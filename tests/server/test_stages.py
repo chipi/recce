@@ -190,3 +190,16 @@ def test_target_faces_decimates_before_texturing(tmp_path):
     out = _textured(tmp_path, params={"target_faces": 50})
     stats = json.loads(out["texture_stats"].read_text())
     assert stats["faces"] <= 50 < stats["fused_faces"]
+
+
+def test_the_mesh_input_has_no_file_extension_on_an_agent(tmp_path):
+    """The agent stores inputs by hash, without a suffix (found on the first full pass)."""
+    inputs = _inputs(tmp_path, with_images=True)
+    (tmp_path / "out").mkdir()
+    ply = STAGES["mesh/tsdf"].fn(inputs, {}, tmp_path / "out")["mesh_ply"]
+    bare = tmp_path / "in" / "0f3a9c"
+    bare.write_bytes(ply.read_bytes())
+    inputs["mesh_ply"] = bare
+    (tmp_path / "tex").mkdir()
+    out = STAGES["mesh/textured"].fn(inputs, {}, tmp_path / "tex")
+    assert json.loads(out["texture_stats"].read_text())["textured_share"] > 0.9
