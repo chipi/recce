@@ -123,6 +123,30 @@ struct EndRunView: View {
                     .padding(16)
                     .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 22))
                 }
+                if let advice = app.advice, !advice.items.isEmpty {
+                    HStack {
+                        Text("NEXT TIME").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
+                        Spacer()
+                        Button { Task { await app.loadAdvice() } } label: {
+                            Image(systemName: "arrow.clockwise").font(.caption)
+                        }
+                        .accessibilityLabel("Ask the Studio again")
+                    }
+                    .padding(.top, 8)
+                    ForEach(advice.items) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.title).font(.subheadline.weight(.semibold))
+                            Text(item.do).font(.footnote)
+                            Text(item.why).font(.caption).foregroundStyle(Ink.dim)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .overlay(alignment: .leading) {
+                            (item.priority == 1 ? Ink.accent : Ink.faint).frame(width: 3)
+                        }
+                        .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 18))
+                    }
+                }
                 Text("\(s?.gaps.count ?? 0) GAPS OPEN").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim).padding(.top, 8)
                 ForEach((s?.gaps ?? []).prefix(4)) { g in
                     VStack(alignment: .leading, spacing: 4) {
@@ -155,6 +179,7 @@ struct EndRunView: View {
         }
         .background(Ink.bg.ignoresSafeArea())
         .foregroundStyle(.white)
+        .task { await app.loadAdvice() }
     }
 
     private func stat(_ v: String, _ l: String) -> some View {

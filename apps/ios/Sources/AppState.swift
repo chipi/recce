@@ -34,6 +34,8 @@ final class AppState: ObservableObject {
     @Published var stage: Stage = .splash
     @Published var project: ProjectSummary?
     @Published private(set) var summary: RunSummary?
+    /// The Studio's advice for the next capture, loaded on the end-of-run screen.
+    @Published private(set) var advice: Advice?
     /// Capturing the gaps of the run just ended: the capture screen guides to one gap at a time.
     @Published var guided = false
     let live = LiveRun()
@@ -268,8 +270,15 @@ final class AppState: ObservableObject {
                           confirmed: confirmed, placed: placed, held: held, sending: queue.waiting, gaps: live.gaps)
     }
 
+    /// Asks the Studio what to change next time; matching goes on after a run ends, so it can change.
+    func loadAdvice() async {
+        guard let s = summary, let client else { return }
+        if let got = try? await client.advice(projectID: s.projectID) { advice = got }
+    }
+
     func doneWithSummary() {
         summary = nil
+        advice = nil
         stage = .start
     }
 

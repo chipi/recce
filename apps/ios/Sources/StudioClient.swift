@@ -131,6 +131,12 @@ struct StudioClient {
         try await send("projects/\(projectID)/preview", method: "GET")
     }
 
+    /// What to change in the next capture, for the whole run (recon.advice).
+    func advice(projectID: String) async throws -> Advice {
+        // No kind: the Studio words it for a phone when the photographs carry depth, as these do.
+        try json(Advice.self, try await send("projects/\(projectID)/advice", method: "GET"))
+    }
+
     /// The project's gap list now, as JSON; the same records `gaps_updated` carries.
     func gaps(projectID: String) async throws -> Data {
         try await send("projects/\(projectID)/gaps", method: "GET")
@@ -209,4 +215,18 @@ struct MultipartForm {
 
     /// The closing boundary; `body` is complete only after this.
     mutating func finish() { append("--\(boundary)--\r\n") }
+}
+
+/// What to change in the next capture (GET /projects/{id}/advice).
+struct Advice: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Identifiable {
+        let id: String
+        let priority: Int
+        let title: String
+        let `do`: String
+        let why: String
+    }
+    let kind: String
+    let summary: String
+    let items: [Item]
 }

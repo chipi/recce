@@ -220,3 +220,25 @@ final class QueueStorageTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 }
+
+final class AdviceTests: XCTestCase {
+    /// The Studio's GET /projects/{id}/advice, as recon.advice writes it.
+    func testAdviceDecodesAndKeepsTheStudiosOrder() throws {
+        let json = """
+        {"kind": "phone", "summary": "2 things to change in the next phone capture; the first matters most.",
+         "photos": 529,
+         "items": [
+          {"id": "unmatched", "priority": 1, "title": "Photographs 45 to 49 matched nothing",
+           "do": "Walk that stretch again slowly.", "why": "Blank surfaces give nothing to hold.",
+           "evidence": {"runs": [[45, 49]], "photos": 5}},
+          {"id": "height", "priority": 2, "title": "The capture stayed at about one height",
+           "do": "Walk it again at a second height.", "why": "Tops are missing.",
+           "evidence": {"middle_half_m": 0.2}}
+         ]}
+        """
+        let advice = try JSONDecoder().decode(Advice.self, from: Data(json.utf8))
+        XCTAssertEqual(advice.kind, "phone")
+        XCTAssertEqual(advice.items.map(\.id), ["unmatched", "height"])
+        XCTAssertEqual(advice.items.first?.do, "Walk that stretch again slowly.")
+    }
+}
