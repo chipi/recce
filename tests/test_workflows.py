@@ -231,7 +231,11 @@ def test_products_and_targets():
 def test_the_system_workflows_ask_for_the_products_that_fit_them():
     store = {w["id"]: wf.products_and_targets(wf.resolve(w))[0] for w in wf.SYSTEM_WORKFLOWS}
     assert store["iphone"] == ["mesh_textured"]
-    assert all(store[i] == ["mesh_dense"] for i in SYSTEM[1:])
+    assert store["camera"] == store["drone"] == ["mesh_dense"]
+    for wid in ("action", "dslr", "uw-dslr", "uw-action"):
+        assert store[wid] == ["mesh_dense", "splat"]
+    # Only the phone has poses for the live preview.
+    assert [w["id"] for w in wf.SYSTEM_WORKFLOWS if wf.resolve(w)["preview"]["on"]] == ["iphone"]
 
 
 @pytest.mark.parametrize(

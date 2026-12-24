@@ -205,8 +205,15 @@ def _system(wid: str, name: str, description: str, **steps: dict) -> dict:
     }
 
 
-# Photographs without depth: the surface comes from the dense mesh.
-_NO_DEPTH = {"fused": {"on": False}, "texture": {"on": False}, "dense": {"on": True}}
+# Photographs without depth: the surface comes from the dense mesh, and there is no live preview
+# (it needs the phone's poses).
+_NO_DEPTH = {
+    "preview": {"on": False},
+    "fused": {"on": False},
+    "texture": {"on": False},
+    "dense": {"on": True},
+}
+_SPLAT = {"splat": {"on": True}}
 
 
 def _preset(name: str) -> dict:
@@ -217,12 +224,13 @@ SYSTEM_WORKFLOWS = [
     _system("iphone", "iPhone with LiDAR", "Photographs with depth and pose from the phone.",
             phone={"on": True}),
     _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
-    _system("action", "Action camera", "Wide-angle stills from an action camera.", **_NO_DEPTH),
-    _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH),
+    _system("action", "Action camera", "Wide-angle stills from an action camera.",
+            **_NO_DEPTH, **_SPLAT),
+    _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
-            **_NO_DEPTH, **_preset("underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_preset("underwater-lights")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
-            **_NO_DEPTH, **_preset("underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_preset("underwater-lights")),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
