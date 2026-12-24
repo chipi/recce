@@ -1,0 +1,100 @@
+# Plan: large sets, cameras, scale, development and print (2026-12-24)
+
+Working note. The owner's direction of 2026-12-24, after the underwater study
+([underwater flows](underwater-flows-2026-12-24.md)):
+
+- Several dives are several sessions (runs) of one project: photographs keep arriving into the
+  project, whatever the water, light or time of day. No separate "dive" concept.
+- Sets of 2,000 to 20,000 photographs are the target; the owner shoots test sets of that size.
+- RAW is developed by a pipeline stage; video is an input like photographs (a GoPro shoots either).
+- Measurement is a key purpose of photogrammetry: reference points and scales come in.
+- Development has a small panel with presets and a calibration step: a preset at import, or the
+  person opts in and works it out by hand, with a preview, as the 3D preview works.
+- Print and Sketchfab export do everything the practitioners do.
+- Viewing and reporting (orthomosaics, plan views, measurements in reports, change between
+  surveys) are a later, separate section.
+
+## 1. Test plan
+
+Each set is shot by the owner and stays in the data cache, never in git. Each carries references
+for scale (section 3): two printed marker sheets in view, and three to five distances measured with
+a tape between marker centres or features, written down as ground truth.
+
+| Set | What | Photographs | Sessions | Checks |
+|---|---|---|---|---|
+| S0 | Desk (exists) | 89, LiDAR | 1 | Regression: LiDAR and photo-only agree |
+| S1 | Living room (exists) | 529, LiDAR | 1 | Regression |
+| S2 | One big object outdoors (a statue, a facade, a car) | about 1,000 | 1 | Scale from markers against the tape; print export |
+| S3 | The apartment | 2,000 to 5,000 | 3 or more, different days and light | Sessions joining one model; matching across sessions; light differences |
+| S4 | A large set | about 10,000 | several | Memory and time per stage per node; partitioning |
+| S5 | The same scene, several cameras | 300 to 1,000 each | 1 per camera | Phone, GoPro photos, GoPro video, Nikon, Sony and Fuji RAW: registration, sharpness, colour, scale error per camera |
+| U1 | The friend's dive set with its Metashape result | as shot | as shot | Recce against Metashape: registered photographs, time, texture, geometry, colour |
+
+Measured on every run: photographs registered, reprojection error, time and peak memory per stage
+and node, distance error against the tape, whether the print export is watertight and manifold. The
+results go in a table per set, as the overnight plan did.
+
+What to ask the friend for (U1):
+
+- The original photographs (RAW where shot RAW), all dives, unchanged.
+- Camera, lens, housing and port (dome or flat), lights or strobes, depth and visibility.
+- Any scale bars, targets or measured distances, and where they are.
+- The Metashape result: the exported model (OBJ or PLY with textures), the processing report (PDF),
+  the settings per step (alignment accuracy, key and tie point limits, depth-map quality, filtering),
+  the time per step and the machine it ran on.
+- Permission to use the set for testing, and whether any of it may appear in published material.
+
+## 2. Inputs: RAW and video
+
+- **RAW develop stage** (RFC-0010): rawpy over LibRaw (licences already cleared in LICENSING.md).
+  Set-wide settings, as RC-P5 found best for registration: one white balance and one exposure for a
+  light group. Two outputs per photograph: a neutral working copy for matching, and the graded copy
+  for the texture (section 4). Nikon NEF, Sony ARW and Fuji RAF are tested first (S5).
+- **Video frames**: OpenCV's video reader (already a dependency, built with FFmpeg). Frames are taken
+  by sharpness and by motion: a new frame when the view has moved enough, the sharpest in each
+  window, so a 10-minute GoPro clip gives hundreds of usable frames, not thousands of blurred ones.
+  Each frame keeps its time in the clip and the clip's camera metadata.
+
+## 3. Scale and reference points
+
+- **Printed markers.** A sheet the Studio prints: two ArUco markers a known distance apart (a scale
+  bar), and single markers with IDs (reference points). OpenCV detects them in the photographs; the
+  reconstruction triangulates their corners; each scale bar gives a scale, and their spread gives the
+  scale's uncertainty. The datasheet's scale state moves from "arbitrary" to "from 3 scale bars,
+  ±0.4%".
+- **A distance by hand.** In the viewer: pick two points, type the distance. One distance gives a
+  scale with no stated uncertainty; two or more give one.
+- **Reference points across sessions.** Markers with the same ID seen in two sessions tie them
+  together (the reef plots' permanent targets), and later fix the frame for change between surveys.
+- LiDAR captures keep their metric scale, checked against markers when present.
+
+## 4. Development: panel, presets, calibration
+
+- **At import**: a preset (None, Daylight, Shallow tropical, Green lake, Deep with lights, or a
+  saved one), applied to the whole set.
+- **The panel** (opt in): a few sample photographs from each light group, with white balance,
+  exposure, contrast and an underwater dehaze, shown live; saved as a named preset with a version.
+- **Calibration**: a colour chart in the scene (or a grey card) gives the white balance and colour
+  matrix directly; without one, a picked neutral point.
+- **After the reconstruction**: range-based colour correction (Sea-thru-like), using each pixel's
+  distance from the model, for the texture only. Matching always uses the neutral copy.
+
+## 5. Print and Sketchfab export
+
+- Exports: GLB (exists), OBJ with MTL and texture, PLY, STL, and 3MF with colour.
+- Print preparation: close holes to a watertight mesh, an optional base under the lowest points, a
+  size in millimetres (longest side, or a true scale such as 1:100 once the scale is known), a check
+  of thin parts (masts, rails) with the thinnest found, and splitting into pieces that fit a printer
+  bed.
+- Sketchfab: upload from the Studio with the person's own API token, as a draft they publish
+  themselves, with the datasheet's facts in the description.
+
+## Order of work
+
+1. The photo-only model on screen: Fit frames it, the overlay does not cover it, the datasheet counts
+   the registered photographs.
+2. Scale and reference points (section 3): markers and the two-point distance.
+3. Export and print preparation (section 5).
+4. Video frames (section 2).
+5. RAW develop stage, then the development panel and presets (sections 2 and 4).
+6. The test sets as the owner shoots them (section 1); U1 when the friend's set arrives.
