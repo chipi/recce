@@ -66,14 +66,7 @@ struct CaptureView: View {
             }
             VStack(spacing: 10) {
                 topBar
-                if !app.guided, let g = live.gaps.first {
-                    HStack(spacing: 8) {
-                        Text("NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2).foregroundStyle(Ink.new)
-                        Text(g.title).font(.footnote.weight(.semibold)).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity).glass()
-                }
+                hintLine
                 Spacer()
                 if app.guided { guideCard } else { countsBar }
                 dock
@@ -119,6 +112,24 @@ struct CaptureView: View {
             .padding(.horizontal, 12).frame(maxWidth: .infinity).frame(height: 36).glass()
             Button { showDebug.toggle() } label: { Text("i").font(.callout.monospaced().weight(.bold)).frame(width: 36, height: 36) }
                 .glass(circle: true)
+        }
+    }
+
+    /// One line under the top bar: "Slower", else the height hint, else the Studio's next gap.
+    @ViewBuilder private var hintLine: some View {
+        let gap = app.guided ? nil : live.gaps.first
+        if capture.hint != nil || gap != nil {
+            HStack(spacing: 8) {
+                if let hint = capture.hint {
+                    Text(hint.text).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
+                } else if let gap {
+                    Text("NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2).foregroundStyle(Ink.new)
+                    Text(gap.title).font(.footnote.weight(.semibold))
+                }
+                Spacer(minLength: 0)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity).glass()
         }
     }
 

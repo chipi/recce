@@ -34,6 +34,10 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private let motion = CMMotionManager()
     private nonisolated(unsafe) var doneAt: TimeInterval = 0
 
+    /// "Slower" or the height hint, for the line under the top bar; nil for neither.
+    @Published private(set) var hint: CaptureHints.Hint?
+    private var hints = CaptureHints()
+
     let veil = CoverageVeil()
     #if DEBUG
     /// Simulator only: `-replay <dir>` feeds a recorded run instead of the camera (`ReplayFeeder`).
@@ -108,6 +112,8 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         sides = [Int](repeating: 0, count: 12)
         taken = 0
         lastIndex = nil
+        hints = CaptureHints()
+        hint = nil
     }
 
     func stop() {
@@ -128,11 +134,22 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     private nonisolated let sampleLock = NSLock()
     private nonisolated(unsafe) var sampledAt: TimeInterval = 0
+    private nonisolated(unsafe) var movedAt: TimeInterval = 0
 
     /// Samples the frame five times a second (the check comes before any work): the centre depth and the
     /// debug fields. ARKit calls this for every frame.
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let t = frame.timestamp
+        let motionDue = sampleLock.withLock { () -> Bool in
+            guard t - movedAt >= 0.1 else { return false }
+            movedAt = t
+            return true
+        }
+        if motionDue {
+            var pose: simd_float4x4?
+            if case .normal = frame.camera.trackingState { pose = frame.camera.transform }
+            Task { @MainActor [pose] in self.noteMotion(pose, at: t) }
+        }
         let due = sampleLock.withLock { () -> Bool in
             guard t - sampledAt > 0.2 else { return false }
             sampledAt = t
@@ -227,8 +244,15 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         for i in indices { veil.unstamp(index: i) }
     }
 
+    private func noteMotion(_ pose: simd_float4x4?, at time: TimeInterval) {
+        hints.motion(pose: pose, at: time)
+        let now = hints.hint(at: time)
+        if now != hint { hint = now }
+    }
+
     private func noteSide(index: Int, at p: SIMD3<Float>) {
         positions[index] = p
+        hints.photograph(height: p.y)
         let all = Array(positions.values)
         let c = all.reduce(SIMD3<Float>.zero, +) / Float(all.count)
         var n = [Int](repeating: 0, count: 12)
@@ -271,6 +295,8 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         #endif
         guard let app, !capturing, let frame = session.currentFrame else { return }
         guard case .normal = frame.camera.trackingState else { pacing = "waiting for tracking"; return }
+        // The line above already says "Slower"; a photograph now would be a blurred one.
+        guard hint != .slower else { pacing = nil; return }
         if frame.timestamp - storageCheckedAt > 5 {
             storageCheckedAt = frame.timestamp
             freeBytes = Prefs.freeBytes()

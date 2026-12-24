@@ -15,6 +15,8 @@ struct RecceApp: App {
                     if let i = args.firstIndex(of: "-pairURL"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
                         app.open(url)
                     }
+                    // `-addPhotographs` opens that sheet, for simulator checks.
+                    if args.contains("-addPhotographs") { app.splashDone() }
                     // `-endRun` ends the restored run once its queue is empty, for simulator checks.
                     if args.contains("-endRun"), app.run != nil {
                         app.splashDone()

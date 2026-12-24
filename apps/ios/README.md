@@ -14,6 +14,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
 | Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
+| Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and a debug panel |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
@@ -24,6 +25,17 @@ Pro, silent, with the same pose and depth): one each time the phone has moved 15
 the last, while tracking is normal, at most at the rate chosen (0.5, 1 or 2 a second), and only while five or
 fewer wait to be sent, so the capture never outruns the upload. Photo takes one high-resolution still per tap
 (2016 × 1512 on the iPhone 15 Pro, with the system's shutter sound).
+
+**Two hints** take the NEXT line under the top bar, in this order before the next gap. "Slower" shows for 1.5 s
+when the camera turns faster than 45 degrees a second or moves faster than 0.6 m a second, and Video takes nothing
+while it shows. "Also from higher or lower" shows once a run, after the 30th photograph, when the camera heights
+span less than 0.3 m. The thresholds are estimates (`Sources/CaptureHints.swift`).
+
+**Add photographs** sends original files, never a converted copy, one at a time (`Sources/PhotoSending.swift`):
+`POST /projects/{id}/uploads`, one `.../uploads/{run_id}/files` per file, then `.../finish`. From the library it
+asks for the RAW representation first, so a ProRAW photograph goes as its DNG. A lost connection or a busy Studio
+is tried three more times; a file the Studio refuses is named and the rest go. Cancel completes the file in flight
+and finishes the run with what arrived. The upload runs while the app is open, and keeps the screen on.
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
 photograph has seen it, lighter after one, clear after two. Each photograph stamps the 12 cm cells it saw,
@@ -96,7 +108,7 @@ xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Sim
 
 **Debug-only launch arguments**, for the simulator: `-pairURL '<recce://pair?…>'` pairs without the system's
 prompt; `-holdSplash` keeps the splash; `-captureIn <project id>` (or `new`) skips the splash and starts a
-run; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
+run; `-addPhotographs` opens that sheet from the start screen; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
 `thumbs/`) through the app's own queue, with each pose turned back into ARKit's convention and the intrinsics
 scaled to the thumbnail (`Sources/ReplayFeeder.swift`); `-endRun` ends the restored run once its queue is empty.
 
@@ -183,4 +195,6 @@ These need a real device and are checked on the first run:
 - a `--no-tls` Studio on a LAN, paired by a pair URL without `fp`;
 - the QR code scanned with the Camera app on the phone (the simulator test opened the link with `simctl openurl`);
 - the local network permission prompt, and the hotspot case;
-- the principal point convention (the Studio converts and records it).
+- the principal point convention (the Studio converts and records it);
+- Add photographs: that the photo library hands over the DNG of a ProRAW photograph, reading from a card reader
+  through Files, and the two hints' thresholds.

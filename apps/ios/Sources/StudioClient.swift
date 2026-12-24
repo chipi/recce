@@ -56,6 +56,17 @@ struct PhotoAck: Decodable {
     let sha256: String
 }
 
+struct WorkflowChoice: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
+struct UploadAck: Decodable {
+    let photoId: String
+    let sha256: String
+    let bytes: Int64
+}
+
 /// The Studio's HTTP API (`/api/v1`): the same request shapes scripts/simulate_phone.py sends.
 struct StudioClient {
     let base: URL
@@ -80,7 +91,7 @@ struct StudioClient {
         return d
     }()
 
-    private func send(_ path: String, method: String = "POST", body: Data? = nil,
+    private func send(_ path: String, method: String = "POST", body: Data? = nil, file: URL? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
         var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
         req.httpMethod = method
@@ -89,9 +100,13 @@ struct StudioClient {
         let data: Data
         let resp: URLResponse
         do {
-            (data, resp) = body == nil
-                ? try await session.data(for: req)
-                : try await session.upload(for: req, from: body!)
+            if let file {
+                (data, resp) = try await session.upload(for: req, fromFile: file)
+            } else if let body {
+                (data, resp) = try await session.upload(for: req, from: body)
+            } else {
+                (data, resp) = try await session.data(for: req)
+            }
         } catch {
             throw StudioError.transport(error.localizedDescription)
         }
@@ -192,6 +207,32 @@ struct StudioClient {
         let data = try await send("projects/\(projectID)/runs/\(runID)/photos", body: form.body,
                                   contentType: form.contentType, timeout: 120)
         return try json(PhotoAck.self, data)
+    }
+
+    func workflows() async throws -> [WorkflowChoice] {
+        struct List: Decodable { let workflows: [WorkflowChoice] }
+        return try json(List.self, try await send("workflows", method: "GET")).workflows
+    }
+
+    /// A run for photographs taken elsewhere; without a workflow it follows the project's.
+    func startUpload(projectID: String, device: String, count: Int, workflow: String?) async throws -> String {
+        var object: [String: Any] = ["device": device, "count": count]
+        if let workflow { object["workflow"] = ["id": workflow] }
+        struct Made: Decodable { let runId: String }
+        let data = try await send("projects/\(projectID)/uploads", body: try jsonBody(object),
+                                  contentType: "application/json")
+        return try json(Made.self, data).runId
+    }
+
+    /// Sends a multipart body already on disk, so a RAW file is never held in memory.
+    func uploadFile(projectID: String, runID: String, body: URL, contentType: String) async throws -> UploadAck {
+        let data = try await send("projects/\(projectID)/uploads/\(runID)/files", file: body,
+                                  contentType: contentType, timeout: 600)
+        return try json(UploadAck.self, data)
+    }
+
+    func finishUpload(projectID: String, runID: String) async throws {
+        _ = try await send("projects/\(projectID)/uploads/\(runID)/finish", timeout: 120)
     }
 
     /// Ends the run with the manifest's sha256 list; the Studio answers 409 if its list differs.

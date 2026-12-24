@@ -6,6 +6,7 @@ struct StartView: View {
     @State private var picking = false
     @State private var studio = false
     @State private var settings = false
+    @State private var adding = false
     @AppStorage(Prefs.rateKey) private var rate = 1.0
 
     var body: some View {
@@ -41,6 +42,12 @@ struct StartView: View {
                 .padding(.top, 16)
                 Text("Video: a frame every 15 cm or 10° · up to \(rate, specifier: "%g") a second")
                     .font(.footnote).foregroundStyle(Ink.dim).frame(maxWidth: .infinity)
+                Button { adding = true } label: {
+                    Text("Add photographs").font(.headline).frame(maxWidth: .infinity).frame(height: 54)
+                        .background(Color(red: 0.106, green: 0.125, blue: 0.161), in: Capsule())
+                }
+                .disabled(app.busy)
+                .padding(.top, 8)
                 MessageLine(text: app.message)
             }
             .padding(.horizontal, 20)
@@ -48,9 +55,15 @@ struct StartView: View {
         }
         .background(Ink.bg.ignoresSafeArea())
         .foregroundStyle(.white)
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-addPhotographs") { adding = true } }
+        #endif
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Settings") { settings = true } } }
         .sheet(isPresented: $picking) { ProjectPicker() }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
+        .sheet(isPresented: $adding, onDismiss: { Task { await app.refreshProject() } }) {
+            AddPhotosView().environmentObject(app)
+        }
         .confirmationDialog(app.studioName ?? "Studio", isPresented: $studio, titleVisibility: .visible) {
             Button("Pair another Studio", role: .destructive) { app.unpair() }
         } message: {

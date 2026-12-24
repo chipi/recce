@@ -193,17 +193,28 @@ final class AppState: ObservableObject {
 
     /// Starts a run in the chosen project, or in a new one named for today when none is chosen.
     func startCapture(guided: Bool = false) async {
-        guard let client else { return }
-        if project == nil {
+        guard let project = await projectForPhotographs() else { return }
+        self.guided = guided
+        await startRun(in: project, withDepth: CaptureController.depthSupported)
+    }
+
+    /// The chosen project, or a new one named for today when none is chosen.
+    func projectForPhotographs() async -> ProjectSummary? {
+        if project == nil, let client {
             await attempt {
                 let name = "Capture " + Date().formatted(.dateTime.year().month().day().hour().minute())
                 let id = try await client.createProject(name: name)
                 choose(ProjectSummary(id: id, name: name, photoCount: 0))
             }
         }
-        guard let project else { return }
-        self.guided = guided
-        await startRun(in: project, withDepth: CaptureController.depthSupported)
+        return project
+    }
+
+    /// Re-reads the chosen project, so its photograph count is current; silent when the Studio is away.
+    func refreshProject() async {
+        guard let client, let all = try? await client.projects(), let now = all.first(where: { $0.id == project?.id })
+        else { return }
+        choose(now)
     }
 
     func unpair() {
