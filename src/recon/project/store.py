@@ -57,7 +57,7 @@ create table if not exists history (
 
 # Columns added after the first catalogs were made: table -> column -> declaration.
 _ADDED_COLUMNS = {
-    "jobs": {"stages": "text"},
+    "jobs": {"stages": "text", "server_job": "text"},
     "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
 }
 _migrated: set[tuple[str, int]] = set()
@@ -472,6 +472,19 @@ class Project:
         with self.db() as conn:
             rows = conn.execute("select * from jobs order by rowid desc").fetchall()
         return [self._job_row(r) for r in rows]
+
+    def set_server_job(self, job_id: str, server_job: str) -> None:
+        """The server's id for a job, so a restarted Studio can follow it again."""
+        with self.db() as conn:
+            conn.execute("update jobs set server_job = ? where id = ?", (server_job, job_id))
+
+    def unfinished_jobs(self) -> list[dict]:
+        """Jobs left queued or running, with the server's id where it was recorded."""
+        with self.db() as conn:
+            rows = conn.execute(
+                "select * from jobs where state in ('queued', 'running')"
+            ).fetchall()
+        return [{**self._job_row(r), "server_job": r["server_job"]} for r in rows]
 
     def running_job(self) -> str | None:
         with self.db() as conn:

@@ -406,3 +406,23 @@ def test_a_full_pass_uses_the_saved_server_when_none_is_given(fclient, filled):
         fclient.post(f"{API}/projects/{filled}/full-pass", json={}).json()["job_id"],
     )
     assert job["state"] == "done"
+
+
+def test_a_restarted_studio_follows_its_running_job_again(tmp_path, fake):
+    """The Studio stopped mid-pass (2026-12-24): a new one picks the job up by the server's id
+    and stores its outputs; one it cannot follow fails with the reason."""
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        pid = c.post(f"{API}/projects", json={"name": "Room"}).json()["id"]
+        c.post(f"{API}/server", json={"server": SERVER, "token": SERVER_TOKEN})
+        store = app.state.store
+        project = store.get(pid)
+        followed = project.create_job("full_pass", SERVER)
+        project.set_server_job(followed, "sj-1")
+        orphan = project.create_job("full_pass", "http://elsewhere:1")
+    again = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(again, headers=AUTH) as c:
+        job = wait_for(c, pid, followed)
+        assert job["state"] == "done" and job["result"]["mesh"].endswith("mesh.ply")
+        lost = c.get(f"{API}/projects/{pid}/jobs/{orphan}").json()
+        assert lost["state"] == "failed" and "restarted" in lost["error"]

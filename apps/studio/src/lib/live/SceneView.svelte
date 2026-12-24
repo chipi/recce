@@ -135,6 +135,32 @@
     // The file name stays the same between versions; reading the version makes each one load.
     if (scene && surf && surf.version >= 0) void loadSurface(surf.file);
   });
+  // The full pass's products the Studio holds, and the one shown (plan: products and nodes).
+  const productLabels: Record<string, string> = { mesh_textured: 'Textured', mesh_dense: 'Dense', splat: 'Splat', mesh: 'Plain' };
+  const products = $derived(
+    store.datasheet?.kind === 'full'
+      ? (['mesh_textured', 'mesh_dense', 'splat', 'mesh'] as const)
+          .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
+          .filter((p): p is { kind: string; path: string } => !!p)
+      : []
+  );
+  let shownProduct = $state<string | null>(null);
+  let productBusy = $state(false);
+  async function showProduct(kind: string) {
+    const p = products.find((x) => x.kind === kind);
+    if (!scene || !p || productBusy || kind === shownProduct) return;
+    productBusy = true;
+    try {
+      const buf = await api.file(store.id, p.path);
+      if (kind === 'splat') await scene.setSplat(buf);
+      else await scene.swapMeshGlb(buf);
+      shownProduct = kind;
+    } catch (err) {
+      store.error = `The ${productLabels[kind]?.toLowerCase() ?? kind} product did not load: ${(err as Error).message}`;
+    } finally {
+      productBusy = false;
+    }
+  }
   $effect(() => {
     const path = store.fullMeshPath;
     if (!scene || !path || meshShown) return;
@@ -142,6 +168,7 @@
     api
       .file(store.id, path)
       .then((buf) => scene!.setMeshGlb(buf))
+      .then(() => (shownProduct = products[0]?.kind ?? null))
       .catch((err) => {
         meshShown = false;
         store.error = `The full pass mesh did not load: ${(err as Error).message}`;
@@ -180,6 +207,13 @@
 
   <div class="viewtools">
     {@render tools?.()}
+    {#if products.length > 1}
+      <div class="seg" role="group" aria-label="Product shown">
+        {#each products as p (p.kind)}
+          <button aria-pressed={shownProduct === p.kind} disabled={productBusy} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product">{productLabels[p.kind] ?? p.kind}</button>
+        {/each}
+      </div>
+    {/if}
     {#if onview}
       <div class="seg" role="group" aria-label="Show on the model">
         <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>

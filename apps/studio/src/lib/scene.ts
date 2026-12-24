@@ -96,6 +96,8 @@ export class StudioScene {
   private grid: THREE.GridHelper;
   private surface: THREE.Object3D | null = null;
   private mesh: THREE.Object3D | null = null;
+  // A Gaussian splat from the full pass (Brush), drawn in place of the mesh while shown.
+  private splat: { remove: () => void; object: THREE.Object3D } | null = null;
   private points: THREE.Points;
   private posAttr: THREE.BufferAttribute;
   private colAttr: THREE.BufferAttribute;
@@ -815,7 +817,48 @@ export class StudioScene {
     this.fit(true);
   }
 
+  /** Shows a splat (.ply bytes) in place of the mesh; `null` goes back to the mesh. */
+  async setSplat(buf: ArrayBuffer | null) {
+    if (this.splat) {
+      this.splat.remove();
+      this.splat = null;
+    }
+    if (this.mesh) this.mesh.visible = !buf && this.layers.surface;
+    if (!buf) return;
+    const GS = await import('@mkkellogg/gaussian-splats-3d');
+    const url = URL.createObjectURL(new Blob([buf]));
+    const viewer = new GS.DropInViewer({ gpuAcceleratedSort: false, sharedMemoryForWorkers: false });
+    try {
+      await viewer.addSplatScene(url, { format: GS.SceneFormat.Ply, showLoadingUI: false, progressiveLoad: false });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    // Brush trains in the model's own frame, which is the scene's (z up): no turn, unlike glTF.
+    this.scene.add(viewer);
+    this.splat = {
+      object: viewer,
+      remove: () => {
+        this.scene.remove(viewer);
+        void viewer.dispose();
+      }
+    };
+  }
+
+  /** Replaces the mesh shown (another product of the same pass). */
+  async swapMeshGlb(buf: ArrayBuffer) {
+    await this.setSplat(null);
+    const root = await this.parseGlb(buf);
+    if (this.mesh) {
+      this.scene.remove(this.mesh);
+      disposeObject(this.mesh);
+    }
+    this.mesh = root;
+    this.scene.add(root);
+    this.setLayers(this.layers);
+  }
+
   dispose() {
+    this.splat?.remove();
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();

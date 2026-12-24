@@ -165,8 +165,12 @@ def run_full_pass(
     poll_interval_s: float = 1.0,
     timeout_s: float = 6 * 3600,
     products: list[str] | None = None,
+    on_started: Callable[[str], None] | None = None,
 ) -> dict:
-    """Run the pass to the end; returns the job's result. Raises ServerError on failure."""
+    """Run the pass to the end; returns the job's result. Raises ServerError on failure.
+
+    `on_started` gets the server's job id once the job exists, to be recorded: a Studio that
+    restarts follows it again with `follow_job` instead of losing it."""
     inputs = job_inputs(project, client, snapshot, publish)
     resp = client.post(
         "jobs",
@@ -180,7 +184,20 @@ def run_full_pass(
     if resp.status_code not in (200, 201, 202):
         raise ServerError(f"POST jobs: HTTP {resp.status_code}")
     server_job = resp.json()["job_id"]
+    if on_started is not None:
+        on_started(server_job)
+    return follow_job(project, client, server_job, publish, poll_interval_s, timeout_s)
 
+
+def follow_job(
+    project: Project,
+    client: httpx.Client,
+    server_job: str,
+    publish: Callable[..., None],
+    poll_interval_s: float = 1.0,
+    timeout_s: float = 6 * 3600,
+) -> dict:
+    """Poll the server's job to the end and store its outputs; returns the job's result."""
     deadline = time.monotonic() + timeout_s
     last: tuple[str | None, float, list | None] = (None, -1.0, None)
     while True:

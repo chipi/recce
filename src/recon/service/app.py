@@ -41,6 +41,7 @@ from recon.service.fullpass import (
     ClientFactory,
     ServerError,
     default_client_factory,
+    follow_job,
     put_blob,
     run_full_pass,
 )
@@ -818,7 +819,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         server: str,
         token: str,
         products: list[str] | None = None,
+        resume: str | None = None,
     ):
+        """Run a full pass, or with `resume` (the server's job id) follow one already started."""
         stages: list[dict] = []
 
         def publish(
@@ -838,19 +841,25 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         client = None
         try:
-            publish("running", 0.0)
-            rt.drain()
             client = client_factory(server, token)
-            result = run_full_pass(
-                project,
-                client,
-                rt.snapshot(),
-                lambda state, progress, new_stages=None: publish(
-                    state, progress, new_stages=new_stages
-                ),
-                poll_interval_s,
-                products=products,
-            )
+
+            def told(state, progress, new_stages=None):
+                publish(state, progress, new_stages=new_stages)
+
+            if resume:
+                result = follow_job(project, client, resume, told, poll_interval_s)
+            else:
+                publish("running", 0.0)
+                rt.drain()
+                result = run_full_pass(
+                    project,
+                    client,
+                    rt.snapshot(),
+                    told,
+                    poll_interval_s,
+                    products=products,
+                    on_started=lambda sj: project.set_server_job(job_id, sj),
+                )
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
         except (ServerError, httpx.HTTPError, OSError, KeyError, ValueError) as exc:
@@ -1051,6 +1060,36 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.include_router(api)
     if ui_dir is not None:
         mount_ui(app, ui_dir)
+
+    # A Studio that restarts mid-pass follows its unfinished jobs again through the saved server;
+    # one it cannot follow fails with the reason instead of showing "running" for ever.
+    def resume_jobs() -> None:
+        saved = nodes_mod.load(store.root)
+        for project in store.list():
+            for job in project.unfinished_jobs():
+                if job["kind"] != "full_pass":
+                    continue
+                if not job.get("server_job") or saved is None or saved["server"] != job["server"]:
+                    project.update_job(
+                        job["job_id"], "failed", 0.0,
+                        error="The Studio restarted and cannot follow this job (no saved server "
+                        "for it); start the full pass again: finished stages are reused.",
+                    )  # fmt: skip
+                    continue
+                threading.Thread(
+                    target=_job_thread,
+                    args=(project, runtime(project), job["job_id"], saved["server"],
+                          saved["token"]),
+                    kwargs={"resume": job["server_job"]},
+                    name=f"fullpass-{job['job_id']}",
+                    daemon=True,
+                ).start()  # fmt: skip
+
+    try:
+        resume_jobs()
+    except Exception:  # a broken catalog must not stop the Studio from starting
+        log.exception("resuming unfinished jobs failed")
+
     return app
 
 
