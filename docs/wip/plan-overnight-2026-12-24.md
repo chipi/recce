@@ -145,7 +145,14 @@ Brush v0.3.0 on the MacBook's GPU, from phase 2's undistorted COLMAP model (refi
 frame), 15,000 steps at up to 1,280 px, every tenth photograph held out: the desk trained in about
 11 minutes into a 48.5 MB splat that reads as the photographs (mat, cases, boxes, cables, grain,
 chairs, curtains). The ring lamp above the desk smears into a loop of stray splats. Brush prints no
-quality figures to its log; the hold-out was not scored. The living room is training.
+quality figures to its log; the hold-out was not scored.
+
+The living room: 30,000 steps at up to 1,280 px took about 40 minutes into a 406 MB splat (the
+20,000-step file is the same size: the splat count stopped growing). From the photographs' own
+positions it reads as a photograph (an album sleeve's lettering, a painting, the slatted wall, the
+kitchen counter and sink); from above the room, where nobody stood, it is hazy with floaters. A
+splat is as good as the views it was trained from: a walk that covers the room from more heights
+and directions is the lever, with floater pruning and a lower splat cap as the cheaper ones.
 
 ### Phase 4: OpenMVS (2026-12-24, morning, on the owner's go)
 
