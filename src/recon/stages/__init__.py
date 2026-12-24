@@ -8,12 +8,58 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from recon.safe import safe_name
 
 # inputs by name, params, work directory -> outputs by name
 StageFn = Callable[[dict[str, Path], dict, Path], dict[str, Path]]
+
+CAMERA_MODELS = (
+    "SIMPLE_PINHOLE", "PINHOLE", "SIMPLE_RADIAL", "RADIAL", "OPENCV", "OPENCV_FISHEYE",
+    "FULL_OPENCV", "FOV", "SIMPLE_RADIAL_FISHEYE", "RADIAL_FISHEYE", "THIN_PRISM_FISHEYE",
+    "RAD_TAN_THIN_PRISM_FISHEYE",
+)  # fmt: skip
+# A truncation distance many voxels wide allocates blocks without bound.
+MAX_TRUNC_VOXELS = 50
+
+
+class ParamError(ValueError):
+    """A parameter a stage does not have, or a value outside what it takes."""
+
+
+@dataclass(frozen=True)
+class Param:
+    """One parameter of a stage: its type and range (RFC-0022: a job's parameters are input from
+    outside). `by_server` ones are written by the coordinator and never taken from a job."""
+
+    kind: type
+    low: float | None = None
+    high: float | None = None
+    choices: tuple[str, ...] = ()
+    by_server: bool = False
+
+    def check(self, name: str, value: object) -> None:
+        if self.kind in (int, float):
+            number = isinstance(value, int | float) and not isinstance(value, bool)
+            # A whole number of any length is finite; asking a float's question of it overflows.
+            if number and isinstance(value, float):
+                number = math.isfinite(value)
+            if number and self.kind is int:
+                number = value == int(value)
+            if not number or not self.low <= value <= self.high:
+                what = "a whole number" if self.kind is int else "a number"
+                raise ParamError(f"params.{name} must be {what} from {self.low} to {self.high}")
+        elif self.choices:
+            if value not in self.choices:
+                raise ParamError(f"params.{name} must be one of {', '.join(self.choices)}")
+        elif self.kind is str:
+            safe_name(value, what=f"params.{name}")
+        elif value is not None and not isinstance(value, self.kind):
+            raise ParamError(f"params.{name} must be an object")
 
 
 @dataclass(frozen=True)
@@ -30,6 +76,26 @@ class Stage:
     tools: tuple[str, ...] = ()
     memory_base_gb: float = 0.5
     memory_per_photo_gb: float = 0.0
+    # The names it completes with: all of `outputs`, any of `optional`, nothing else.
+    outputs: tuple[str, ...] = ()
+    optional: tuple[str, ...] = ()
+    params: Mapping[str, Param] = field(default_factory=dict)
+
+    def check_params(self, params: Mapping[str, object]) -> None:
+        for name, value in params.items():
+            if name not in self.params:
+                raise ParamError(f"params.{name}: {self.name} has no such parameter")
+            self.params[name].check(name, value)
+        _check_together(params)
+
+    def output_problems(self, names: set[str]) -> str | None:
+        """What is wrong with completing with these names; None when nothing is."""
+        said = []
+        if missing := sorted(set(self.outputs) - names):
+            said.append(f"missing outputs {missing}")
+        if unknown := sorted(names - set(self.outputs) - set(self.optional)):
+            said.append(f"{self.name} makes no output {unknown}")
+        return "; ".join(said) or None
 
     def memory_gb(self, photos: int) -> float:
         return round(self.memory_base_gb + self.memory_per_photo_gb * max(photos, 0), 2)
@@ -50,6 +116,33 @@ class Stage:
             "params": params,
         }
         return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+
+
+def _check_together(params: Mapping[str, object]) -> None:
+    if "voxel_length" not in params and "sdf_trunc" not in params:
+        return
+    from recon import surface
+
+    voxel = params.get("voxel_length", surface.VOXEL_M)
+    if params.get("sdf_trunc", surface.TRUNC_M) > MAX_TRUNC_VOXELS * voxel:
+        raise ParamError(
+            f"params.sdf_trunc may be at most {MAX_TRUNC_VOXELS} times params.voxel_length"
+        )
+
+
+def check_job_params(params: Mapping[str, object]) -> None:
+    """A job's parameters: each one some stage takes from a job, within its range."""
+    for name, value in params.items():
+        declared = [
+            s.params[name]
+            for s in STAGES.values()
+            if name in s.params and not s.params[name].by_server
+        ]
+        if not declared:
+            raise ParamError(f"params.{name}: no stage takes this parameter from a job")
+        for param in declared:
+            param.check(name, value)
+    _check_together(params)
 
 
 def _mesh_tsdf(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -88,6 +181,11 @@ def _datasheet_full(inputs: dict[str, Path], params: dict, workdir: Path) -> dic
     return run(inputs, params, workdir)
 
 
+_POSES = Param(str, choices=("preview", "prior"))
+_MIN_CONFIDENCE = Param(int, 0, 2)
+_MAX_RESOLUTION = Param(int, 64, 16_384)
+_SERVER_OBJECT = Param(dict, by_server=True)
+
 STAGES: dict[str, Stage] = {
     s.name: s
     for s in (
@@ -100,6 +198,15 @@ STAGES: dict[str, Stage] = {
             tools=("open3d",),
             memory_base_gb=1.0,
             memory_per_photo_gb=0.004,
+            outputs=("mesh_ply", "mesh_glb"),
+            params={
+                "poses": _POSES,
+                "min_confidence": _MIN_CONFIDENCE,
+                "voxel_length": Param(float, 0.004, 1.0),
+                "sdf_trunc": Param(float, 0.004, 1.0),
+                "depth_trunc": Param(float, 0.1, 50.0),
+                "min_weight": Param(float, 0.0, 1000.0),
+            },
         ),
         Stage(
             "mesh/textured",
@@ -109,6 +216,15 @@ STAGES: dict[str, Stage] = {
             tools=("open3d",),
             memory_base_gb=1.0,
             memory_per_photo_gb=0.01,
+            outputs=("texture_stats",),
+            # No textured mesh without a working photograph that has a pose.
+            optional=("mesh_textured_glb",),
+            params={
+                "poses": _POSES,
+                "min_confidence": _MIN_CONFIDENCE,
+                "target_faces": Param(int, 0, 5_000_000),
+                "image_scale": Param(float, 0.05, 1.0),
+            },
         ),
         Stage(
             "sfm/colmap",
@@ -118,6 +234,12 @@ STAGES: dict[str, Stage] = {
             tools=("pycolmap",),
             memory_base_gb=2.0,
             memory_per_photo_gb=0.01,
+            outputs=("sfm_tar", "sfm_stats"),
+            params={
+                "poses": _POSES,
+                "features": Param(int, 100, 50_000),
+                "camera_model": Param(str, choices=CAMERA_MODELS),
+            },
         ),
         Stage(
             "mesh/openmvs",
@@ -127,6 +249,8 @@ STAGES: dict[str, Stage] = {
             tools=("openmvs",),
             memory_base_gb=4.0,
             memory_per_photo_gb=0.02,
+            outputs=("mesh_dense_glb",),
+            params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
         ),
         Stage(
             "splat/brush",
@@ -136,9 +260,31 @@ STAGES: dict[str, Stage] = {
             tools=("brush",),
             memory_base_gb=4.0,
             memory_per_photo_gb=0.02,
+            outputs=("splat_ply",),
+            params={"steps": Param(int, 1, 200_000), "max_resolution": _MAX_RESOLUTION},
         ),
-        Stage("datasheet/full", "6", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
+        Stage(
+            "datasheet/full",
+            "7",
+            ("cpu", "cuda", "mps", "rocm"),
+            _datasheet_full,
+            outputs=("datasheet",),
+            params={
+                "job_id": Param(str, by_server=True),
+                "counts": _SERVER_OBJECT,
+                "fusion": _SERVER_OBJECT,
+                "workflow": _SERVER_OBJECT,
+            },
+        ),
     )
 }
 
-__all__ = ["STAGES", "Stage", "StageFn"]
+__all__ = [
+    "CAMERA_MODELS",
+    "STAGES",
+    "Param",
+    "ParamError",
+    "Stage",
+    "StageFn",
+    "check_job_params",
+]

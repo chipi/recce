@@ -24,7 +24,7 @@ import numpy as np
 import open3d as o3d
 from PIL import Image
 
-from recon import surface, texture
+from recon import limits, surface, texture
 
 from .mesh_tsdf import _by_photo, _load, _pose_and_intrinsics, world_to_cam
 
@@ -43,7 +43,9 @@ def _views(inputs: dict[str, Path], mode: str) -> tuple[list[texture.View], list
             skipped.append(pid)
             continue
         pose, intr = found
-        image = Image.open(inputs.get(f"look/{pid}", inputs[name])).convert("RGB")
+        painted = inputs.get(f"look/{pid}", inputs[name])
+        limits.check_pixels(painted, what=name)
+        image = Image.open(painted).convert("RGB")
         s = image.width / intr["width"]
         if abs(image.height - intr["height"] * s) > 2:
             skipped.append(pid)
@@ -52,11 +54,10 @@ def _views(inputs: dict[str, Path], mode: str) -> tuple[list[texture.View], list
             [[intr["fx"] * s, 0, intr["cx"] * s], [0, intr["fy"] * s, intr["cy"] * s], [0, 0, 1]]
         )
         depth_name = f"depth/{pid}"
-        depth = (
-            np.asarray(Image.open(inputs[depth_name])).astype(np.float32) / 1000.0
-            if depth_name in inputs
-            else None
-        )
+        depth = None
+        if depth_name in inputs:
+            limits.check_pixels(inputs[depth_name], what=depth_name, most=limits.DEPTH_PIXELS)
+            depth = np.asarray(Image.open(inputs[depth_name])).astype(np.float32) / 1000.0
         views.append(texture.View(pid, image, k, world_to_cam(pose), depth))
     return views, skipped
 

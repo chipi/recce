@@ -36,14 +36,15 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from recon import SERVER_PROTOCOL, __version__, develop, markers
+from recon import SERVER_PROTOCOL, __version__, develop, limits, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import workflows as wf
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
-from recon.service import catalogs_api, develop_api, install, renditions
+from recon.safe import UnsafeNameError, safe_name
+from recon.service import catalogs_api, client_json, develop_api, install, renditions
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
@@ -61,6 +62,7 @@ from recon.service.fullpass import (
     put_blob,
     run_full_pass,
 )
+from recon.service.gate import Gate
 from recon.service.home import CatalogError, Catalogs, is_project, same_folder, studio_home
 from recon.service.importing import (
     IMPORT_SUFFIXES,
@@ -97,8 +99,8 @@ log = logging.getLogger("recon.service")
 # Long side of a scene thumbnail: enough to recognise a photograph in a camera frustum.
 THUMB_PX = 192
 
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-MAX_IMPORT_PHOTOS = 50_000
+MAX_UPLOAD_BYTES = limits.PHOTOGRAPH_BYTES
+MAX_IMPORT_PHOTOS = limits.PHOTOGRAPHS
 # The most file names a result lists.
 MAX_LISTED = 100
 MAX_WORKFLOW_BYTES = 1 << 20
@@ -191,6 +193,20 @@ class ShareBody(BaseModel):
     server_token: str | None = None
 
 
+def _refused(reasons: dict[str, str]) -> dict:
+    listed = dict(list(reasons.items())[:MAX_LISTED])
+    return {"refused_reasons": listed} if listed else {}
+
+
+def _staged_name(number: int, name: str) -> str:
+    """Where an uploaded file waits: numbered, with its own name when that is a plain one (the
+    import keeps the name it was given either way). The end of a long one keeps its suffix."""
+    try:
+        return safe_name(f"{number:06d}-{name[-150:]}", max_len=160)
+    except UnsafeNameError:
+        return f"{number:06d}{Path(name).suffix.lower()}"
+
+
 def _check_share_options(body: ShareBody) -> None:
     if body.kind not in ("anonymous", "protected"):
         raise HTTPException(422, "a share is anonymous or protected")
@@ -279,6 +295,18 @@ def _read_pngs(**uploads: UploadFile | None) -> dict[str, bytes]:
     return out
 
 
+def _check_maps(extras: dict[str, bytes], size: tuple[int, int]) -> None:
+    """A depth or confidence map is no larger than its photograph, nor than any sensor's."""
+    most = min(max(size[0] * size[1], 1 << 20), limits.DEPTH_PIXELS)
+    for label, blob in extras.items():
+        try:
+            found = limits.check_pixels(blob, what=f"the {label} map", most=most)
+        except limits.LimitError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not found:
+            raise HTTPException(422, f"the {label} map cannot be read")
+
+
 def _check_record(record: dict, data: bytes, convention: dict | None) -> tuple[int, int]:
     """Validate intrinsics and pose; returns the image size."""
     k = record.get("intrinsics")
@@ -317,6 +345,10 @@ def parse_upload(
         raise HTTPException(422, f"meta is not JSON: {exc}") from exc
     if not isinstance(record, dict):
         raise HTTPException(422, "meta must be one images.json record")
+    try:
+        record = client_json.photo_record(record)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     data = image.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "image too large")
@@ -326,8 +358,13 @@ def parse_upload(
     sha = hashlib.sha256(data).hexdigest()
     if record.get("sha256") not in (None, sha):
         raise HTTPException(422, "meta.sha256 does not match the uploaded bytes")
+    try:
+        limits.check_pixels(data, what="the photograph")
+    except limits.LimitError as exc:
+        raise HTTPException(422, str(exc)) from exc
     extras = _read_pngs(depth=depth, confidence=confidence)
     size = _check_record(record, data, convention)
+    _check_maps(extras, size)
     return record, data, fmt, sha, size, extras
 
 
@@ -344,9 +381,10 @@ def build_manifest(project: Project, run: dict, client_manifest: dict) -> dict:
 
 
 def listed_hashes(listing: object) -> set[str] | None:
-    """The sha256s a manifest lists, from a list of strings or records, or a mapping."""
+    """The sha256s a manifest lists, from a list of strings or records, or a mapping; None when
+    it is no such list."""
     items = list(listing.values()) if isinstance(listing, dict) else listing
-    if not isinstance(items, list):
+    if not isinstance(items, list) or len(items) > limits.PHOTOGRAPHS:
         return None
     out = set()
     for item in items:
@@ -385,9 +423,10 @@ def _detail(resp: httpx.Response) -> str | None:
 
 def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
     """A file's bytes, format and size, or None when it is too large or not a photograph.
-    Raises OSError when the file cannot be read."""
+    Raises OSError when the file cannot be read and LimitError over the pixel limit."""
     if path.stat().st_size > MAX_UPLOAD_BYTES:
         return None
+    limits.check_pixels(path, what="the photograph")
     data = path.read_bytes()
     if develop.is_raw(path):
         try:
@@ -423,6 +462,8 @@ def store_upload(
             idx = max((k[0] for k in keys), default=0) + 1
         if any(k[0] == idx for k in keys):
             raise HTTPException(409, f"index {idx} is taken by another photograph")
+        if len(keys) >= limits.PHOTOGRAPHS:
+            raise HTTPException(422, f"a run holds at most {limits.PHOTOGRAPHS} photographs")
         record = {**record, "format": fmt, "width": size[0], "height": size[1]}
         stored = project.store_photo(
             run_id,
@@ -594,6 +635,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
     app.add_middleware(SpoolGuard, spool=spool)
+    # Added last, so it is first: nothing is read of a request it refuses.
+    app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root)
+
+    @app.exception_handler(UnsafeNameError)
+    async def unsafe_name(_: Request, exc: UnsafeNameError) -> JSONResponse:
+        log.warning("refused a name or a stored path: %s", exc)
+        return JSONResponse({"detail": "no such file in the project"}, 404)
+
+    @app.exception_handler(limits.LimitError)
+    async def over_limit(_: Request, exc: limits.LimitError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, 422)
+
     app.state.auth = auth
     app.state.store = store
     app.state.catalogs = catalogs
@@ -795,10 +848,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.put("/projects/{project_id}/thumbnail", dependencies=owner)
     async def thumbnail_put(project_id: str, request: Request) -> dict:
         project = project_of(project_id)
-        body = await request.body()
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > thumbnail_max:
+                break
         if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
             raise HTTPException(422, "a JPEG of at most 2 MB")
-        await run_in_threadpool(project.set_thumbnail, body)
+        await run_in_threadpool(project.set_thumbnail, bytes(body))
         return {"thumbnail": project.thumbnail_at()}
 
     @protected.get("/projects/{project_id}/thumbnail")
@@ -888,12 +945,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             tmp = into.root / ".exports" / f"upload-{new_id('imp')}.zip"
             tmp.parent.mkdir(exist_ok=True)
             try:
-                with tmp.open("wb") as out:
-                    shutil.copyfileobj(file.file, out, 1 << 20)
                 try:
+                    with tmp.open("wb") as out:
+                        shutil.copyfileobj(file.file, out, 1 << 20)
                     project = into.import_archive(tmp)
                 except (ProjectError, zipfile.BadZipFile) as exc:
                     raise HTTPException(422, str(exc)) from exc
+                except OSError as exc:
+                    if exc.errno != errno.ENOSPC:
+                        raise
+                    raise HTTPException(507, "the Studio's disk is full") from exc
             finally:
                 tmp.unlink(missing_ok=True)
         finally:
@@ -926,8 +987,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project = project_of(project_id)
         if body.kind != "capture_set":
             raise HTTPException(422, "only kind 'capture_set' is supported")
-        header = dict(body.manifest)
-        header.pop("manifest", None)
+        try:
+            header = client_json.run_header(body.manifest)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         if "pose_convention" in header:
             try:
                 header["pose_convention"] = normalize_convention(header["pose_convention"])
@@ -974,8 +1037,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if run["ended_at"]:
             return {"ok": True}
         body = body or EndBody()
-        listed = listed_hashes(body.manifest.get("sha256")) if "sha256" in body.manifest else None
-        if listed is not None:
+        try:
+            manifest = client_json.end_manifest(body.manifest)
+            cameras = client_json.cameras(body.cameras)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if "sha256" in manifest:
+            listed = listed_hashes(manifest["sha256"])
+            if listed is None:
+                raise HTTPException(422, "manifest.sha256 is a list of the photographs' hashes")
             stored = {p["sha256"] for p in project.photos(run_id)}
             if listed != stored:
                 # The phone's queue survives a lost connection; this is where an unsent photo shows.
@@ -987,7 +1057,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                         "unexpected": sorted(stored - listed),
                     },
                 )
-        finish_run(project, runtime(project), run, body.manifest, body.cameras)
+        finish_run(project, runtime(project), run, manifest, cameras)
         return {"ok": True}
 
     def _import_file(
@@ -997,9 +1067,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         path: Path,
         source_name: str,
         known: set[str],
+        reasons: dict[str, str],
     ) -> tuple[str, dict | None]:
         """Store one file: ("stored" | "duplicates" | "unreadable", its calibration)."""
-        read = read_photograph(path)
+        try:
+            read = read_photograph(path)
+        except limits.LimitError as exc:
+            log.warning("not importing %s: %s", path, exc)
+            reasons[source_name] = str(exc)
+            read = None
         if read is None:
             return "unreadable", None
         data, fmt, size = read
@@ -1044,6 +1120,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         counts = {"found": len(files), "stored": 0, "duplicates": 0, "unreadable": 0, "failed": 0}
         listed: dict[str, list[str]] = {"unreadable": [], "failed": []}
         calibrated = done = 0
+        reasons: dict[str, str] = {}  # why a file over a limit was not taken
 
         def lost(outcome: str, path: Path) -> None:
             counts[outcome] += 1
@@ -1054,7 +1131,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             for path in files:
                 try:
                     outcome, k = _import_file(
-                        project, rt, run_id, path, names.get(path, path.name), known
+                        project, rt, run_id, path, names.get(path, path.name), known, reasons
                     )
                 except Exception:
                     # One photograph that cannot be stored does not end the import.
@@ -1071,7 +1148,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             for path in files[done:]:  # the import broke off: these were never tried
                 lost("failed", path)
             held = counts["stored"] - calibrated
-            result = {**counts, **extra}
+            result = {**counts, **extra, **_refused(reasons)}
             result.update({f"{k}_names": v[:MAX_LISTED] for k, v in listed.items() if v})
             if counts["failed"] and staging is not None:
                 result["kept_in"] = str(staging)
@@ -1243,15 +1320,32 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(503, "the catalog's folder is not there: connect the disk")
         return entry
 
+    def in_progress(owner_of: str) -> int:
+        """This token's uploads touched lately; an abandoned one stops counting. Called with
+        `uploads_lock` held."""
+        since = time.monotonic() - limits.UPLOAD_IDLE_S
+        return sum(1 for u in uploads.values() if u["owner"] == owner_of and u["touched"] > since)
+
     @protected.post("/projects/{project_id}/uploads")
-    def upload_start(project_id: str, body: UploadStart) -> dict:
+    def upload_start(project_id: str, body: UploadStart, request: Request) -> dict:
         project = project_of(project_id)
         chosen = _chosen(workflows, body.workflow)
+        if body.count is not None and body.count > limits.PHOTOGRAPHS:
+            raise HTTPException(422, f"an upload holds at most {limits.PHOTOGRAPHS} photographs")
         upload_id = new_id("upl")
         folder = project.path.parent / ".uploads" / upload_id
-        folder.mkdir(parents=True)
+        # The token's hash: whose upload it is, without keeping the token.
+        owner_of = hashlib.sha256(str(bearer(request)).encode()).hexdigest()
         with uploads_lock:
+            if in_progress(owner_of) >= limits.OPEN_UPLOADS:
+                raise HTTPException(
+                    429,
+                    f"{limits.OPEN_UPLOADS} uploads are already open: finish one first",
+                    headers={"Retry-After": "60"},
+                )
+            folder.mkdir(parents=True)
             uploads[upload_id] = {
+                "owner": owner_of, "touched": time.monotonic(), "bytes": 0,
                 "project": project.id, "path": project.path, "folder": folder, "workflow": chosen,
                 "device": body.device.strip()[:60] or "upload", "count": body.count,
                 # By the phone's index, else by name and content: a retry counts once.
@@ -1299,13 +1393,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if file.size is not None and file.size > MAX_UPLOAD_BYTES:
             limit = MAX_UPLOAD_BYTES >> 20
             raise refuse(413, f"{name} is larger than {limit} MB, the most for one photograph")
+        # The import copies what is staged, so all of it has to fit again.
+        room = shutil.disk_usage(entry["folder"]).free - limits.FREE_RESERVE_BYTES
+        if entry["bytes"] + (file.size or 0) > room:
+            raise HTTPException(507, "the Studio's disk is too full for this upload")
         with uploads_lock:
+            entry["touched"] = time.monotonic()
             if len(entry["files"]) >= MAX_IMPORT_PHOTOS:
                 raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
             entry["staged"] += 1
             number = entry["staged"]
         # Numbered: two cameras both have a DSC_0001. The end of a long name keeps its suffix.
-        target = entry["folder"] / f"{number:06d}-{name[-150:]}"
+        target = entry["folder"] / _staged_name(number, name)
         sha, size = stage(file.file, target)
         identity = ("index", index) if index is not None else ("file", name, sha)
         with uploads_lock:
@@ -1316,6 +1415,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 if held is not None:
                     held[0].unlink(missing_ok=True)
                 entry["files"][identity] = (target, name, sha)
+                entry["bytes"] += size
             entry["refused"].pop(refusal_key, None)
         return {"photo_id": name, "sha256": sha, "bytes": size}
 
@@ -1949,7 +2049,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             name += "-" + developed.parent.parent.name.split("-")[0]
         out = project.path / "recce" / "thumbs" / run_id / f"{name}.jpg"
         if not out.is_file():
-            with Image.open(developed or renditions.original_path(project, run_id, photo_id)) as im:
+            source = developed or renditions.original_path(project, run_id, photo_id)
+            limits.check_pixels(source, what="the photograph")
+            with Image.open(source) as im:
                 im = im.convert("RGB")
                 im.thumbnail((THUMB_PX, THUMB_PX))
                 buf = io.BytesIO()

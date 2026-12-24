@@ -1,0 +1,241 @@
+"""A project archive from someone else, judged before it is installed (RFC-0022 sections 6, 7):
+its member names and sizes from the zip's directory, then, unpacked in a staging folder, every
+path, id and file name its catalog and JSON files hold. Anything wrong refuses the whole archive.
+"""
+
+import json
+import re
+import shutil
+import sqlite3
+import stat
+import unicodedata
+import zipfile
+from contextlib import closing
+from pathlib import Path
+
+from recon import limits
+from recon.safe import resolve_within, safe_name
+
+_CATALOG = "recce/catalog.sqlite3"
+_TABLES = {
+    "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history",
+    "sqlite_sequence", "sqlite_stat1",
+}  # fmt: skip
+_NEEDED = {"runs", "photos", "history"}
+# A server's ids go into request addresses; they may start with "_" or "-", unlike a file's name.
+_SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+# Below this unpacked size a high ratio harms nothing.
+_RATIO_FLOOR = 1 << 20
+_CHUNK = 1 << 20
+
+
+class ArchiveError(ValueError):
+    """The archive is not one to install; the message says why."""
+
+
+def unpack(archive: Path, staging: Path) -> Path:
+    """The archive's one project folder, unpacked under `staging` and checked."""
+    with zipfile.ZipFile(archive) as z:
+        members = z.infolist()
+        top = _check_members(members)
+        _extract(z, members, staging, _check_sizes(members, staging))
+    folder = staging / top
+    _check_contents(folder)
+    return folder
+
+
+def _unsafe_part(part: str) -> bool:
+    if part in ("", ".", "..") or "\\" in part or len(part.encode()) > 255:
+        return True
+    # macOS puts a carriage return into the name of a folder's icon file.
+    return part != "Icon\r" and any(unicodedata.category(c) == "Cc" for c in part)
+
+
+def _check_members(members: list[zipfile.ZipInfo]) -> str:
+    if len(members) > limits.ARCHIVE_MEMBERS:
+        raise ArchiveError(f"the archive holds more than {limits.ARCHIVE_MEMBERS} files")
+    tops, names = set(), set()
+    for info in members:
+        name = info.orig_filename
+        parts = name.removesuffix("/").split("/")
+        if any(_unsafe_part(p) for p in parts):
+            raise ArchiveError(f"unsafe path in the archive: {name[:200]!r}")
+        if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR):
+            raise ArchiveError(f"a link or a special file in the archive: {name[:200]!r}")
+        if name.endswith(("-wal", "-shm")) or name.endswith(_CATALOG + "-journal"):
+            raise ArchiveError(f"not part of an export: {name[:200]!r}")
+        tops.add(parts[0])
+        names.add(name)
+    if len(tops) != 1:
+        raise ArchiveError("not a Recce project export")
+    top = tops.pop()
+    # A name with a dot is the catalog's own (.trash, .uploads) or a folder it never lists.
+    if top.startswith(".") or not {f"{top}/recce/project.json", f"{top}/{_CATALOG}"} <= names:
+        raise ArchiveError("not a Recce project export")
+    return top
+
+
+def _check_sizes(members: list[zipfile.ZipInfo], staging: Path) -> int:
+    """The unpacked size the zip's directory declares, within the limits."""
+    total = sum(i.file_size for i in members)
+    room = shutil.disk_usage(staging).free - limits.FREE_RESERVE_BYTES
+    if total > room:
+        raise ArchiveError(f"no room for the archive: it unpacks to {total / 1e9:.1f} GB")
+    packed = max(sum(i.compress_size for i in members), 1)
+    if total > _RATIO_FLOOR and total > limits.ARCHIVE_RATIO * packed:
+        raise ArchiveError(
+            f"the archive unpacks to more than {limits.ARCHIVE_RATIO} times its size"
+        )
+    return total
+
+
+def _extract(z: zipfile.ZipFile, members: list, staging: Path, budget: int) -> None:
+    written = 0
+    for info in members:
+        target = staging / info.filename
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(info) as source, target.open("wb") as out:
+            while chunk := source.read(_CHUNK):
+                written += len(chunk)
+                if written > budget:  # the directory said less than the members hold
+                    raise ArchiveError("the archive holds more than it declares")
+                out.write(chunk)
+
+
+def _relative(value: object, folder: str) -> None:
+    """A stored file reference as the Studio writes it: `<folder>/<file name>`."""
+    head, _, name = str(value).partition("/")
+    if head != folder:
+        raise ArchiveError(f"not a file in {folder}/: {str(value)[:200]!r}")
+    safe_name(name, what=f"a file in {folder}/")
+
+
+def _segment(value: object, what: str) -> None:
+    if not isinstance(value, str) or not _SEGMENT.fullmatch(value):
+        raise ArchiveError(f"{what} is not an id: {str(value)[:80]!r}")
+
+
+def _dict(value: object, what: str) -> dict:
+    if not isinstance(value, dict):
+        raise ArchiveError(f"{what} is not an object")
+    return value
+
+
+def _list(value: object, what: str) -> list:
+    if not isinstance(value, list):
+        raise ArchiveError(f"{what} is not a list")
+    return value
+
+
+def _json(path: Path, what: str) -> dict:
+    return _dict(json.loads(path.read_bytes()), what)
+
+
+def _record(record: dict) -> None:
+    _relative(record.get("file"), "images")
+    for key in ("depth", "confidence"):
+        if record.get(key) is not None:
+            _relative(record[key], key)
+
+
+def _check_contents(folder: Path) -> None:
+    meta = _json(folder / "recce" / "project.json", "project.json")
+    safe_name(meta.get("id"), what="the project's id", max_len=64)
+    name, created = meta.get("name"), meta.get("created_at")
+    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+        raise ArchiveError("the project's name is not 1 to 200 characters")
+    if not isinstance(created, str):
+        raise ArchiveError("the project has no creation time")
+    if not all(isinstance(t, str) for t in _list(meta.get("tags") or [], "tags")):
+        raise ArchiveError("tags are text")
+    _check_catalog(folder)
+    _check_json_files(folder)
+
+
+def _check_catalog(folder: Path) -> None:
+    with closing(sqlite3.connect(folder / _CATALOG)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("pragma trusted_schema=off")
+        found = set()
+        for kind, name, sql in conn.execute("select type, name, sql from sqlite_master"):
+            virtual = str(sql).lower().startswith("create virtual")
+            # A trigger or a view is SQL that would run here later, for whoever wrote it.
+            if (
+                kind not in ("table", "index")
+                or virtual
+                or (kind == "table" and name not in _TABLES)
+            ):
+                raise ArchiveError(f"the catalog holds a {kind} no Studio makes: {name[:80]!r}")
+            if kind == "table":
+                found.add(name)
+        if not _NEEDED <= found:
+            raise ArchiveError("the catalog lacks a table")
+
+        def rows(table: str) -> list[dict]:
+            if table not in found:
+                return []
+            return [dict(r) for r in conn.execute(f"select * from {table}")]  # noqa: S608
+
+        _check_rows(folder, rows)
+
+
+def _check_rows(folder: Path, rows) -> None:
+    for r in rows("runs"):
+        safe_name(r.get("id"), what="a run id")
+        if r.get("folder") != f"runs/{r['id']}":
+            raise ArchiveError(f"a run's folder is not its own: {str(r.get('folder'))[:80]!r}")
+    for p in rows("photos"):
+        _check_photo(p)
+    for p in rows("priors"):
+        safe_name(p.get("run"), what="a prior's run id")
+        safe_name(p.get("photo"), what="a prior's photograph id")
+    for r in rows("reconstructions"):
+        safe_name(r.get("id"), what="a reconstruction id")
+        if r.get("folder") != f"recce/reconstructions/{r['id']}":
+            found = str(r.get("folder"))[:80]
+            raise ArchiveError(f"a reconstruction's folder is not its own: {found!r}")
+    for j in rows("jobs"):
+        _check_job(folder, j)
+    for s in rows("shares"):
+        _segment(s.get("id"), "a share id")
+        if s.get("reconstruction") is not None:
+            safe_name(s["reconstruction"], what="a share's reconstruction id")
+
+
+def _check_photo(p: dict) -> None:
+    safe_name(p.get("run"), what="a photograph's run id")
+    safe_name(p.get("id"), what="a photograph's id")
+    for key, sub in (("depth_file", "depth"), ("confidence_file", "confidence")):
+        if p.get(key) is not None:
+            _relative(p[key], sub)
+    _record(_dict(json.loads(p.get("record") or "null"), "a photograph's record"))
+
+
+def _check_job(folder: Path, j: dict) -> None:
+    _segment(j.get("id"), "a job id")
+    if j.get("server_job") is not None:
+        _segment(j["server_job"], "a server's job id")
+    for value in _dict(json.loads(j.get("result") or "{}"), "a job's result").values():
+        if isinstance(value, str) and "/" in value:
+            resolve_within(folder, value)
+
+
+def _check_json_files(folder: Path) -> None:
+    for path in folder.glob("runs/*/images.json"):
+        for record in _list(_json(path, "images.json").get("images"), "images"):
+            _record(_dict(record, "an images.json record"))
+    develop = folder / "recce" / "develop.json"
+    if develop.is_file():
+        for run_id in _dict(_json(develop, "develop.json").get("groups"), "groups"):
+            safe_name(run_id, what="a run id in develop.json")
+    for path in folder.glob("recce/reconstructions/*/datasheet.json"):
+        for product in _list(_json(path, "datasheet.json").get("products") or [], "products"):
+            if isinstance(product, dict) and product.get("file"):
+                resolve_within(path.parent, str(product["file"]))
+    for path in folder.glob("recce/reconstructions/*/preview.json"):
+        surface = _json(path, "preview.json").get("surface")
+        if surface:
+            resolve_within(path.parent, str(_dict(surface, "surface").get("file")))

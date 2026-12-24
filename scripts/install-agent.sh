@@ -96,8 +96,7 @@ mv "$STAGE" "$DIR"
 rm -rf "$DIR.old"
 
 say "3/4 pairing with $SERVER"
-# shellcheck disable=SC2068
-"$DIR/python/bin/python3" -m recon.cli agent pair "$SERVER" "$CODE" $@
+"$DIR/python/bin/python3" -m recon.cli agent pair "$SERVER" "$CODE" "$@"
 
 say "4/4 the service"
 "$DIR/python/bin/python3" -m recon.cli agent install --start

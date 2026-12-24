@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from recon import capture_set as cs
+from recon import limits
 from recon.model import Pose
 from recon.preview import PhotoMeta
+from recon.safe import UnsafeNameError, resolve_within
 
 log = logging.getLogger("recon.service")
 
@@ -151,6 +153,20 @@ def make_meta(record: dict, photo_id: str, run_id: str, run_dir: Path, conventio
         pose=pose,
         pose_source=(rec_pose or {}).get("source"),
         tracking_state=record.get("tracking_state"),
-        depth_path=run_dir / record["depth"] if record.get("depth") else None,
-        confidence_path=run_dir / record["confidence"] if record.get("confidence") else None,
+        depth_path=_map_file(run_dir, record.get("depth"), photo_id),
+        confidence_path=_map_file(run_dir, record.get("confidence"), photo_id),
     )
+
+
+def _map_file(run_dir: Path, named: str | None, photo_id: str) -> Path | None:
+    """A record's depth or confidence map as the preview may open it: inside its run's folder
+    and within the pixel limit, else none."""
+    if not named:
+        return None
+    try:
+        path = resolve_within(run_dir, named)
+        limits.check_pixels(path, what="the depth map", most=limits.DEPTH_PIXELS)
+    except (UnsafeNameError, limits.LimitError) as exc:
+        log.warning("%s: a stored map is taken for missing: %s", photo_id, exc)
+        return None
+    return path

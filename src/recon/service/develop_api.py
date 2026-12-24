@@ -21,15 +21,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from recon import develop, develop_import
+from recon import develop, develop_import, limits
 from recon import workflows as wf
 from recon.develop import Recipe
 from recon.project import Project, new_id
 from recon.project.store import atomic_write
+from recon.safe import UnsafeNameError
 from recon.service import photo_info, renditions
 
 log = logging.getLogger("recon.service")
@@ -137,6 +139,11 @@ class PresetStore:
 
 
 def _readable(path: Path) -> bool:
+    try:
+        limits.check_pixels(path, what="the photograph")
+    except limits.LimitError as exc:
+        log.warning("%s is not measured: %s", path, exc)
+        return False
     if not develop.is_raw(path):
         return True
     try:
@@ -267,11 +274,12 @@ def _luminances(project: Project, photos: list[dict]) -> dict[str, float]:
         out, new = {}, False
         for p in photos[:: max(1, math.ceil(len(photos) / SAMPLES_MEASURED))]:
             if p["sha256"] not in known:
-                source = renditions.original_path(project, p["run"], p["id"])
                 try:
+                    source = renditions.original_path(project, p["run"], p["id"])
+                    limits.check_pixels(source, what="the photograph")
                     known[p["sha256"]] = develop.small_luminance(source)
                 except Exception:  # an unreadable photograph is no sample
-                    log.warning("no luminance of %s", source)
+                    log.warning("no luminance of %s/%s", p["run"], p["id"])
                     continue
                 new = True
             out[p["id"]] = known[p["sha256"]]
@@ -315,11 +323,10 @@ def _reference(photos: list[dict], samples: list[dict]) -> str | None:
 
 def _color(project: Project, run_id: str, photo_id: str) -> tuple | None:
     """A photograph's colour matrix and as-shot multipliers, or None when there is no reading it."""
-    source = renditions.original_path(project, run_id, photo_id)
     try:
-        return develop.camera_color(source)
+        return develop.camera_color(renditions.original_path(project, run_id, photo_id))
     except Exception:  # LibRaw's errors have no common base with OSError
-        log.warning("no colour matrix of %s", source)
+        log.warning("no colour matrix of %s/%s", run_id, photo_id)
         return None
 
 
@@ -407,6 +414,24 @@ def _linear_at(source: Path, wb: tuple | None, long_side: int, red: float) -> np
     return cv2.resize(lin, size, interpolation=cv2.INTER_AREA)
 
 
+# How a photograph that may carry its settings starts: JPEG, TIFF and DNG, PNG, Fuji RAW.
+_PHOTOGRAPHS = (b"\xff\xd8\xff", b"II*\x00", b"MM\x00*", b"\x89PNG\r\n\x1a\n", b"FUJIFILM")
+
+
+async def _preset_bytes(file: UploadFile) -> bytes:
+    """A preset file, no more read than its kind may be: a sidecar is small, a developed
+    photograph that carries its settings is as large as a photograph."""
+    head = await file.read(16)
+    photograph = head.startswith(_PHOTOGRAPHS) or head[4:8] == b"ftyp"
+    most = limits.PHOTOGRAPH_BYTES if photograph else limits.SIDECAR_BYTES
+    data = head
+    if file.size is None or file.size <= most:
+        data += await file.read(max(most + 1 - len(head), 0))
+    if len(data) > most or (file.size or 0) > most:
+        raise HTTPException(413, f"a preset file of this kind is at most {most >> 20} MB")
+    return data
+
+
 class PresetBody(BaseModel):
     name: str
     kind: str
@@ -472,7 +497,13 @@ def add_routes(  # noqa: C901 - a route table in one closure
         return None if color is None else color[0]
 
     def originals(project: Project, photos: list[dict]) -> list[Path]:
-        return [renditions.original_path(project, p["run"], p["id"]) for p in photos]
+        found = []
+        for p in photos:
+            try:
+                found.append(renditions.original_path(project, p["run"], p["id"]))
+            except UnsafeNameError as exc:
+                log.warning("a photograph is taken for missing: %s", exc)
+        return found
 
     @router.get("/develop/presets")
     def preset_list() -> dict:
@@ -492,9 +523,10 @@ def add_routes(  # noqa: C901 - a route table in one closure
         """A preset from a Lightroom sidecar or a developed photograph that carries its settings."""
         if kind not in renditions.KINDS:
             raise HTTPException(422, f"kind must be one of {list(renditions.KINDS)}")
-        data = await file.read(64 << 20)
+        data = await _preset_bytes(file)
         try:
-            recipe, report = develop_import.recipe_from(data)
+            # On a thread: parsing on the event loop stops every other request.
+            recipe, report = await run_in_threadpool(develop_import.recipe_from, data)
         except develop_import.NoSettingsError as exc:
             raise HTTPException(422, str(exc)) from exc
         name = develop_import.name_for(file.filename or "")
@@ -619,6 +651,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         if not develop.is_raw(source):
             raise HTTPException(422, _NEEDS_RAW)
         try:
+            limits.check_pixels(source, what="the photograph")
             camera = linears.get(
                 (photo["sha256"], "camera"), lambda: develop.camera_linear(source, half=True)
             )
@@ -648,6 +681,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         source = renditions.original_path(project, group_id, photo["id"])
         side = body.long_side
         try:
+            limits.check_pixels(source, what="the photograph")
             if recipe is None and not develop.is_raw(source):
                 with Image.open(source) as im:
                     image = ImageOps.exif_transpose(im).convert("RGB")

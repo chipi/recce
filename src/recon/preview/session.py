@@ -30,6 +30,7 @@ from pi_heif import register_heif_opener
 from PIL import Image
 
 from recon import gaps as gap_rules
+from recon import limits
 from recon import model as model_view
 from recon import quality as quality_state
 from recon import surface as surf
@@ -510,6 +511,7 @@ class PreviewSession:
 
     def _prepare_image(self, src: Path, meta: PhotoMeta, name: str) -> None:
         try:
+            limits.check_pixels(src, what=f"{meta.uid}: the photograph")
             with Image.open(src) as im:
                 im.load()
                 scale = self._scale_of(meta)
@@ -522,7 +524,7 @@ class PreviewSession:
                 if im.size != working:
                     im = im.resize(working, Image.Resampling.LANCZOS)
                 im.convert("RGB").save(self._images_dir / name, quality=95)
-        except OSError as exc:
+        except (OSError, limits.LimitError, Image.DecompressionBombError) as exc:
             raise PreviewError(f"{meta.uid}: unreadable image: {exc}") from exc
 
     def _principal_point_offset(self, meta: PhotoMeta) -> float:

@@ -5,7 +5,10 @@ The catalog holds the index; `images.json` in a run folder is the capture-set re
 rewritten from it, so a lost catalog can be rebuilt from the files.
 """
 
+import errno
 import json
+import logging
+import lzma
 import os
 import re
 import secrets
@@ -13,10 +16,21 @@ import shutil
 import sqlite3
 import threading
 import zipfile
+import zlib
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+
+from recon.project.archive import unpack
+from recon.safe import UnsafeNameError, resolve_within, safe_name
+
+log = logging.getLogger("recon.project")
+# What a hostile or damaged archive can raise while it is unpacked and read.
+_ARCHIVE_FAULTS = (
+    ValueError, KeyError, TypeError, AttributeError, RecursionError, EOFError, RuntimeError,
+    zipfile.BadZipFile, zlib.error, lzma.LZMAError, sqlite3.Error,
+)  # fmt: skip
 
 PROJECT_SCHEMA = 1
 # How long a connection waits for another one's write before it gives up.
@@ -359,7 +373,16 @@ class Project:
             )
 
     def run_dir(self, run_id: str) -> Path:
-        return self.runs_dir / run_id
+        return self.runs_dir / safe_name(run_id, what="run id")
+
+    def stored(self, run_id: str, relative: str) -> Path | None:
+        """A file a run's records name, ready to open; None, and a line in the log, when it is
+        not inside the run's folder: whoever asks takes it for missing."""
+        try:
+            return resolve_within(self.run_dir(run_id), relative)
+        except UnsafeNameError as exc:
+            log.warning("%s run %r: a stored file is taken for missing: %s", self.id, run_id, exc)
+            return None
 
     def photos(self, run_id: str | None = None) -> list[dict]:
         with self.db() as conn:
@@ -412,7 +435,8 @@ class Project:
         if confidence is not None:
             conf_file = f"confidence/{idx:06d}.png"
             atomic_write(rdir / conf_file, confidence)
-        rec = {k: v for k, v in record.items() if k not in ("file", "sha256", "index")}
+        ours = ("file", "sha256", "index", "depth", "confidence")
+        rec = {k: v for k, v in record.items() if k not in ours}
         rec.update(index=idx, file=f"images/{name}", sha256=sha256)
         if depth_file:
             rec["depth"] = depth_file
@@ -499,7 +523,14 @@ class Project:
             args.append(status)
         with self.db() as conn:
             row = conn.execute(sql + " order by rowid desc limit 1", args).fetchone()
-        return self.path / row["folder"] if row else None
+        if row is None:
+            return None
+        try:
+            resolve_within(self.path, row["folder"])
+        except UnsafeNameError as exc:
+            log.warning("%s: a %s reconstruction is taken for missing: %s", self.id, kind, exc)
+            return None
+        return self.path / row["folder"]
 
     # jobs and shares
 
@@ -703,12 +734,16 @@ class ProjectStore:
         skip = {project.recce_dir / "renditions"}
         if not results:
             skip.add(project.recce_dir / "reconstructions")
+        home = project.path.resolve()
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
             for path in sorted(project.path.rglob("*")):
                 if path.is_dir() or any(s in path.parents for s in skip):
                     continue
                 if path.name.endswith(("-wal", "-shm")):
                     continue  # the catalog is copied whole below, checkpointed
+                if home not in path.resolve().parents:
+                    log.warning("not exported, it links out of the project: %s", path)
+                    continue
                 arc = Path(project.path.name) / path.relative_to(project.path)
                 if path == project.catalog_path:
                     with project.db() as conn:
@@ -722,25 +757,16 @@ class ProjectStore:
 
     def import_archive(self, archive: Path) -> Project:
         """A project exported by a Studio, as a new project here: a fresh id if this Studio has
-        that one already; the folder name gets a suffix if it is taken."""
+        that one already; the folder name gets a suffix if it is taken. Checked before it is
+        installed (recon.project.archive): a failing one leaves nothing behind."""
         self._check_there()
         staging = self.root / f".importing-{new_id('imp')}"
         staging.mkdir()
         try:
-            with zipfile.ZipFile(archive) as z:
-                names = [n for n in z.namelist() if n.strip("/")]
-                tops = {n.split("/", 1)[0] for n in names}
-                if len(tops) != 1 or not any(n.endswith("recce/project.json") for n in names):
-                    raise ProjectError("not a Recce project export")
-                for info in z.infolist():
-                    target = (staging / info.filename).resolve()
-                    if staging.resolve() not in target.parents and target != staging.resolve():
-                        raise ProjectError(f"unsafe path in the archive: {info.filename}")
-                z.extractall(staging)
-            folder = staging / tops.pop()
+            folder = unpack(archive, staging)
             meta_path = folder / "recce" / "project.json"
             meta = json.loads(meta_path.read_text())
-            if any(p.id == meta.get("id") for p in self.list()):
+            if any(p.id == meta["id"] for p in self.list()):
                 meta["id"] = new_id("prj")
             meta_path.write_text(json.dumps(meta, indent=2))
             with self._lock:
@@ -748,6 +774,12 @@ class ProjectStore:
                 if target.exists():
                     target = self.root / f"{folder.name}-{meta['id'][4:]}"
                 folder.rename(target)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise
+            raise ProjectError(f"the archive cannot be unpacked: {exc.strerror or exc}") from exc
+        except _ARCHIVE_FAULTS as exc:
+            raise ProjectError(f"the archive is refused: {exc}") from exc
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         project = Project(target)

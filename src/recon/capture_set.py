@@ -267,6 +267,9 @@ def load(root: str | Path) -> CaptureSet:
     for f in frames:
         if f.sensor not in cameras:
             raise CaptureSetError(f"image {f.file}: no intrinsics for sensor {f.sensor!r}")
+        # By the words only: a set of one's own may link its images to a dataset elsewhere.
+        if Path(f.file).is_absolute() or ".." in Path(f.file).parts:
+            raise CaptureSetError(f"image outside the set: {f.file}")
         if not (root / f.file).is_file():
             raise CaptureSetError(f"image missing: {f.file}")
     return CaptureSet(root, manifest, cameras, frames, conv)

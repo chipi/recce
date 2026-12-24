@@ -16,10 +16,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import develop
+from recon import develop, limits
 from recon.develop import Recipe
 from recon.project import Project
 from recon.project.store import atomic_write
+from recon.safe import resolve_within, safe_name
 
 KINDS = ("matching", "look")
 _ORIENTATION = 0x0112
@@ -83,7 +84,9 @@ def group(project: Project, run_id: str) -> tuple[str, Recipe, Recipe | None]:
 
 
 def original_path(project: Project, run_id: str, photo_id: str) -> Path:
-    return project.run_dir(run_id) / "images" / photo_id
+    """A photograph's file; UnsafeNameError when it is not inside its run's folder."""
+    name = safe_name(photo_id, what="photograph id")
+    return resolve_within(project.run_dir(run_id), f"images/{name}")
 
 
 def _is_developed(photo_id: str, matching: Recipe) -> bool:
@@ -114,6 +117,7 @@ def rendition_path(
     recipe = matching if kind == "matching" else look
     if recipe is None:
         raise ValueError(f"the group {run_id} has no look")
+    original = original_path(project, run_id, photo_id)
     name = recipe.key() + (f"-{long_side}" if long_side else "")
     out = project.recce_dir / "renditions" / name / run_id / f"{Path(photo_id).stem}.jpg"
     if out.is_file():
@@ -121,11 +125,12 @@ def rendition_path(
     with lock_for(out):
         if not out.is_file():
             with _slots:
-                _render(original_path(project, run_id, photo_id), recipe, long_side, out)
+                _render(original, recipe, long_side, out)
     return out
 
 
 def _render(source: Path, recipe: Recipe, long_side: int | None, out: Path) -> None:
+    limits.check_pixels(source, what="the photograph")
     raw = develop.is_raw(source)
     full = upright_size(source) if raw and long_side else None
     half = full is not None and max(full) >= 2 * long_side

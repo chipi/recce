@@ -2,21 +2,39 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import os
-import re
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
-_HASH = re.compile(r"[0-9a-f]{64}")
+from ..limits import LimitError
+from ..safe import is_sha256
+
+log = logging.getLogger("recon.server")
+_CHUNK = 1 << 20
+# How a photograph, a depth or confidence map begins: they have a smaller cap than what a stage
+# makes (a splat, a dense mesh, the model's tar), none of which begins like this.
+_IMAGE_STARTS = (b"\xff\xd8\xff", b"\x89PNG", b"II*\x00", b"MM\x00*")
+_SNIFF = 12
 
 
 class HashMismatchError(ValueError):
     """The bytes offered under a hash do not hash to it."""
 
 
-def is_sha256(value: str) -> bool:
-    return bool(_HASH.fullmatch(value))
+def _is_image(head: bytes) -> bool:
+    return head.startswith(_IMAGE_STARTS) or head[4:8] == b"ftyp"  # HEIC
+
+
+def _hash_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(_CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class BlobStore:
@@ -25,7 +43,7 @@ class BlobStore:
         root.mkdir(parents=True, exist_ok=True)
 
     def path(self, sha256: str) -> Path:
-        # The regex check is what keeps a hostile name from leaving the root.
+        # The shape check is what keeps a hostile name from leaving the root.
         if not is_sha256(sha256):
             raise ValueError("not a lower-case hex sha256")
         return self.root / sha256[:2] / sha256
@@ -33,42 +51,76 @@ class BlobStore:
     def has(self, sha256: str) -> bool:
         return is_sha256(sha256) and self.path(sha256).is_file()
 
+    def size(self, sha256: str) -> int | None:
+        return self.path(sha256).stat().st_size if self.has(sha256) else None
+
+    def _keep(self, sha256: str, tmp: str, target: Path) -> None:
+        """Put the verified upload in place, unless the stored copy still hashes to its name."""
+        if target.is_file():
+            if _hash_file(target) == sha256:
+                Path(tmp).unlink()
+                return
+            log.warning("blob %s was damaged on disk: replaced by the uploaded bytes", sha256)
+        os.replace(tmp, target)
+
     def put(self, sha256: str, data: bytes) -> None:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise HashMismatchError(f"bytes do not hash to {sha256}")
         target = self.path(sha256)
-        if target.is_file():
-            return
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".part-")
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            os.replace(tmp, target)
+            self._keep(sha256, tmp, target)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
 
-    async def put_stream(self, sha256: str, chunks) -> None:
-        """Like `put`, from an async iterator of byte chunks, never holding the whole blob."""
+    async def put_stream(
+        self, sha256: str, chunks, max_bytes: int | None = None, max_image_bytes: int | None = None
+    ) -> None:
+        """Like `put`, from an async iterator of byte chunks, never holding the whole blob.
+        LimitError as soon as more than the cap has arrived."""
         target = self.path(sha256)
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".part-")
         h = hashlib.sha256()
+        total, head, cap = 0, b"", max_bytes
         try:
             with os.fdopen(fd, "wb") as fh:
                 async for chunk in chunks:
+                    total += len(chunk)
+                    if len(head) < _SNIFF:
+                        head += chunk[: _SNIFF - len(head)]
+                        if max_image_bytes is not None and _is_image(head):
+                            cap = min(cap or max_image_bytes, max_image_bytes)
+                    if cap is not None and total > cap:
+                        raise LimitError(f"the upload is over the limit of {cap} bytes")
                     h.update(chunk)
                     fh.write(chunk)
             if h.hexdigest() != sha256:
                 raise HashMismatchError(f"bytes do not hash to {sha256}")
-            if target.is_file():
-                Path(tmp).unlink()
-            else:
-                os.replace(tmp, target)
+            # Hashing a stored copy of hundreds of megabytes must not stall every other request.
+            await asyncio.to_thread(self._keep, sha256, tmp, target)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
 
     def get(self, sha256: str) -> bytes:
         return self.path(sha256).read_bytes()
+
+    def scrub(self, delete: bool = False) -> Iterator[str]:
+        """The blobs whose bytes do not hash to their name (or cannot be read); with `delete`
+        they are removed, so that the next job uploads them again."""
+        for path in sorted(self.root.glob("??/*")):
+            if not is_sha256(path.name) or not path.is_file():
+                continue
+            try:
+                whole = _hash_file(path) == path.name
+            except OSError:
+                whole = False
+            if not whole:
+                if delete:
+                    path.unlink(missing_ok=True)
+                yield path.name

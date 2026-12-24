@@ -22,7 +22,7 @@ import httpx
 import pi_heif
 from PIL import Image, ImageOps
 
-from recon import develop
+from recon import develop, limits
 from recon.project import Project
 from recon.service import renditions
 from recon.service.preview_api import wire_pose
@@ -152,6 +152,7 @@ def working_copy(
     the camera was held and the copy says which camera it was. Without it they stay as stored:
     a phone's intrinsics and depth are in those pixels."""
     try:
+        limits.check_pixels(path, what="the photograph")
         with Image.open(path) as im:
             if camera is not None:
                 im = ImageOps.exif_transpose(im)
@@ -163,8 +164,8 @@ def working_copy(
             said = {} if camera is None else {"exif": camera_meta.to_exif(camera)}
             im.save(buf, "JPEG", quality=JPEG_QUALITY, **said)
             return buf.getvalue()
-    except OSError:
-        log.warning("no working copy of %s", path)
+    except (OSError, limits.LimitError, Image.DecompressionBombError) as exc:
+        log.warning("no working copy of %s: %s", path, exc)
         return None
 
 
@@ -183,7 +184,9 @@ def _working_image(
     """The working copy of a photograph: of its matching rendition when it has one, or of its
     group's look."""
     run, pid, record = photo["run"], photo["id"], photo["record"]
-    original = project.run_dir(run) / record["file"]
+    original = project.stored(run, record["file"])
+    if original is None:
+        return None
     try:
         if look:
             developed = renditions.rendition_path(project, run, pid, "look", long_side)
@@ -209,13 +212,14 @@ def _working_size(asked: object, has_depth: bool) -> int:
 def _upload_photo(
     project: Project, client: httpx.Client, photo: dict, long_side: int, look: bool, inputs: dict
 ) -> None:
-    rdir = project.run_dir(photo["run"])
-    key = {"photo_id": photo["id"], "run_id": photo["run"]}
-    if photo["depth_file"]:
-        sha = put_blob(client, (rdir / photo["depth_file"]).read_bytes())
+    run = photo["run"]
+    key = {"photo_id": photo["id"], "run_id": run}
+    if photo["depth_file"] and (depth := project.stored(run, photo["depth_file"])):
+        sha = put_blob(client, depth.read_bytes())
         inputs["depth"].append({**key, "sha256": sha})
-        if photo["confidence_file"]:
-            sha = put_blob(client, (rdir / photo["confidence_file"]).read_bytes())
+        named = photo["confidence_file"]
+        if named and (confidence := project.stored(run, named)):
+            sha = put_blob(client, confidence.read_bytes())
             inputs["confidence"].append({**key, "sha256": sha})
     working = _working_image(project, photo, long_side)
     if working is None:

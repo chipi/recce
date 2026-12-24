@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 import trimesh
 
+from recon.capture_set import YUP_TO_ZUP
+
 STATEMENTS = {
     "metric": "True size, in metres, from exact poses.",
     "metric-from-priors": (
@@ -34,12 +36,16 @@ _SOURCE_LIMIT = {
 
 
 def _surface(inputs: dict[str, Path]) -> trimesh.Trimesh:
-    """The fused surface, or without depth the dense mesh. Cached inputs have no file
-    extension, so the format is named instead of guessed."""
+    """The fused surface, or without depth the dense mesh, z-up as the stated frame is: the PLY
+    is already, a product GLB is y-up (recon.export). Cached inputs have no file extension, so
+    the format is named instead of guessed."""
     if "mesh_ply" in inputs:
         return trimesh.load(inputs["mesh_ply"], file_type="ply", process=False)
     if "mesh_dense_glb" in inputs:
-        return trimesh.load(inputs["mesh_dense_glb"], file_type="glb", force="mesh")
+        dense = trimesh.load(inputs["mesh_dense_glb"], file_type="glb", force="mesh")
+        turn = np.eye(4)
+        turn[:3, :3] = YUP_TO_ZUP
+        return dense.apply_transform(turn)
     return trimesh.Trimesh()
 
 

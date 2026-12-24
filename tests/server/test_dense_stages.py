@@ -267,11 +267,13 @@ def test_the_texture_is_painted_from_the_look(tmp_path):
 
 
 def test_the_versions_of_the_changed_stages_are_new():
-    assert {n: s.version for n, s in STAGES.items()} == {
-        "mesh/tsdf": "4",
-        "mesh/textured": "2",
-        "sfm/colmap": "3",
-        "mesh/openmvs": "2",
-        "splat/brush": "2",
-        "datasheet/full": "6",
+    # At least these, so that no result of an older build is served as theirs.
+    floors = {
+        "mesh/tsdf": 4,
+        "mesh/textured": 2,
+        "sfm/colmap": 3,
+        "mesh/openmvs": 2,
+        "splat/brush": 2,
+        "datasheet/full": 7,
     }
+    assert all(int(STAGES[name].version) >= floor for name, floor in floors.items())

@@ -4,7 +4,9 @@ With `--host` other than loopback the server listens on that address and on 127.
 pairing code can still be started only from the server's own machine (RFC-0020):
 `recon server pair-code --port 8711` asks for one over loopback and prints it. The code pairs a
 render node; `pair-code --studio` makes one for a Studio. `recon server cache --clear` makes the
-server render again instead of reusing stored results.
+server render again instead of reusing stored results. `recon server scrub` names the stored
+blobs that no longer hash to their name; with `--delete` they are removed, and the next job that
+needs one uploads it again.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from ..stages import STAGES
 from .app import create_app
 from .config import ServerConfig, default_server_dir
 from .coordinator import Coordinator, SchemaError
+from .store import BlobStore
 
 LOOPBACK = "127.0.0.1"
 
@@ -70,12 +73,31 @@ def cache(argv: list[str]) -> int:
     return 0
 
 
+def scrub(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="recon server scrub")
+    p.add_argument("--delete", action="store_true", help="remove the damaged blobs")
+    p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
+    args = p.parse_args(argv)
+    blobs = (args.dir or default_server_dir()) / "blobs"
+    if not blobs.is_dir():
+        print(f"no blob store at {blobs}", file=sys.stderr)
+        return 1
+    found = 0
+    for sha in BlobStore(blobs).scrub(args.delete):
+        found += 1
+        print(f"{sha} is damaged{': removed' if args.delete else ''}")
+    print(f"{found} damaged blobs")
+    return 1 if found and not args.delete else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "pair-code":
         return pair_code(argv[1:])
     if argv and argv[0] == "cache":
         return cache(argv[1:])
+    if argv and argv[0] == "scrub":
+        return scrub(argv[1:])
     p = argparse.ArgumentParser(prog="recon server")
     p.add_argument("--host", default=LOOPBACK)
     p.add_argument("--port", type=int, default=8711)

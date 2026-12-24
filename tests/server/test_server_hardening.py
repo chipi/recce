@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 import recon
 from recon.agent import Agent, runner
 from recon.server import ServerConfig, create_app
+from recon.server.coordinator import SCHEMA_VERSION
 from recon.stages import STAGES
 
 B = "/server/v1"
@@ -486,7 +487,8 @@ def test_a_database_from_before_the_schema_number_is_migrated(tmp_path):
                    " created_at REAL)")  # fmt: skip
         db.execute("INSERT INTO tokens VALUES (?, 'old', 1.0)", ("0" * 64,))
     create_app(cfg)
-    assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] == "2"
+    stored = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
+    assert stored == str(SCHEMA_VERSION)
     assert db.execute("SELECT role FROM tokens").fetchone()[0] is None
 
 

@@ -231,3 +231,29 @@ def test_the_full_pass_opens_heic_photographs():
     import recon.service.fullpass  # noqa: F401  (registers the opener)
 
     assert ".heic" in Image.registered_extensions()
+
+
+@pytest.mark.parametrize("given", ["mesh_ply", "vertices", "node"])
+def test_the_datasheet_measures_in_the_frame_it_states(tmp_path, given):
+    """The product GLBs are y-up (recon.export); the frame the datasheet states is z-up."""
+    from recon.surface import ZUP_TO_YUP
+
+    box = trimesh.creation.box(extents=(2.4, 2.15, 0.57))  # 0.57 m high
+    if given == "mesh_ply":
+        inputs = {"mesh_ply": tmp_path / "a1", "mesh_glb": tmp_path / "a1"}
+        inputs["mesh_ply"].write_bytes(box.export(file_type="ply"))
+    else:
+        scene_ = trimesh.Scene()
+        if given == "vertices":
+            scene_.add_geometry(box.apply_transform(ZUP_TO_YUP))
+        else:
+            scene_.add_geometry(box, transform=ZUP_TO_YUP)
+        inputs = {"mesh_dense_glb": tmp_path / "a2"}
+        inputs["mesh_dense_glb"].write_bytes(scene_.export(file_type="glb"))
+    inputs["preview"] = tmp_path / "preview"
+    inputs["preview"].write_text(json.dumps({"frame": {"name": "arkit", "up": "+z"}}))
+    out = STAGES["datasheet/full"].fn(inputs, {"job_id": "job-x"}, tmp_path)
+    sheet = json.loads(out["datasheet"].read_text())
+    size = np.subtract(sheet["mesh"]["bbox_max"], sheet["mesh"]["bbox_min"])
+    assert sheet["frame"]["up"] == "+z"
+    assert size == pytest.approx([2.4, 2.15, 0.57], abs=1e-3)

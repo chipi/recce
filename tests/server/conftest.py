@@ -18,6 +18,13 @@ class FakeClock:
         return self.now
 
 
+@pytest.fixture(autouse=True)
+def data_dir_under_tmp(tmp_path, monkeypatch) -> None:
+    """No test here needs a dataset, and an agent built without a cache must not work in the
+    real one."""
+    monkeypatch.setenv("RECCE_DATA_DIR", str(tmp_path / "data"))
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()

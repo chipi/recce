@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import platform
+import shutil
 import sys
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 import httpx
 
 from .. import SERVER_PROTOCOL, __version__
+from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
 from ..stages import STAGES, external
 from .capabilities import Machine
 
@@ -26,6 +28,10 @@ API = "/server/v1"
 # A dropped connection is retried, not fatal (the delays of the Studio's client,
 # recon.service.fullpass): about two minutes in all.
 RETRY_DELAYS = (1, 2, 4, 8, 15, 30, 30, 30)
+TASK_PREFIX = "recce-task-"
+# A task folder of a build that did not put its process id in the name may belong to an agent
+# that is running now: a task's folder was removed under a running splat this way (2026-12-24).
+UNOWNED_KEPT_S = 7 * 86400
 
 
 class ServerMismatchError(Exception):
@@ -34,6 +40,46 @@ class ServerMismatchError(Exception):
 
 class TransferError(Exception):
     """A blob did not get here or back: the network or this node, not the stage."""
+
+
+class TaskRefusedError(ValueError):
+    """The task, or what its stage reports, is not something this node acts on."""
+
+
+def _checked_inputs(inputs: dict, folder: Path) -> dict[str, str]:
+    """The task's inputs, each name a path that stays in `folder` and each value a hash."""
+    for name, sha in inputs.items():
+        try:
+            for part in name.split("/"):
+                safe_name(part, what="a part of an input name")
+            resolve_within(folder, name)
+        except UnsafeNameError as exc:
+            raise TaskRefusedError(f"the input name {name[:200]!r} is refused: {exc}") from exc
+        if not is_sha256(sha):
+            raise TaskRefusedError(f"the input {name!r} is not a sha256: {str(sha)[:80]!r}")
+    return inputs
+
+
+def _within(folder: Path, name: str, path: Path) -> Path:
+    try:
+        found = resolve_within(folder, Path(path).relative_to(folder))
+    except ValueError as exc:
+        raise TaskRefusedError(f"the output {name} is outside the task folder") from exc
+    if not found.is_file():
+        raise TaskRefusedError(f"the output {name} is not a file")
+    return found
+
+
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":  # signal 0 there is not a question; open files protect themselves
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def mismatch(protocol: object) -> str | None:
@@ -86,15 +132,50 @@ class Agent:
         poll_s: float = 2.0,
         machine: Machine | None = None,
         allowed: list[str] | None = None,
+        cache_max_gb: float = 20,
     ) -> None:
         self.client = client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
+        self.cache_max_bytes = int(cache_max_gb * 1e9)
         self.name = name or platform.node() or "agent"
         self.poll_s = poll_s
         self.agent_id: str | None = None
         self.machine = machine
         self.allowed = allowed or []
+
+    def _remove_leftovers(self) -> None:
+        """What an agent killed in a task left behind: its task folder and half downloads."""
+        for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            owner, named, _ = folder.name.removeprefix(TASK_PREFIX).partition("-")
+            if named and owner.isdigit():
+                # Another agent sharing the folder may be in this one.
+                if _alive(int(owner)):
+                    continue
+            elif time.time() - folder.stat().st_mtime < UNOWNED_KEPT_S:
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+        for part in self.cache.glob("*.part-*"):
+            owner = part.suffix.removeprefix(".part-").split("-")[0]
+            if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
+                part.unlink(missing_ok=True)
+
+    def _evict(self, held: set[str]) -> None:
+        """Drop the least recently used blobs until the cache is within its cap; never `held`."""
+        found = []
+        for path in self.cache.iterdir():
+            if is_sha256(path.name) and path.is_file():
+                stat = path.stat()
+                found.append((stat.st_mtime, stat.st_size, path))
+        total = sum(size for _, size, _ in found)
+        for _, size, path in sorted(found):
+            if total <= self.cache_max_bytes:
+                return
+            if path.name not in held:
+                path.unlink(missing_ok=True)
+                total -= size
 
     def offered(self) -> list[str]:
         """The stages this agent registers: those its machine runs, narrowed by its owner."""
@@ -154,8 +235,12 @@ class Agent:
         return report
 
     def fetch(self, sha256: str) -> Path:
+        # The hash is the file's name here, and it came from the server.
+        if not is_sha256(sha256):
+            raise TaskRefusedError(f"not a sha256: {str(sha256)[:80]!r}")
         path = self.cache / sha256
         if path.is_file() and self._sha256_of(path) == sha256:
+            os.utime(path)  # used now: the last to be dropped
             return path
         _retried(lambda: self._download(sha256, path), f"GET blob {sha256[:12]}")
         return path
@@ -253,22 +338,41 @@ class Agent:
                 break
         log.warning("could not report %s; its lease will lapse and it is offered again", task_id)
 
-    def _execute(self, task: dict) -> dict[str, str]:
+    def _execute(self, task: dict) -> dict:
         stage = STAGES.get(task["stage"])
         if stage is None:
             raise KeyError(f"agent has no stage {task['stage']!r}")
-        try:
-            inputs = {name: self.fetch(sha) for name, sha in task["inputs"].items()}
-        except (httpx.HTTPError, OSError) as exc:
-            raise TransferError(f"fetching inputs: {type(exc).__name__}: {exc}") from exc
-        with tempfile.TemporaryDirectory(prefix="recce-task-", dir=self.cache.parent) as tmp:
-            external.check()
-            produced = stage.fn(inputs, task["params"], Path(tmp))
-            external.check()
+        stage.check_params(task["params"])
+        prefix = f"{TASK_PREFIX}{os.getpid()}-"
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=self.cache.parent) as tmp:
+            folder = Path(tmp)
+            wanted = _checked_inputs(task["inputs"], folder)
             try:
-                return {name: self.upload(path) for name, path in produced.items()}
+                inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
             except (httpx.HTTPError, OSError) as exc:
-                raise TransferError(f"uploading outputs: {type(exc).__name__}: {exc}") from exc
+                raise TransferError(f"fetching inputs: {type(exc).__name__}: {exc}") from exc
+            try:
+                self._evict(set(wanted.values()))
+                external.check()
+                produced = stage.fn(inputs, task["params"], folder)
+                external.check()
+                found = {name: _within(folder, name, path) for name, path in produced.items()}
+                return self._send(found, sized=bool(task.get("sized_outputs")))
+            finally:
+                self._evict(set())
+
+    def _send(self, produced: dict[str, Path], sized: bool) -> dict:
+        """Upload the outputs; the answer's form is the one the server said it reads."""
+        try:
+            hashes = {name: self.upload(path) for name, path in produced.items()}
+        except (httpx.HTTPError, OSError) as exc:
+            raise TransferError(f"uploading outputs: {type(exc).__name__}: {exc}") from exc
+        if not sized:
+            return hashes
+        return {
+            name: {"sha256": sha, "bytes": produced[name].stat().st_size}
+            for name, sha in hashes.items()
+        }
 
     def _heartbeat(
         self, task_id: str, lease_s: int, stop: threading.Event, lost: threading.Event
@@ -290,6 +394,8 @@ class Agent:
     MAX_BACKOFF_S = 60.0
 
     def loop(self, max_idle_s: float | None = None) -> None:
+        # Only the long-running agent cleans up: building an `Agent` must touch nothing.
+        self._remove_leftovers()
         idle_since = time.monotonic()
         wait, down = self.poll_s, False
         while True:

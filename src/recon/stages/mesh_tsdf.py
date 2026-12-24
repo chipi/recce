@@ -23,7 +23,7 @@ import open3d as o3d
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
-from recon import surface
+from recon import limits, surface
 
 DEFAULT_VOXEL_M = surface.VOXEL_M
 DEFAULT_TRUNC_M = surface.TRUNC_M
@@ -77,17 +77,24 @@ def _pose_and_intrinsics(
 
 
 def _masked_depth(pid: str, inputs: dict[str, Path], min_conf: int) -> np.ndarray:
+    limits.check_pixels(inputs[f"depth/{pid}"], what=f"depth/{pid}", most=limits.DEPTH_PIXELS)
     depth = np.asarray(Image.open(inputs[f"depth/{pid}"]))
     if depth.dtype != np.uint16:
         raise ValueError(f"{pid}: depth must be a 16-bit PNG in millimetres")
     conf_name = f"confidence/{pid}"
-    conf = np.asarray(Image.open(inputs[conf_name])) if conf_name in inputs else None
+    conf = None
+    if conf_name in inputs:
+        limits.check_pixels(inputs[conf_name], what=conf_name, most=limits.DEPTH_PIXELS)
+        conf = np.asarray(Image.open(inputs[conf_name]))
     return surface.masked_depth(depth, conf, min_conf)
 
 
 def _colour(pid: str, inputs: dict[str, Path]) -> np.ndarray | None:
     name = f"image/{pid}"
-    return np.asarray(Image.open(inputs[name]).convert("RGB")) if name in inputs else None
+    if name not in inputs:
+        return None
+    limits.check_pixels(inputs[name], what=name)
+    return np.asarray(Image.open(inputs[name]).convert("RGB"))
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:

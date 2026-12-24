@@ -31,6 +31,7 @@ def _limits(p: argparse.ArgumentParser) -> None:
     p.add_argument("--stages", help="comma-separated stages to offer (default: all it can run)")
     p.add_argument("--name", help="the name the server shows (default: this machine's)")
     p.add_argument("--cache", type=Path, help="where inputs and outputs are cached")
+    p.add_argument("--cache-max-gb", type=float, help="the most the cache keeps (default 20)")
     p.add_argument("--docker-context", help="the Docker context containers run in (e.g. dev)")
 
 
@@ -45,6 +46,8 @@ def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.S
         s.name = args.name
     if args.cache:
         s.cache = str(args.cache)
+    if args.cache_max_gb is not None:
+        s.cache_max_gb = args.cache_max_gb
     if args.docker_context:
         s.docker_context = args.docker_context
     return s
@@ -78,6 +81,7 @@ def run(s: settings_mod.Settings) -> None:
         s.name or None,
         machine=machine,
         allowed=s.stages,
+        cache_max_gb=s.cache_max_gb,
     )
     agent.loop()
 

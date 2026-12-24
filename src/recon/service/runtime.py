@@ -18,6 +18,7 @@ from pathlib import Path
 
 from recon.project import Project, ProjectError
 from recon.project.store import atomic_write
+from recon.safe import UnsafeNameError, resolve_within
 from recon.service import renditions
 from recon.service.events import EventBus
 from recon.service.preview_api import PreviewFactory, PreviewLike, empty_snapshot, make_meta
@@ -144,9 +145,11 @@ class ProjectRuntime:
                     return
                 run_id, photo_id = photo["run"], photo["id"]
                 if self._claim(run_id, photo_id):
-                    path = self.project.run_dir(run_id) / "images" / photo_id
-                    convention = runs[run_id]["pose_convention"]
-                    self._feed(path, photo["record"], run_id, convention).result()
+                    # Checked, then given as the Studio names it: the folder is read off it.
+                    if self.project.stored(run_id, f"images/{photo_id}") is not None:
+                        path = self.project.run_dir(run_id) / "images" / photo_id
+                        convention = runs[run_id]["pose_convention"]
+                        self._feed(path, photo["record"], run_id, convention).result()
                 self._replay_progress = (done, total)
                 self.publish("preview_rebuild", {"done": done, "total": total})
         except (Exception, CancelledError):  # shutting down, or a catalog that went away
@@ -442,8 +445,12 @@ class ProjectRuntime:
             # Products name files inside their reconstruction; `path` is what the files route
             # takes, given only for a file the Studio holds.
             for product in products:
-                target = rec / str(product.get("file", ""))
-                if product.get("file") and target.is_file():
+                try:
+                    resolve_within(rec, str(product.get("file", "")))
+                except UnsafeNameError:
+                    continue
+                target = rec / str(product["file"])
+                if target.is_file():
                     product["path"] = target.relative_to(self.project.path).as_posix()
             if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
                 for mesh in sorted((rec / "products").glob("mesh.*")):

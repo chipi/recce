@@ -12,11 +12,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .. import SERVER_PROTOCOL, __version__
+from ..limits import LimitError
+from ..safe import UnsafeNameError, safe_name
 from ..share.access import (
     MAX_PASSWORD_CHARS,
     MetaMissingError,
@@ -26,12 +28,23 @@ from ..share.access import (
     remove_share_files,
 )
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
-from ..stages import STAGES
+from ..stages import STAGES, ParamError, check_job_params
+from .access import Guard, caller, declare
 from .config import ServerConfig
-from .coordinator import PRODUCTS, Coordinator, ForbiddenError, JobError, LeaseError
+from .coordinator import (
+    PRODUCTS,
+    Coordinator,
+    ForbiddenError,
+    JobError,
+    LeaseError,
+    OutputError,
+    recipe_stages,
+)
 from .store import BlobStore, HashMismatchError, is_sha256
 
-_LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+_MAX_LISTED = 64  # stages, backends, outputs, node names: far above what there is
+_MAX_TEXT = 500  # a reason
+_MAX_ERROR = 4000
 _MAX_PAIR_FAILURES = 5
 _SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
 MIN_SHARE_PASSWORD_CHARS = 8
@@ -78,8 +91,14 @@ class HolderBody(BaseModel):
     agent_id: str
 
 
+class OutputBody(BaseModel):
+    sha256: str
+    bytes: int
+
+
 class CompleteBody(HolderBody):
-    outputs: dict[str, str]
+    # The plain hash is what a node of one version behind sends.
+    outputs: dict[str, str | OutputBody]
 
 
 class FailBody(HolderBody):
@@ -111,51 +130,82 @@ _PER_PHOTO = {
     # A second set of copies, developed for colour: texture and splat read them.
     "look_images": "look",
 }
+_DOCUMENTS = ("intrinsics", "poses", "preview")
+# The role of each input, by the start of its name (RFC-0022 section 1).
+_ROLES = {"depth": "depth", "confidence": "confidence", "image": "working", "look": "look"}
+
+
+class _RefusedError(ValueError):
+    """A job's declarations disagree with each other or with what the server holds (422)."""
+
+
+def _role(key: str) -> str:
+    return _ROLES.get(key.split("/")[0], "document")
 
 
 def _document_inputs(inputs: dict[str, Any], store: BlobStore) -> dict[str, str]:
     named: dict[str, str] = {}
-    for key in ("intrinsics", "poses", "preview"):
+    for key in _DOCUMENTS:
         value = inputs.get(key)
         if isinstance(value, dict):
             data = json.dumps(value, sort_keys=True).encode()
             value = hashlib.sha256(data).hexdigest()
             store.put(value, data)
         if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"inputs.{key} must be a blob hash or an object")
             named[key] = value
     return named
 
 
-def _photo_inputs(inputs: dict[str, Any]) -> dict[str, str]:
+def _photo_inputs(inputs: dict[str, Any], max_photos: int) -> dict[str, str]:
     named: dict[str, str] = {}
+    twice: list[str] = []
     for key, prefix in _PER_PHOTO.items():
-        for i, entry in enumerate(inputs.get(key, [])):
-            if not entry.get("photo_id") or not isinstance(entry.get("sha256"), str):
+        entries = inputs.get(key, [])
+        if not isinstance(entries, list):
+            raise ValueError(f"inputs.{key} must be a list")
+        if len(entries) > max_photos:
+            raise LimitError(f"inputs.{key} lists over {max_photos} photographs")
+        for i, entry in enumerate(entries):
+            if not (
+                isinstance(entry, dict)
+                and entry.get("photo_id")
+                and isinstance(entry.get("sha256"), str)
+            ):
                 raise ValueError(f"{key}[{i}] needs a photo_id and a sha256")
             # A photo id is unique only within its run (000001.png in every run).
-            pid = entry["photo_id"]
-            uid = f"{entry['run_id']}/{pid}" if entry.get("run_id") else pid
-            named[f"{prefix}/{uid}"] = entry["sha256"]
+            uid = safe_name(entry["photo_id"], what=f"{key}[{i}].photo_id")
+            if entry.get("run_id"):
+                uid = f"{safe_name(entry['run_id'], what=f'{key}[{i}].run_id')}/{uid}"
+            name = f"{prefix}/{uid}"
+            if name in named:
+                twice.append(name)
+            named[name] = entry["sha256"]
+    if twice:
+        raise _RefusedError(f"two inputs under one key: {sorted(set(twice))[:20]}")
     return named
 
 
-def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, str], dict]:
+def _task_inputs(
+    inputs: dict[str, Any], store: BlobStore, max_photos: int
+) -> tuple[dict[str, str], dict]:
     """Map a job's inputs (Amendment 1, item 3) to the first task's named blob hashes.
 
     `intrinsics`, `poses` and `preview` are JSON documents, given as a blob hash or inline (an
     inline one is stored here). Depth, confidence and working images are `[{photo_id, sha256}]`.
     """
-    named = _document_inputs(inputs, store) | _photo_inputs(inputs)
+    named = _document_inputs(inputs, store) | _photo_inputs(inputs, max_photos)
     if not inputs.get("depth") and not inputs.get("working_images"):
         raise ValueError("inputs need depth or photographs: there is nothing to build from")
     if inputs.get("depth") and "preview" not in named and "poses" not in named:
         raise ValueError("inputs need a preview or poses: depth alone has no camera")
-    bad = sorted(h for h in named.values() if not is_sha256(h))
+    bad = sorted(h[:80] for h in named.values() if not is_sha256(h))
     if bad:
-        raise ValueError(f"not sha256 hashes: {bad}")
+        raise ValueError(f"not sha256 hashes: {bad[:20]}")
     missing = sorted(h for h in named.values() if not store.has(h))
     if missing:
-        raise ValueError(f"blobs not uploaded: {missing}")
+        raise ValueError(f"blobs not uploaded: {missing[:20]}")
     counts = {
         "photos": max(len(inputs.get("depth", [])), len(inputs.get("working_images", []))),
         "depth_maps": len(inputs.get("depth", [])),
@@ -165,6 +215,83 @@ def _task_inputs(inputs: dict[str, Any], store: BlobStore) -> tuple[dict[str, st
     return named, counts
 
 
+def _item_problem(key: str, item: dict, named: dict[str, str], store: BlobStore) -> str | None:
+    sha, size, source = item.get("sha256"), item.get("bytes"), item.get("source_sha256")
+    if key not in named:
+        return "not among the job's inputs"
+    if sha != named[key]:
+        return "another sha256 than in the job's lists"
+    if item.get("role") != _role(key):
+        return f"its role is {_role(key)}"
+    if type(size) is not int or size != store.size(sha):
+        return f"{str(size)[:20]} bytes declared, {store.size(sha)} held"
+    if source is not None and not is_sha256(source):
+        return "source_sha256 is not a sha256"
+    return None
+
+
+def _declared_items(items: object, named: dict[str, str], store: BlobStore) -> list[dict]:
+    """`inputs.items` checked against the per-role lists and the blobs held; only the fields of
+    an item are kept."""
+    if not isinstance(items, list) or len(items) > len(named):
+        raise _RefusedError("inputs.items must list the job's inputs, each once")
+    found: dict[str, dict] = {}
+    wrong: list[str] = []
+    for i, item in enumerate(items):
+        key = item.get("key") if isinstance(item, dict) else None
+        if not isinstance(key, str):
+            raise _RefusedError(f"inputs.items[{i}] needs a key")
+        if key in found:
+            wrong.append(f"{key[:200]}: listed twice")
+        elif problem := _item_problem(key, item, named, store):
+            wrong.append(f"{key[:200]}: {problem}")
+        else:
+            found[key] = {"key": key, "role": _role(key)} | {
+                k: item[k] for k in ("bytes", "sha256", "source_sha256") if item.get(k) is not None
+            }
+    # The documents may be left out; a photograph's files may not.
+    listed = {item.get("key") for item in items}
+    wrong += [f"{k}: no item" for k in named if k not in listed and _role(k) != "document"]
+    if wrong:
+        raise _RefusedError("inputs.items disagrees: " + "; ".join(wrong[:20]))
+    return list(found.values())
+
+
+def _omitted(omitted: object, max_photos: int) -> list[dict]:
+    if not isinstance(omitted, list) or len(omitted) > max_photos:
+        raise _RefusedError("inputs.omitted must be a list of {id, reason}")
+    found = []
+    for i, entry in enumerate(omitted):
+        what = f"inputs.omitted[{i}]"
+        if not (
+            isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and isinstance(entry.get("reason"), str)
+        ):
+            raise _RefusedError(f"{what} needs an id and a reason")
+        # An id may carry its run, as an input's name does.
+        for part in entry["id"].split("/", 1):
+            safe_name(part, what=f"{what}.id")
+        found.append({"id": entry["id"], "reason": _printable(entry["reason"], _MAX_TEXT)})
+    return found
+
+
+def _printable(text: str, max_len: int) -> str:
+    """Free text from a peer as it is stored and shown: one line, no control characters."""
+    return "".join(c if c.isprintable() else " " for c in text[:max_len])
+
+
+def _is_display_name(text: object) -> bool:
+    """A node's or client's name: free text (never a path), so only its shape is held to."""
+    return isinstance(text, str) and 0 < len(text) <= 128 and text.isprintable()
+
+
+def _display_name(text: str, what: str) -> str:
+    if not _is_display_name(text):
+        raise HTTPException(422, f"{what} must be 1 to 128 printable characters")
+    return text
+
+
 def _check_targets(targets: object) -> None:
     """`{stage: [node name, ...]}`, each list with a name in it."""
     if not isinstance(targets, dict):
@@ -172,11 +299,8 @@ def _check_targets(targets: object) -> None:
     if unknown := sorted(set(targets) - set(STAGES)):
         raise ValueError(f"params.targets: unknown stage {unknown}")
     for stage, names in targets.items():
-        if (
-            not isinstance(names, list)
-            or not names
-            or not all(isinstance(n, str) and n for n in names)
-        ):
+        listed = isinstance(names, list) and 0 < len(names) <= _MAX_LISTED
+        if not listed or not all(_is_display_name(n) for n in names):
             raise ValueError(f"params.targets[{stage}] must be a list of node names")
 
 
@@ -195,6 +319,7 @@ def _job_settings(params: dict) -> dict:
             and type(ref.get("version")) is int
         ):
             raise ValueError("params.workflow must be an id and a version")
+        safe_name(ref["id"], what="params.workflow.id")
         found["workflow"] = {"id": ref["id"], "version": ref["version"]}
     return found
 
@@ -224,38 +349,28 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     cfg.root.mkdir(parents=True, exist_ok=True)
     bundles_dir = cfg.bundles_dir or cfg.root / "bundles"
     store = BlobStore(cfg.root / "blobs")
-    coord = Coordinator(cfg.root / "server.sqlite", clock, cfg.lease_s, cfg.max_attempts)
+    coord = Coordinator(
+        cfg.root / "server.sqlite", clock, cfg.lease_s, cfg.max_attempts, store.size
+    )
     pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
 
-    app = FastAPI(title="Recce server", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Recce server", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.coordinator = coord
     app.state.store = store
     app.state.config = cfg
     app.state.pairing = pairing
 
-    def require_token(request: Request) -> None:
-        header = request.headers.get("authorization", "")
-        scheme, _, token = header.partition(" ")
+    def pairing_of(token: str) -> tuple[str, dict] | None:
         sha = _hash_token(token)
-        found = coord.token(sha) if scheme.lower() == "bearer" else None
-        if found is None:
-            raise HTTPException(401, "missing or unknown bearer token")
-        request.state.token_sha, request.state.role = sha, found["role"]
+        found = coord.token(sha)
+        return None if found is None else (sha, found)
 
-    def allow(role: str) -> Callable[[Request], None]:
-        def check(request: Request) -> None:
-            # No role: a pairing from before roles, which keeps what it could do.
-            if request.state.role not in (None, role):
-                raise HTTPException(403, f"this needs a {role} token")
-
-        return check
-
-    auth = [Depends(require_token)]
-    studio = [*auth, Depends(allow("studio"))]
-    node = [*auth, Depends(allow("node"))]
+    caps = {"json": cfg.max_json_bytes, "job": cfg.max_job_bytes}
+    app.add_middleware(Guard, routes=app.router.routes, pairing_of=pairing_of, caps=caps)
     base = "/server/v1"
 
     @app.get(f"{base}/health")
+    @caller("public")
     def health() -> dict:
         return {
             "ok": True,
@@ -267,10 +382,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     # Pairing: a code is shown on the server's own machine; exchanging it yields a bearer token.
 
     @app.post(f"{base}/pairing/start")
-    def pairing_start(request: Request, body: PairingStartBody | None = None) -> dict:
-        host = request.client.host if request.client else ""
-        if host not in _LOOPBACK:
-            raise HTTPException(403, "pairing can only be started from the server's own machine")
+    @caller("owner")
+    def pairing_start(body: PairingStartBody | None = None) -> dict:
         code = f"{secrets.randbelow(10**6):06d}"
         role = (body or PairingStartBody()).role
         pairing.update(code=code, role=role, expires=clock() + cfg.pairing_ttl_s, failures=0)
@@ -284,6 +397,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         }
 
     @app.post(f"{base}/pair")
+    @caller("public")
     def pair(body: PairBody) -> dict:
         code = pairing["code"]
         if code is None or clock() > pairing["expires"]:
@@ -293,9 +407,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             if pairing["failures"] >= _MAX_PAIR_FAILURES:
                 pairing["code"] = None
             raise HTTPException(403, "wrong pairing code")
+        client_name = _display_name(body.client_name, "client_name")
         pairing["code"] = None  # single use
         token = secrets.token_urlsafe(32)
-        coord.add_token(_hash_token(token), body.client_name, pairing["role"])
+        coord.add_token(_hash_token(token), client_name, pairing["role"])
         if body.replaces:
             coord.replace_token(_hash_token(body.replaces), _hash_token(token))
         return {
@@ -313,24 +428,37 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if request.state.role == "node" and not coord.holds_input(request.state.token_sha, sha256):
             raise HTTPException(403, "not an input of a task this node holds")
 
-    @app.put(f"{base}/blobs/{{sha256}}", status_code=201, dependencies=auth)
+    @app.put(f"{base}/blobs/{{sha256}}", status_code=201)
+    @caller("paired", body="stream")
     async def put_blob(sha256: str, request: Request) -> Response:
         if request.state.role == "node" and not coord.holds_a_task(request.state.token_sha):
             raise HTTPException(403, "a node uploads only while it holds a task")
         if not is_sha256(sha256):
             raise HTTPException(400, "not a lower-case hex sha256")
+        # A token from before roles may be a node's.
+        cap = cfg.max_studio_blob_bytes if request.state.role == "studio" else cfg.max_output_bytes
+        said = request.headers.get("content-length", "")
+        if said.isdigit() and int(said) > cap:
+            raise HTTPException(413, f"the upload is over the limit of {cap} bytes")
         try:
-            await store.put_stream(sha256, request.stream())
+            await store.put_stream(sha256, request.stream(), cap, cfg.max_image_bytes)
         except HashMismatchError as exc:
             raise HTTPException(400, str(exc)) from exc
+        except LimitError as exc:
+            raise HTTPException(413, str(exc)) from exc
         return Response(status_code=201)
 
-    @app.head(f"{base}/blobs/{{sha256}}", dependencies=auth)
+    @app.head(f"{base}/blobs/{{sha256}}")
+    @caller("paired")
     def head_blob(sha256: str, request: Request) -> Response:
         may_read(request, sha256)
-        return Response(status_code=200 if store.has(sha256) else 404)
+        size = store.size(sha256)
+        if size is None:
+            return Response(status_code=404)
+        return Response(status_code=200, headers={"content-length": str(size)})
 
-    @app.get(f"{base}/blobs/{{sha256}}", dependencies=auth)
+    @app.get(f"{base}/blobs/{{sha256}}")
+    @caller("paired")
     def get_blob(sha256: str, request: Request) -> Response:
         may_read(request, sha256)
         if not store.has(sha256):
@@ -339,36 +467,67 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     # Jobs
 
-    @app.post(f"{base}/jobs", dependencies=studio)
+    @app.post(f"{base}/jobs")
+    @caller("studio", body="job")
     def create_job(body: JobBody) -> dict:
         if body.kind != "full_pass" or body.recipe != "e2e-1":
             raise HTTPException(400, "only kind=full_pass with recipe=e2e-1 is supported")
-        if body.params.get("poses", "preview") not in ("preview", "prior"):
-            raise HTTPException(400, "params.poses must be 'preview' or 'prior'")
         params = dict(body.params)
         try:
             settings = _job_settings(params)
-            mesh_inputs, counts = _task_inputs(body.inputs, store)
+            products = _products(params, bool(body.inputs.get("depth")))
+            check_job_params(params)
+            mesh_inputs, counts = _task_inputs(body.inputs, store, cfg.max_photos)
+            items = body.inputs.get("items")
+            if items is not None:
+                items = _declared_items(items, mesh_inputs, store)
+            omitted = _omitted(body.inputs.get("omitted", []), cfg.max_photos)
+        except (_RefusedError, ParamError, UnsafeNameError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except LimitError as exc:
+            raise HTTPException(413, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        # Photographs without depth (an action camera, a DSLR) make the dense products only.
-        has_depth = bool(body.inputs.get("depth"))
-        products = _products(params, has_depth)
+        warnings = []
+        if items is None:
+            warnings.append(
+                "inputs.items was not sent: the sizes of the inputs are not checked (a Studio"
+                " from before RFC-0022)"
+            )
+            items = [
+                {"key": k, "role": _role(k), "bytes": store.size(h), "sha256": h}
+                for k, h in mesh_inputs.items()
+                if _role(k) != "document"
+            ]
+        # Every one of them was found in the store above.
+        inventory = {
+            "declared": len(items),
+            "verified": len(items),
+            "items": items,
+            "omitted": omitted,
+        }
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         spec |= settings
+        stages = recipe_stages(spec)
+        # Only a job that starts at the fusion hands its parameters on.
+        first = STAGES[stages[0]].params if stages[0] != "sfm/colmap" else {}
+        warnings += [f"params.{n} is not used by this job" for n in params if n not in first]
         try:
-            return {"job_id": coord.create_job(spec, mesh_inputs, params)}
+            job_id = coord.create_job(spec, mesh_inputs, params, inventory)
         except JobError as exc:
             raise HTTPException(409, str(exc)) from exc
+        return {"job_id": job_id} | ({"warnings": warnings} if warnings else {})
 
-    @app.get(f"{base}/jobs/{{job_id}}", dependencies=studio)
-    def get_job(job_id: str) -> dict:
-        job = coord.job(job_id)
+    @app.get(f"{base}/jobs/{{job_id}}")
+    @caller("studio")
+    def get_job(job_id: str, items: bool = False) -> dict:
+        job = coord.job(job_id, items)
         if job is None:
             raise HTTPException(404, "no such job")
         return job
 
-    @app.post(f"{base}/jobs/{{job_id}}/cancel", dependencies=studio)
+    @app.post(f"{base}/jobs/{{job_id}}/cancel")
+    @caller("studio")
     def cancel_job(job_id: str) -> dict:
         state = coord.cancel_job(job_id)
         if state is None:
@@ -381,8 +540,12 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         """Whose agents and tasks the caller may act on; None: any (a token from before roles)."""
         return None if request.state.role is None else request.state.token_sha
 
-    @app.post(f"{base}/agents/register", dependencies=node)
+    @app.post(f"{base}/agents/register")
+    @caller("node")
     def register(body: RegisterBody, request: Request) -> dict:
+        _display_name(body.name, "name")
+        if max(len(body.stages), len(body.backends), len(body.versions)) > _MAX_LISTED:
+            raise HTTPException(422, f"at most {_MAX_LISTED} stages, backends and versions")
         return {"agent_id": coord.register_agent(
             body.name, body.backends, body.memory_gb, body.stages, body.machine,
             request.state.token_sha, body.versions)}  # fmt: skip
@@ -390,7 +553,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     # Nodes: what the Studio shows and steers. A node is one pairing; pausing and unpairing reach
     # it the next time it asks for work, as nothing reaches into a node (RFC-0020).
 
-    @app.get(f"{base}/nodes", dependencies=studio)
+    @app.get(f"{base}/nodes")
+    @caller("studio")
     def nodes() -> dict:
         listed = coord.nodes()
         live = [n for n in listed if n["state"] in ("idle", "busy")]
@@ -398,19 +562,22 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         return {"nodes": listed, "queue": coord.queue(), "offered_stages": offered,
                 "live_s": coord.LIVE_S}  # fmt: skip
 
-    @app.post(f"{base}/nodes/{{node_id}}/pause", dependencies=studio)
+    @app.post(f"{base}/nodes/{{node_id}}/pause")
+    @caller("studio")
     def pause_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, True):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": True}
 
-    @app.post(f"{base}/nodes/{{node_id}}/resume", dependencies=studio)
+    @app.post(f"{base}/nodes/{{node_id}}/resume")
+    @caller("studio")
     def resume_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, False):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": False}
 
-    @app.delete(f"{base}/nodes/{{node_id}}", dependencies=studio)
+    @app.delete(f"{base}/nodes/{{node_id}}")
+    @caller("studio")
     def unpair_node(node_id: str, request: Request) -> dict:
         if node_id == request.state.token_sha[:12]:
             raise HTTPException(409, "a client cannot unpair itself")
@@ -418,7 +585,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404, "no such node")
         return {"node": node_id, "unpaired": True}
 
-    @app.post(f"{base}/tasks/lease", dependencies=node, response_model=None)
+    @app.post(f"{base}/tasks/lease", response_model=None)
+    @caller("node")
     def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
             task = coord.lease(body.agent_id, owner_of(request))
@@ -439,30 +607,55 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(409, str(exc)) from exc
         except ForbiddenError as exc:
             raise HTTPException(403, str(exc)) from exc
+        except OutputError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
-    @app.post(f"{base}/tasks/{{task_id}}/heartbeat", dependencies=node)
+    @app.post(f"{base}/tasks/{{task_id}}/heartbeat")
+    @caller("node")
     def heartbeat(task_id: str, body: HolderBody, request: Request) -> dict:
         owner = owner_of(request)
         return {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, body.agent_id, owner))}
 
-    @app.post(f"{base}/tasks/{{task_id}}/complete", dependencies=node)
+    @app.post(f"{base}/tasks/{{task_id}}/complete")
+    @caller("node")
     def complete(task_id: str, body: CompleteBody, request: Request) -> dict:
-        absent = sorted(h for h in body.outputs.values() if not store.has(h))
+        if len(body.outputs) > _MAX_LISTED:
+            raise HTTPException(422, f"at most {_MAX_LISTED} outputs")
+        outputs, sizes = {}, {}
+        for name, given in body.outputs.items():
+            safe = _printable(name, 128)
+            if isinstance(given, OutputBody):
+                outputs[safe], sizes[safe] = given.sha256, given.bytes
+            else:
+                outputs[safe] = given
+        if bad := sorted(n for n, h in outputs.items() if not is_sha256(h)):
+            raise HTTPException(422, f"not sha256 hashes for outputs {bad}")
+        absent = sorted(h for h in outputs.values() if not store.has(h))
         if absent:
             raise HTTPException(400, f"output blobs not uploaded: {absent}")
+        if wrong := sorted(n for n, size in sizes.items() if size != store.size(outputs[n])):
+            raise HTTPException(422, f"the blobs held are not the size declared for {wrong}")
         owner = owner_of(request)
-        _lease_op(lambda: coord.complete(task_id, body.outputs, body.agent_id, owner))
-        return {"ok": True}
+        _lease_op(lambda: coord.complete(task_id, outputs, body.agent_id, owner))
+        if len(sizes) == len(outputs):
+            return {"ok": True}
+        return {
+            "ok": True,
+            "warnings": ["outputs without sizes (an agent from before RFC-0022): update the node"],
+        }
 
-    @app.post(f"{base}/tasks/{{task_id}}/fail", dependencies=node)
+    @app.post(f"{base}/tasks/{{task_id}}/fail")
+    @caller("node")
     def fail(task_id: str, body: FailBody, request: Request) -> dict:
         owner = owner_of(request)
-        _lease_op(lambda: coord.fail(task_id, body.error, body.agent_id, owner, body.retryable))
+        error = body.error[:_MAX_ERROR]
+        _lease_op(lambda: coord.fail(task_id, error, body.agent_id, owner, body.retryable))
         return {"ok": True}
 
     # Shares
 
-    @app.post(f"{base}/shares", dependencies=studio)
+    @app.post(f"{base}/shares")
+    @caller("studio")
     def create_share(body: ShareBody) -> dict:
         if body.kind not in ("anonymous", "protected"):
             raise HTTPException(400, "a share is anonymous or protected")
@@ -483,8 +676,11 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             if not 0 < body.expires_in_s <= MAX_SHARE_LIFETIME_S:
                 raise HTTPException(400, "expires_in_s is between 1 second and 365 days")
             settings["expires_at"] = clock() + body.expires_in_s
-        if not store.has(body.bundle):
+        size = store.size(body.bundle)
+        if size is None:
             raise HTTPException(400, "bundle blob not uploaded")
+        if size > cfg.max_bundle_bytes:  # before it is read into memory
+            raise HTTPException(413, f"a bundle is at most {cfg.max_bundle_bytes} bytes")
         try:
             share_id = unpack_bundle(
                 store.get(body.bundle), bundles_dir, cfg.max_bundle_bytes, settings
@@ -498,7 +694,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "expires_at": _iso(settings.get("expires_at")),
         }
 
-    @app.get(f"{base}/shares", dependencies=studio)
+    @app.get(f"{base}/shares")
+    @caller("studio")
     def list_shares() -> list[dict]:
         out = []
         for child in bundles_dir.iterdir() if bundles_dir.is_dir() else []:
@@ -523,7 +720,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             )
         return sorted(out, key=lambda x: x["created_at"] or "", reverse=True)
 
-    @app.delete(f"{base}/shares/{{share_id}}", dependencies=studio)
+    @app.delete(f"{base}/shares/{{share_id}}")
+    @caller("studio")
     def delete_share(share_id: str) -> dict:
         # Only the shape unpack_bundle makes: nothing else ever names a directory here.
         if not _SHARE_ID.fullmatch(share_id):
@@ -540,4 +738,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     from ..service import install
 
     install.add_routes(app, cfg.agent_dist or install.default_dist(), None)
+    for route in app.routes:
+        if route.path.startswith("/install/"):
+            declare(route.endpoint, "public")
     return app

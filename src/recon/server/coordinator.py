@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..stages import STAGES
+from ..stages import STAGES, Stage
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
@@ -91,6 +91,10 @@ class ForbiddenError(Exception):
     """The caller's token does not own what it acts on."""
 
 
+class OutputError(ValueError):
+    """A task completed with other outputs than its stage declares."""
+
+
 class SchemaError(RuntimeError):
     """The database was written by a newer server than this one."""
 
@@ -106,7 +110,9 @@ class Coordinator:
         clock: Callable[[], float],
         lease_s: int = 60,
         max_attempts: int = 3,
+        blob_size: Callable[[str], int | None] | None = None,
     ) -> None:
+        self._blob_size = blob_size
         self._clock = clock
         self.lease_s = lease_s
         self.max_attempts = max_attempts
@@ -115,28 +121,24 @@ class Coordinator:
         self._db.row_factory = sqlite3.Row
         self._refuse_a_newer_schema()
         self._db.executescript(SCHEMA)
-        # Added 2026-12-24: when an agent last asked for work, so a refusal counts only live ones.
-        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(agents)")}
-        if "last_seen" not in columns:
-            self._db.execute("ALTER TABLE agents ADD COLUMN last_seen REAL")
-        # Added 2026-12-24 for the Studio's node view: which pairing an agent runs under (a node is
-        # one pairing; its agent registers again on every start) and what the machine reported.
-        for column in ("token_sha256 TEXT", "machine TEXT"):
-            if column.split()[0] not in columns:
-                self._db.execute(f"ALTER TABLE agents ADD COLUMN {column}")
-        token_columns = {r["name"] for r in self._db.execute("PRAGMA table_info(tokens)")}
-        if "paused" not in token_columns:
-            self._db.execute("ALTER TABLE tokens ADD COLUMN paused INTEGER DEFAULT 0")
-        # NULL: a pairing from before roles, which keeps every right it had.
-        if "role" not in token_columns:
-            self._db.execute("ALTER TABLE tokens ADD COLUMN role TEXT")
-        if "versions" not in columns:
-            self._db.execute("ALTER TABLE agents ADD COLUMN versions TEXT")
-        task_columns = {r["name"] for r in self._db.execute("PRAGMA table_info(tasks)")}
-        # Every agent that was ever given the task, and who made the stored result.
-        for column in ("holders TEXT", "produced_by TEXT"):
-            if column.split()[0] not in task_columns:
-                self._db.execute(f"ALTER TABLE tasks ADD COLUMN {column}")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the columns a database of an older server lacks. By date: when an agent last asked
+        for work; the pairing it runs under and what the machine reported; a pairing's pause and
+        role (NULL: from before roles, it keeps every right); every agent given a task and who
+        made its result; the size of each output and a job's declared inputs (RFC-0022)."""
+        added = {
+            "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT"),
+            "tokens": ("paused INTEGER DEFAULT 0", "role TEXT"),
+            "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT"),
+            "jobs": ("inventory TEXT",),
+        }
+        for table, columns in added.items():
+            has = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+            for column in columns:
+                if column.split()[0] not in has:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         with self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
@@ -416,7 +418,13 @@ class Coordinator:
                     ]
         return "; ".join(dict.fromkeys(said))
 
-    def create_job(self, spec: dict[str, Any], mesh_inputs: dict[str, str], params: dict) -> str:
+    def create_job(
+        self,
+        spec: dict[str, Any],
+        mesh_inputs: dict[str, str],
+        params: dict,
+        inventory: dict | None = None,
+    ) -> str:
         """Queue a full_pass job; `mesh_inputs` is the first task's input name -> sha256."""
         # A dense product nobody can render is refused now rather than left waiting; the textured
         # mesh's stages run anywhere and may wait for the first agent to pair.
@@ -438,9 +446,11 @@ class Coordinator:
         spec = spec | ({"looks": looks} if looks else {})
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
-                (job_id, spec["kind"], spec["recipe"], json.dumps(spec), "queued", "{}", None, now),
-            )
+                "INSERT INTO jobs (job_id, kind, recipe, spec, state, outputs, error, created_at,"
+                " inventory) VALUES (?,?,?,?,?,?,?,?,?)",
+                (job_id, spec["kind"], spec["recipe"], json.dumps(spec), "queued", "{}", None, now,
+                 json.dumps(inventory) if inventory else None),
+            )  # fmt: skip
             first = recipe_stages(spec)[0]
             if first == "sfm/colmap":
                 sfm_inputs = self._sfm_inputs(spec, mesh_inputs)
@@ -454,7 +464,8 @@ class Coordinator:
                 )
                 self._add_task(job_id, 0, "sfm/colmap", sfm_inputs, {"poses": "prior"})
             else:
-                self._add_task(job_id, 0, first, mesh_inputs, params)
+                own = {k: v for k, v in params.items() if k in STAGES[first].params}
+                self._add_task(job_id, 0, first, mesh_inputs, own)
         return job_id
 
     @staticmethod
@@ -473,20 +484,62 @@ class Coordinator:
         """Queue a task, or take its outputs from an earlier task with the same cache key."""
         task_id = _new_id("tsk")
         key = STAGES[stage].cache_key(inputs, params)
-        hit = self._db.execute(
-            "SELECT outputs, produced_by FROM tasks WHERE cache_key=? AND state='done' LIMIT 1",
+        stored = self._db.execute(
+            "SELECT outputs, sizes, produced_by FROM tasks WHERE cache_key=? AND state='done'"
+            " ORDER BY created_at DESC",
             (key,),
-        ).fetchone()
+        )
+        hit = next((row for row in stored if self._whole(STAGES[stage], row)), None)
         self._db.execute(
             "INSERT INTO tasks (task_id, job_id, seq, stage, inputs, params, state, outputs,"
-            " created_at, cache_key, produced_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " sizes, created_at, cache_key, produced_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, job_id, seq, stage, json.dumps(inputs), json.dumps(params),
-             "done" if hit else "queued", hit["outputs"] if hit else None, self._clock(), key,
+             "done" if hit else "queued", hit["outputs"] if hit else None,
+             hit["sizes"] if hit else None, self._clock(), key,
              hit["produced_by"] if hit else None),
         )  # fmt: skip
         if hit:
             row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             self._advance(row, json.loads(hit["outputs"]))
+
+    def _whole(self, stage: Stage, row: sqlite3.Row) -> bool:
+        """Whether a stored result can still be served: the outputs the stage declares, each
+        blob there and of the size it was."""
+        outputs = json.loads(row["outputs"])
+        if stage.output_problems(set(outputs)):
+            return False
+        if self._blob_size is None:
+            return True
+        sizes = json.loads(row["sizes"] or "{}")
+        for name, sha in outputs.items():
+            size = self._blob_size(sha)
+            if size is None or (name in sizes and sizes[name] != size):
+                return False
+        return True
+
+    def _sizes(self, outputs: dict[str, str]) -> dict[str, int | None]:
+        return {n: self._blob_size(h) for n, h in outputs.items()} if self._blob_size else {}
+
+    def _inventory(self, stored: str, tasks: list[sqlite3.Row], items: bool) -> dict[str, Any]:
+        declared = json.loads(stored)
+        found = {"declared": declared["declared"], "verified": declared["verified"]}
+        if items:
+            found["items"] = declared["items"]
+        listed = []
+        for task in tasks:
+            outputs = json.loads(task["outputs"] or "{}")
+            sizes = json.loads(task["sizes"] or "null") or self._sizes(outputs)
+            listed.append(
+                {
+                    "stage": task["stage"],
+                    "inputs": len(json.loads(task["inputs"])),
+                    "outputs": [
+                        {"name": n, "bytes": sizes.get(n), "sha256": outputs[n]}
+                        for n in sorted(outputs)
+                    ],
+                }
+            )
+        return {"inputs": found, "omitted": declared["omitted"], "tasks": listed}
 
     def cancel_job(self, job_id: str) -> str | None:
         """Stop an unfinished job; returns the state it is in afterwards, None for no such job."""
@@ -512,7 +565,7 @@ class Coordinator:
             )
         return "cancelled"
 
-    def job(self, job_id: str) -> dict[str, Any] | None:
+    def job(self, job_id: str, items: bool = False) -> dict[str, Any] | None:
         with self._lock, self._db:
             self._reap(self._clock())
             row = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -546,6 +599,8 @@ class Coordinator:
                 stage |= {"state": "waiting for a node", "reason": reason}
         if row["error"]:
             out["error"] = row["error"]
+        if row["inventory"]:  # none for a job made before it was kept
+            out["inventory"] = self._inventory(row["inventory"], tasks, items)
         return out
 
     @staticmethod
@@ -661,6 +716,7 @@ class Coordinator:
                     "lease_s": self.lease_s,
                     "cache_key": key,
                     "version": stage.version,
+                    "sized_outputs": True,  # this server reads `{name: {sha256, bytes}}`
                 }
         return None
 
@@ -730,11 +786,15 @@ class Coordinator:
                 if json.loads(row["outputs"]) == outputs:
                     return
             self._require_held(row, agent_id)
+            # Refused before anything changes: the task stays the node's, to complete again.
+            if problem := STAGES[row["stage"]].output_problems(set(outputs)):
+                raise OutputError(problem)
             self._db.execute(
-                "UPDATE tasks SET state='done', outputs=?, lease_expires=NULL, error=NULL,"
-                " produced_by=? WHERE task_id=?",
-                (json.dumps(outputs), self._producer(agent_id, row["stage"]), task_id),
-            )
+                "UPDATE tasks SET state='done', outputs=?, sizes=?, lease_expires=NULL,"
+                " error=NULL, produced_by=? WHERE task_id=?",
+                (json.dumps(outputs), json.dumps(self._sizes(outputs)),
+                 self._producer(agent_id, row["stage"]), task_id),
+            )  # fmt: skip
             self._advance(row, outputs)
 
     def _producer(self, agent_id: str, stage: str) -> str:
@@ -842,7 +902,7 @@ class Coordinator:
                 seq = stages.index(stage)
                 self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, {})
         elif row["stage"] in DENSE_PRODUCTS.values():
-            merged |= {k: v for k, v in outputs.items()}
+            merged |= outputs  # only the names the stage declares (complete checks them)
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )

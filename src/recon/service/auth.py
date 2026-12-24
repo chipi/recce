@@ -3,24 +3,13 @@
 A code is six digits, single use, valid 300 s. A paired client gets a random bearer token; only
 its SHA-256 is kept on disk, so a copied tokens file cannot be replayed.
 
-Two kinds of token. The launch token is the Studio's own; a paired token is a phone's. A route
-answers 403 to a phone when it reads this machine's disk, changes where photographs go, admits or
-removes devices, or destroys. 401 is a token that is unknown or removed.
-
-| A paired phone may | Only the Studio's own token may |
-|---|---|
-| read `/projects`, a project, its preview, gaps, advice | delete, export, import a project |
-| create a project and a run; send photos, end a run | import a folder; list `/import/sources` |
-| upload files and finish an upload | save or forget the server (`/server`) |
-| read events (project and Studio) | name a server in a full pass or a share |
-| read `/workflows` and one workflow | create, save, import, delete workflows |
-| read `/catalogs` | create, open, rename, remove catalogs |
-| | pause, resume, unpair nodes; a node pair code |
-| | start phone pairing (and its QR); list, remove phones |
-| preview a develop recipe; read a white balance | rename, tag, archive a project; set its picture |
-| | start or cancel a full pass; publish or remove a share |
-| | save, import, delete develop presets; change or reset a recipe |
-| | mark notifications read |
+Two kinds of token. The launch token is the Studio's own; a paired token is a phone's. Every
+route declares its caller in `ROUTES` below: `public` (no token), `phone` (either token) or
+`owner` (the Studio's own only). `recon.service.gate` enforces the list before a body is read,
+and a route missing from it is the owner's. 401 is a token that is unknown or removed, 403 a
+phone at an owner's route. A route is the owner's when it reads this machine's disk, changes
+where photographs go, admits or removes devices, or destroys. A full pass or a share that names
+its own server is also checked in the handler.
 """
 
 import hashlib
@@ -42,6 +31,90 @@ MAX_FAILURES = 5
 LOCKOUT_S = 60
 # last_used_at is written to disk at most this often: every request passes through here.
 LAST_USED_SAVE_S = 60
+
+# Every route's declared caller.
+ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/health"): "public",
+    ("POST", "/api/v1/pair"): "public",
+    ("GET", "/install/agent.sh"): "public",
+    ("GET", "/install/agent/{name}"): "public",
+    ("GET", "/{path:path}"): "public",
+    ("GET", "/openapi.json"): "public",
+    ("GET", "/docs"): "public",
+    ("GET", "/docs/oauth2-redirect"): "public",
+    ("GET", "/redoc"): "public",
+    ("GET", "/api/v1/projects"): "phone",
+    ("GET", "/api/v1/projects/{project_id}"): "phone",
+    ("POST", "/api/v1/projects"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/runs"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/runs/{run_id}/photos"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/runs/{run_id}/end"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/uploads"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/uploads/{upload_id}/files"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/uploads/{upload_id}/finish"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/preview"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/gaps"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/advice"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/datasheet"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/thumbnail"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/thumbs/{run_id}/{photo_id}"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/files/{path:path}"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/model-export"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/jobs"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/jobs/{job_id}"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/shares"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/events"): "phone",
+    ("GET", "/api/v1/events"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/develop"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/develop/{group_id}/white-balance"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/develop/{group_id}/pick-neutral"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/develop/{group_id}/preview"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/develop/{group_id}/photos/{photo_id}/info"): "phone",
+    ("GET", "/api/v1/develop/presets"): "phone",
+    ("GET", "/api/v1/markers/sheet.pdf"): "phone",
+    ("GET", "/api/v1/workflows"): "phone",
+    ("GET", "/api/v1/workflows/{workflow_id}"): "phone",
+    ("GET", "/api/v1/workflows/{workflow_id}/export"): "phone",
+    ("GET", "/api/v1/catalogs"): "phone",
+    ("GET", "/api/v1/storage"): "phone",
+    ("GET", "/api/v1/server"): "phone",
+    ("GET", "/api/v1/nodes"): "phone",
+    ("GET", "/api/v1/notifications"): "phone",
+    ("POST", "/api/v1/pairing/start"): "owner",
+    ("GET", "/api/v1/pairing/qr"): "owner",
+    ("GET", "/api/v1/pairings"): "owner",
+    ("DELETE", "/api/v1/pairings/{pairing_id}"): "owner",
+    ("PATCH", "/api/v1/projects/{project_id}"): "owner",
+    ("DELETE", "/api/v1/projects/{project_id}"): "owner",
+    ("PUT", "/api/v1/projects/{project_id}/thumbnail"): "owner",
+    ("GET", "/api/v1/projects/{project_id}/export"): "owner",
+    ("POST", "/api/v1/projects/import-archive"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/import"): "owner",
+    ("GET", "/api/v1/import/sources"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/full-pass"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/jobs/{job_id}/cancel"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/shares"): "owner",
+    ("DELETE", "/api/v1/projects/{project_id}/shares/{share_id}"): "owner",
+    ("POST", "/api/v1/develop/presets"): "owner",
+    ("POST", "/api/v1/develop/presets/import"): "owner",
+    ("DELETE", "/api/v1/develop/presets/{preset_id}"): "owner",
+    ("PUT", "/api/v1/projects/{project_id}/develop/{group_id}"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/develop/{group_id}/reset"): "owner",
+    ("POST", "/api/v1/workflows"): "owner",
+    ("POST", "/api/v1/workflows/import"): "owner",
+    ("PUT", "/api/v1/workflows/{workflow_id}"): "owner",
+    ("DELETE", "/api/v1/workflows/{workflow_id}"): "owner",
+    ("POST", "/api/v1/server"): "owner",
+    ("DELETE", "/api/v1/server"): "owner",
+    ("POST", "/api/v1/nodes/pair-code"): "owner",
+    ("POST", "/api/v1/nodes/{node_id}/{action}"): "owner",
+    ("DELETE", "/api/v1/nodes/{node_id}"): "owner",
+    ("POST", "/api/v1/notifications/read"): "owner",
+    ("POST", "/api/v1/catalogs"): "owner",
+    ("POST", "/api/v1/catalogs/{catalog_id}/open"): "owner",
+    ("PATCH", "/api/v1/catalogs/{catalog_id}"): "owner",
+    ("DELETE", "/api/v1/catalogs/{catalog_id}"): "owner",
+}
 
 
 class PairingLockedError(Exception):

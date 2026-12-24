@@ -1,0 +1,102 @@
+"""In front of every route, before a body is read: who is asking, and how much they may send
+(RFC-0022 sections 7 and 9). A plain ASGI layer: nothing is buffered.
+
+Who may call what is `recon.service.auth.ROUTES`; a route not listed there is the owner's.
+"""
+
+import shutil
+from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from fastapi.routing import iter_route_contexts
+from starlette.routing import compile_path
+
+from recon import limits
+from recon.service.auth import ROUTES, Auth
+
+_API = "/api/"
+_CATCH_ALL = "/{path:path}"
+_PHOTOGRAPHS = {
+    "/api/v1/projects/{project_id}/runs/{run_id}/photos",
+    "/api/v1/projects/{project_id}/uploads/{upload_id}/files",
+    "/api/v1/develop/presets/import",
+}
+_ARCHIVE = "/api/v1/projects/import-archive"
+_compiled = lru_cache(maxsize=None)(lambda template: compile_path(template)[0])
+
+
+class _TooLarge(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(413, "the request body is too large", headers={"Connection": "close"})
+
+
+class Gate:
+    def __init__(self, app, api: FastAPI, auth: Auth, catalog_root: Callable[[], Path]) -> None:
+        self.app, self.api, self.auth, self.catalog_root = app, api, auth, catalog_root
+
+    def _route(self, method: str, path: str) -> str | None:
+        """The template of the route that will answer, as Starlette matches them: in order."""
+        for route in iter_route_contexts(self.api.routes):
+            # The web UI's catch-all answers no API address.
+            if route.path == _CATCH_ALL and path.startswith(_API):
+                continue
+            if method in (route.methods or ()) and _compiled(route.path).match(path):
+                return route.path
+        return None
+
+    def _refusal(self, method: str, path: str, template: str | None, token: str | None):
+        caller = None if template is None else ROUTES.get((method, template), "owner")
+        if caller == "public" or (caller is None and not path.startswith(_API)):
+            return None
+        if not self.auth.known(token):
+            return 401, "bearer token required", {"WWW-Authenticate": "Bearer"}
+        if caller == "owner" and not self.auth.is_launch(token):
+            what = "changes catalogs" if "/catalogs" in template else "may do this"
+            return 403, f"only the Studio itself {what}", {}
+        return None
+
+    def _cap(self, template: str | None) -> int:
+        if template in _PHOTOGRAPHS:
+            return limits.PHOTOGRAPH_BYTES + limits.MULTIPART_MARGIN_BYTES
+        if template == _ARCHIVE:
+            try:
+                free = shutil.disk_usage(self.catalog_root()).free
+            except OSError:  # its disk is out: the route says so, to a small body
+                return limits.JSON_BODY_BYTES
+            return max(free - limits.FREE_RESERVE_BYTES, 0)
+        return limits.JSON_BODY_BYTES
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope["headers"])
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        token = authorization[7:].strip() if authorization[:7].lower() == "bearer " else None
+        method = scope["method"]
+        # As Starlette routes it: without the prefix a proxy is served under.
+        path = scope["path"].removeprefix(scope.get("root_path", "")) or "/"
+        template = self._route(method, path)
+        cap = self._cap(template)
+        refusal = self._refusal(method, path, template, token)
+        declared = headers.get(b"content-length", b"")
+        if refusal is None and declared.isdigit() and int(declared) > cap:
+            refusal = 413, "the request body is too large", {}
+        if refusal is not None:
+            status, detail, extra = refusal
+            answer = JSONResponse({"detail": detail}, status, {**extra, "Connection": "close"})
+            return await answer(scope, receive, send)
+        read = 0
+
+        async def counted():
+            nonlocal read
+            message = await receive()
+            if message["type"] == "http.request":
+                read += len(message.get("body", b""))
+                if read > cap:
+                    raise _TooLarge
+            return message
+
+        await self.app(scope, counted, send)

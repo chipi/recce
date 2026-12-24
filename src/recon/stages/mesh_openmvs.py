@@ -57,10 +57,14 @@ def _runner(model: Path) -> tuple[list[str], str]:
         limits += ["--cpus", os.environ["RECCE_THREADS"]]
     prefix = [
         "docker", "run", "--rm", "--user", uid, *limits,
+        # The programs decode another machine's photographs: no network, no privileges to gain,
+        # and only the working folder writable.
+        "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-e", f"LD_LIBRARY_PATH={_IMAGE_LIBS}",
         # The text model mounted over sparse/: InterfaceCOLMAP reads text, COLMAP 4's binary adds
         # files it skips.
-        "-v", f"{model}:/w", "-v", f"{model / 'sparse_txt'}:/w/sparse",
+        "-v", f"{model}:/w:ro", "-v", f"{model / 'sparse_txt'}:/w/sparse:ro",
+        "-v", f"{model / 'mvs'}:/w/mvs",
         "-w", "/w/mvs", OPENMVS_IMAGE,
     ]  # fmt: skip
     return prefix, "/w"

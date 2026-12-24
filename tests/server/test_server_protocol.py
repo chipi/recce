@@ -217,7 +217,7 @@ def test_job_inputs_are_validated(server):
     assert post(depth=[]) == 400
     assert post(preview=None, poses=None) == 400
     assert post(preview="nothex") == 400
-    assert server.post(f"{B}/jobs", json={**ok, "params": {"poses": "magic"}}).status_code == 400
+    assert server.post(f"{B}/jobs", json={**ok, "params": {"poses": "magic"}}).status_code == 422
     assert server.post(f"{B}/jobs", json={**ok, "recipe": "other"}).status_code == 400
 
 

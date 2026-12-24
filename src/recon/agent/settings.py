@@ -24,6 +24,7 @@ class Settings:
     threads: int | None = None
     stages: list[str] = field(default_factory=list)  # empty: every stage this machine can run
     cache: str = ""
+    cache_max_gb: float = 20  # downloaded inputs kept, least recently used dropped first
     # The Docker context tools run in; on the Mac mini this must be its dev engine ("dev"), never
     # the production socket (the owner's rule for that machine).
     docker_context: str = ""

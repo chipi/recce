@@ -14,16 +14,18 @@ dropped silently. The result is close to the edit, not Adobe's rendering.
 from __future__ import annotations
 
 import colorsys
+import math
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
+from recon import limits
 from recon.develop import CURVE_POINTS, HSL, KELVIN_RANGE, TINT_RANGE, Recipe
 
-_PACKET = re.compile(rb"<x:xmpmeta.*?</x:xmpmeta>", re.S)
-# A profile ("Look") carries settings of its own, which are not the photograph's.
-_PROFILE = re.compile(r"<crs:Look>.*?</crs:Look>", re.S)
-_SEQUENCE = re.compile(r"<crs:(\w+)>\s*<rdf:Seq>(.*?)</rdf:Seq>", re.S)
-_PAIR = re.compile(r"<rdf:li>\s*(\d+)\s*,\s*(\d+)\s*</rdf:li>")
+# Opening tags only: what closes them is looked for once with `find`, so that a file of
+# thousands that never close costs one pass and not one each.
+_SEQUENCE = re.compile(r"<crs:(\w+)>\s*<rdf:Seq>")
+_PAIR = re.compile(r"<rdf:li>\s*(\d{1,6})\s*,\s*(\d{1,6})\s*</rdf:li>")
 _SKIPPED = {
     "Texture": "Texture", "Clarity2012": "Clarity", "Sharpness": "Sharpening",
     "LuminanceSmoothing": "Noise reduction", "ColorNoiseReduction": "Noise reduction",
@@ -64,16 +66,47 @@ class NoSettingsError(ValueError):
     """The file carries no develop settings."""
 
 
+def _packet(data: bytes) -> bytes:
+    """The first XMP packet in a file."""
+    end_tag = b"</x:xmpmeta>"
+    start = data.find(b"<x:xmpmeta")
+    end = data.find(end_tag, start) if start >= 0 else -1
+    if end < 0:
+        raise NoSettingsError("the file carries no XMP: an export can strip it")
+    if end - start > limits.SIDECAR_BYTES:
+        raise NoSettingsError("the file's XMP is larger than a preset may be")
+    return data[start : end + len(end_tag)]
+
+
+def _without_profile(xmp: str) -> str:
+    """A profile ("Look") carries settings of its own, which are not the photograph's."""
+    kept, at = [], 0
+    while (start := xmp.find("<crs:Look>", at)) >= 0:
+        end = xmp.find("</crs:Look>", start)
+        if end < 0:
+            break
+        kept.append(xmp[at:start])
+        at = end + len("</crs:Look>")
+    return "".join([*kept, xmp[at:]])
+
+
+def _sequences(xmp: str) -> Iterator[tuple[str, str]]:
+    at = 0
+    while match := _SEQUENCE.search(xmp, at):
+        end = xmp.find("</rdf:Seq>", match.end())
+        if end < 0:
+            return
+        yield match.group(1), xmp[match.end() : end]
+        at = end + len("</rdf:Seq>")
+
+
 def settings(data: bytes) -> dict[str, str]:
     """The Camera Raw settings (crs:*) in a file's XMP, as written; a sequence of points (a tone
     curve) as "x,y;x,y", any other sequence as an empty string."""
-    match = _PACKET.search(data)
-    if match is None:
-        raise NoSettingsError("the file carries no XMP: an export can strip it")
-    xmp = _PROFILE.sub("", match.group(0).decode("utf-8", errors="replace"))
+    xmp = _without_profile(_packet(data).decode("utf-8", errors="replace"))
     found = dict(re.findall(r'crs:(\w+)="([^"]*)"', xmp))
     found |= dict(re.findall(r"<crs:(\w+)>([^<]+)</crs:\1>", xmp))
-    for name, items in _SEQUENCE.findall(xmp):
+    for name, items in _sequences(xmp):
         found[name] = ";".join(f"{x},{y}" for x, y in _PAIR.findall(items))
     if not found:
         raise NoSettingsError("the XMP holds no develop settings (no Camera Raw fields)")
@@ -82,9 +115,10 @@ def settings(data: bytes) -> dict[str, str]:
 
 def _num(found: dict[str, str], key: str) -> float:
     try:
-        return float(found.get(key, "0").replace("+", ""))
+        value = float(found.get(key, "0").replace("+", ""))
     except ValueError:
         return 0.0
+    return value if math.isfinite(value) else 0.0
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
