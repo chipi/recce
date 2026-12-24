@@ -137,7 +137,7 @@ STAGES: dict[str, Stage] = {
             memory_base_gb=4.0,
             memory_per_photo_gb=0.02,
         ),
-        Stage("datasheet/full", "4", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
+        Stage("datasheet/full", "5", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }
 

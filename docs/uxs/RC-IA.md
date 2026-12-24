@@ -1,10 +1,10 @@
 # RC-IA: Information architecture
 
-> Status · v0.1 · 2026-12-23
+> Status · v0.2 · 2026-12-24
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
-> Anchors · §surfaces/X · §topbar-patterns/X · §shared-tokens · §navigation · §url-structure
+> Anchors · §surfaces/X · §topbar-patterns/X · §shared-tokens · §controls · §navigation · §url-structure
 
 RC-IA holds what a UX spec points at: which surfaces exist, how a person moves between them, the
 persistent frame and the tokens every surface shares. A UXS names the surface it specifies and the
@@ -93,6 +93,24 @@ The tokens every surface inherits, by name. Values live in RC-05 and in
 A token that a second surface would want a different value for is per-UXS; one that no surface
 would is here (the test for where a token belongs).
 
+## Controls
+
+Rules every surface follows for its controls (owner, 2026-12-24). The components live in
+`apps/studio/src/lib/ui/`.
+
+| Need | Control | Rule |
+|---|---|---|
+| One choice out of a few | A segmented bar (`Segmented.svelte`): one line, exactly one segment on | Never a row of separate buttons or chips for an exclusive choice. Up to about five short labels in the bar; further options go in the menu at the bar's end, so it stays one line |
+| One choice out of many, or with long names | A menu (`select`) | The same rule: one control that shows the one chosen |
+| Any number out of a set | Checkboxes, or chips that each toggle | Chips are for filters and tags, where several can be on |
+| On or off | A switch with its state in words (ON, OFF), or a checkbox | Colour never carries the state alone |
+| A value on a scale | A slider that fills from its zero toward the handle, stronger the further it is (`Slider.svelte`), with the number beside it | A tick marks zero; a double click returns to it |
+| Controls in one row or group | One height (36 px) | A field never stands taller than the menu beside it |
+
+Words are kept few: an icon stands before a label where it helps recognition (the colour and tone
+controls of Develop, the steps of a workflow), a phase or kind of thing has its own colour, and a
+hint goes in the control's title, not in a sentence beside it.
+
 ## State persistence
 
 | What | Where | Key |
@@ -136,4 +154,6 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.2, 2026-12-24.** Controls: one control for an exclusive choice, sliders that fill from
+  zero, one height in a row, icons and colour before words (owner).
 - **v0.1, 2026-12-23.** First version, from RC-05 and the Studio's routes.

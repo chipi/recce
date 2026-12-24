@@ -45,3 +45,21 @@ def test_the_datasheet_says_which_workflow_made_it(tmp_path, workflow):
     out = datasheet.run({"mesh_dense_glb": glb}, params, tmp_path)
     sheet = json.loads(out["datasheet"].read_text())
     assert sheet.get("provenance") == ({"workflow": workflow} if workflow else None)
+
+
+def test_a_dense_only_pass_from_phone_poses_keeps_the_phones_scale(tmp_path):
+    """A LiDAR capture whose workflow makes only the dense mesh is still in the phone's metres
+    (the desk came out 'size unknown', 2026-12-24): the model is built at the phone's poses."""
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    stats = tmp_path / "sfm.json"
+    stats.write_text(
+        json.dumps({"images": 83, "points": 1000})
+    )  # built at given poses: no scale key
+    preview = tmp_path / "preview.json"
+    preview.write_text(json.dumps({"scale_state": "metric-from-priors", "cameras": []}))
+    out = datasheet.run(
+        {"mesh_dense_glb": glb, "sfm_stats": stats, "preview": preview}, {}, tmp_path
+    )
+    sheet = json.loads(next(iter(out.values())).read_text())
+    assert sheet["scale"]["state"] == "metric-from-priors" and sheet["mesh"]["unit"] == "m"

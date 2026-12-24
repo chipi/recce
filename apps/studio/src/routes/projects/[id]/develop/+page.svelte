@@ -16,9 +16,19 @@
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
   import Slider from '#lib/ui/Slider.svelte';
+  import Segmented from '#lib/ui/Segmented.svelte';
+  import type { Component } from 'svelte';
+  import Thermometer from 'phosphor-svelte/lib/ThermometerIcon';
+  import Drop from 'phosphor-svelte/lib/DropIcon';
+  import Sun from 'phosphor-svelte/lib/SunIcon';
+  import SunDim from 'phosphor-svelte/lib/SunDimIcon';
+  import Moon from 'phosphor-svelte/lib/MoonIcon';
+  import CircleHalf from 'phosphor-svelte/lib/CircleHalfIcon';
+  import Palette from 'phosphor-svelte/lib/PaletteIcon';
+  import Waves from 'phosphor-svelte/lib/WavesIcon';
+  import CloudFog from 'phosphor-svelte/lib/CloudFogIcon';
   import Compare from '#lib/ui/Compare.svelte';
   import Icon from '#lib/Icon.svelte';
-  import X from 'phosphor-svelte/lib/XIcon';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
 
   const info = projectInfo();
@@ -27,6 +37,12 @@
 
   let view = $state<DevelopView | null>(null);
   let presets = $state<DevelopPreset[]>([]);
+  // Short names for the bar; the full name is the segment's title and the line under it.
+  // An icon and a colour per control, so the panel reads at a glance (RC-IA, Controls).
+  const ICONS: Record<string, Component> = { temperature: Thermometer, tint: Drop, exposure: Sun, contrast: CircleHalf, saturation: Palette, red: Waves, dehaze: CloudFog };
+  const TINTS: Record<string, string> = { temperature: 'var(--new)', tint: 'var(--phase-colour)', exposure: 'var(--warn)', contrast: 'var(--text-dim)', saturation: 'var(--accent)', red: 'var(--ch-red)', dehaze: 'var(--truth)' };
+  const RANGE_ICONS: Component[] = [Moon, CircleHalf, SunDim];
+  const SHORT: Record<string, string> = { 'underwater-blue': 'UW blue', 'underwater-green': 'UW green', 'underwater-lights': 'UW lights' };
   let groupId = $state('');
   let picked = $state<Record<string, string>>({});
   // Unsaved settings per group, so changing group loses nothing.
@@ -326,22 +342,25 @@
               <h2 class="head">Preset</h2>
               <button type="button" class="btn small" disabled title="Lightroom presets and LUTs: next">Import a look…</button>
             </div>
-            <div class="chips">
-              {#each chips as p (p.id)}
-                <span class="chipset">
-                  <button type="button" class={['chipbtn', active?.id === p.id && 'on']} aria-pressed={active?.id === p.id} onclick={() => setRecipe(applyPreset(p.recipe, recipe, level))}>{p.name}</button>
-                  {#if !p.system}<button type="button" class="iconbtn" aria-label="Delete the preset {p.name}" title="Delete" onclick={() => deletePreset(p)}><Icon of={X} size={12} /></button>{/if}
-                </span>
-              {/each}
-              {#if !active}<span class="chipbtn on custom">Custom</span>{/if}
+            <Segmented
+              label="Preset"
+              options={chips.filter((p) => p.system).map((p) => ({ id: p.id, label: SHORT[p.id] ?? p.name, title: p.name }))}
+              more={chips.filter((p) => !p.system).map((p) => ({ id: p.id, label: p.name }))}
+              moreLabel="Yours"
+              value={active?.id ?? null}
+              onchange={(id) => { const p = chips.find((x) => x.id === id); if (p) setRecipe(applyPreset(p.recipe, recipe, level)); }}
+            />
+            <div class="presetacts">
+              <span class="faint">{active ? active.name : 'Custom: no preset matches these settings'}</span>
+              {#if active && !active.system}<button type="button" class="btn small" onclick={() => deletePreset(active)}>Delete</button>{/if}
+              <button type="button" class="btn small" onclick={savePreset}>Save as a preset…</button>
             </div>
-            <button type="button" class="btn save" onclick={savePreset}>Save as a preset…</button>
           </section>
 
           <section>
             <h2 class="head">Basics</h2>
             {#each TONE_SLIDERS as s (s.key)}
-              <Slider label={s.label} min={s.min} max={s.max} value={recipe[s.key]} onchange={(v) => setRecipe({ ...recipe, [s.key]: v })} />
+              <Slider label={s.label} icon={ICONS[s.key]} color={TINTS[s.key]} min={s.min} max={s.max} value={recipe[s.key]} onchange={(v) => setRecipe({ ...recipe, [s.key]: v })} />
             {/each}
           </section>
 
@@ -351,7 +370,7 @@
               <div class="seg three">
                 {#each RANGE_NAMES as name, i (name)}
                   <button type="button" aria-pressed={range === i} onclick={() => (range = i)}>
-                    {name}{#if rangeChanged(recipe.grade, i)}<span class="mark" aria-hidden="true"> ●</span><span class="sr">, changed</span>{/if}
+                    <Icon of={RANGE_ICONS[i]} size={14} />{name}{#if rangeChanged(recipe.grade, i)}<span class="mark" aria-hidden="true"> ●</span><span class="sr">, changed</span>{/if}
                   </button>
                 {/each}
               </div>
@@ -372,7 +391,7 @@
 <style>
   .dev { display: contents; }
   /* One height for every control on this page. */
-  .dev :global(.btn), .dev .chipbtn, .dev .chipset .iconbtn { height: 36px; }
+  .dev :global(.btn) { height: 36px; }
   .cols { display: grid; grid-template-columns: minmax(190px, 240px) minmax(0, 1fr) minmax(300px, 360px); gap: var(--sp-5); align-items: start; }
   .groups, .centre, .controls { display: grid; gap: var(--sp-4); min-width: 0; align-content: start; }
   .controls { border: 0; margin: 0; padding: 0; }
@@ -403,10 +422,8 @@
   .seg button[aria-pressed="true"] { background: var(--bg-raised); color: var(--text); box-shadow: var(--seg-shadow); }
   .check { display: flex; gap: var(--sp-2); align-items: center; height: 36px; }
   .check input { width: 18px; height: 18px; accent-color: var(--accent); }
-  .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-  .chipset { display: inline-flex; gap: 2px; }
-  .custom { cursor: default; }
-  .save { justify-self: start; }
+  .presetacts { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-sm); }
+  .presetacts .faint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mark { color: var(--new-ink); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (max-width: 1100px) {

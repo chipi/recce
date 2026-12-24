@@ -45,12 +45,16 @@ def _surface(inputs: dict[str, Path]) -> trimesh.Trimesh:
 
 def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str, list[str]]:
     """The scale state, and the limits a reader is told about the size and the source."""
-    if from_photos:
-        state = sfm.get("scale", "arbitrary")
+    if from_photos and "scale" in sfm:
+        state = sfm["scale"]
     else:
+        # A model built at the device's poses (no scale of its own) is in the device's metres.
         state = snapshot.get("scale_state", "arbitrary")
     by_markers = sfm.get("markers") if state == "scaled-by-markers" else None
     source = _SOURCE_LIMIT[from_photos]
+    if from_photos and state.startswith("metric"):
+        source = "Built from the photographs at the device's poses; surfaces without texture "
+        source += "are missing."
     if by_markers:
         source = "Built from the photographs alone, sized by printed markers; surfaces without "
         source += "texture are missing."
