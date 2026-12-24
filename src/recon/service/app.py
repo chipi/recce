@@ -937,16 +937,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         pin = install.curl_pin(tls)
         studios = [f"{scheme}://{h}:{used_port}" for h in phone_hosts_now()]
         built = install.manifest(agent_dist or install.default_dist())
+        lines = [
+            {"studio": s, "line": install.install_line(s, pin, saved["server"], code["code"])}
+            for s in studios
+        ]
+        # The server hands out the same build to a node that reaches only its port.
+        if built and install.server_build(saved["server"]) == built.get("build"):
+            via = install.install_line(saved["server"], "", saved["server"], code["code"])
+            lines.append({"studio": saved["server"], "line": via, "via": "server"})
         return {
             **code,
             "server": saved["server"],
             "build": built and built.get("build"),
-            "install": [
-                {"studio": s, "line": install.install_line(s, pin, saved["server"], code["code"])}
-                for s in studios
-            ]
-            if built
-            else [],
+            "install": lines if built else [],
         }
 
     @protected.get("/notifications")

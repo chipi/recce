@@ -16,6 +16,7 @@ import os
 import shlex
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
@@ -33,6 +34,16 @@ def manifest(dist: Path) -> dict | None:
     try:
         return json.loads((dist / "manifest.json").read_text())
     except (OSError, ValueError):
+        return None
+
+
+def server_build(server: str, timeout: float = 3.0) -> str | None:
+    """The agent build a Recce server serves, if any: a node that reaches the server but not the
+    Studio installs from there."""
+    try:
+        r = httpx.get(server.rstrip("/") + "/install/agent/manifest.json", timeout=timeout)
+        return r.json().get("build") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
         return None
 
 

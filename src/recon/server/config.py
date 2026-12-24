@@ -26,6 +26,8 @@ class ServerConfig:
     max_attempts: int = 3
     pairing_ttl_s: int = 300
     max_bundle_bytes: int = 200 * 1024 * 1024
+    # The agent build to hand to nodes (make dist); None: dist/agent beside the code.
+    agent_dist: Path | None = None
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)

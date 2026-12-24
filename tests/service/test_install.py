@@ -68,3 +68,35 @@ def test_a_pairing_code_comes_with_the_install_line(tmp_path, dist, monkeypatch)
         "studio": "http://10.0.0.2:8710",
         "line": "curl -fsSL http://10.0.0.2:8710/install/agent.sh | sh -s -- http://s:8711 123456",
     }]  # fmt: skip
+
+
+def test_the_server_serves_the_same_build_for_nodes_that_reach_only_it(tmp_path, dist):
+    """A node that reaches the server's port but not the Studio's (the DGX, 2026-12-24) installs
+    from the server; the route needs no token, like the Studio's."""
+    from recon.server import ServerConfig, create_app
+
+    app = create_app(ServerConfig(root=tmp_path / "s", agent_dist=dist))
+    with TestClient(app, base_url="http://10.0.0.9:8711") as c:
+        script = c.get("/install/agent.sh")
+        assert script.status_code == 200 and 'STUDIO="http://10.0.0.9:8711"' in script.text
+        assert c.get("/install/agent/manifest.json").json()["build"] == "abc123"
+        assert c.get("/install/agent/secret.txt").status_code == 404
+
+
+def test_the_pairing_answer_adds_the_servers_line_when_it_has_the_same_build(
+    tmp_path, dist, monkeypatch
+):
+    app = make_app(tmp_path, agent_dist=dist, hosts=lambda: ["10.0.0.2"], port=8710)
+    nodes.save(tmp_path / "projects", "http://s:8711", "tok")
+    monkeypatch.setattr(nodes, "pair_code", lambda server: {"code": "123456", "expires_in_s": 600})
+    monkeypatch.setattr(install, "server_build", lambda server: "abc123")
+    with TestClient(app, headers=AUTH) as c:
+        got = c.post("/api/v1/nodes/pair-code").json()
+    assert got["install"][-1] == {
+        "studio": "http://s:8711",
+        "line": "curl -fsSL http://s:8711/install/agent.sh | sh -s -- http://s:8711 123456",
+        "via": "server",
+    }
+    monkeypatch.setattr(install, "server_build", lambda server: "other")
+    with TestClient(app, headers=AUTH) as c:
+        assert len(c.post("/api/v1/nodes/pair-code").json()["install"]) == 1

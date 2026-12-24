@@ -181,7 +181,8 @@
         <p>Code <b class="mono code">{pairing.code}</b> <span class="faint">valid {Math.round(pairing.expires_in_s / 60)} min, once</span></p>
         {#if pairing.install.length}
           {#each pairing.install as i, k (i.studio)}
-            {#if k === 1}<p class="note">Or, if the node reaches this Studio at another address:</p>{/if}
+            {#if i.via === 'server'}<p class="note">Or, for a node that reaches only the Recce server (a private network; no certificate pin):</p>
+            {:else if k === 1}<p class="note">Or, if the node reaches this Studio at another address:</p>{/if}
             <div class="line">
               <pre class="mono cmd">{i.line}</pre>
               <button class="btn small" onclick={() => copy(i.line)}>{copied === i.line ? 'Copied' : 'Copy'}</button>

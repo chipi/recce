@@ -381,7 +381,7 @@ export const api = {
   nodeAction: (id: string, action: 'pause' | 'resume') => request<unknown>(`/nodes/${id}/${action}`, { method: 'POST' }),
   unpairNode: (id: string) => request<unknown>(`/nodes/${id}`, { method: 'DELETE' }),
   nodePairCode: () =>
-    request<{ code: string; expires_in_s: number; server: string; build: string | null; install: { studio: string; line: string }[] }>(
+    request<{ code: string; expires_in_s: number; server: string; build: string | null; install: { studio: string; line: string; via?: string }[] }>(
       '/nodes/pair-code',
       { method: 'POST' }
     ),

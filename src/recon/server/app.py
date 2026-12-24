@@ -431,4 +431,9 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         remove_share_files(bundles_dir, share_id)
         return {"ok": True}
 
+    # The agent build, for a node that reaches this server but not the Studio (RFC-0020, step 6).
+    # No pin here: the server speaks plain HTTP, so this is for a private network (a tailnet).
+    from ..service import install
+
+    install.add_routes(app, cfg.agent_dist or install.default_dist(), None)
     return app
