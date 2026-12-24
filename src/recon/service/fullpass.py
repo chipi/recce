@@ -188,7 +188,11 @@ def run_full_pass(
         },
     )
     if resp.status_code not in (200, 201, 202):
-        raise ServerError(f"POST jobs: HTTP {resp.status_code}")
+        try:
+            reason = resp.json().get("detail") or resp.text
+        except ValueError:
+            reason = resp.text
+        raise ServerError(f"the server refused the job (HTTP {resp.status_code}): {reason}"[:500])
     server_job = resp.json()["job_id"]
     if on_started is not None:
         on_started(server_job)

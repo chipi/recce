@@ -13,9 +13,21 @@ import uvicorn
 from recon.preview import compute
 from recon.project import ProjectStore
 from recon.service.app import create_app
+from recon.service.importing import default_source_roots
 from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.serving import HttpsListener
 from recon.service.tls import load_or_create
+
+
+def import_roots(extra: list[Path]) -> list[Path]:
+    """Where the Import page looks: removable volumes (a camera's card), ~/Recce/imports (a card
+    copied to disk), and any folders named. Not ~/Pictures: on a Mac, a service reading it waits
+    on a privacy prompt nobody sees (2026-12-24)."""
+    env = [Path(p) for p in os.environ.get("RECCE_IMPORT_FROM", "").split(os.pathsep) if p]
+    imports = Path.home() / "Recce" / "imports"
+    imports.mkdir(parents=True, exist_ok=True)
+    roots = [*default_source_roots(), imports, *env, *extra]
+    return [r.expanduser() for r in roots]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +45,14 @@ def main(argv: list[str] | None = None) -> int:
         "with a pinned certificate and the UI stays on plain HTTP at 127.0.0.1",
     )
     ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
+    ap.add_argument(
+        "--import-from",
+        type=Path,
+        action="append",
+        default=[],
+        help="a folder the Import page lists besides removable volumes and ~/Recce/imports "
+        "(repeatable; also $RECCE_IMPORT_FROM, separated by the path separator)",
+    )
     ap.add_argument(
         "--threads",
         type=int,
@@ -75,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         ui_dir=args.ui,
         tls=identity,
         hosts=(lambda: hosts) if hosts else None,
+        source_roots=import_roots(args.import_from),
     )
     listener = None
     if identity:
