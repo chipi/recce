@@ -857,6 +857,22 @@ export class StudioScene {
     this.setLayers(this.layers);
   }
 
+  /** The 3D view as a JPEG for the project's card: the canvas only, on the page's background. */
+  snapshot(width = 640): Promise<Blob | null> {
+    const src = this.renderer.domElement;
+    if (!src.width || !src.height) return Promise.resolve(null);
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = Math.round((width * src.height) / src.width);
+    const ctx = out.getContext('2d');
+    if (!ctx) return Promise.resolve(null);
+    ctx.fillStyle = getComputedStyle(this.host).backgroundColor || '#0d1014';
+    if (ctx.fillStyle === 'rgba(0, 0, 0, 0)') ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, 0, 0, out.width, out.height);
+    return new Promise((resolve) => out.toBlob(resolve, 'image/jpeg', 0.85));
+  }
+
   dispose() {
     this.splat?.remove();
     cancelAnimationFrame(this.raf);

@@ -19,7 +19,7 @@ def test_project_detail_and_library_rows(client, project, run):
     d = client.get(f"/api/v1/projects/{project}").json()
     assert set(d) == {
         "id", "name", "created_at", "photo_count", "latest_photo", "runs", "history",
-        "tags", "archived", "updated_at", "has_full_pass",
+        "tags", "archived", "updated_at", "has_full_pass", "thumbnail",
     }  # fmt: skip
     assert d["photo_count"] == 2 and d["latest_photo"] == {"run_id": run, "photo_id": "000002.png"}
     assert d["runs"][0]["run_id"] == run and d["runs"][0]["device"] == "test"
@@ -302,3 +302,15 @@ def test_the_listing_carries_the_view_counts_the_server_reports(tmp_path):
 @pytest.mark.parametrize("path", ["jobs", "shares"])
 def test_new_routes_need_a_token(client, project, path):
     assert TestClient(client.app).get(f"/api/v1/projects/{project}/{path}").status_code == 401
+
+
+def test_the_project_picture_is_kept_and_served(client, project):
+    """The Studio takes a project's picture from its 3D view (owner, 2026-12-24)."""
+    url = f"/api/v1/projects/{project}/thumbnail"
+    assert client.get(url).status_code == 404
+    assert client.put(url, content=b"not a jpeg").status_code == 422
+    jpeg = b"\xff\xd8\xff\xe0" + b"x" * 100
+    assert client.put(url, content=jpeg).json()["thumbnail"]
+    assert client.get(url).content == jpeg
+    row = next(p for p in client.get("/api/v1/projects").json() if p["id"] == project)
+    assert row["thumbnail"]

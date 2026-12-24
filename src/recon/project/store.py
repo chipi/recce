@@ -173,7 +173,23 @@ class Project:
             "archived": self.archived,
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
+            "thumbnail": self.thumbnail_at(),
         }
+
+    @property
+    def thumbnail_path(self) -> Path:
+        return self.recce_dir / "thumbnail.jpg"
+
+    def thumbnail_at(self) -> str | None:
+        """When the Studio last took the project's picture from its 3D view; None if never."""
+        try:
+            stamp = self.thumbnail_path.stat().st_mtime
+        except OSError:
+            return None
+        return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def set_thumbnail(self, jpeg: bytes) -> None:
+        atomic_write(self.thumbnail_path, jpeg)
 
     def updated_at(self) -> str:
         """When the project last changed: its catalog's last write."""

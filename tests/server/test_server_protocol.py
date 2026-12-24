@@ -501,3 +501,27 @@ def test_pairing_again_retires_the_old_pairing(tmp_path, clock):
     )
     pair(node, "x3", replaces="not-a-token")
     assert len([n for n in studio.get(f"{B}/nodes").json()["nodes"] if n["name"] == "x3"]) == 2
+
+
+def test_jobs_of_two_projects_spread_over_nodes_or_queue_on_one(server):
+    """Two jobs at once (owner, 2026-12-24): with two nodes each takes one; with one node the
+    second waits in the queue, oldest first, and no job blocks the other."""
+
+    def leased(job):
+        stages = server.get(f"{B}/jobs/{job}").json()["stages"]
+        return any(st["state"] == "running" for st in stages)
+
+    a1, a2 = _register(server), _register(server)
+    j1, j2 = _job(server), _job(server)
+    server.post(f"{B}/tasks/lease", json={"agent_id": a1})
+    server.post(f"{B}/tasks/lease", json={"agent_id": a2})
+    assert leased(j1) and leased(j2)
+
+    one = _register(server, stages=("mesh/tsdf",))
+    j3, j4 = _job(server), _job(server)
+    server.post(f"{B}/tasks/lease", json={"agent_id": one})
+    assert leased(j3) and not leased(j4)  # oldest first
+    queue = server.get(f"{B}/nodes").json()["queue"]
+    assert [(q["job_id"], q["stage"]) for q in queue] == [(j4, "mesh/tsdf")]
+    states = {job: server.get(f"{B}/jobs/{job}").json()["state"] for job in (j1, j2, j3, j4)}
+    assert states == {j1: "running", j2: "running", j3: "running", j4: "queued"}

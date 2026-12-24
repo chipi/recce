@@ -114,6 +114,21 @@
       })
   );
   const archivedCount = $derived(rows.filter((p) => p.archived).length);
+  // The project's picture from its 3D view (fetched with the token, shown as a background).
+  function picture(id: string) {
+    return (node: HTMLElement) => {
+      const ctl = new AbortController();
+      let url: string | null = null;
+      api.thumbnailUrl(id, ctl.signal).then((u) => {
+        url = u;
+        if (u) node.style.backgroundImage = `url(${u})`;
+      }).catch(() => undefined);
+      return () => {
+        ctl.abort();
+        if (url) URL.revokeObjectURL(url);
+      };
+    };
+  }
   // A stable tint per project, so cards tell apart at a glance without a thumbnail.
   const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 </script>
@@ -180,7 +195,9 @@
         </div>
       {/if}
       <a class="card" href={`/projects/${p.id}`}>
-        {#if p.latest_photo}
+        {#if p.thumbnail}
+          {#key p.thumbnail}<span class="tile photo picture" {@attach picture(p.id)}></span>{/key}
+        {:else if p.latest_photo}
           <span class="tile photo" {@attach lazyThumb(cacheFor(p.id), p.latest_photo.run_id, p.latest_photo.photo_id)}></span>
         {:else}
           <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
@@ -268,7 +285,7 @@
   }
   a.card:hover { border-color: var(--border-strong); background: var(--bg-hover); text-decoration: none; }
   .tile {
-    height: 96px; border-radius: var(--r-2); display: grid; place-items: center; margin-bottom: var(--sp-2);
+    height: 150px; border-radius: var(--r-2); display: grid; place-items: center; margin-bottom: var(--sp-2);
     color: hsl(var(--h) 60% 70%);
     background:
       radial-gradient(120% 100% at 30% 20%, hsl(var(--h) 45% 50% / .28), transparent 70%),
@@ -277,6 +294,7 @@
   }
   :global(:root[data-theme="light"]) .tile { color: hsl(var(--h) 55% 35%); }
   .tile.photo { background: var(--bg-field) center/cover no-repeat; }
+  .tile.picture { background-size: cover; background-color: var(--bg-canvas, var(--bg-field)); }
   .tile.add { color: var(--accent-ink); background: var(--accent-soft); border-style: dashed; border-color: var(--accent); }
   .new { gap: var(--sp-3); }
   .name { font-size: var(--fs-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

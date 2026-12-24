@@ -505,6 +505,25 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         moved = store.remove(project.id)
         return {"deleted": project.id, "kept_in": str(moved)}
 
+    # The project's picture: the Studio takes it from the 3D view once a model is on screen.
+    thumbnail_max = 2 << 20
+
+    @protected.put("/projects/{project_id}/thumbnail")
+    async def thumbnail_put(project_id: str, request: Request) -> dict:
+        project = project_of(project_id)
+        body = await request.body()
+        if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
+            raise HTTPException(422, "a JPEG of at most 2 MB")
+        project.set_thumbnail(body)
+        return {"thumbnail": project.thumbnail_at()}
+
+    @protected.get("/projects/{project_id}/thumbnail")
+    def thumbnail_get(project_id: str) -> FileResponse:
+        project = project_of(project_id)
+        if not project.thumbnail_path.is_file():
+            raise HTTPException(404, "no picture yet")
+        return FileResponse(project.thumbnail_path, media_type="image/jpeg")
+
     @protected.get("/projects/{project_id}/export")
     def project_export(project_id: str, results: bool = True) -> FileResponse:
         project = project_of(project_id)

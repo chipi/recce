@@ -193,6 +193,7 @@ export interface ProjectRow {
   archived?: boolean;
   updated_at?: string;
   has_full_pass?: boolean;
+  thumbnail?: string | null;
 }
 
 export interface RunRow {
@@ -304,6 +305,13 @@ export const api = {
     return await res.blob();
   },
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
+  setThumbnail: (id: string, jpeg: Blob) =>
+    fetch(`${API_BASE}/projects/${id}/thumbnail`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  /** The project's picture as an object URL (the bearer header rules out a plain img src). */
+  async thumbnailUrl(id: string, signal?: AbortSignal): Promise<string | null> {
+    const res = await fetch(`${API_BASE}/projects/${id}/thumbnail`, { headers: authHeaders(), signal });
+    return res.ok ? URL.createObjectURL(await res.blob()) : null;
+  },
   editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean }) =>
     request<ProjectRow>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) }),
   deleteProject: (id: string, confirm: string) =>

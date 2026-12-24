@@ -25,7 +25,8 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| Everything a node needs comes from the Studio, nothing from outside (Python, uv, wheels per platform): size per platform measured, then decided | doing |
+| Everything a node needs comes from the Studio, nothing from outside: built for Linux x86-64, Linux ARM64, macOS; checked on the X3 | done |
+| GPU builds: NVIDIA on Linux x86-64 (pycolmap-cuda12), chosen by the installer; the DGX's GPU needs COLMAP built from source | later (owner: use what exists for now) |
 | A node that reaches the server but not the Studio (the DGX): the build served through the server, or a tailnet grant | open |
 | The one-line install on macOS | open |
 | The DGX and the MacBook moved onto the Studio-served build | open |
@@ -41,6 +42,8 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | Catalog dialogs (rename, tags, delete) and import checked in a browser | open |
 | Move the X3 Studio's projects out of the dead session's scratchpad | asks |
 | The phone's new project picker checked on the phone; the X3 Studio from the phone | open |
+| Project pictures from the 3D view on the Projects cards | done |
+| Two projects' jobs at once: spread over nodes, queued on one; checked on the real nodes | doing (tested on the server) |
 | A session of a different place detected ("new place?"); sessions aligned; ARKit's world map kept between sessions | open |
 
 ## Robustness and observability
@@ -56,7 +59,7 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 | Item | Status |
 |---|---|
-| RAW develop stage (rawpy): set-wide settings, neutral copy for matching, graded copy for texture | doing (ETH3D RAW downloading) |
+| RAW develop stage (rawpy): set-wide settings, neutral copy for matching, graded copy for texture | asks: a conversation with the owner first, who develops RAW and has views on it (2026-12-24); ETH3D RAW (pipes, courtyard, facade) downloaded for tests |
 | Video frames from GoPro and other clips, chosen by sharpness and motion | open |
 | Camera grouping from EXIF (body, lens, size); wide and fisheye lenses | open |
 | GoPro (13 Pro and others), DJI, Insta360, Nikon, Sony, Fuji tested | blocked: the owner's sets (S5) |
@@ -95,6 +98,12 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 | Test sets S2 (1,000), S3 (2,000 to 5,000 over sessions), S4 (10,000), S5 (several cameras) | blocked: the owner shoots them |
 | U1: the friend's dive set and Metashape result | blocked: the friend |
 | The living room's three-product pass brought into the Studio; the product switch and splat screenshot | open |
+
+## Workflows (to discuss)
+
+| Item | Status |
+|---|---|
+| A workflow as a first-class concept: iPhone, DSLR RAW, underwater DSLR, each a named preset of every setting (develop, matching, products), managed and tuned by the person; relates to RFC-0013 (recipe selection) | asks: the owner raised it, 2026-12-24 |
 
 ## Later
 

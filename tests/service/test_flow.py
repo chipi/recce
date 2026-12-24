@@ -28,6 +28,7 @@ def test_project_folder_follows_rc03(client, tmp_path):
             "archived": False,
             "updated_at": listed[0]["updated_at"],
             "has_full_pass": False,
+            "thumbnail": None,
         }
     ]
     assert client.post(f"{API}/projects", json={"name": "   "}).status_code == 422

@@ -93,6 +93,25 @@
     void store.pointsTick;
     scene?.syncPoints(store.points);
   });
+
+  // The project's picture for its card on the Projects page (owner, 2026-12-24): taken a moment
+  // after a full-pass model is shown, and from the live preview at most once a minute.
+  let pictureTimer: ReturnType<typeof setTimeout> | undefined;
+  let pictureAt = 0;
+  function takePicture(delayMs: number, force = false) {
+    clearTimeout(pictureTimer);
+    pictureTimer = setTimeout(async () => {
+      if (!scene || (!force && Date.now() - pictureAt < 60_000)) return;
+      const jpeg = await scene.snapshot();
+      if (!jpeg) return;
+      pictureAt = Date.now();
+      await api.setThumbnail(store.id, jpeg).catch(() => undefined);
+    }, delayMs);
+  }
+  onMount(() => () => clearTimeout(pictureTimer));
+  $effect(() => {
+    if (store.placed.length >= 2 && !meshShown) takePicture(3000);
+  });
   $effect(() => {
     scene?.setLayers(layers);
   });
@@ -168,7 +187,10 @@
     api
       .file(store.id, path)
       .then((buf) => scene!.setMeshGlb(buf))
-      .then(() => (shownProduct = products[0]?.kind ?? null))
+      .then(() => {
+        shownProduct = products[0]?.kind ?? null;
+        takePicture(2500, true);
+      })
       .catch((err) => {
         meshShown = false;
         store.error = `The full pass mesh did not load: ${(err as Error).message}`;
