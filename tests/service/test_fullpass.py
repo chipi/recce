@@ -512,3 +512,24 @@ def test_a_dropped_connection_is_retried_not_fatal(tmp_path, monkeypatch):
     )
     with pytest.raises(fp.ServerError):
         fp.follow_job(project, always, "sj-1", lambda *a: None, poll_interval_s=0)
+
+
+def test_the_model_export_is_a_zip_of_the_asked_formats(fclient, filled, fake):
+    """After a full pass the model exports for other tools and a printer (recon.export)."""
+    import io
+    import zipfile
+
+    import trimesh
+
+    pid = filled
+    url = f"{API}/projects/{pid}/model-export"
+    assert fclient.get(url).status_code == 409  # no full pass yet
+    fake.mesh = trimesh.creation.box(extents=(2, 1, 0.5)).export(file_type="glb")
+    assert wait_for(fclient, pid, start(fclient, pid))["state"] == "done"
+    assert fclient.get(url + "?formats=dwg").status_code == 422
+    got = fclient.get(url + "?formats=obj,stl&size_mm=80&fill=enclosed")
+    assert got.status_code == 200 and got.headers["content-type"] == "application/zip"
+    report = json.loads(got.headers["x-recce-export"])
+    assert report["print"]["watertight"] and max(report["print"]["size_mm"]) == 80.0
+    names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
+    assert any(n.endswith(".obj") for n in names) and any(n.endswith(".stl") for n in names)

@@ -67,6 +67,12 @@ export type ServerLink = { server: string | null; reachable?: boolean; name?: st
 export type Notice = { id: string; at: number; kind: string; level: 'info' | 'success' | 'warning' | 'error'; title: string; detail: string; link: string; read: boolean };
 export type NoticeList = { notices: Notice[]; unread: number };
 
+/** What a model export made (recon.export). */
+export type ModelExportReport = {
+  formats: string[];
+  print?: { size_mm: number[]; pieces: number; watertight: boolean; volume_cm3: number; base: boolean; fill: string; wall_mm: number | null };
+};
+
 /** What to change in the next capture (recon.advice). */
 export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
 export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
@@ -333,6 +339,26 @@ export const api = {
     const a = Object.assign(document.createElement('a'), { href: url, download: `${name}.recce.zip` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
+  /** The model as a zip of the asked formats, saved by the browser; returns what was made. */
+  async modelExport(
+    id: string,
+    name: string,
+    opts: { formats: string[]; size_mm?: number; fill?: string; wall_mm?: number; bed_mm?: string }
+  ): Promise<ModelExportReport> {
+    const q = new URLSearchParams({ formats: opts.formats.join(',') });
+    if (opts.size_mm) q.set('size_mm', String(opts.size_mm));
+    if (opts.fill) q.set('fill', opts.fill);
+    if (opts.wall_mm) q.set('wall_mm', String(opts.wall_mm));
+    if (opts.bed_mm) q.set('bed_mm', opts.bed_mm);
+    const res = await fetch(`${API_BASE}/projects/${id}/model-export?${q}`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    const report = JSON.parse(res.headers.get('X-Recce-Export') ?? '{}') as ModelExportReport;
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${name}-model.zip` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return report;
   },
   async importProject(file: File): Promise<ProjectRow> {
     const form = new FormData();

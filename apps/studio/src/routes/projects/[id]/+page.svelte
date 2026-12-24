@@ -18,6 +18,7 @@
   import GapList from '#lib/live/GapList.svelte';
   import FullPassPanel from '#lib/live/FullPassPanel.svelte';
   import SharePanel from '#lib/live/SharePanel.svelte';
+  import ExportPanel from '#lib/live/ExportPanel.svelte';
   import DatasheetPanel from '#lib/live/DatasheetPanel.svelte';
   import StatusBar from '#lib/live/StatusBar.svelte';
   import Timeline from '#lib/Timeline.svelte';
@@ -215,6 +216,7 @@
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
     <FullPassPanel {store} bind:open={fullOpen} bind:extras={fullExtras} stored={info.detail?.photo_count ?? 0} />
     <SharePanel bind:this={sharePanel} {store} />
+    <ExportPanel {store} name={info.detail?.name ?? 'model'} />
     <DatasheetPanel {store} />
   </aside>
 

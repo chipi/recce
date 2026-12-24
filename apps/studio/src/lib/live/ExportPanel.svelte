@@ -1,0 +1,110 @@
+<script lang="ts">
+  // The full pass's model as files: for other tools (OBJ, PLY, GLB) and for a 3D printer (STL,
+  // 3MF with colour), prepared by the Studio (recon.export).
+  import { api, type ModelExportReport } from '../api.ts';
+  import type { ProjectStore } from '../project.svelte.ts';
+  import Panel from '../ui/Panel.svelte';
+  import Icon from '../Icon.svelte';
+  import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
+
+  let { store, name }: { store: ProjectStore; name: string } = $props();
+  const plain = [
+    { id: 'obj', label: 'OBJ', note: 'with textures: Blender, Sketchfab, most tools' },
+    { id: 'glb', label: 'GLB', note: 'one file, textures inside' },
+    { id: 'ply', label: 'PLY', note: 'colour per point' }
+  ];
+  const print = [
+    { id: 'stl', label: 'STL', note: 'shape only: every slicer' },
+    { id: '3mf', label: '3MF', note: 'with colour: multi-colour printers' }
+  ];
+  const fills = [
+    { id: 'shell', label: 'Shell', note: 'the surface as a wall on a base: rooms, structures, wrecks' },
+    { id: 'down', label: 'Solid to the base', note: 'reefs, seabeds, terrain' },
+    { id: 'enclosed', label: 'Solid object', note: 'things photographed all round' }
+  ];
+  let open = $state(false);
+  let formats = $state<string[]>(['obj']);
+  let size = $state(150);
+  let fill = $state('shell');
+  let wall = $state(2);
+  let bed = $state('');
+  let busy = $state(false);
+  let error = $state('');
+  let report = $state<ModelExportReport | null>(null);
+  const printing = $derived(formats.some((f) => f === 'stl' || f === '3mf'));
+
+  function toggle(id: string) {
+    formats = formats.includes(id) ? formats.filter((x) => x !== id) : [...formats, id];
+  }
+  async function run(e: Event) {
+    e.preventDefault();
+    error = '';
+    report = null;
+    busy = true;
+    try {
+      report = await api.modelExport(store.id, name, { formats, size_mm: size, fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
+    } catch (err) {
+      error = `No export: ${(err as Error).message}`;
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Panel title="Export">
+  {#if open}
+    <form class="form" onsubmit={run}>
+      <fieldset>
+        <legend>For other tools</legend>
+        {#each plain as f (f.id)}
+          <label class="opt"><input type="checkbox" checked={formats.includes(f.id)} onchange={() => toggle(f.id)} /> <b>{f.label}</b> <span class="faint">{f.note}</span></label>
+        {/each}
+      </fieldset>
+      <fieldset>
+        <legend>For a 3D printer</legend>
+        {#each print as f (f.id)}
+          <label class="opt"><input type="checkbox" checked={formats.includes(f.id)} onchange={() => toggle(f.id)} /> <b>{f.label}</b> <span class="faint">{f.note}</span></label>
+        {/each}
+        {#if printing}
+          <label class="field">Longest side, mm<input class="input" type="number" min="10" max="2000" bind:value={size} /></label>
+          <label class="field">Shape
+            <select class="input" bind:value={fill}>
+              {#each fills as f (f.id)}<option value={f.id}>{f.label}: {f.note}</option>{/each}
+            </select>
+          </label>
+          {#if fill === 'shell'}
+            <label class="field">Wall, mm<input class="input" type="number" min="0.8" max="20" step="0.2" bind:value={wall} /></label>
+          {/if}
+          <label class="field">Printer bed, mm (optional)<input class="input mono" placeholder="220x220x250" bind:value={bed} /></label>
+          <p class="note">The print is closed and rests flat; a model larger than the bed is cut into pieces that fit.</p>
+        {/if}
+      </fieldset>
+      <div class="acts">
+        <button class="btn" type="button" onclick={() => (open = false)}>Close</button>
+        <button class="btn primary" type="submit" disabled={busy || !formats.length}>{busy ? 'Preparing…' : 'Export'}</button>
+      </div>
+      {#if busy && printing}<p class="note">Preparing a print takes about a minute.</p>{/if}
+    </form>
+  {:else}
+    <p class="note first">The model as OBJ, GLB or PLY, or prepared for a 3D printer as STL or 3MF.</p>
+    <div class="acts"><button class="btn" onclick={() => (open = true)} disabled={!store.fullMeshPath}><Icon of={DownloadSimple} />Export the model</button></div>
+  {/if}
+  {#if report?.print}
+    <p class="note">
+      Print: {report.print.size_mm.map((v) => Math.round(v)).join(' × ')} mm, {report.print.pieces} {report.print.pieces === 1 ? 'piece' : 'pieces'}, {report.print.volume_cm3} cm³,
+      {report.print.watertight ? 'closed' : 'not closed: check it in the slicer'}.
+    </p>
+  {/if}
+  {#if error}<p class="note err">{error}</p>{/if}
+</Panel>
+
+<style>
+  .note.first { margin-bottom: var(--sp-3); }
+  .note { margin-top: var(--sp-2); }
+  .form { display: grid; gap: var(--sp-3); }
+  fieldset { border: 1px solid var(--border); border-radius: var(--r-2); padding: var(--sp-3); display: grid; gap: var(--sp-2); min-width: 0; }
+  legend { font-size: 12px; color: var(--text-dim); padding: 0 var(--sp-1); }
+  .opt { display: flex; gap: var(--sp-2); align-items: baseline; font-size: 13px; flex-wrap: wrap; }
+  .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .err { color: var(--error-ink); }
+</style>

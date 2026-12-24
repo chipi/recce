@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from recon import __version__, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
+from recon import export as model_export_mod
 from recon.project import Project, ProjectError, ProjectStore, new_id
 from recon.project.store import atomic_write
 from recon.service import install
@@ -541,6 +542,67 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if not project.thumbnail_path.is_file():
             raise HTTPException(404, "no picture yet")
         return FileResponse(project.thumbnail_path, media_type="image/jpeg")
+
+    # The model for other tools and for a printer (recon.export): a zip of the asked formats.
+    model_files = {
+        "mesh_textured": "mesh_textured.glb",
+        "mesh_dense": "mesh_dense.glb",
+        "mesh": "mesh.glb",
+    }
+
+    @protected.get("/projects/{project_id}/model-export")
+    def model_export(
+        project_id: str,
+        formats: str = "obj",
+        product: str | None = None,
+        size_mm: float = 150.0,
+        fill: str = "shell",
+        wall_mm: float = 2.0,
+        base: bool = True,
+        bed_mm: str | None = None,
+    ) -> FileResponse:
+        project = project_of(project_id)
+        rec = project.latest_reconstruction("full", status="done")
+        if rec is None:
+            raise HTTPException(409, "an export needs a finished full pass")
+        products = rec / "products"
+        names = [product] if product else list(model_files)
+        source = next(
+            (products / model_files[n] for n in names
+             if n in model_files and (products / model_files[n]).is_file()),
+            None,
+        )  # fmt: skip
+        if source is None:
+            raise HTTPException(404, "this full pass holds no such model")
+        asked = [f for f in formats.split(",") if f]
+        if not asked or any(
+            f not in (*model_export_mod.PLAIN, *model_export_mod.PRINT) for f in asked
+        ):
+            raise HTTPException(422, "formats: obj, ply, glb, stl, 3mf")
+        if fill not in ("shell", "down", "enclosed") or not 10 <= size_mm <= 2000:
+            raise HTTPException(422, "fill: shell, down or enclosed; size_mm from 10 to 2000")
+        bed = None
+        if bed_mm:
+            try:
+                x, y, z = (float(v) for v in bed_mm.lower().split("x"))
+            except ValueError as exc:
+                raise HTTPException(422, "bed_mm as 220x220x250") from exc
+            bed = (x, y, z)
+        spec = model_export_mod.PrintSpec(
+            size_mm=size_mm, base=base, bed_mm=bed, fill=fill, wall_mm=wall_mm
+        )
+        data, report = model_export_mod.export(source, project.path.name, asked, spec)
+        out_dir = store.root / ".exports"
+        out_dir.mkdir(exist_ok=True)
+        out = out_dir / f"{project.path.name}-model.zip"
+        atomic_write(out, data)
+        project.log(f"exported the model ({', '.join(asked)}): {json.dumps(report.get('print'))}")
+        return FileResponse(
+            out,
+            media_type="application/zip",
+            filename=out.name,
+            headers={"X-Recce-Export": json.dumps(report)},
+        )
 
     @protected.get("/projects/{project_id}/export")
     def project_export(project_id: str, results: bool = True) -> FileResponse:
