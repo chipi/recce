@@ -1,11 +1,21 @@
 import Foundation
 
+/// A photograph whose RAW original could not be read, so that a rendition went in its place.
+struct RawLost: Codable, Equatable, Sendable {
+    /// The format that went, such as "JPEG".
+    let sentAs: String
+    /// The RAW type and why it was not read, such as "DNG: the picker gave no file".
+    let reason: String
+}
+
 /// What one batch of picked photographs came to, and the words for it: a headline and one line under it.
 struct UploadReport: Equatable {
-    enum Why: Equatable {
+    enum Why: Codable, Equatable {
         case cancelled, unreadable, tooLarge, notPhotograph, missing, damaged
         case refused(String)
         case failed(String)
+        /// A library photograph not prepared before the app was closed.
+        case chooseAgain
         /// Not tried, or not finished, once the send stopped; the message says why it stopped.
         case stopped
 
@@ -19,6 +29,7 @@ struct UploadReport: Equatable {
             case .damaged: return "damaged in transit"
             case .refused(let reason): return "refused (\(reason))"
             case .failed(let reason): return "not accepted (\(reason))"
+            case .chooseAgain: return "because Recce was closed first: open Add photographs and choose them again"
             case .stopped: return "after that"
             }
         }
@@ -32,7 +43,7 @@ struct UploadReport: Equatable {
     }
 
     /// The import's counts, from the runs it made.
-    struct Imported: Equatable {
+    struct Imported: Codable, Equatable {
         var stored = 0
         var duplicates = 0
         var unreadable = 0
@@ -41,13 +52,19 @@ struct UploadReport: Equatable {
         var failedNames: [String] = []
     }
 
-    enum Import: Equatable { case pending, counted(Imported), unconfirmed }
+    enum Import: Codable, Equatable { case pending, counted(Imported), unconfirmed }
+
+    struct Downgrade: Equatable {
+        let name: String
+        let lost: RawLost
+    }
 
     var total = 0
     /// What the finish said the Studio holds; nil while nothing is confirmed.
     var received: Int?
     var imported = Import.pending
     var notSent: [NotSent] = []
+    var downgraded: [Downgrade] = []
     var message: String?
     var closeFailed = false
     /// The Studio no longer has the upload, so nothing sent to it counts.
@@ -75,6 +92,31 @@ struct UploadReport: Equatable {
 
     static let goneMessage = "The Studio no longer has this upload: send again."
 
+    static func words(for error: Error) -> String {
+        if let studio = error as? StudioError {
+            if studio.isAuth { return "This phone is no longer paired with the Studio. Pair it again." }
+            if studio.isNotFound { return goneMessage }
+        }
+        return error.localizedDescription
+    }
+
+    /// Takes the Studio's word over the phone's own tally.
+    mutating func account(for finished: UploadFinished) {
+        received = finished.photos
+        if let items = finished.items { return take(items) }
+        let known = Set(notSent.compactMap(\.name))
+        let unheard = (finished.refused ?? []).filter { !known.contains($0) }
+        notSent += unheard.map { .init(why: .refused("by the Studio"), name: $0) }
+        let refused = notSent.filter {
+            switch $0.why {
+            case .tooLarge, .notPhotograph, .refused: return true
+            default: return false
+            }
+        }.count
+        let unexplained = (finished.missing ?? 0) - (notSent.count - refused)
+        if unexplained > 0 { notSent += (1...unexplained).map { _ in .init(why: .missing) } }
+    }
+
     func headline(project: String) -> String {
         guard !gone, let received else {
             return closeFailed && !gone ? "The Studio confirmed no photographs" : "No photographs were sent"
@@ -91,7 +133,7 @@ struct UploadReport: Equatable {
 
     /// Whether the line under the headline is bad news rather than a note.
     var troubled: Bool {
-        if gone || message != nil || !notSent.isEmpty { return true }
+        if gone || message != nil || !notSent.isEmpty || !downgraded.isEmpty { return true }
         if case .counted(let counts) = imported { return counts.unreadable > 0 || counts.failed > 0 }
         return false
     }
@@ -101,6 +143,7 @@ struct UploadReport: Equatable {
         var lines = message.map { [$0] } ?? []
         if !notSent.isEmpty { lines.append("Not sent: " + Self.grouped(notSent) + ".") }
         if received != nil {
+            lines += Self.said(downgraded)
             switch imported {
             case .pending: lines.append("The Studio is storing them.")
             case .unconfirmed: lines.append("The Studio has not confirmed the import yet.")
@@ -119,6 +162,18 @@ struct UploadReport: Equatable {
             }
         }
         return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    /// A sentence for each format that went instead of a RAW original, with the first one's reason.
+    private static func said(_ all: [Downgrade]) -> [String] {
+        var formats: [String] = []
+        for item in all where !formats.contains(item.lost.sentAs) { formats.append(item.lost.sentAs) }
+        return formats.map { format in
+            let same = all.filter { $0.lost.sentAs == format }
+            let whose = same.count == 1 ? "its RAW original" : "their RAW originals"
+            return "\(same.count) sent as \(format)" + listed(same.map(\.name), of: same.count)
+                + ": \(whose) could not be read (\(same[0].lost.reason))."
+        }
     }
 
     /// By reason, in the order the reasons came up.

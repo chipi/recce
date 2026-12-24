@@ -290,7 +290,13 @@ final class LedgerUploadTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    private var harnesses: [SendHarness] = []
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+        harnesses.forEach { $0.remove() }
+        harnesses = []
+    }
 
     private func sources(_ count: Int) throws -> [PhotoSource] {
         try (1...count).map { i in
@@ -300,9 +306,10 @@ final class LedgerUploadTests: XCTestCase {
         }
     }
 
-    private func send(_ sources: [PhotoSource]) async -> PhotoSending {
-        let sending = PhotoSending(delays: [0, 0, 0], checks: [0, 0])
-        await sending.send(sources, to: "p", client: stubbedClient(), device: "iPhone", workflow: nil)
+    private func send(_ sources: [PhotoSource]) async -> SendHarness {
+        let sending = SendHarness(client: stubbedClient())
+        harnesses.append(sending)
+        await sending.send(sources)
         return sending
     }
 
@@ -339,7 +346,7 @@ final class LedgerUploadTests: XCTestCase {
         }
         let sending = await send(try sources(2))
         XCTAssertEqual(LedgerStub.bodies("/files").count, 5)
-        XCTAssertEqual(sending.detail, "Not sent: 1 damaged in transit (2.jpg).")
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 damaged in transit (2.jpg).")
     }
 
     func testASizeMismatchThatPassesTheSecondTimeIsSent() async throws {
@@ -347,7 +354,7 @@ final class LedgerUploadTests: XCTestCase {
         LedgerStub.answer { path, time, _ in Self.studio(path, files: path.hasSuffix("/files") && time == 1 ? short : nil) }
         let sending = await send(try sources(2))
         XCTAssertEqual(LedgerStub.bodies("/files").count, 3)
-        XCTAssertEqual(sending.sent, 2)
+        XCTAssertEqual(sending.record?.sent, 2)
     }
 
     func testTheFinishItemsAreTheResult() async throws {
@@ -356,7 +363,7 @@ final class LedgerUploadTests: XCTestCase {
                         stored: 1)
         }
         let sending = await send(try sources(2))
-        XCTAssertEqual(sending.detail, "Not sent: 1 damaged in transit (2.jpg).")
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 damaged in transit (2.jpg).")
     }
 
     func testAFinishItemWithoutAPlaceOrAHashStillReads() async throws {
@@ -364,15 +371,15 @@ final class LedgerUploadTests: XCTestCase {
             Self.studio(path, finish: (200, #"{"photos": 2, "runs": [{"run_id": "run-1"}], "items": [{"index": null, "name": "x.jpg", "status": "rejected", "reason": "not a photograph"}, {"index": 1, "name": "1.jpg", "status": "unverified"}, {"index": 2, "name": "2.jpg", "status": "verified"}]}"#))
         }
         let sending = await send(try sources(2))
-        XCTAssertEqual(sending.detail, "Not sent: 1 refused (not a photograph) (x.jpg).")
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 refused (not a photograph) (x.jpg).")
     }
 
     func testALostFinishAnswerIsAskedForAgain() async throws {
         LedgerStub.answer { path, time, _ in path.hasSuffix("/finish") && time == 1 ? nil : Self.studio(path) }
         let sending = await send(try sources(2))
         XCTAssertEqual(LedgerStub.asked.filter { $0.hasSuffix("/finish") }.count, 2)
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "2 photographs sent to Kitchen")
-        XCTAssertNil(sending.detail)
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "2 photographs sent to Kitchen")
+        XCTAssertNil(sending.report.detail)
     }
 }
 

@@ -3,6 +3,7 @@ import SwiftUI
 /// Capture comes first: the paired Studio and the project sit above the button, each a tap away.
 struct StartView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var sends: SendCoordinator
     @State private var picking = false
     @State private var studio = false
     @State private var settings = false
@@ -58,6 +59,12 @@ struct StartView: View {
                 }
                 .disabled(app.busy)
                 .padding(.top, 8)
+                if let record = sends.record {
+                    Button { adding = true } label: {
+                        Text(record.startLine).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
                 MessageLine(text: app.message ?? app.catalogNotice)
             }
             .padding(.horizontal, 20)
@@ -72,7 +79,7 @@ struct StartView: View {
         .sheet(isPresented: $picking) { ProjectPicker() }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
         .sheet(isPresented: $adding, onDismiss: { Task { await app.refreshProject() } }) {
-            AddPhotosView().environmentObject(app)
+            AddPhotosView().environmentObject(app).environmentObject(sends)
         }
         .confirmationDialog(app.studioName ?? "Studio", isPresented: $studio, titleVisibility: .visible) {
             Button("Pair another Studio", role: .destructive) { app.unpair() }

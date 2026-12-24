@@ -31,20 +31,50 @@ when the camera turns faster than 45 degrees a second or moves faster than 0.6 m
 while it shows. "Also from higher or lower" shows once a run, after the 30th photograph, when the camera heights
 span less than 0.3 m. The thresholds are estimates (`Sources/CaptureHints.swift`).
 
-**Add photographs** sends original files, never a converted copy, one at a time (`Sources/PhotoSending.swift`):
+**Add photographs** sends original files, one upload per file, with the system's background uploader:
 `POST /projects/{id}/uploads` with the number of files, one `.../uploads/{run_id}/files` per file (with `index`,
 its place in the batch, from 1, and after the file its `sha256`, taken while the body is written), then
 `.../finish`. Files from Files are also declared at the start (`items`: index, name, bytes); library photographs
-are not, because their size is unknown until each is opened. From the library it asks for the RAW representation first, so a
-ProRAW photograph goes as its DNG.
+are not, because their size is unknown until each is opened.
 
-- A lost connection, or a busy or unavailable Studio, is tried three more times. This covers the finish: a
-  lost answer is asked for again.
+**What goes on in the background, and what does not.** The background uploader sends only bodies that are
+already on disk, and writing one needs the app running. So the app prepares ahead: as many bodies as fit in 2 GB
+or a fifth of the free space, whichever is less, and at most 500; one goes alone when it is larger than that.
+Each is handed to the uploader at once (`Sources/SendCoordinator.swift`, `Sources/BackgroundUploads.swift`).
+
+- With the app suspended, or ended by the system, the bodies handed over keep going. The system starts or wakes
+  the app to deliver their answers, and in the time it gives the app prepares more and can finish the upload.
+- The rest waits until Recce is opened. A send finishes with the app closed only when everything was prepared.
+- Swiping Recce away cancels the system's tasks. The next launch hands them over again.
+- After the app was ended, files from Files are prepared again from their bookmarks. Library photographs not yet
+  prepared cannot be read again (that needs Photos permission, which the app does not ask for): they are listed
+  as to be chosen again, and the upload finishes partially.
+- iOS may delay a task created while the app is behind the front.
+
+**The send record** (`Sources/SendRecord.swift`) is in `Application Support/Recce/send/`: `record.json` (project,
+upload, each file's state, size, hash, and for library photographs the identifier and the content types the
+picker offered), `bookmarks.json`, `bodies/` and `thumbs/`. It is written as the send goes, so a relaunch
+carries on from it, and the sheet and the start screen show it. One send at a time. A send that has ended is
+forgotten once its result has been seen (its record stays as `last.json` until the next one), and after seven
+days at the latest.
+
+**The sending screen** (`Sources/Mosaic.swift`) is a count in a ring, the rate and the time left from the last
+20 answers (after five), and one tile per photograph: dim until prepared, then its thumbnail faintly, lit when
+the Studio has it, red when it was refused, damaged or unreadable. Above 300 photographs it shows 300 around
+the ones going now. The ring closes into a check mark only when all of it arrived.
+
+**RAW.** From the library the app asks for the RAW representation first, so a ProRAW photograph goes as its DNG.
+Where the picker offered a RAW type and what it gave is not RAW, the rendition is sent and the result says which,
+and why the RAW original could not be read.
+
+- A lost connection, or a busy or unavailable Studio, is tried three more times, after 10, 60 and 300 seconds.
+  The finish is tried three more times at once; if it still does not reach the Studio it is asked for again each
+  time Recce is opened.
 - A file the Studio answers 422 `hash_mismatch` or `size_mismatch` to is sent three more times, then counted as
   "damaged in transit".
 - A file over 200 MB (413) or one the Studio refuses is left out, and the rest go.
 - A lost connection, a full disk (507), an unavailable Studio (503) or a lost pairing (401) stops the send.
-- Cancel lets the file in flight complete.
+- Cancel calls off the system's tasks and finishes with what arrived.
 - When a file did not go, for any of these reasons or because the phone cannot read it, the app finishes with
   `?partial=true`.
 - When the app holds an acknowledgement for every file and the finish answers 409 with `missing_indices`, it sends
@@ -56,7 +86,7 @@ The result is a headline and one line, and claims no more than the Studio confir
 Studio imported (what it received, until the import is counted); the line says what was not sent, grouped by
 reason, and what the Studio did not store (already in the project, unreadable, failed). The counts come from the
 import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
-(`Sources/UploadReport.swift`). The upload runs while the app is open, and keeps the screen on.
+(`Sources/UploadReport.swift`). The screen stays on only while the app is preparing files in front.
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no
 photograph has seen it, lighter after one, clear after two. Each photograph stamps the 12 cm cells it saw,
@@ -71,7 +101,7 @@ gap's centre is in the Studio's world, ARKit's turned z up, so the app turns it 
 **The catalog follows the Studio** (`Sources/Catalogs.swift`, ADR-0004). The app reads `GET /catalogs` when it
 pairs, comes to the front and before it lists projects, and follows `GET /events` for `catalog_opened`. The open
 catalog's name heads the project list and sits beside the Studio's address; the phone never switches catalogs. A
-chosen project that the new catalog does not list is cleared. While a capture runs or photographs are being added,
+chosen project that the new catalog does not list is cleared. While a capture runs or an upload is being opened,
 the reload waits. A Studio without `/catalogs` shows no catalog.
 
 **A run is held only when the Studio answers 404** to one of its photographs or its end
@@ -132,8 +162,8 @@ and damaged photographs and its size. A run's unsent photographs can be dropped 
 
 Upload **Live** (the default) makes Video wait while more than five frames wait, so the Studio's feedback
 keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames whatever the connection.
-Video stops keeping frames below 300 MB free and the bar warns below 1 GB. Uploads run while the app is open;
-iOS background transfers are later work.
+Video stops keeping frames below 300 MB free and the bar warns below 1 GB. The capture queue sends while the app
+is open; only Add photographs uses the system's background uploader.
 
 ## Build
 
@@ -166,7 +196,8 @@ xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Sim
 
 **Debug-only launch arguments**, for the simulator: `-pairURL '<recce://pair?…>'` pairs without the system's
 prompt; `-holdSplash` keeps the splash; `-captureIn <project id>` (or `new`) skips the splash and starts a
-run; `-addPhotographs` opens that sheet from the start screen; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
+run; `-addPhotographs` opens that sheet from the start screen; `-sendFolder <dir>` sends that folder's
+files to the chosen project; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
 `thumbs/`) through the app's own queue, with each pose turned back into ARKit's convention and the intrinsics
 scaled to the thumbnail (`Sources/ReplayFeeder.swift`); `-endRun` ends the restored run once its queue is empty.
 
@@ -255,4 +286,6 @@ These need a real device and are checked on the first run:
 - the local network permission prompt, and the hotspot case;
 - the principal point convention (the Studio converts and records it);
 - Add photographs: that the photo library hands over the DNG of a ProRAW photograph, reading from a card reader
-  through Files, and the two hints' thresholds.
+  through Files, the send with the phone locked, the finish after the system woke the app, the haptic, and that
+  the picker with `photoLibrary: .shared()` asks for no permission;
+- the two hints' thresholds.

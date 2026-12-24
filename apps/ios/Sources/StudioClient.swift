@@ -87,11 +87,13 @@ struct UploadAck: Decodable {
     let photoId: String
     let sha256: String
     let bytes: Int64
+    /// `verified`, `unverified` or `duplicate`.
+    var status: String?
 }
 
 /// The upload the Studio closed: how many it holds and the runs that import them.
-struct UploadFinished: Decodable {
-    struct Run: Decodable { let runId: String }
+struct UploadFinished: Codable, Equatable {
+    struct Run: Codable, Equatable { let runId: String }
     let photos: Int
     var runs: [Run]?
     var missing: Int?
@@ -99,7 +101,7 @@ struct UploadFinished: Decodable {
     /// What became of each file; absent from an older Studio.
     var items: [Item]?
 
-    struct Item: Decodable {
+    struct Item: Codable, Equatable {
         /// Nil for a file that was sent without its place in the batch.
         var index: Int?
         var name: String?
@@ -172,12 +174,22 @@ struct StudioClient {
                       damaged: Set<String> = []) async throws -> Data {
         let (status, data) = try await exchange(path, method: method, body: body, file: file,
                                                 contentType: contentType, timeout: timeout)
-        if status == 422, let code = Self.structured(data)?["code"] as? String, damaged.contains(code) {
-            throw StudioError.mismatch(Self.detail(of: data))
+        guard (200..<300).contains(status) else {
+            throw Self.failure(status: status, data: data, damaged: damaged)
         }
-        guard (200..<300).contains(status) else { throw StudioError.http(status, Self.detail(of: data)) }
         return data
     }
+
+    /// The error a refusal stands for; a 422 whose code is in `damaged` means the file did not arrive whole.
+    static func failure(status: Int, data: Data, damaged: Set<String> = []) -> StudioError {
+        if status == 422, let code = structured(data)?["code"] as? String, damaged.contains(code) {
+            return .mismatch(detail(of: data))
+        }
+        return .http(status, detail(of: data))
+    }
+
+    /// The Studio's answer to one file of a staged upload.
+    static func ack(_ data: Data) -> UploadAck? { try? decoder.decode(UploadAck.self, from: data) }
 
     /// The answer whatever its status, for a route whose refusal carries more than a message.
     private func exchange(_ path: String, query: [URLQueryItem] = [], method: String = "POST", body: Data? = nil,
@@ -339,14 +351,6 @@ struct StudioClient {
         let data = try await send("projects/\(projectID)/uploads", body: try jsonBody(object),
                                   contentType: "application/json")
         return try json(Made.self, data).runId
-    }
-
-    /// Sends a multipart body already on disk, so a RAW file is never held in memory.
-    func uploadFile(projectID: String, runID: String, body: URL, contentType: String) async throws -> UploadAck {
-        let data = try await send("projects/\(projectID)/uploads/\(runID)/files", file: body,
-                                  contentType: contentType, timeout: 600,
-                                  damaged: ["hash_mismatch", "size_mismatch"])
-        return try json(UploadAck.self, data)
     }
 
     /// `partial` imports what arrived; without it the Studio refuses while files are missing.

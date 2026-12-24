@@ -105,7 +105,7 @@ private final class StudioStub: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor
-final class PhotoSendingTests: XCTestCase {
+final class SendRoutesTests: XCTestCase {
     private var dir: URL!
     private let start = (200, #"{"run_id": "r1"}"#)
     private let file = (200, #"{"photo_id": "a.jpg", "sha256": "00", "bytes": 1000000}"#)
@@ -116,7 +116,19 @@ final class PhotoSendingTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    private var harnesses: [SendHarness] = []
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+        harnesses.forEach { $0.remove() }
+        harnesses = []
+    }
+
+    private func harness() -> SendHarness {
+        let made = SendHarness(client: client)
+        harnesses.append(made)
+        return made
+    }
 
     private var client: StudioClient {
         let config = URLSessionConfiguration.ephemeral
@@ -133,21 +145,17 @@ final class PhotoSendingTests: XCTestCase {
         }
     }
 
-    private func send(_ sources: [PhotoSource], with sending: PhotoSending) async {
-        await sending.send(sources, to: "p", client: client, device: "iPhone", workflow: nil)
-    }
-
     func testStartThenEachFileThenFinish() async throws {
         StudioStub.script { [start, file, finish] path, _ in
             path == "" ? start : path == "/r1/files" ? file : finish
         }
-        let sending = PhotoSending(delays: [0, 0, 0])
-        await send(try sources(3), with: sending)
+        let sending = harness()
+        await sending.send(try sources(3))
         XCTAssertEqual(StudioStub.requests, ["", "/r1/files", "/r1/files", "/r1/files", "/r1/finish"])
-        XCTAssertEqual(sending.phase, .done)
-        XCTAssertEqual(sending.sent, 3)
-        XCTAssertEqual(sending.bytes, 3_000_000)
-        XCTAssertEqual(sending.problems, [])
+        XCTAssertEqual(sending.record?.isDone, true)
+        XCTAssertEqual(sending.record?.sent, 3)
+        XCTAssertEqual(sending.record?.bytesSent, 3)
+        XCTAssertNil(sending.record?.problem)
     }
 
     func testAFailingFileIsTriedAgain() async throws {
@@ -156,20 +164,20 @@ final class PhotoSendingTests: XCTestCase {
             if path == "/r1/finish" { return finish }
             return time == 1 ? nil : time == 2 ? (503, "busy") : file
         }
-        let sending = PhotoSending(delays: [0, 0, 0])
-        await send(try sources(1), with: sending)
+        let sending = harness()
+        await sending.send(try sources(1))
         XCTAssertEqual(StudioStub.requests, ["", "/r1/files", "/r1/files", "/r1/files", "/r1/finish"])
-        XCTAssertEqual(sending.sent, 1)
-        XCTAssertEqual(sending.problems, [])
+        XCTAssertEqual(sending.record?.sent, 1)
+        XCTAssertNil(sending.record?.problem)
     }
 
     func testALostStudioStopsAfterThreeMoreTries() async throws {
         StudioStub.script { [start, finish] path, _ in path == "" ? start : path == "/r1/finish" ? finish : nil }
-        let sending = PhotoSending(delays: [0, 0, 0])
-        await send(try sources(3), with: sending)
+        let sending = harness()
+        await sending.send(try sources(3))
         XCTAssertEqual(StudioStub.requests, [""] + Array(repeating: "/r1/files", count: 4) + ["/r1/finish"])
-        XCTAssertEqual(sending.sent, 0)
-        XCTAssertTrue(sending.problems.first?.hasPrefix("The Studio is not reachable") == true)
+        XCTAssertEqual(sending.record?.sent, 0)
+        XCTAssertTrue(sending.record?.problem?.hasPrefix("The Studio is not reachable") == true)
     }
 
     func testARefusedFileIsNamedAndTheRestGo() async throws {
@@ -178,51 +186,48 @@ final class PhotoSendingTests: XCTestCase {
             if path == "/r1/finish" { return finish }
             return time == 1 ? (422, #"{"detail": "not a photograph"}"#) : file
         }
-        let sending = PhotoSending(delays: [0, 0, 0])
-        await send(try sources(2), with: sending)
+        let sending = harness()
+        await sending.send(try sources(2))
         XCTAssertEqual(StudioStub.requests, ["", "/r1/files", "/r1/files", "/r1/finish"])
-        XCTAssertEqual(sending.sent, 1)
-        XCTAssertEqual(sending.problems, ["The Studio refused 1.jpg: not a photograph"])
+        XCTAssertEqual(sending.record?.sent, 1)
+        XCTAssertEqual(sending.record?.problem, "The Studio refused 1.jpg: not a photograph")
     }
 
     func testAFileThatCannotBeReadIsSkipped() async throws {
         StudioStub.script { [start, file, finish] path, _ in
             path == "" ? start : path == "/r1/files" ? file : finish
         }
-        let sending = PhotoSending(delays: [])
-        await send([PhotoSource.file(dir.appendingPathComponent("gone.dng"))] + (try sources(1)), with: sending)
+        let sending = harness()
+        await sending.send([PhotoSource.file(dir.appendingPathComponent("gone.dng"))] + (try sources(1)))
         XCTAssertEqual(StudioStub.requests, ["", "/r1/files", "/r1/finish"])
-        XCTAssertEqual(sending.problems, ["gone.dng could not be read."])
+        XCTAssertEqual(sending.record?.problem, "gone.dng could not be read.")
     }
 
-    func testCancelCompletesTheFileInFlightThenFinishes() async throws {
+    func testCancelCallsOffTheTasksAndFinishesWithWhatArrived() async throws {
         StudioStub.script { [start, file, finish] path, _ in
             path == "" ? start : path == "/r1/files" ? file : finish
         }
-        let sending = PhotoSending(delays: [])
-        var all = try sources(3)
-        let first = all[0]
-        all[0] = PhotoSource(label: first.label) {
-            await sending.cancel()
-            return try await first.open()
-        }
-        await send(all, with: sending)
+        let sending = harness()
+        await sending.start(try sources(3))
+        await sending.answer()
+        sending.coordinator.cancel()
+        await sending.run()
         XCTAssertEqual(StudioStub.requests, ["", "/r1/files", "/r1/finish"])
-        XCTAssertEqual(sending.sent, 1)
-        XCTAssertEqual(sending.phase, .done)
+        XCTAssertEqual(sending.record?.sent, 1)
+        XCTAssertEqual(sending.record?.isDone, true)
+        XCTAssertTrue(sending.transport.pending.isEmpty)
     }
 
     func testAStudioThatDoesNotStartLeavesTheSheetReady() async throws {
         StudioStub.script { _, _ in (401, #"{"detail": "no"}"#) }
-        let sending = PhotoSending(delays: [0])
-        await send(try sources(1), with: sending)
+        let sending = harness()
+        let why = await sending.send(try sources(1))
         XCTAssertEqual(StudioStub.requests, [""])
-        XCTAssertEqual(sending.phase, .ready)
-        XCTAssertEqual(sending.problems, ["This phone is no longer paired with the Studio. Pair it again."])
+        XCTAssertNil(sending.record)
+        XCTAssertEqual(why, "This phone is no longer paired with the Studio. Pair it again.")
     }
 
     func testTheProgressAndOutcomeLines() {
-        XCTAssertEqual(PhotoSending.progress(sent: 12, total: 40, bytes: 310_000_000), "12 of 40 · 310 MB")
         let said = { (received: Int, total: Int) in
             UploadReport(total: total, received: received).headline(project: "Kitchen")
         }

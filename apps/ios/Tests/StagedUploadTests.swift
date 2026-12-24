@@ -93,7 +93,13 @@ final class StagedUploadTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    private var harnesses: [SendHarness] = []
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+        harnesses.forEach { $0.remove() }
+        harnesses = []
+    }
 
     private var client: StudioClient {
         let config = URLSessionConfiguration.ephemeral
@@ -110,17 +116,17 @@ final class StagedUploadTests: XCTestCase {
         }
     }
 
-    private func sending() -> PhotoSending { PhotoSending(delays: [0, 0, 0], checks: [0, 0]) }
-
-    private func send(_ sources: [PhotoSource], with sending: PhotoSending) async {
-        await sending.send(sources, to: "p", client: client, device: "iPhone", workflow: nil)
+    private func sending() -> SendHarness {
+        let made = SendHarness(client: client)
+        harnesses.append(made)
+        return made
     }
 
     func testEachFileCarriesItsPlaceInTheBatch() async throws {
         UploadStub.script { path, _ in
             path == upload ? Say.start : path == files ? Say.file : path == detail ? Say.imported(2) : Say.finish(2, missing: 1)
         }
-        await send([PhotoSource.file(dir.appendingPathComponent("gone.dng"))] + (try sources(2)), with: sending())
+        await sending().send([PhotoSource.file(dir.appendingPathComponent("gone.dng"))] + (try sources(2)))
         XCTAssertEqual(UploadStub.indices, ["2", "3"])
     }
 
@@ -129,16 +135,13 @@ final class StagedUploadTests: XCTestCase {
             path == upload ? Say.start : path == files ? Say.file : path == detail ? Say.imported(1) : Say.finish(1, missing: 2)
         }
         let sending = sending()
-        var all = try sources(3)
-        let first = all[0]
-        all[0] = PhotoSource(label: first.label) {
-            await sending.cancel()
-            return try await first.open()
-        }
-        await send(all, with: sending)
+        await sending.start(try sources(3))
+        await sending.answer()
+        sending.coordinator.cancel()
+        await sending.run()
         XCTAssertEqual(UploadStub.requests, [upload, files, partial, detail])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "1 of 3 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "Not sent: 2 cancelled.")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "1 of 3 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "Not sent: 2 cancelled.")
     }
 
     func testMissingFilesAreSentAgainOnceAndFinished() async throws {
@@ -149,11 +152,11 @@ final class StagedUploadTests: XCTestCase {
             return time == 1 ? Say.missing([2], of: 3) : Say.finish(3)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, files, finish, files, finish, detail])
         XCTAssertEqual(UploadStub.indices, ["1", "2", "3", "2"])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "3 photographs sent to Kitchen")
-        XCTAssertNil(sending.detail)
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "3 photographs sent to Kitchen")
+        XCTAssertNil(sending.report.detail)
     }
 
     func testStillMissingFinishesPartial() async throws {
@@ -164,10 +167,10 @@ final class StagedUploadTests: XCTestCase {
             return path == finish ? Say.missing([2], of: 3) : Say.finish(2, missing: 1)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, files, finish, files, finish, partial, detail])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "2 of 3 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "Not sent: 1 did not arrive (2.jpg).")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "2 of 3 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 did not arrive (2.jpg).")
     }
 
     func testAResendThatFailsBlamesOnlyThatFile() async throws {
@@ -178,10 +181,10 @@ final class StagedUploadTests: XCTestCase {
             return path == finish ? Say.missing([2, 3], of: 3) : Say.finish(2)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, files, finish, files, files, partial, detail])
-        XCTAssertEqual(sending.sent, 2)
-        XCTAssertEqual(sending.detail, "Not sent: 1 over 200 MB (2.jpg).")
+        XCTAssertEqual(sending.record?.sent, 2)
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 over 200 MB (2.jpg).")
     }
 
     func testAFileTooLargeDoesNotStopTheRest() async throws {
@@ -192,10 +195,10 @@ final class StagedUploadTests: XCTestCase {
             return Say.finish(2)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, files, partial, detail])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "2 of 3 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "Not sent: 1 over 200 MB (2.jpg).")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "2 of 3 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 over 200 MB (2.jpg).")
     }
 
     func testAFullDiskStopsAndKeepsWhatWasSent() async throws {
@@ -206,10 +209,10 @@ final class StagedUploadTests: XCTestCase {
             return Say.finish(1, missing: 2)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload] + Array(repeating: files, count: 5) + [partial, detail])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "1 of 3 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "The Studio's disk is full. Not sent: 2.")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "1 of 3 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "The Studio's disk is full. Not sent: 2.")
     }
 
     func testAForgottenUploadStopsAndClaimsNothing() async throws {
@@ -219,10 +222,10 @@ final class StagedUploadTests: XCTestCase {
             return Say.finish(1)
         }
         let sending = sending()
-        await send(try sources(3), with: sending)
+        await sending.send(try sources(3))
         XCTAssertEqual(UploadStub.requests, [upload, files, files])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "No photographs were sent")
-        XCTAssertEqual(sending.detail, "The Studio no longer has this upload: send again.")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "No photographs were sent")
+        XCTAssertEqual(sending.report.detail, "The Studio no longer has this upload: send again.")
     }
 
     func testAForgottenUploadAtTheFinishClaimsNothing() async throws {
@@ -230,18 +233,18 @@ final class StagedUploadTests: XCTestCase {
             path == upload ? Say.start : path == files ? Say.file : (404, #"{"detail": "no such upload"}"#)
         }
         let sending = sending()
-        await send(try sources(2), with: sending)
+        await sending.send(try sources(2))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, finish])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "No photographs were sent")
-        XCTAssertEqual(sending.detail, "The Studio no longer has this upload: send again.")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "No photographs were sent")
+        XCTAssertEqual(sending.report.detail, "The Studio no longer has this upload: send again.")
     }
 
     func testAProjectTheStudioDoesNotFindAtTheStart() async throws {
         UploadStub.script { _, _ in (404, #"{"detail": "no project p"}"#) }
         let sending = sending()
-        await send(try sources(1), with: sending)
-        XCTAssertEqual(sending.phase, .ready)
-        XCTAssertEqual(sending.problems, ["The Studio no longer has this upload: send again."])
+        let why = await sending.send(try sources(1))
+        XCTAssertNil(sending.record)
+        XCTAssertEqual(why, "The Studio no longer has this upload: send again.")
     }
 
     func testAFinishTheStudioRefusesClaimsNothing() async throws {
@@ -250,10 +253,10 @@ final class StagedUploadTests: XCTestCase {
                 : (409, #"{"detail": "an import is already running for this project"}"#)
         }
         let sending = sending()
-        await send(try sources(2), with: sending)
+        await sending.send(try sources(2))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, finish])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "The Studio confirmed no photographs")
-        XCTAssertEqual(sending.detail, "The Studio did not close the upload. The Studio answers 409: an import is already running for this project")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "The Studio confirmed no photographs")
+        XCTAssertEqual(sending.report.detail, "The Studio did not close the upload. The Studio answers 409: an import is already running for this project")
     }
 
     func testTheResultIsWhatTheStudioImported() async throws {
@@ -264,9 +267,9 @@ final class StagedUploadTests: XCTestCase {
             return Say.finish(5)
         }
         let sending = sending()
-        await send(try sources(5), with: sending)
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "2 of 5 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "1 already in the project; 1 the Studio could not read (4.jpg); 1 the Studio could not store (5.jpg).")
+        await sending.send(try sources(5))
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "2 of 5 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "1 already in the project; 1 the Studio could not read (4.jpg); 1 the Studio could not store (5.jpg).")
     }
 
     func testNothingNewIsSaidSo() async throws {
@@ -274,9 +277,9 @@ final class StagedUploadTests: XCTestCase {
             path == upload ? Say.start : path == files ? Say.file : path == detail ? Say.imported(0, duplicates: 2) : Say.finish(2)
         }
         let sending = sending()
-        await send(try sources(2), with: sending)
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "No new photographs for Kitchen")
-        XCTAssertEqual(sending.detail, "2 already in the project.")
+        await sending.send(try sources(2))
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "No new photographs for Kitchen")
+        XCTAssertEqual(sending.report.detail, "2 already in the project.")
     }
 
     func testAnImportNotYetConfirmedIsSaidSo() async throws {
@@ -287,9 +290,9 @@ final class StagedUploadTests: XCTestCase {
             return Say.finish(2)
         }
         let sending = sending()
-        await send(try sources(2), with: sending)
+        await sending.send(try sources(2))
         XCTAssertEqual(UploadStub.requests, [upload, files, files, finish, detail, detail])
-        XCTAssertEqual(sending.headline(project: "Kitchen"), "2 photographs sent to Kitchen")
-        XCTAssertEqual(sending.detail, "The Studio has not confirmed the import yet.")
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "2 photographs sent to Kitchen")
+        XCTAssertEqual(sending.report.detail, "The Studio has not confirmed the import yet.")
     }
 }

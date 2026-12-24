@@ -324,6 +324,7 @@ final class AppState: ObservableObject {
 
     func unpair() {
         live.stop()
+        Sends.coordinator.discard()
         catalogEvents?.cancel()
         forgetCatalog()
         Keychain.delete()

@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -5,15 +6,15 @@ import UniformTypeIdentifiers
 /// Sends photographs taken elsewhere (the Camera app, a card in a reader) into the chosen project.
 struct AddPhotosView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var sends: SendCoordinator
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var sending = PhotoSending()
     @State private var library: [PhotosPickerItem] = []
     @State private var sources: [PhotoSource] = []
     @State private var files = false
     @State private var workflows: [WorkflowChoice] = []
     @State private var workflow: String?
-    @State private var projectName = ""
     @State private var message: String?
+    @State private var outcomeSeen = false
 
     static let fileTypes: [UTType] = [.rawImage, .image]
         + ["dng", "nef", "arw", "raf", "cr2", "cr3", "orf", "rw2", "heic", "jpg", "jpeg", "png"]
@@ -21,25 +22,25 @@ struct AddPhotosView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                switch sending.phase {
-                case .ready:
-                    if sources.isEmpty { choose } else { review }
-                case .sending:
-                    progress
-                case .done:
-                    outcome
+            Group {
+                if let record = sends.record {
+                    sent(record)
+                } else {
+                    List {
+                        if sends.starting {
+                            Section { Text("Starting") }
+                        } else if sources.isEmpty {
+                            choose
+                        } else {
+                            review
+                        }
+                    }
                 }
             }
             .navigationTitle("Add photographs")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if sending.phase == .ready {
-                    Button("Close") { dismiss() }
-                }
-            }
+            .toolbar { Button("Close") { dismiss() } }
         }
-        .interactiveDismissDisabled(sending.phase == .sending)
         .fileImporter(isPresented: $files, allowedContentTypes: Self.fileTypes, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): sources = urls.map(PhotoSource.file)
@@ -50,16 +51,13 @@ struct AddPhotosView: View {
             sources = items.enumerated().map { PhotoSource.library($1, number: $0 + 1) }
         }
         .task { workflows = (try? await app.client?.workflows()) ?? [] }
-        .onChange(of: sending.phase) { _, phase in
-            UIApplication.shared.isIdleTimerDisabled = phase == .sending
-            phase == .sending ? Self.askForTime() : Self.giveTimeBack()
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Self.giveTimeBack() }
+        .onDisappear { if outcomeSeen { sends.acknowledge() } }
     }
 
     @ViewBuilder private var choose: some View {
         Section {
-            PhotosPicker(selection: $library, matching: .images, preferredItemEncoding: .current) {
+            PhotosPicker(selection: $library, matching: .images, preferredItemEncoding: .current,
+                         photoLibrary: .shared()) {
                 Text("From the photo library").foregroundStyle(.primary)
             }
             Button { files = true } label: { Text("From Files").foregroundStyle(.primary) }
@@ -80,74 +78,73 @@ struct AddPhotosView: View {
         }
         Section {
             Button("Send") { send() }.disabled(app.busy)
-            MessageLine(text: sending.problems.first ?? message ?? app.message)
+            MessageLine(text: message ?? app.message)
         }
     }
 
-    @ViewBuilder private var progress: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(PhotoSending.progress(sent: sending.sent, total: sending.total, bytes: sending.bytes))
-                    .monospacedDigit()
-                Text(sending.filename.isEmpty ? " " : sending.filename)
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+    /// The send while it goes and after: the count, the mosaic and, at the end, the result.
+    private func sent(_ record: SendRecord) -> some View {
+        let report = record.report
+        let arrived = record.isDone && !report.troubled && (report.received ?? 0) > 0
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 16) {
+                    ProgressRing(fraction: Double(record.sent) / Double(max(1, record.total)), complete: arrived)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "\(record.sent) of \(record.total)").font(.largeTitle.weight(.heavy).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .accessibilityLabel("\(record.sent) of \(record.total) sent")
+                        Text(ByteCountFormatter.string(fromByteCount: record.bytesSent, countStyle: .file))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
+                    }
+                }
+                if let pace = record.paceLine {
+                    Text(pace).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
+                }
+                if !record.isDone { MessageLine(text: record.problem) }
+                if record.isDone {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(report.headline(project: record.projectName)).font(.headline)
+                        if let detail = report.detail {
+                            Text(detail).font(.footnote).foregroundStyle(report.troubled ? Ink.error : Ink.dim)
+                        }
+                    }
+                    .onAppear {
+                        outcomeSeen = true
+                        UINotificationFeedbackGenerator().notificationOccurred(arrived ? .success : .warning)
+                    }
+                }
+                MosaicView(record: record, sending: sends.sendingIndex, thumbnail: sends.thumbnail)
+                if let note = record.note {
+                    Text(note).font(.footnote).foregroundStyle(Ink.dim)
+                }
+                if record.isDone {
+                    Button("Done") { dismiss() }.frame(maxWidth: .infinity)
+                } else {
+                    Button("Cancel", role: .destructive) { sends.cancel() }.disabled(record.cancelled)
+                        .frame(maxWidth: .infinity)
+                }
             }
-            MessageLine(text: sending.problems.last)
-        } footer: {
-            Text("Keep Recce open while it sends.")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
         }
-        Section {
-            Button(sending.cancelled ? "Stopping after this file" : "Cancel", role: .destructive) { sending.cancel() }
-                .disabled(sending.cancelled)
-        }
-    }
-
-    @ViewBuilder private var outcome: some View {
-        Section {
-            Text(sending.headline(project: projectName))
-            if let detail = sending.detail {
-                Text(detail).font(.footnote).foregroundStyle(sending.report.troubled ? Color.red : Color.secondary)
-            }
-        }
-        Section {
-            Button("Done") { dismiss() }
-        }
+        .background(Ink.bg)
     }
 
     private func send() {
         message = nil
         Task {
-            guard let client = app.client, client.token != nil else {
+            guard app.client?.token != nil else {
                 message = "This phone is not paired with a Studio."
                 return
             }
             await app.holdingCatalog {
                 guard let project = await app.projectForPhotographs() else { return }
-                projectName = project.name
-                await sending.send(sources, to: project.id, client: client, device: UIDevice.current.name,
-                                   workflow: workflow)
+                message = await sends.send(sources, to: project.id, named: project.name,
+                                           device: UIDevice.current.name, workflow: workflow)
+                if message == nil { sources = []; library = [] }
             }
         }
-    }
-}
-
-// MARK: Time in the background
-
-extension AddPhotosView {
-    /// iOS stops an app seconds after it leaves the front. Asking for time lets the file on its way finish
-    /// (about half a minute); the send goes on when the app is in front again. A send that survives the app
-    /// being closed needs the system's background uploader, which this is not.
-    @MainActor private static var borrowed: UIBackgroundTaskIdentifier = .invalid
-
-    @MainActor static func askForTime() {
-        guard borrowed == .invalid else { return }
-        borrowed = UIApplication.shared.beginBackgroundTask(withName: "Sending photographs") { giveTimeBack() }
-    }
-
-    @MainActor static func giveTimeBack() {
-        guard borrowed != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(borrowed)
-        borrowed = .invalid
     }
 }
 
@@ -156,12 +153,20 @@ extension AddPhotosView {
 extension PhotoSource {
     /// The original file of a library photograph (for ProRAW, the DNG), copied out only when its turn comes.
     static func library(_ item: PhotosPickerItem, number: Int) -> PhotoSource {
-        PhotoSource(label: "Photograph \(number)") {
-            let type = PickedName.type(from: item.supportedContentTypes)
-            let copy = try await PickedName.load(item, as: type, number: number)
-            let folder = copy.deletingLastPathComponent()
-            return OutgoingFile(url: copy,
-                                filename: PickedName.filename(original: copy.lastPathComponent, type: type, number: number)) {
+        let offered = item.supportedContentTypes
+        return PhotoSource(label: "Photograph \(number)", libraryID: item.itemIdentifier,
+                           offered: offered.map(\.identifier)) {
+            let type = PickedName.type(from: offered)
+            let loaded = try await PickedName.load(item, as: type, number: number)
+            let folder = loaded.url.deletingLastPathComponent()
+            let lost = PickedName.rawLost(offered: offered, way: loaded.way, got: loaded.type,
+                                          reason: loaded.rawFailure)
+            // Named for what it is: a rendition is never given the RAW's extension.
+            let named = lost == nil ? type : loaded.type
+            return OutgoingFile(url: loaded.url,
+                                filename: PickedName.filename(original: loaded.url.lastPathComponent, type: named,
+                                                              number: number),
+                                rawLost: lost) {
                 try? FileManager.default.removeItem(at: folder)
             }
         }
@@ -205,14 +210,43 @@ enum PickedName {
 
     static let dng = UTType("com.adobe.raw-image") ?? .rawImage
 
+    /// A RAW original was offered and what was read is not it: the photograph is still sent, and said so.
+    static func rawLost(offered: [UTType], way: Way, got: UTType?, reason: String?) -> RawLost? {
+        guard let raw = offered.first(where: { $0.conforms(to: .rawImage) }), way != .dng, way != .raw,
+              got?.conforms(to: .rawImage) != true else { return nil }
+        let name = { (type: UTType) in type.preferredFilenameExtension?.uppercased() ?? type.identifier }
+        return RawLost(sentAs: got.map(name) ?? "another format",
+                       reason: "\(name(raw)): \(reason ?? "the picker gave no file")")
+    }
+
+    /// What was read: the file, the way that gave it, its type, and why no RAW way did.
+    struct Loaded {
+        let url: URL
+        let way: Way
+        let type: UTType?
+        var rawFailure: String?
+    }
+
+    /// The type of a file's content, else the one its name says.
+    static func content(of url: URL) -> UTType? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let id = CGImageSourceGetType(source) as String?, let type = UTType(id) { return type }
+        return UTType(filenameExtension: url.pathExtension)
+    }
+
     /// A copy of the item's file in the scratch folder, by the first way that gives one.
-    static func load(_ item: PhotosPickerItem, as type: UTType?, number: Int) async throws -> URL {
+    static func load(_ item: PhotosPickerItem, as type: UTType?, number: Int) async throws -> Loaded {
         var last = "the picker gave no file"
+        var rawFailure: String?
         for way in ways(for: type) {
             do {
-                if let url = try await file(item, by: way, type: type, number: number) { return url }
+                if let url = try await file(item, by: way, type: type, number: number) {
+                    return Loaded(url: url, way: way, type: content(of: url), rawFailure: rawFailure)
+                }
             } catch {
                 last = error.localizedDescription
+                // The most exact way's reason is the one worth saying.
+                if (way == .dng || way == .raw) && rawFailure == nil { rawFailure = last }
             }
         }
         throw Unreadable(type: type?.preferredFilenameExtension?.uppercased() ?? type?.identifier ?? "unknown type",
@@ -238,7 +272,7 @@ enum PickedName {
         case .anyImage: return try await item.loadTransferable(type: Picked<AnyImage>.self)?.url
         case .data:
             guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { return nil }
-            let folder = PhotoSending.scratch.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let folder = PickScratch.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let copy = folder.appendingPathComponent(filename(original: nil, type: type, number: number))
             try data.write(to: copy)
@@ -263,7 +297,7 @@ struct Picked<Kind: PickedKind>: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: Kind.type) { received in
             // The received file goes away when this returns; on the same volume the copy is a clone.
-            let folder = PhotoSending.scratch.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let folder = PickScratch.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let copy = folder.appendingPathComponent(received.file.lastPathComponent)
             try FileManager.default.copyItem(at: received.file, to: copy)

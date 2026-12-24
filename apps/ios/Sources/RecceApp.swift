@@ -2,14 +2,19 @@ import SwiftUI
 
 @main
 struct RecceApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(app)
+            RootView().environmentObject(app).environmentObject(Sends.coordinator)
                 .onOpenURL { app.open($0) }
-                .onChange(of: scenePhase) { _, phase in if phase == .active { app.cameToForeground() } }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    app.cameToForeground()
+                    Sends.coordinator.resume()
+                }
                 .task {
                     #if DEBUG
                     // `simctl launch <device> <bundle> -pairURL 'recce://pair?…'` pairs without the system's open prompt.
@@ -19,6 +24,17 @@ struct RecceApp: App {
                     }
                     // `-addPhotographs` opens that sheet, for simulator checks.
                     if args.contains("-addPhotographs") { app.splashDone() }
+                    // `-sendFolder <path>` sends that folder's files to the chosen project, for simulator checks.
+                    if let i = args.firstIndex(of: "-sendFolder"), i + 1 < args.count {
+                        let project = app.project ?? ProjectSummary(id: "p", name: "Kitchen2", photoCount: nil)
+                        app.splashDone()
+                        let folder = URL(fileURLWithPath: args[i + 1])
+                        let found = (try? FileManager.default.contentsOfDirectory(
+                            at: folder, includingPropertiesForKeys: nil)) ?? []
+                        _ = await Sends.coordinator.send(
+                            found.sorted { $0.path < $1.path }.map(PhotoSource.file), to: project.id,
+                            named: project.name, device: "Simulator", workflow: nil)
+                    }
                     // `-endRun` ends the restored run once its queue is empty, for simulator checks.
                     if args.contains("-endRun"), app.run != nil {
                         app.splashDone()
