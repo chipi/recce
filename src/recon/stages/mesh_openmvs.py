@@ -59,7 +59,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         shutil.copytree(model / "sparse_txt", model / "sparse")
     for argv in steps:
         cmd = [*prefix, bin_ + argv[0], *argv[1:]]
-        subprocess.run(cmd, check=True, capture_output=True, cwd=model / "mvs")  # noqa: S603
+        done = subprocess.run(cmd, capture_output=True, text=True, cwd=model / "mvs")  # noqa: S603
+        if done.returncode != 0:
+            tail = (done.stderr or done.stdout or "")[-1500:]
+            raise RuntimeError(f"OpenMVS {argv[0]} failed ({done.returncode}): {tail}")
     # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")
     out = workdir / "mesh_dense.glb"

@@ -32,5 +32,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         "--export-path", str(out),
         "--export-name", "splat.ply",
     ]  # fmt: skip
-    subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603 - fixed arguments, no shell
+    # In the task folder: a launchd service starts in /, where Brush cannot write.
+    done = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir)  # noqa: S603
+    if done.returncode != 0 or not (out / "splat.ply").is_file():
+        tail = (done.stderr or done.stdout or "")[-1500:]
+        raise RuntimeError(f"Brush failed ({done.returncode}): {tail}")
     return {"splat_ply": out / "splat.ply"}

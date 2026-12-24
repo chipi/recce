@@ -114,7 +114,8 @@ def systemd_unit(settings: Settings, config: Path) -> str:
 
 
 def launchd_plist(settings: Settings, config: Path, log: Path) -> str:
-    """A launchd agent. launchd cannot cap memory: on a Mac the cap is the agent's own promise."""
+    """A launchd agent. launchd cannot cap memory: on a Mac the cap is the agent's own promise.
+    `Background` would let macOS starve it (a COLMAP model stalled for minutes, 2026-12-24)."""
     args = "".join(f"\n      <string>{a}</string>" for a in run_command())
     env = {"RECCE_AGENT_CONFIG": str(config)}
     if settings.threads:
@@ -133,7 +134,7 @@ def launchd_plist(settings: Settings, config: Path, log: Path) -> str:
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>ProcessType</key><string>Background</string>
+    <key>ProcessType</key><string>Standard</string>
     <key>StandardOutPath</key><string>{log}</string>
     <key>StandardErrorPath</key><string>{log}</string>
   </dict>
