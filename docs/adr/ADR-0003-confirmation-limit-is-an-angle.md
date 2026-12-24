@@ -7,12 +7,8 @@
 ## Context
 
 The first captures from the iPhone app (2026-12-23, iPhone 15 Pro, 1920 x 1440 video frames with
-LiDAR depth, tracking normal throughout) were mostly held by the live Studio:
-
-- **Desk, 89 photographs:** 7 confirmed. 51 `not_checked`, 18 `too_few_tracks`, 12
-  `disagrees_with_device`.
-- **Living room, 529 photographs:** 62 confirmed. 218 `not_checked`, 110 `too_few_tracks`, 99
-  `disagrees_with_device`.
+LiDAR depth, tracking normal throughout) were mostly held by the live Studio: 7 of the desk's 89
+photographs and 62 of the living room's 529 confirmed (the tables below).
 
 Two causes, measured on the same runs replayed offline (`scripts/preview_run.py`) and into a local
 Studio (`scripts/replay_capture.py`):
@@ -43,8 +39,8 @@ Studio (`scripts/replay_capture.py`):
 
 ## Results
 
-Predicted before the run (desk): 34 of the 35 photographs held as `disagrees_with_device` at 4 px
-confirm, the one at 25.3 px stays flagged, `too_few_tracks` stays at 4.
+Predicted before the run (desk), and held exactly: 34 of the 35 photographs held as
+`disagrees_with_device` at 4 px confirm, the one at 25.3 px stays flagged, `too_few_tracks` stays 4.
 
 | Desk, 89 photographs | Confirmed | Disagrees | Too few tracks | Not checked | Points |
 |---|---|---|---|---|---|
@@ -52,8 +48,6 @@ confirm, the one at 25.3 px stays flagged, `too_few_tracks` stays at 4.
 | Local Studio, before | 29 | 27 | 9 | 23 | 4,883 |
 | Local Studio, catch-up only | 48 | 36 | 4 | 0 | 6,473 |
 | Offline, catch-up and 1 degree | 83 | 1 | 4 | 0 | 10,771 |
-
-The prediction held exactly.
 
 | Living room, 529 photographs | Confirmed | Disagrees | Too few tracks | No pairs | Not checked | Points |
 |---|---|---|---|---|---|---|
@@ -80,22 +74,18 @@ is mostly a real error, and some real errors pass.
 
 - **Positive:** real captures are confirmed at the rate the synthetic and replayed data were;
   the model has twice the points; a flag is evidence again.
-- **Negative:** detection is weaker than ADR-0002 hoped. Three of the ten 10 cm moves pass, and
-  most 5 cm moves pass. Two reasons:
-  - A move along the camera's view is weakly visible to one photograph: the passing ones had
-    shift directions 0.84 to 0.97 along the view and medians of 16 to 19 px.
-  - A moved photograph is judged on tracks triangulated with it. COLMAP places a new point to fit
-    its rays or drops the ray, so the tracks that survive fit its pose. Not measured yet; this is
-    a reading of the triangulator.
+- **Negative:** detection is weaker than ADR-0002 hoped: three of the ten 10 cm moves pass, and
+  most 5 cm moves. A move along the view is weakly visible to one photograph (the passing ones
+  moved 0.84 to 0.97 along it, medians 16 to 19 px); and a moved photograph is judged on tracks
+  triangulated with it, which COLMAP fits to its pose (a reading of the triangulator, not measured).
 - **Negative:** a photograph confirmed at the end of the run may have been held during it; the
   phone sees `not_checked` turn into a verdict seconds or minutes late.
 - **Neutral:** the other rules of ADR-0002 (2 degrees, three views, 30 tracks) are unchanged.
 
 ## Next
 
-Judge a photograph on points that exist without it (leave one out): before it is triangulated,
-reproject its correspondences to points of the other photographs, and confirm from those. It gets
-its own ADR, gated on the same perturbation table.
+Judge a photograph on points that exist without it (leave one out), in its own ADR, gated on the
+same perturbation table.
 
 ## Alternatives considered
 

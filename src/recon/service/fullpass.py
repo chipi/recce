@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+import pi_heif
 from PIL import Image
 
 from recon.project import Project
@@ -25,6 +26,10 @@ from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
 
 log = logging.getLogger("recon.service")
+
+# The phone's photographs are HEIC; without the opener every working copy fails quietly and the
+# full pass has nothing to texture with.
+pi_heif.register_heif_opener()
 
 UPLOAD_SHARE = 0.2
 WORKING_LONG_SIDE = 1600  # the preview's working size (recon.preview.session)

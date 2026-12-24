@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tokens (
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
+FUSION_MIN_CONFIDENCE_DEFAULT = 2
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 _STAGE_STATE = {"queued": "queued", "leased": "running", "done": "done", "failed": "failed"}
 
@@ -269,7 +270,11 @@ class Coordinator:
         if row["stage"] == "mesh/tsdf":
             task_params = json.loads(row["params"])
             inputs = {**json.loads(row["inputs"]), "mesh_ply": outputs["mesh_ply"]}
-            params = {"poses": task_params.get("poses", FUSION_POSES_DEFAULT)}
+            # min_confidence shapes the mesh it paints; carried so the datasheet can state it.
+            params = {
+                "poses": task_params.get("poses", FUSION_POSES_DEFAULT),
+                "min_confidence": task_params.get("min_confidence", FUSION_MIN_CONFIDENCE_DEFAULT),
+            }
             merged |= {"mesh": outputs["mesh_glb"], "mesh_ply": outputs["mesh_ply"]}
             # Saved before the next task: a cache hit advances it at once and reads them.
             self._db.execute(
@@ -277,25 +282,27 @@ class Coordinator:
             )
             self._add_task(row["job_id"], 1, "mesh/textured", inputs, params)
         elif row["stage"] == "mesh/textured":
-            fused = self._db.execute(
-                "SELECT inputs, params FROM tasks WHERE job_id=? AND stage='mesh/tsdf'",
-                (row["job_id"],),
-            ).fetchone()
-            preview = json.loads(fused["inputs"]).get("preview")
-            fused_params = json.loads(fused["params"])
-            inputs = {"mesh_ply": merged["mesh_ply"], "mesh_glb": merged["mesh"]}
-            if preview:
-                inputs["preview"] = preview
+            texture_inputs, texture_params = json.loads(row["inputs"]), json.loads(row["params"])
+            inputs = {
+                "mesh_ply": merged["mesh_ply"],
+                "mesh_glb": merged["mesh"],
+                "texture_stats": outputs["texture_stats"],
+            }
+            if "mesh_textured_glb" in outputs:
+                inputs["mesh_textured_glb"] = outputs["mesh_textured_glb"]
+                merged["mesh_textured"] = outputs["mesh_textured_glb"]
+            if texture_inputs.get("preview"):
+                inputs["preview"] = texture_inputs["preview"]
             params = {
                 "job_id": row["job_id"],
                 "counts": spec.get("counts", {}),
                 "fusion": {
-                    "poses": fused_params.get("poses", FUSION_POSES_DEFAULT),
-                    "min_confidence": fused_params.get("min_confidence", 2),
+                    "poses": texture_params.get("poses", FUSION_POSES_DEFAULT),
+                    "min_confidence": texture_params.get(
+                        "min_confidence", FUSION_MIN_CONFIDENCE_DEFAULT
+                    ),
                 },
             }
-            if "mesh_textured_glb" in outputs:
-                merged["mesh_textured"] = outputs["mesh_textured_glb"]
             merged["texture_stats"] = outputs["texture_stats"]
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])

@@ -71,6 +71,26 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         ],
         "limits": limits,
     }
+    if "texture_stats" in inputs:
+        texture = json.loads(inputs["texture_stats"].read_text())
+        sheet["texture"] = {
+            k: texture[k]
+            for k in ("textured", "faces", "textured_share", "views_used", "views", "reason")
+            if k in texture
+        }
+        if texture.get("textured") and "mesh_textured_glb" in inputs:
+            sheet["products"].append(
+                {
+                    "kind": "mesh_textured",
+                    "file": "products/mesh_textured.glb",
+                    "sha256": _sha256(inputs["mesh_textured_glb"]),
+                    "triangles": texture.get("faces"),
+                }
+            )
+            sheet["limits"].append(
+                "The textured mesh is decimated to "
+                f"{texture.get('faces'):,} triangles; the mesh statistics are the fused surface's."
+            )
     if "frame" in snapshot:
         sheet["frame"] = snapshot["frame"]
     out = workdir / "datasheet.json"

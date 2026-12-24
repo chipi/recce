@@ -203,3 +203,29 @@ def test_the_mesh_input_has_no_file_extension_on_an_agent(tmp_path):
     (tmp_path / "tex").mkdir()
     out = STAGES["mesh/textured"].fn(inputs, {}, tmp_path / "tex")
     assert json.loads(out["texture_stats"].read_text())["textured_share"] > 0.9
+
+
+def test_the_datasheet_states_the_texture_and_lists_the_textured_mesh(tmp_path):
+    out = _textured(tmp_path, params={"target_faces": 50})
+    sheet_inputs = {
+        "preview": tmp_path / "in" / "preview",
+        "mesh_ply": tmp_path / "tex" / "fused.ply",
+        "mesh_glb": out["mesh_textured_glb"],
+        "texture_stats": out["texture_stats"],
+        "mesh_textured_glb": out["mesh_textured_glb"],
+    }
+    (tmp_path / "ds").mkdir()
+    sheet_path = STAGES["datasheet/full"].fn(sheet_inputs, {"job_id": "job-x"}, tmp_path / "ds")
+    sheet = json.loads(sheet_path["datasheet"].read_text())
+    assert sheet["texture"]["textured"] and sheet["texture"]["faces"] <= 50
+    product = next(p for p in sheet["products"] if p["kind"] == "mesh_textured")
+    assert product["file"] == "products/mesh_textured.glb" and product["triangles"] <= 50
+    assert any("decimated" in limit for limit in sheet["limits"])
+
+
+def test_the_full_pass_opens_heic_photographs():
+    from PIL import Image
+
+    import recon.service.fullpass  # noqa: F401  (registers the opener)
+
+    assert ".heic" in Image.registered_extensions()

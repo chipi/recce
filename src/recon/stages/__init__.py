@@ -57,7 +57,7 @@ STAGES: dict[str, Stage] = {
     for s in (
         Stage("mesh/tsdf", "3", ("cpu", "cuda", "mps", "rocm"), _mesh_tsdf),
         Stage("mesh/textured", "1", ("cpu", "cuda", "mps", "rocm"), _mesh_textured),
-        Stage("datasheet/full", "1", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
+        Stage("datasheet/full", "2", ("cpu", "cuda", "mps", "rocm"), _datasheet_full),
     )
 }
 
