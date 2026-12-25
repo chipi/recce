@@ -7,6 +7,7 @@ from svc_helpers import AUTH, HEADER, make_app, upload
 from test_fullpass import (
     API,
     SERVER,
+    SERVER_TOKEN,
     FakeServer,
     start,
     wait_for,
@@ -70,7 +71,7 @@ def test_jobs_list_and_stages(tmp_path):
         assert [j["job_id"] for j in listed] == [second["job_id"], job_id]
         assert set(listed[0]) == {
             "job_id", "kind", "state", "progress", "created_at", "server", "error", "stages",
-                "warnings",
+                "warnings", "server_label",
         }  # fmt: skip
         assert listed[0]["kind"] == "full_pass"
 
@@ -341,7 +342,7 @@ def _linked(tmp_path, health: dict, nodes_status: int = 200):
     fake.handle = handle
     app = make_app(tmp_path, server_client_factory=fake.client)
     with TestClient(app, headers=AUTH) as c:
-        return c.post(f"{API}/server", json={"server": SERVER, "token": "t"}).json()
+        return c.post(f"{API}/server", json={"server": SERVER, "token": SERVER_TOKEN}).json()
 
 
 def test_a_server_of_this_studios_protocol_links_without_a_warning(tmp_path):

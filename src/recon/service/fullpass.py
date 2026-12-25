@@ -625,8 +625,9 @@ def _record_warnings(project: Project, job_id: str | None, warnings: object) -> 
         project.log(f"full pass {job_id}: {text}")
     if job_id is not None:
         # What this Studio left out of the job stays beside what the server says.
-        skipped = extras_mod.recall(project, job_id).get("skipped") or []
-        project.set_job_warnings(job_id, list(dict.fromkeys([*skipped, *said])))
+        kept = extras_mod.recall(project, job_id)
+        mine = [*(kept.get("notes") or []), *(kept.get("skipped") or [])]
+        project.set_job_warnings(job_id, list(dict.fromkeys([*mine, *said])))
 
 
 def _confirm_inputs(

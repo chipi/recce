@@ -19,6 +19,7 @@ MAX_NAME_CHARS = 200
 MAX_DESCRIPTION_CHARS = 2000
 MAX_TEXT_CHARS = 200
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_AS_IT_WAS = object()
 
 PHASES = [
     {"id": pid, "name": pid.capitalize()}
@@ -391,13 +392,22 @@ class WorkflowStore:
             if wid not in _SYSTEM and not self._path(wid).exists():
                 return wid
 
-    def _new(self, wid: str, name: str, description: str, based_on, steps: dict) -> dict:
+    def _new(
+        self,
+        wid: str,
+        name: str,
+        description: str,
+        based_on,
+        steps: dict,
+        server: str | None = None,
+    ) -> dict:
         first = {
             "version": 1,
             "name": name,
             "description": description,
             "based_on": based_on,
             "steps": steps,
+            "server": server,
             "saved_at": now_iso(),
         }
         self._write(wid, [first])
@@ -407,17 +417,24 @@ class WorkflowStore:
         """A new workflow from the defaults, or a duplicate of `source`: {id, version?}."""
         name = _text(name, "name", MAX_NAME_CHARS)
         with self._lock:
-            description, based_on, steps = "", None, {}
+            description, based_on, steps, server = "", None, {}, None
             if source is not None:
                 of = self.get(source["id"], source.get("version"))
-                description, steps = of["description"], of["steps"]
+                description, steps, server = of["description"], of["steps"], of.get("server")
                 based_on = {"id": of["id"], "version": of["version"]}
-            return self._new(self._fresh_id(name), name, description, based_on, steps)
+            wid = self._fresh_id(name)
+            return self._new(wid, name, description, based_on, steps, server)
 
     def save(
-        self, wid: str, steps: dict, name: str | None = None, description: str | None = None
+        self,
+        wid: str,
+        steps: dict,
+        name: str | None = None,
+        description: str | None = None,
+        server: object = _AS_IT_WAS,
     ) -> dict:
-        """A new version, unless nothing changes."""
+        """A new version, unless nothing changes. `server` is the id of one of this Studio's
+        servers, None for its default."""
         if wid in _SYSTEM:
             raise SystemWorkflowError("a system workflow cannot be changed: duplicate it")
         with self._lock:
@@ -429,8 +446,9 @@ class WorkflowStore:
                 if description is None
                 else _text(description, "description", MAX_DESCRIPTION_CHARS, empty=True),
                 "steps": _differences(steps, self._presets()),
+                "server": last.get("server") if server is _AS_IT_WAS else server,
             }
-            if all(last[k] == v for k, v in changed.items()):
+            if all(last.get(k) == v for k, v in changed.items()):
                 return last
             new = {**last, **changed, "version": last["version"] + 1, "saved_at": now_iso()}
             self._write(wid, [*history, new])

@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, HEADER, make_app, png_bytes, upload
-from test_fullpass import API, SERVER, SERVER_TOKEN, FakeServer, start, wait_for
+from test_fullpass import API, SERVER, FakeServer, link, start, wait_for
 from test_import import settle
 
 IPHONE = {"id": "iphone", "version": 1, "name": "iPhone with LiDAR", "latest_version": 1}
@@ -57,7 +57,7 @@ def test_the_list_carries_the_catalogue_and_who_uses_what(client, project):
 def test_one_workflow_is_resolved(client):
     body = client.get(f"{API}/workflows/iphone").json()
     assert set(body) == {
-        "id", "name", "system", "version", "versions", "description", "based_on", "steps",
+        "id", "name", "system", "version", "versions", "description", "based_on", "steps", "server",
     }  # fmt: skip
     assert body["versions"] == [1] and body["based_on"] is None
     catalogue = client.get(f"{API}/workflows").json()["catalogue"]
@@ -274,7 +274,8 @@ def test_without_depth_the_dense_mesh_still_replaces_the_textured_one(fclient, f
 
 
 def with_products(client, pid, products):
-    body = {"server": SERVER, "server_token": SERVER_TOKEN, "products": products}
+    link(client)
+    body = {"products": products}
     return client.post(f"{API}/projects/{pid}/full-pass", json=body)
 
 
@@ -301,8 +302,8 @@ def test_full_pass_refuses_a_workflow_that_is_gone(fclient, fapp, products):
     meta = json.loads(path.read_text())
     meta["workflow"] = {"id": "gone-abcdef", "version": 1}
     path.write_text(json.dumps(meta))
-    body = {"server": SERVER, "server_token": SERVER_TOKEN}
-    body |= {"products": products} if products else {}
+    link(fclient)
+    body = {"products": products} if products else {}
     r = fclient.post(f"{API}/projects/{pid}/full-pass", json=body)
     assert r.status_code == 409 and "gone-abcdef" in r.json()["detail"]
     assert fclient.get(f"{API}/projects/{pid}/jobs").json() == []

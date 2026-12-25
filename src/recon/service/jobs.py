@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 
 from recon.project import Project
 from recon.service.fullpass import (
@@ -14,7 +15,6 @@ from recon.service.fullpass import (
 )
 from recon.service.notices import Notices
 from recon.service.runtime import ProjectRuntime
-from recon.tlspin import same_server
 
 log = logging.getLogger("recon.service")
 
@@ -25,15 +25,25 @@ class JobControl:
     """One job's thread: the flag that stops it and the server it talks to."""
 
     def __init__(
-        self, project: Project, rt: ProjectRuntime, job_id: str, server: str, token: str
+        self,
+        project: Project,
+        rt: ProjectRuntime,
+        job_id: str,
+        server: str,
+        token: str,
+        linked: Callable[[], bool],
     ) -> None:
         self.project, self.rt, self.job_id = project, rt, job_id
-        self.server, self.token = server, token
+        self.server, self.token, self.linked = server, token, linked
         self.asked = threading.Event()
 
     def check(self) -> None:
         if self.asked.is_set():
             raise JobCancelledError(REQUESTED)
+        if not self.linked():
+            raise ServerError(
+                f"{self.server} is no longer linked to this Studio: the job is not followed"
+            )
 
     def posted(self, client, server_job: str, notices: Notices) -> None:
         """The server has the job now. A cancel asked for while it was being posted goes there."""
@@ -99,16 +109,14 @@ def cancel(
     """Cancel an unfinished job; returns the state it is in. Raises ServerError when the server
     keeps running it."""
     job_id = job["job_id"]
-    link = (control.server, control.token) if control else None
-    if link is None and saved is not None and same_server(job["server"], saved["server"]):
-        link = (saved["server"], saved["token"])
+    link = (saved["server"], saved["token"]) if saved else None
     server_job = project.server_job(job_id)
     if server_job is None and control is not None:
         control.asked.set()
         server_job = project.server_job(job_id)  # the thread may have posted it meanwhile
     if server_job is not None:
         if link is None:
-            raise ServerError(f"save the server {job['server']} to cancel this job")
+            raise ServerError(f"link the server {job['server']} again to cancel this job")
         try:
             state = _cancel_on_server(server_job, *link, client_factory)
         except ServerError:

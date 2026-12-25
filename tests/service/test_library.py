@@ -428,7 +428,7 @@ def test_a_full_pass_leaves_the_rejected_out_and_half_rejected_still_runs(tmp_pa
         out = [i for i in kept if i["status"] == "omitted"]
         assert [i["reason"] for i in out] == ["rejected by the person"] * 2
         flag(client, pid, run, 3, 4)
-        refused = client.post(f"{API}/projects/{pid}/full-pass", json={"server": "http://s"})
+        refused = client.post(f"{API}/projects/{pid}/full-pass", json={})
         assert refused.status_code == 409 and "rejected" in refused.json()["detail"]
 
 

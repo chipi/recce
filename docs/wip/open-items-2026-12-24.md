@@ -10,10 +10,14 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 1. TLS on the server, pinned by nodes and Studios; the storage layout. *(doing)*
 2. Several servers in a Studio; invite, join, the member list; linking by a pairing code; a Studio
-   talks only to a server it is linked to.
+   talks only to a server it is linked to. *(built and tested on one Mac with two local servers;
+   open: a friend's machine across a network, the invitation's QR code, renaming a server in the
+   UI)*
 3. The server installed by itself, as a node is: its own package, one line that sets up the
    service and prints the pin and the owner's pairing code, `recon server install`, `update` and
-   `status`; the Studio offers that line for another machine.
+   `status`; the Studio offers that line for another machine. *(built
+   and tested on a Mac in a temporary home; open: a real fresh Linux machine, the two
+   `/install/server` routes in the Studio's route table, and the Studio offering the line)*
 4. A short setup after the first start (owner, 2026-12-25): where the catalog lives; then rendering:
    join someone's server with an invitation, set up one's own (on this machine or another), or
    go on without one; then nodes: make this machine a node, add another machine, or use the
@@ -191,7 +195,7 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. TLS on the server, pinned by nodes, Studios and the installer, is built and not yet switched on for the running setup (steps below). Open: several servers in a Studio and its pages; usage and fair shares; privacy on nodes |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. TLS on the server, pinned by nodes, Studios and the installer, is built and not yet switched on for the running setup (steps below). Several servers in a Studio, its invitations and member list are built. Open: usage and fair shares; privacy on nodes |
 | A server hands a task only to a node whose version of that stage matches | done (tested; not yet shown on real nodes) |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 

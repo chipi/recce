@@ -168,6 +168,8 @@ def test_every_route_declares_its_caller(tmp_path):
         ("POST", "/api/v1/pair"),
         ("GET", "/install/agent.sh"),
         ("GET", "/install/agent/{name}"),
+        ("GET", "/install/server.sh"),
+        ("GET", "/install/server/{name}"),
         ("GET", "/{path:path}"),
         ("GET", "/openapi.json"),
         ("GET", "/docs"),

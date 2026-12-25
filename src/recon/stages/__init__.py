@@ -25,6 +25,10 @@ CAMERA_MODELS = (
     "FULL_OPENCV", "FOV", "SIMPLE_RADIAL_FISHEYE", "RADIAL_FISHEYE", "THIN_PRISM_FISHEYE",
     "RAD_TAN_THIN_PRISM_FISHEYE",
 )  # fmt: skip
+# The fusion's defaults, here and not in recon.surface: a server checks a job's parameters against
+# them and has no Open3D.
+VOXEL_M = 0.02
+TRUNC_M = 0.08
 # A truncation distance many voxels wide allocates blocks without bound.
 MAX_TRUNC_VOXELS = 50
 # What a node says of a task it was killed in, and the server keeps as that attempt's ending.
@@ -132,10 +136,8 @@ class Stage:
 def _check_together(params: Mapping[str, object]) -> None:
     if "voxel_length" not in params and "sdf_trunc" not in params:
         return
-    from recon import surface
-
-    voxel = params.get("voxel_length", surface.VOXEL_M)
-    if params.get("sdf_trunc", surface.TRUNC_M) > MAX_TRUNC_VOXELS * voxel:
+    voxel = params.get("voxel_length", VOXEL_M)
+    if params.get("sdf_trunc", TRUNC_M) > MAX_TRUNC_VOXELS * voxel:
         raise ParamError(
             f"params.sdf_trunc may be at most {MAX_TRUNC_VOXELS} times params.voxel_length"
         )

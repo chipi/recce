@@ -1,6 +1,6 @@
 # RFC-0021: Shared render capacity: a server several Studios use, shared nodes, and a rendering service
 
-> Status · Draft v0.3 · 2026-12-25
+> Status · Draft v0.4 · 2026-12-25
 > TA anchor · [RC-TA §components/render-agent](../adr/RC-TA.md) · §components/server
 > Related · [RFC-0004](RFC-0004-rented-agents.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -233,10 +233,12 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
 1a. TLS on the server, pinned by nodes and Studios. *Built (2026-12-25):
     [RC-TA](../adr/RC-TA.md#tls-and-the-pin).*
 2. Invitations (§2): made by the owner, redeemed once by a Studio; members listed and removed.
+   *Built (2026-12-25). The QR code of §2 is not: the invitation is the line.*
 3. The Studio: `Invite a Studio` and the member list on Render nodes; `Join with an invitation` in
-   Settings; the member's switch for the owner's access.
-3a. Several servers in one Studio: the list in Settings, Render nodes grouped by server, and the
-   server beside the nodes in a workflow's render steps.
+   Settings; the member's switch for the owner's access. *Built (2026-12-25).*
+3a. Several servers in one Studio: the list in Settings, Render nodes grouped by server, and one
+   server for each workflow, whose nodes its render steps name. *Built (2026-12-25):
+   [RC-TA](../adr/RC-TA.md#the-linked-servers).*
 4. Usage records (§5) and fair shares (§3).
 5. Privacy on nodes (§6).
 6. A lent node (§7), if still wanted.

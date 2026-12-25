@@ -429,7 +429,6 @@ def test_results_away_answers_503_for_what_reads_them(client, app, disks):
         answer = client.get(f"{API}/projects/{pid}/{path}")
         assert answer.status_code == 503, (path, answer.text)
     assert client.post(f"{API}/projects/{pid}/full-pass", json={
-        "server": "http://recce.test:9000", "server_token": "server-token",
     }).status_code == 503  # fmt: skip
     assert not list(disks["results"].iterdir())
 

@@ -100,6 +100,10 @@ tools only as external processes), and the owner's rule that shared machines are
    page flags a node whose build differs from the Studio's. Builds are CPU builds; GPU builds of
    COLMAP (NVIDIA on Linux x86-64) are a later choice in the installer.
 
+   The Recce server installs the same way (2026-12-25): a smaller package without what renders,
+   `/install/server.sh`, a user service, `recon server update` and `uninstall`
+   ([run a server](../reference/run-a-server.md)).
+
 7. **The protocol between server, nodes and Studios** (built; the routes are in
    [RC-TA §contracts/server-api](../adr/RC-TA.md)).
    - **Roles.** A pairing code makes a `node` token or a `studio` token

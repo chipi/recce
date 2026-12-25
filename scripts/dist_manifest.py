@@ -1,5 +1,6 @@
-"""Write dist/agent/manifest.json: the wheel's name, version, sha256 and the requirements file's,
-for the Studio to serve and the installer to check (make dist)."""
+"""Write dist/agent/manifest.json and dist/server/manifest.json: the wheel's name, version, sha256
+and the requirements file's, for the Studio to serve and the installer to check (make dist). A
+server package also says its database schema, so no update goes back across one."""
 
 import hashlib
 import json
@@ -28,7 +29,7 @@ def main(folder: str) -> int:
     files = {
         p.name: sha256(p)
         for p in sorted(out.iterdir())
-        if p.is_file() and p.name not in ("manifest.json", "agent.sh")
+        if p.is_file() and p.name not in ("manifest.json", "agent.sh", "server.sh")
     }
     commit = git("rev-parse", "--short=12", "HEAD")
     dirty = git("status", "--porcelain", "--untracked-files=no")
@@ -40,6 +41,10 @@ def main(folder: str) -> int:
         "platforms": sorted(p.name[9:-4] for p in out.glob("platform-*.env")),
         "files": files,
     }
+    if (out / "server.sh").is_file():
+        from recon.server.coordinator import SCHEMA_VERSION
+
+        manifest["schema"] = SCHEMA_VERSION
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(json.dumps(manifest))
     return 0

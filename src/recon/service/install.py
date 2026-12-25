@@ -4,6 +4,8 @@ repository, so every node runs what its Studio runs, checked by hash.
 `make dist` writes `dist/agent/`: the Recce wheel; per platform a standalone Python, a tar of every
 wheel Recce needs, their hashes and a `platform-<p>.env` naming them; `agent.sh`
 (scripts/install-agent.sh) and `manifest.json` (build id and every file's sha256).
+`dist/server/` is the same for a Recce server on a machine of its own, with `server.sh`
+(scripts/install-server.sh) and only what a server imports; it is served under `/install/server/`.
 The Studio serves them without its token: they are the open-source build, and the pairing code is
 what admits a node. `agent.sh` is served with the Studio's address and, over HTTPS, its certificate
 key's pin filled in, so every later download is checked against the same key.
@@ -25,6 +27,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from recon.tlspin import server_client
 
+from . import auth
 from .tls import TlsIdentity
 
 
@@ -33,6 +36,11 @@ def default_dist() -> Path:
     if env:
         return Path(env).expanduser()
     return Path(__file__).resolve().parents[3] / "dist" / "agent"
+
+
+def server_dist(agent_dist: Path) -> Path:
+    env = os.environ.get("RECCE_SERVER_DIST")
+    return Path(env).expanduser() if env else agent_dist.parent / "server"
 
 
 def manifest(dist: Path) -> dict | None:
@@ -73,6 +81,16 @@ def install_line(
     return f"{curl} {script} | sh -s -- {shlex.quote(server)} {code}{tail}"
 
 
+def server_install_line(studio: str, pin: str, host: str = "", port: int = 8711) -> str:
+    """The line that installs a Recce server from `studio`; `pin` checks the download (curl's
+    form). Without `host` the server listens on its own machine only."""
+    curl = "curl -fsSL" + (f" --insecure --pinnedpubkey {pin}" if pin else "")
+    args = f" --host {shlex.quote(host)}" if host else ""
+    args += f" --port {int(port)}" if port != 8711 else ""
+    script = shlex.quote(f"{studio}/install/server.sh")
+    return f"{curl} {script} | sh" + (f" -s --{args}" if args else "")
+
+
 # What an address may hold before it is written into a shell script.
 _HOST = re.compile(r"[A-Za-z0-9._-]+|[0-9A-Fa-f:.]+")
 
@@ -101,18 +119,31 @@ def add_routes(
     tls: TlsIdentity | None,
     hosts: Callable[[], Iterable[str]] | None = None,
 ) -> None:
-    @app.get("/install/agent.sh", response_class=PlainTextResponse)
-    def agent_script(request: Request) -> str:
-        script = dist / "agent.sh"
+    _package_routes(app, "agent", dist, tls, hosts)
+    # A Studio (it has `hosts`) refuses a route its policy does not declare.
+    if hosts is None or ("GET", "/install/server.sh") in auth.ROUTES:
+        _package_routes(app, "server", server_dist(dist), tls, hosts)
+
+
+def _package_routes(
+    app: FastAPI,
+    kind: str,
+    dist: Path,
+    tls: TlsIdentity | None,
+    hosts: Callable[[], Iterable[str]] | None,
+) -> None:
+    @app.get(f"/install/{kind}.sh", response_class=PlainTextResponse, name=f"{kind}_script")
+    def install_script(request: Request) -> str:
+        script = dist / f"{kind}.sh"
         if manifest(dist) is None or not script.is_file():
-            raise HTTPException(404, "this Studio has no agent build: run `make dist` beside it")
+            raise HTTPException(404, f"this Studio has no {kind} build: run `make dist` beside it")
         studio = own_address(request, hosts)
         pin = curl_pin(tls) if request.url.scheme == "https" else ""
         return script.read_text().replace("__STUDIO__", studio).replace("__PIN__", pin)
 
-    @app.get("/install/agent/{name}")
-    def agent_file(name: str) -> FileResponse:
+    @app.get(f"/install/{kind}/{{name}}", name=f"{kind}_file")
+    def build_file(name: str) -> FileResponse:
         m = manifest(dist)
         if m is None or (name != "manifest.json" and name not in (m.get("files") or {})):
-            raise HTTPException(404, "no such file in this Studio's agent build")
+            raise HTTPException(404, f"no such file in this Studio's {kind} build")
         return FileResponse(dist / name)

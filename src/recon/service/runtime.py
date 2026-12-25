@@ -78,7 +78,6 @@ class ProjectRuntime:
         # Runs that ended while older photographs were still being replayed.
         self._ends_waiting: list[str] = []
         # Kept in memory only: a bearer token for a Recce server is not written to the project.
-        self.server: tuple[str, str] | None = None
         # (run, photograph) -> what _mark adds to its camera; neither changes once stored.
         self._marks: dict[tuple[str, str], dict] = {}
 

@@ -13,13 +13,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, StrictBool
 
 from .. import SERVER_PROTOCOL, __version__
 from ..limits import LimitError
-from ..safe import UnsafeNameError, safe_name
+from ..safe import UnsafeNameError, errors_without_input, safe_name
 from ..share.access import (
     MAX_PASSWORD_CHARS,
     MetaMissingError,
@@ -477,6 +478,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     caps = {"json": cfg.max_json_bytes, "job": cfg.max_job_bytes}
     app.add_middleware(Guard, routes=app.router.routes, pairing_of=pairing_of, caps=caps)
     base = "/server/v1"
+
+    @app.exception_handler(RequestValidationError)
+    def unreadable(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse({"detail": errors_without_input(exc.errors())}, 422)
 
     @app.exception_handler(RemovedError)
     def removed_midway(request: Request, exc: RemovedError) -> JSONResponse:

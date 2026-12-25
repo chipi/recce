@@ -1,7 +1,7 @@
 <script lang="ts">
   // Starting the full pass on the Recce server, and following it until its mesh shows.
-  import { api } from '../api.ts';
-  import { prefs, setServer } from '../frame.svelte.ts';
+  import { api, type NodesView } from '../api.ts';
+  import { chosenServer } from '../servers.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import JobProgress from './JobProgress.svelte';
@@ -21,11 +21,12 @@
   // will make and sends none of its own.
   const hasDepth = $derived(store.camList.some((c) => c.depth_m && c.depth_m > 0));
   let steps = $state<Record<string, { on: boolean }> | null>(null);
+  let named = $state<string | null>(null);
   $effect(() => {
     if (!open || !workflow) return;
     api
       .workflow(workflow.id, workflow.version)
-      .then((w) => (steps = w.steps))
+      .then((w) => ((steps = w.steps), (named = w.server)))
       .catch(() => (steps = null));
   });
   const on = (id: string) => !!steps?.[id]?.on;
@@ -38,16 +39,14 @@
           on('splat') && { id: 'splat', label: 'Splat', note: 'Brush: looks like the photographs near where you stood' }
         ].filter((p): p is { id: string; label: string; note: string } => !!p)
   );
-  let server = $state(prefs.server);
-  let token = $state('');
-  // The server saved on the Nodes page: then no address or token is asked for here.
-  let saved = $state<string | null>(null);
-  let offered = $state<string[] | null>(null);
+  let view = $state.raw<NodesView | null>(null);
   $effect(() => {
     if (!open) return;
-    void api.serverLink().then((l) => (saved = l.server && l.reachable ? l.server : null)).catch(() => (saved = null));
-    void api.nodes().then((v) => (offered = v.offered_stages)).catch(() => (offered = null));
+    void api.nodes().then((v) => (view = v)).catch(() => (view = null));
   });
+  // Where the workflow sends the pass: its server, else the Studio's default.
+  const target = $derived(view ? chosenServer(view.servers, named) : null);
+  const offered = $derived(target?.server?.reachable ? target.server.offered_stages : null);
   // A product shows as available only when a live node offers every stage it needs.
   const needs: Record<string, string[]> = { mesh_dense: ['sfm/colmap', 'mesh/openmvs'], splat: ['sfm/colmap', 'splat/brush'] };
   function missing(id: string) {
@@ -61,9 +60,7 @@
     e.preventDefault();
     error = '';
     try {
-      if (!saved) setServer(server);
-      const { job_id } = saved ? await api.fullPass(store.id, '', '') : await api.fullPass(store.id, server.trim(), token.trim());
-      token = '';
+      const { job_id } = await api.fullPass(store.id);
       open = false;
       store.followJob(job_id);
     } catch (err) {
@@ -110,11 +107,12 @@
   {/if}
   {#if open}
     <form class="form" onsubmit={start}>
-      {#if saved}
-        <p class="note">Sent to <span class="mono">{saved}</span> (<a href="/nodes">render nodes</a>).</p>
-      {:else}
-        <label class="field">Server address<input class="input mono" required placeholder="http://host:port" bind:value={server} /></label>
-        <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
+      {#if target?.server}
+        <p class="note">Sent to <b>{target.server.label}</b> (<a href="/nodes">render nodes</a>).</p>
+        {#if target.gone}<p class="note err">The server this workflow names is no longer linked: this is the default.</p>{/if}
+        {#if !target.server.reachable}<p class="note err">That server is not answering.</p>{/if}
+      {:else if view}
+        <p class="note">No Recce server is linked. <a href="/settings#server">Link one in Settings.</a></p>
       {/if}
       <fieldset class="products">
         <legend>Products, from the workflow{workflow?.name ? ` ${workflow.name}` : ''}</legend>
@@ -130,7 +128,7 @@
       </fieldset>
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Cancel</button>
-        <button class="btn primary" type="submit">Start</button>
+        <button class="btn primary" type="submit" disabled={!!view && !target?.server}>Start</button>
       </div>
     </form>
   {:else}

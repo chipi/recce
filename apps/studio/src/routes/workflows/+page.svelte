@@ -3,10 +3,13 @@
   // Those shipped with Recce are read only; a person's are edited as a draft and saved as a new version.
   import { onMount } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { api, type CatalogueStep, type RenderNode, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
+  import { api, type CatalogueStep, type NodesView, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
   import { changed, choiceOptions, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { chosenServer, nodesOf } from '#lib/servers.ts';
   import Banner from '#lib/ui/Banner.svelte';
+  import Segmented from '#lib/ui/Segmented.svelte';
+  import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import Icon from '#lib/Icon.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
   import Lock from 'phosphor-svelte/lib/LockSimpleIcon';
@@ -19,16 +22,22 @@
   let busy = $state(false);
   let dialog = $state<{ kind: 'new' | 'duplicate' | 'rename' | 'delete'; name: string; description: string } | null>(null);
   let importInput = $state<HTMLInputElement>();
-  // Null until the server has answered with its nodes: then nothing is said about any node.
-  let nodes = $state<RenderNode[] | null>(null);
-  let noServer = $state(false);
+  // Null until the Studio has answered: then nothing is said about any server or node.
+  let view = $state<NodesView | null>(null);
+  let runsOn = $state<string | null>(null);
   let nodesError = $state('');
   let asked = 0;
 
   const catalogue = $derived(list?.catalogue ?? null);
   const summary = $derived(list?.workflows.find((w) => w.id === shown?.id) ?? null);
   const latest = $derived(shown ? Math.max(shown.version, ...shown.versions) : 0);
-  const dirty = $derived(!!catalogue && !!shown && !shown.system && changed(catalogue, shown.steps, draft));
+  const moved = $derived(!!shown && runsOn !== (shown.server ?? null));
+  const dirty = $derived(!!catalogue && !!shown && !shown.system && (moved || changed(catalogue, shown.steps, draft)));
+  const servers = $derived(view?.servers ?? []);
+  const target = $derived(chosenServer(servers, runsOn));
+  const nodes = $derived(nodesOf(view, runsOn));
+  // '' stands for the Studio's default, which follows the choice made in Settings.
+  const serverOptions = $derived([{ id: '', label: 'Default' }, ...servers.map((s) => ({ id: s.id, label: s.label }))]);
   const older = $derived(summary && !shown?.system ? olderRuns(summary.used_by, latest) : []);
   const step = $derived(catalogue?.steps.find((s) => s.id === selected) ?? catalogue?.steps[0] ?? null);
   const groups = [
@@ -59,6 +68,7 @@
     if (mine !== asked || !list) return;
     shown = w;
     draft = draftOf(list.catalogue, w.steps);
+    runsOn = w.server ?? null;
   }
   async function load() {
     await guarded(async () => {
@@ -72,15 +82,18 @@
     void load();
   });
 
+  let asking = false;
   async function refreshNodes() {
+    if (asking) return;
+    asking = true;
     try {
-      const link = await api.serverLink();
-      noServer = !link.server;
-      nodes = link.server && link.reachable ? (await api.nodes()).nodes : null;
-      nodesError = link.server && !link.reachable ? `The Recce server is not answering${link.error ? `: ${link.error}` : ''}.` : '';
+      view = await api.nodes();
+      nodesError = '';
     } catch (e) {
-      nodes = null;
+      view = null;
       nodesError = `The render nodes did not load: ${(e as Error).message}`;
+    } finally {
+      asking = false;
     }
   }
   onMount(() => {
@@ -119,13 +132,14 @@
       const id = shown.id;
       const viewing = shown.version;
       const kept = dirty ? $state.snapshot(draft) : null;
+      const keptOn = runsOn;
       await guarded(async () => {
         // A rename is a new version too: it carries the latest steps, not an older version on screen.
         const last = await api.workflow(id);
         await api.saveWorkflow(id, { name, description: d.description.trim(), steps: last.steps });
         await loadList();
         await open(id, kept ? viewing : undefined);
-        if (kept) draft = kept;
+        if (kept) (draft = kept), (runsOn = keptOn);
       }, 'The workflow was not renamed');
     } else if (d.kind === 'delete' && shown) {
       const id = shown.id;
@@ -142,13 +156,14 @@
     if (!shown) return;
     const id = shown.id;
     await guarded(async () => {
-      await api.saveWorkflow(id, { steps: $state.snapshot(draft) });
+      // Sent only when changed: a server that was unlinked since does not stand in the way.
+      await api.saveWorkflow(id, { steps: $state.snapshot(draft), ...(moved ? { server: runsOn } : {}) });
       await loadList();
       await open(id);
     }, 'The workflow was not saved');
   }
   function discard() {
-    if (catalogue && shown) draft = draftOf(catalogue, shown.steps);
+    if (catalogue && shown) (draft = draftOf(catalogue, shown.steps)), (runsOn = shown.server ?? null);
   }
   async function importFile(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -250,11 +265,29 @@
           </details>
         </div>
       {/each}
-      {#if noServer}
-        <p class="box note">No Recce server is saved, so no render node is shown. <a href="/nodes">Set one up under Render nodes.</a></p>
-      {:else if nodesError}
-        <Banner tone="warn">{nodesError}</Banner>
+      {#if view && !servers.length}
+        <p class="box note">No Recce server is linked, so no render node is shown. <a href="/settings#server">Link one in Settings.</a></p>
+      {:else if target.server}
+        <div class="renders">
+          <span class="on"><Icon of={HardDrives} />Renders on</span>
+          {#if servers.length > 1 || target.gone}
+            {#if servers.length <= 3 && !shown.system}
+              <div class="pickserver">
+                <Segmented label="Renders on" options={serverOptions} value={target.gone ? '' : (runsOn ?? '')} onchange={(id) => (runsOn = id || null)} />
+              </div>
+            {:else}
+              <select class="input" aria-label="Renders on" disabled={shown.system} value={target.gone ? '' : (runsOn ?? '')} onchange={(e) => (runsOn = e.currentTarget.value || null)}>
+                {#each serverOptions as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+              </select>
+            {/if}
+          {/if}
+          <!-- A chosen segment or menu entry already names the server. -->
+          {#if !runsOn || target.gone || servers.length < 2}<span class="note">{target.server.label}</span>{/if}
+          {#if !target.server.reachable}<span class="err">not answering</span>{/if}
+        </div>
+        {#if target.gone}<Banner tone="warn">The server this workflow names is no longer linked: it runs on {target.server.label}.</Banner>{/if}
       {/if}
+      {#if nodesError}<Banner tone="warn">{nodesError}</Banner>{/if}
 
       {#if dirty}
         <div class="box save" role="status">
@@ -354,7 +387,7 @@
               {#each others as name (name)}
                 <label class="check">
                   <input type="checkbox" checked onchange={() => (state.nodes = toggleNode(state.nodes, name))} />
-                  {name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not known to this Studio' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span>
+                  {name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not on this server' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span>
                 </label>
               {/each}
               {const skipped = $derived(nodes ? skipNote(step.id, step.stage, draft, nodes) : null)}
@@ -412,6 +445,11 @@
   summary { cursor: pointer; color: var(--accent-ink); width: fit-content; }
   .save { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; border-color: var(--accent); }
   .save span { margin-right: auto; }
+  .renders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); min-width: 0; }
+  .renders .on { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+  .pickserver { min-width: 0; max-width: 100%; }
+  .renders .input { max-width: 100%; }
+  .renders .note { overflow-wrap: anywhere; }
   .flowbox { position: relative; flex: none; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-panel); padding: var(--sp-3); }
   .flow { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--sp-1); align-items: flex-start; min-width: 1040px; }
   .phase { flex: 1 1 150px; min-width: 150px; display: flex; flex-direction: column; gap: var(--sp-2); }

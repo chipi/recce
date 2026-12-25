@@ -10,7 +10,8 @@
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
   import { productStep, progressText, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
-  import type { RenderNode } from '../api.ts';
+  import type { NodesView } from '../api.ts';
+  import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
@@ -248,11 +249,14 @@
   onMount(() => () => loading?.abort.abort());
 
   // What the pass does not have yet is offered beside what it has.
-  let nodes = $state.raw<RenderNode[] | null>(null);
+  let view = $state.raw<NodesView | null>(null);
+  // The server the project's workflow runs on: additions go there.
+  let runsOn = $state.raw<string | null>(null);
+  const nodes = $derived(nodesOf(view, runsOn));
   let named = $state.raw<Partial<Record<AdditionStep, string[] | null>>>({});
   const hasPass = $derived(store.datasheet?.kind === 'full');
   function readNodes() {
-    void api.nodes().then((v) => (nodes = v.nodes)).catch(() => (nodes = null));
+    void api.nodes().then((v) => (view = v)).catch(() => (view = null));
   }
   $effect(() => {
     if (!hasPass) return;
@@ -261,7 +265,7 @@
       void api
         .project(store.id)
         .then((p) => (p.workflow ? api.workflow(p.workflow.id, p.workflow.version) : null))
-        .then((w) => (named = { dense: w?.steps.dense?.nodes ?? null, splat: w?.steps.splat?.nodes ?? null }))
+        .then((w) => ((runsOn = w?.server ?? null), (named = { dense: w?.steps.dense?.nodes ?? null, splat: w?.steps.splat?.nodes ?? null })))
         .catch(() => (named = {}));
     });
   });

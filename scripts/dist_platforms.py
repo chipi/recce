@@ -4,6 +4,10 @@ release's SHA256SUMS) and the wheels of every package Recce imports, checked aga
 hashes where the lock has them.
 
     uv run python scripts/dist_platforms.py dist/agent [--platform linux-x86_64 ...]
+    uv run python scripts/dist_platforms.py dist/server --package server
+
+`--package server` takes only what a Recce server imports (SERVER_ROOTS and what they need):
+nothing that renders.
 
 Writes, per platform: `python-<p>.tar.gz`, `wheels-<p>.tar` and `platform-<p>.env` (KEY=VALUE lines
 the installer reads: file names, sha256s, what was skipped). On x86-64 Linux Open3D's CPU build
@@ -60,6 +64,11 @@ PLATFORMS = {
 # `import open3d` imports those viewers (plotly at least), so nothing is left out below it.
 LEAVE_OUT_BELOW: dict[str, set[str]] = {}
 REPLACE = {("linux-x86_64", "open3d"): "open3d-cpu"}
+# What a Recce server imports of Recce's dependencies; tests/server/test_server_package.py holds
+# this list to what it does import.
+SERVER_ROOTS = frozenset(
+    {"cryptography", "fastapi", "httpx", "numpy", "pi-heif", "pillow", "pydantic", "uvicorn"}
+)
 
 
 def sha256(path: Path) -> str:
@@ -70,8 +79,9 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def closure(lock: dict, env: dict[str, str]) -> dict[str, str]:
-    """Every package Recce needs on a platform, from uv.lock: name to locked version."""
+def closure(lock: dict, env: dict[str, str], roots: frozenset[str] | None = None) -> dict[str, str]:
+    """Every package Recce needs on a platform, from uv.lock: name to locked version. With
+    `roots`, those of Recce's own dependencies and what they need."""
     base = {"python_version": "3.12", "python_full_version": PYTHON,
             "implementation_name": "cpython", "platform_python_implementation": "CPython",
             "extra": ""} | env  # fmt: skip
@@ -80,7 +90,7 @@ def closure(lock: dict, env: dict[str, str]) -> dict[str, str]:
     todo = ["recon"]
     while todo:
         name = todo.pop()
-        keep = LEAVE_OUT_BELOW.get(name)
+        keep = roots if name == "recon" and roots else LEAVE_OUT_BELOW.get(name)
         for dep in packages[name].get("dependencies", []):
             if dep.get("marker") and not Marker(dep["marker"]).evaluate(base):
                 continue
@@ -160,7 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--cache", type=Path, help="downloads kept between builds (default: <out>/../.cache)"
     )
+    ap.add_argument("--package", choices=("agent", "server"), default="agent")
     args = ap.parse_args(argv)
+    roots = SERVER_ROOTS if args.package == "server" else None
     out = args.out
     work = args.cache or out.parent / ".cache"
     work.mkdir(parents=True, exist_ok=True)
@@ -172,9 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     report = {}
     for platform in args.platform or sorted(PLATFORMS):
         triple, tags, env = PLATFORMS[platform]
-        need = closure(lock, env)
+        need = closure(lock, env, roots)
         py = python_for(triple, work, sums)
         house, wheels, skipped = wheels_for(platform, tags, need, hashes, work)
+        if skipped and roots:
+            raise SystemExit(f"a server cannot do without {', '.join(skipped)} on {platform}")
         req = out / f"requirements-{platform}.txt"
         req.write_text("".join(f"{w} --hash=sha256:{h}\n" for w, h in sorted(wheels.items())))
         tar_path = out / f"wheels-{platform}.tar"

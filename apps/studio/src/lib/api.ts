@@ -62,8 +62,9 @@ export type RenderNode = {
   memory_gb: number | null;
   machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; build?: string | null; host?: string };
   task: { job_id: string; stage: string; created_at: number; attempts: number } | null;
-  done: number;
-  failed: number;
+  /** Counts over everyone's tasks: the server's owner only. */
+  done?: number;
+  failed?: number;
   /** What the pairing may do; null for one made before roles. */
   role?: 'studio' | 'node' | null;
   /** Stage to the version the node runs. */
@@ -72,8 +73,52 @@ export type RenderNode = {
   behind?: string[];
 };
 export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[]; reason?: string };
-export type NodesView = { nodes: RenderNode[]; queue: QueuedTask[]; offered_stages: string[]; studio_build?: string | null };
-export type ServerLink = { server: string | null; reachable?: boolean; name?: string; error?: string };
+/** What this Studio is to a server: its owner, or a member who was invited (RFC-0021). */
+export type ServerRole = 'owner' | 'member';
+/** One server's nodes and queue as it reports them to this Studio. */
+export type ServerNodes = {
+  id: string;
+  label: string;
+  role: ServerRole;
+  default: boolean;
+  reachable: boolean;
+  error: string | null;
+  nodes: RenderNode[];
+  queue: QueuedTask[];
+  offered_stages: string[];
+};
+export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
+/** A linked server. Its token stays in the Studio. */
+export type LinkedServer = {
+  id: string;
+  label: string;
+  server: string;
+  role: ServerRole;
+  default: boolean;
+  encrypted: boolean;
+  pin: string;
+  member_id: string | null;
+  joined_at: string;
+  reachable: boolean;
+  error: string | null;
+  name: string | null;
+  version: string | null;
+  features: string[];
+  warning: string | null;
+  member_name?: string | null;
+  allows_owner_access?: boolean;
+};
+export type Invitation = { id: string; name: string; created_at: string; expires_at: string; used_at: string | null; expired: boolean };
+export type Member = {
+  member_id: string;
+  name: string;
+  role: ServerRole;
+  created_at: string | null;
+  last_used: string | null;
+  removed_at: string | null;
+  allows_owner_access: boolean;
+};
+export type Deleted = { jobs: number; shares: number; blobs: number; bytes: number };
 
 /** Workflows (recon.workflows): the catalogue of steps is the engine's; a workflow says which run. */
 export type SettingValue = string | number | null;
@@ -106,6 +151,8 @@ export type Workflow = {
   description: string;
   based_on: unknown;
   steps: WorkflowSteps;
+  /** The id of the server its render steps run on; null: the Studio's default. */
+  server: string | null;
 };
 export type WorkflowList = { catalogue: Catalogue; workflows: WorkflowSummary[] };
 export type ProjectWorkflow = { id: string; version: number; name: string; latest_version: number };
@@ -345,6 +392,8 @@ export interface Job {
   progress: number;
   created_at?: string;
   server?: string;
+  /** The label of the linked server at that address; null when none is linked. */
+  server_label?: string | null;
   error?: string | null;
   stages?: JobStage[];
   warnings?: string[];
@@ -658,22 +707,39 @@ export const api = {
   passCameras: (id: string, signal?: AbortSignal) => request<PassView>(`/projects/${id}/full-pass/cameras`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
-  serverLink: (signal?: AbortSignal) => request<ServerLink>('/server', { signal }),
-  saveServer: (server: string, token: string, pin = '') => request<ServerLink>('/server', json({ server, token, pin })),
-  forgetServer: () => request<ServerLink>('/server', { method: 'DELETE' }),
+  servers: (signal?: AbortSignal) => request<{ servers: LinkedServer[] }>('/servers', { signal }),
+  linkServer: (server: string, token: string, pin = '') => request<LinkedServer>('/servers', json({ server, token, pin })),
+  pairServer: (server: string, code: string, pin = '') => request<LinkedServer>('/servers/pair', json({ server, code, pin })),
+  joinServer: (line: string) => request<LinkedServer>('/servers/join', json({ line })),
+  defaultServer: (id: string) => request<unknown>('/servers/default', { method: 'PUT', body: JSON.stringify({ id }) }),
+  forgetServer: (id: string) => request<unknown>(`/servers/${enc(id)}`, { method: 'DELETE' }),
+  leaveServer: (id: string, label: string) =>
+    request<{ deleted: Deleted | null }>(`/servers/${enc(id)}?leave=true&confirm=${enc(label)}`, { method: 'DELETE' }),
+  allowOwner: (id: string, allows_owner_access: boolean) =>
+    request<unknown>(`/servers/${enc(id)}/me`, { method: 'PATCH', body: JSON.stringify({ allows_owner_access }) }),
+  serverAddresses: (id: string) => request<{ addresses: string[] }>(`/servers/${enc(id)}/addresses`),
+  invite: (id: string, name: string, address: string) =>
+    request<{ line: string; expires_at: string }>(`/servers/${enc(id)}/invitations`, json({ name, address })),
+  invitations: (id: string) => request<Invitation[]>(`/servers/${enc(id)}/invitations`),
+  withdrawInvitation: (id: string, invitation: string) =>
+    request<unknown>(`/servers/${enc(id)}/invitations/${enc(invitation)}`, { method: 'DELETE' }),
+  members: (id: string) => request<Member[]>(`/servers/${enc(id)}/members`),
+  removeMember: (id: string, member: string, name: string) =>
+    request<Deleted>(`/servers/${enc(id)}/members/${enc(member)}?confirm=${enc(name)}`, { method: 'DELETE' }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
-  nodeAction: (id: string, action: 'pause' | 'resume') => request<unknown>(`/nodes/${id}/${action}`, { method: 'POST' }),
-  unpairNode: (id: string) => request<unknown>(`/nodes/${id}`, { method: 'DELETE' }),
-  nodePairCode: () =>
+  nodeAction: (server: string, id: string, action: 'pause' | 'resume') =>
+    request<unknown>(`/nodes/${enc(id)}/${action}?server=${enc(server)}`, { method: 'POST' }),
+  unpairNode: (server: string, id: string) => request<unknown>(`/nodes/${enc(id)}?server=${enc(server)}`, { method: 'DELETE' }),
+  nodePairCode: (server: string) =>
     request<{ code: string; expires_in_s: number; server: string; build: string | null; install: { studio: string; line: string; via?: string }[] }>(
-      '/nodes/pair-code',
+      `/nodes/pair-code?server=${enc(server)}`,
       { method: 'POST' }
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
-  fullPass: (id: string, server: string, server_token: string, products?: string[]) =>
-    request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, ...(products ? { products } : {}) })),
+  fullPass: (id: string, products?: string[]) =>
+    request<{ job_id: string }>(`/projects/${id}/full-pass`, json(products ? { products } : {})),
   /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
   addProducts: (id: string, add: string[]) =>
     request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
@@ -741,7 +807,7 @@ export const api = {
   workflow: (id: string, version?: number, signal?: AbortSignal) =>
     request<Workflow>(`/workflows/${enc(id)}${version === undefined ? '' : `?version=${version}`}`, { signal }),
   createWorkflow: (name: string, from?: { id: string; version?: number }) => request<Workflow>('/workflows', json({ name, from })),
-  saveWorkflow: (id: string, edit: { name?: string; description?: string; steps: WorkflowSteps }) =>
+  saveWorkflow: (id: string, edit: { name?: string; description?: string; steps: WorkflowSteps; server?: string | null }) =>
     request<Workflow>(`/workflows/${enc(id)}`, { method: 'PUT', body: JSON.stringify(edit) }),
   async deleteWorkflow(id: string): Promise<void> {
     const res = await fetch(`${API_BASE}/workflows/${enc(id)}`, { method: 'DELETE', headers: authHeaders() });

@@ -43,7 +43,7 @@ class LimitError(ValueError):
     """Something is over a limit; the message says which."""
 
 
-def _register_heif() -> None:
+def register_heif() -> None:
     global _heif_ready
     with _heif_lock:
         if _heif_ready:
@@ -68,7 +68,7 @@ def image_pixels(path_or_bytes: str | Path | bytes) -> int:
     try:
         if not data and Path(path_or_bytes).suffix.lower() in RAW_SUFFIXES:
             return _raw_pixels(Path(path_or_bytes))
-        _register_heif()
+        register_heif()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(path_or_bytes) if data else path_or_bytes) as im:

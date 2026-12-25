@@ -21,7 +21,7 @@ from recon.stages import STAGES, datasheet
 
 API = "/api/v1"
 B = "/server/v1"
-LINK = {"server": "http://recce.test:9000", "server_token": "studio"}
+LINK = {"server": "http://recce.test:9000", "token": "studio"}
 PHOTOS_ONLY = ("sfm/colmap", "mesh/openmvs", "datasheet/full")
 
 
@@ -162,7 +162,8 @@ def project(studio, workflow="action", depth=False) -> tuple[str, str]:
 
 
 def start(studio, pid, **body):
-    return studio.post(f"{API}/projects/{pid}/full-pass", json=LINK | body)
+    assert studio.post(f"{API}/server", json=LINK).status_code == 200
+    return studio.post(f"{API}/projects/{pid}/full-pass", json=body)
 
 
 def finish(studio, farm, pid, job_id) -> dict:

@@ -141,22 +141,35 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown; `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
-| `GET /server` | | `{"server": null}`, or `{"server", "reachable": false, "error"}`, or `{"server", "reachable": true, "name", "version", "warning"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
-| `POST /server` | `{"server", "token", "pin"?}` | As `GET /server`; `pin` is the server's [certificate pin](#tls-and-the-pin), kept in `server.json`; `422` for a pin with an address that is not `https://`, or one that is not `sha256/<base64>` |
-| `DELETE /server` | | `{"server": null}` |
+| `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
+| `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
+| `DELETE /server` | | `{"server": null}`; forgets the default link |
+| `GET /servers` | | `{"servers": [{"id", "label", "server", "role": "owner" or "member", "default", "encrypted", "pin", "member_id", "joined_at", "reachable", "error", "name", "version", "features", "warning", "member_name"?, "allows_owner_access"?}]}`, asked of every server at once; no answer of any route holds a token; the Studio's own token only, as every `/servers` route |
+| `POST /servers` | `{"server", "token", "pin"?, "label"?}` | The link, by the server's token |
+| `POST /servers/pair` | `{"server", "code", "pin"?, "label"?}` | The link, by a Studio pairing code; an `https://` address needs the pin, loopback included: `recon server pair-code` prints it beside the code; `422` for a refused code or a render node's |
+| `POST /servers/join` | `{"line"}` | The link as a member, by `recce-invite:v1:<address>:<code>:<pin>`; `422` for a line without a pin, `409` where the server is linked already (the code is not spent), `502` for a certificate that is not the pinned one |
+| `PUT /servers/default` | `{"id"}` | `{"default"}` |
+| `PATCH /servers/{id}` | `{"label"}` | The link |
+| `DELETE /servers/{id}?leave=&confirm=` | | `{"removed", "deleted"}`; forgets the link; with `leave=true` (a member, `confirm` the link's label) first leaves the server, which deletes the member's data there, and `deleted` carries its counts; the link stays when the server does not answer |
+| `GET /servers/{id}/addresses` | | `{"addresses"}` for an invitation: the server's own address unless it is loopback, and this machine's other addresses when the server runs on it; the owner's link only (`409`) |
+| `GET`, `POST /servers/{id}/invitations`, `DELETE .../{invitation_id}` | `{"name", "address"}` | The server's [member routes](#members-and-isolation) passed through, its refusals in its own words; the owner's link only |
+| `GET /servers/{id}/members`, `DELETE .../{member_id}?confirm=<name>` | | The same |
+| `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
+| `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build"}`, asked of every server at once with a short limit each; phones may read |
+| `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
 | `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
 | `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory) |
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
-| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
+| `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name}]}` (`added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
-| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages", "warnings"}]`, newest first; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
+| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); without a server in the body the saved or last used one; the Studio's own token only |
-| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when the Studio has no token for it or the server does not say |
-| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first, with the token of the last full pass or of the saved server, so a restart does not strand a share; `409` when neither is that server, `502` when the server does not remove it; only its own "no such share" counts as gone |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); to the [share's server](#the-linked-servers); `422` for a body that names a server; the Studio's own token only |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when that server is not linked or does not say |
+| `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first; `409` when that server is not linked, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 | `GET /projects/{id}/measurements` | | [`{"measurements", "current"}`](#measurements-and-scale); phones may read |
 | `POST /projects/{id}/measurements` | `{"reconstruction", "a", "b", "name"?, "pixel"?, "detail"?}` | `201` with the measurement; `404` for an unknown reconstruction; `409` past 2,000; `422` for points that are not three finite coordinates or are one point; the Studio's own token only |
@@ -180,11 +193,11 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /projects/{id}/thumbnail` | | `{"thumbnail": null, "picture_pinned": false}`: takes the picture and its pin off; the Studio's own token only |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
-| `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes`; a number setting carries its range in the catalogue |
+| `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "server", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes`; a number setting carries its range in the catalogue |
 | `POST /workflows` | `{"name", "from"?: {"id", "version"?}}` | The new workflow, a duplicate when `from` is given |
-| `PUT /workflows/{id}` | `{"name"?, "description"?, "steps"}` | The workflow as a new version, or the same one when nothing changes; `403` for a system workflow, `422` for steps that do not fit the catalogue |
+| `PUT /workflows/{id}` | `{"name"?, "description"?, "steps", "server"?}` | The workflow as a new version, or the same one when nothing changes; `server` is a [linked server's](#the-linked-servers) id or null for the default, and left out stays; `403` for a system workflow, `422` for steps that do not fit the catalogue or an id no server has |
 | `DELETE /workflows/{id}` | | `{"deleted"}`; `403` for a system workflow, `409` naming the projects of any catalog that use it, or a catalog whose folder is missing (`?force=true` passes over the missing ones) |
-| `GET /workflows/{id}/export` | | The workflow as a JSON attachment |
+| `GET /workflows/{id}/export` | | The workflow as a JSON attachment, without its server: ids are this Studio's own, and an import leaves it null |
 | `POST /workflows/import` | multipart: `file` | The workflow, under a new id when its own is taken; never a system workflow |
 | `GET /develop/presets` | | `{"presets": [{"id", "name", "system", "kind", "recipe"}]}`; the system presets, then a person's |
 | `POST /develop/presets` | `{"name", "kind": "matching" or "look", "recipe"}` | The preset, without a white balance; `422` for a recipe that is not one |
@@ -239,7 +252,7 @@ where they start with `/projects` or a name under it.
 | Routes | Anyone | A paired phone too | The Studio's own token only |
 |---|---|---|---|
 | Health and pairing | `GET /health`, `POST /pair` | | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
-| Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}` | | |
+| Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
@@ -249,7 +262,7 @@ where they start with `/projects` or a name under it.
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove a catalog |
-| Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Save or forget the server; node pair code, pause, resume, unpair; mark notifications read |
+| Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read |
 
 **The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is
 read: it finds the route that answers, checks the token against `ROUTES` and caps the body. An
@@ -635,7 +648,8 @@ switch, and the files and the finish of an upload started before it. A restart o
 this.
 
 **Where a Studio keeps things.** The Studio's home (`--home`, `$RECCE_STUDIO_HOME`, default
-`~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `server.json`, `workflows/`,
+`~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `servers.json` (with
+`server.json`, its copy of the default link), `workflows/`,
 `develop-presets/`, `notices.jsonl`, `marker-sheets` and `catalogs.json`. A catalog's folder holds
 its projects, `.trash`, `.exports` and `.uploads`; a multipart body spools to `.uploads/tmp` on
 that disk, not to the system's temporary folder. One Studio process serves a home, held by a
@@ -663,6 +677,23 @@ The sending screen shows a count in a ring, the rate and time left, and a mosaic
 photograph, lit when the Studio has it and red when it is refused, damaged or unreadable. The live
 capture queue sends only while the app is open. Not yet shown on a real phone.
 [apps/ios/README](https://github.com/chipi/recce/blob/main/apps/ios/README.md) holds the detail.
+
+#### The linked servers
+
+A Studio talks only to a server it is linked to. `servers.json` in its home (mode 600) holds
+`{"version": 1, "default", "servers": [{"id", "label", "server", "token", "pin", "role",
+"member_id"?, "joined_at"}]}`, one entry per host and port. The `server.json` of a Studio from
+before the list becomes its first entry on first read, and stays written as a copy of the default
+so that such a Studio still starts. A link's `role` is what the server says at `members/me`.
+
+| Goes to | Rule |
+|---|---|
+| A full pass | The server the project's workflow names at its version, else the default. A named one that is gone gives the default and a warning on the job. The job records the address |
+| Following, resuming, cancelling a job, its products | The linked server at the recorded address; an `http://` record matches the `https://` link on the same host and port, never the other way round. A job whose server is not linked fails and is not followed, one in flight included |
+| A new share | The default server; the server of the last finished pass when that is an owner link, or when both it and the default are member links |
+| Listing and revoking a share | The server the share records |
+
+No request body names a server or a token.
 
 ### contracts/server-api
 
@@ -698,12 +729,14 @@ dates of a pinned certificate. `recon server pair-code` prints the pin with the 
 | Who | Where the pin is kept | Without a pin |
 |---|---|---|
 | Render node | `pin` in `agent.toml`, from `recon agent pair ... --pin`; each pairing sets or clears it | `https://` needs a certificate a public authority signed |
-| Studio | `pin` in `server.json`, from `POST /server`; used for every request to that server, and for a job or share that recorded its `http://` address | The same |
+| Studio | `pin` of the link in `servers.json`; used for every request to that server, and for a job or share that recorded its `http://` address | The same |
 | Installer | `curl --insecure --pinnedpubkey sha256//<base64>` for the script and every file, only ever together | A server without TLS gives a plain `http://` line |
 
-A client with an `http://` address whose server answers TLS stops with "serves TLS now" and, from
-then on, asks before it sends. The first request after a server turns to TLS has already carried
-its token in the clear.
+A client with an `http://` address asks the server for its health, without a token, before every
+request that carries a token or a body. An address that answers as TLS gets "serves TLS now" and
+nothing more: the process remembers it, whichever client asks, until the link is made anew. An
+unencrypted link so costs one more request each time. A server that turns to TLS between that
+question and the request after it still receives that one in the clear.
 
 **A forwarder on the server's machine makes remote callers look local** (`ssh -L`, `tailscale
 serve` in TCP mode), and a local caller of `POST /pairing/start` is the owner. A request with a
@@ -719,7 +752,7 @@ it is a node's and keeps the owner's own resources, without the say over members
 
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
-Studio's `GET /server` warns. Update in this order: the server, then the nodes (with the install
+Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
 line), then the Studios. The database records a schema number (5), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`.
@@ -752,6 +785,28 @@ out of the history. A done task's result is reused by cache key
 (input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
 A stored result whose blobs are gone or of another size is not reused, and a result is reused only
 for the member whose job made it.
+
+#### A server on its own machine
+
+`make dist` writes `dist/server/` beside the node build: the same wheel and Python per platform, only
+the wheels a server imports (`SERVER_ROOTS` in `scripts/dist_platforms.py`: nothing that renders),
+`server.sh` and a `manifest.json` that also names the database schema. A Studio and a server serve it
+at `/install/server.sh` and `/install/server/<file>`, without a token. A Studio registers these two
+routes only when its route table (`service/auth.py`) declares them. The install line is
+`service.install.server_install_line`: `curl [--insecure --pinnedpubkey sha256//<pin>]
+https://<source>/install/server.sh | sh -s -- --host <address>`. How to use it:
+[run a server](../reference/run-a-server.md).
+
+| Command | Does |
+|---|---|
+| `recon server install [--host] [--port] [--dir] [--start]` | Writes `recce-server.service` (systemd user unit) or `net.recce.server` (launchd agent): restart on failure, log to `server.log` in the data folder, no memory cap; `~/.config/recce/server.toml` keeps host, port and folder. Refuses a unit it did not write, a data folder another service runs on, a port in use and a database newer than the build |
+| `recon server status` | Service, address, TLS and pin, schema, members, nodes, jobs, blob and free space |
+| `recon server update --from <source> [--pin]` | Checks every file against the source's manifest, builds beside the program, swaps, restarts; refuses a lower schema than the database's |
+| `recon server uninstall` | Removes the service and the program, never the data folder |
+
+A server whose database has an older schema than its build copies it to
+`server.sqlite.before-schema<N>-<date>` (SQLite's online backup, mode 600) before opening it.
+`pair-code`, `tls`, `cache` and `scrub` take the installed data folder when `--dir` is not given.
 
 #### Members and isolation
 
@@ -793,6 +848,9 @@ tokens (the two Studios that shared a server are both the owner's), shares, and,
 on disk. Tokens with no role keep none.
 
 #### Server limits and checks
+
+A `422` for a request the server or the Studio cannot read says where and what (`type`, `loc`,
+`msg`) and never repeats the value sent.
 
 Every route declares its caller with `caller(...)` (`server/access.py`): `public`, `owner` (the
 server's own machine), `paired` (any token), `studio`, `admin` (a Studio of the server's owner) or
@@ -1080,7 +1138,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0018](../rfc/RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | ADR (pending) | The first build that needs a structured model |
 | [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
-| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.3 | ADR (pending) | Two Studios joined by invitation to one server |
+| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 
 ### ADRs
@@ -1148,3 +1206,11 @@ ADR (no RFC) once the first build confirms it:
   node can make are left out of a pass; `add` on the full pass route adds products to a pass.
 - **2026-12-25.** The server serves TLS and its clients pin its key: the pin in pairing and
   install lines, `server.json` and `agent.toml`, and the refusal of a forwarded pairing request.
+- **2026-12-25.** A server installs on a machine of its own: the server package, `/install/server.sh`,
+  `recon server install`, `status`, `update` and `uninstall`, and a copy of the database before a
+  schema upgrade.
+- **2026-12-25.** The Studio keeps several servers (`servers.json`, the `/servers` routes), a
+  workflow names one, `GET /nodes` answers per server, and no full pass or share takes a server
+  address.
+- **2026-12-25.** No token is sent in the clear to a server that has turned to TLS, and no `422`
+  of the Studio or the server repeats what was sent.

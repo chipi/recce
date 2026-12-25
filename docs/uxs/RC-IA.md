@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.5 · 2026-12-25
+> Status · v0.6 · 2026-12-25
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -32,9 +32,9 @@ model" card.
 | §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
-| §surfaces/settings | Settings | `/settings` | Built |
-| §surfaces/nodes | Render nodes | `/nodes` | Built |
-| §surfaces/workflows | Workflows | `/workflows` | Built |
+| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones |
+| §surfaces/nodes | Render nodes | `/nodes` | Built: [grouped by server](#servers) |
+| §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | The phone app: pair, projects, capture, add photographs, settings | `apps/ios/` | Built |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
@@ -121,6 +121,18 @@ say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured,
 under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
 on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
 its latest pass placed under 80%.
+
+## Servers
+
+A Studio is linked to any number of Recce servers, one of them the default. Its role on each is
+owner or member, and a surface offers only what the role may do.
+
+| Surface | What it shows |
+|---|---|
+| Settings, "Recce servers" | Each server: label, role, default marker, answering or the error, address, "encrypted" with the pin or "not encrypted by Recce". Make default, Forget; for a member, "Leave…" (the label typed) and the switch "Let the owner open my results", off unless switched on. "Link a server" opens one dialog with a segmented bar: Invitation, Pairing code, Token; it says that whoever runs the server or a node can read what is processed there |
+| Render nodes | One group per server, the default first. An owner's group has the pipeline, the node cards with Pause and Unpair, the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts |
+| Workflows | "Renders on" above the flow: the default or a server, a segmented bar up to three servers and a menu beyond. A step's nodes are that server's |
+| Jobs | Each job names its server's label. No surface has a field for a server's address |
 
 ## Topbar patterns
 
@@ -214,7 +226,6 @@ hint goes in the control's title, not in a sentence beside it.
 | The Studio token | Browser `localStorage` | `recce.studio.token` |
 | Theme | Browser `localStorage` | `recce.studio.theme` |
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
-| The Recce server address | Browser `localStorage` | `recce.studio.server` |
 | The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |
 | The phone's Studio token | The phone's Keychain | |
 | The Library's view: thumbnail size (`size`), names shown (`names`), the key hint (`hint`) | Browser `localStorage` | `recce.studio.library` |
@@ -255,6 +266,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.6, 2026-12-25.** Several linked servers: Settings, Render nodes and the workflow editor;
+  invitations and members; no server address is typed on a project's pages.
 - **v0.5, 2026-12-25.** The Measure tool, its key and its two sections; export at true size; what a
   full pass left out, on the Report, the datasheet panel, the job's card, Projects and the Library;
   the project's bar is fitted by measure, with nothing cut off.

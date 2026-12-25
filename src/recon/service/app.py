@@ -35,11 +35,12 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from recon import SERVER_PROTOCOL, __version__, develop, limits, markers, pointcloud
+from recon import __version__, develop, limits, markers, pointcloud
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
@@ -59,7 +60,7 @@ from recon.project import (
 )
 from recon.project.layout import LocationError
 from recon.project.store import CopyMismatchError, atomic_write
-from recon.safe import UnsafeNameError, safe_name
+from recon.safe import UnsafeNameError, errors_without_input, safe_name
 from recon.service import (
     adding,
     browse,
@@ -73,12 +74,13 @@ from recon.service import (
     measure_api,
     pass_cameras,
     renditions,
+    servers,
+    servers_api,
     thumbnails,
     videos,
 )
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
-from recon.service import nodes as nodes_mod
 from recon.service import products as products_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
@@ -119,9 +121,9 @@ from recon.service.preview_api import (
     normalize_convention,
 )
 from recon.service.runtime import ProjectRuntime
+from recon.service.servers_api import SHORT
 from recon.service.thumbnails import LARGE_THUMB_PX, THUMB_PX
 from recon.service.tls import TlsIdentity
-from recon.tlspin import normal_pin, same_server
 
 try:  # HEIC needs the opener; PNG and JPEG do not
     import pi_heif
@@ -265,6 +267,7 @@ class WorkflowSave(BaseModel):
     name: str | None = None
     description: str | None = None
     steps: dict
+    server: str | None = None  # left out: as it was; null: the Studio's default
 
 
 class RunBody(BaseModel):
@@ -279,9 +282,9 @@ class EndBody(BaseModel):
 
 
 class FullPassBody(BaseModel):
-    # Both empty: the server saved on the Nodes page (recon.service.nodes).
-    server: str = ""
-    server_token: str = ""
+    # A request that names a server is refused: the workflow says which linked one.
+    model_config = ConfigDict(extra="forbid")
+
     # mesh_textured, mesh_dense (OpenMVS) and splat (Brush); none: the project's workflow says.
     products: list[str] | None = None
     # Catalogue steps (fused, dense, splat) switched on for this one job: what a person adds to a
@@ -299,11 +302,11 @@ class ImportBody(BaseModel):
 
 
 class ShareBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     kind: str = "anonymous"
     password: str | None = None
     expires_in_s: int | None = None
-    server: str | None = None
-    server_token: str | None = None
 
 
 def _refused(reasons: dict[str, str]) -> dict:
@@ -771,26 +774,6 @@ class OpenStore:
         return getattr(self.current, name)
 
 
-def _link_warning(protocol: object, relay: Callable) -> str | None:
-    """What stands between this Studio and a server that answers: another protocol, or a token
-    that is not a Studio's."""
-    if protocol != SERVER_PROTOCOL:
-        if isinstance(protocol, int) and protocol > SERVER_PROTOCOL:
-            return "the Recce server is newer than this Studio: update the Studio"
-        return "the Recce server is older than this Studio: update the server, then its nodes"
-    try:
-        relay(lambda c: c.get("nodes"))
-    except HTTPException as exc:
-        if exc.status_code == 403:
-            return (
-                "this token is a render node's, not a Studio's: make one with "
-                "`recon server pair-code --studio`"
-            )
-        if exc.status_code == 401:
-            return "the Recce server refuses this token"
-    return None
-
-
 def create_app(  # noqa: C901 - a route table in one closure over the app's state
     preview_factory: PreviewFactory | None = None,
     projects_dir: Path | None = None,
@@ -828,10 +811,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     factory = preview_factory or default_preview_factory
 
     def pinned_factory(server: str, token: str) -> httpx.Client:
-        url, pin = nodes_mod.linked(catalogs.home, server)
-        return default_client_factory(url, token, pin)
+        entry = servers.find(catalogs.home, server)
+        if entry is None:
+            raise servers.LinkError(f"{server} is not a server this Studio is linked to")
+        return default_client_factory(entry["server"], token, entry["pin"])
 
     client_factory = server_client_factory or pinned_factory
+    links = servers_api.Links(catalogs.home, client_factory)
     name = studio_name or socket.gethostname()
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
@@ -862,6 +848,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.add_middleware(SpoolGuard, spool=spool)
     # Added last, so it is first: nothing is read of a request it refuses.
     app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root)
+
+    @app.exception_handler(RequestValidationError)
+    async def unreadable(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse({"detail": errors_without_input(exc.errors())}, 422)
 
     @app.exception_handler(UnsafeNameError)
     async def unsafe_name(_: Request, exc: UnsafeNameError) -> JSONResponse:
@@ -920,11 +910,6 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(403, "only the Studio itself may do this")
 
     owner = [Depends(require_studio)]
-
-    def may_name_a_server(request: Request, server: str | None, token: str | None) -> None:
-        # Naming a server sends the photographs or their model there.
-        if server or token:
-            require_studio(request)
 
     def require_folder() -> None:
         # 503, not a 4xx: the phone drops what a 4xx refuses, and this ends when the disk is back.
@@ -2294,6 +2279,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         keys = ("id", "name", "system", "version", "description", "based_on")
         return {
             **{k: doc[k] for k in keys},
+            "server": doc.get("server"),
             "versions": workflows.versions(wid),
             "steps": wf.resolve(doc),
         }
@@ -2349,7 +2335,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.put("/workflows/{workflow_id}", dependencies=owner)
     def workflow_save(workflow_id: str, body: WorkflowSave) -> dict:
         with _workflow_errors():
-            workflows.save(workflow_id, body.steps, body.name, body.description)
+            chosen = {"server": body.server} if "server" in body.model_fields_set else {}
+            named = chosen.get("server")
+            if named and named != workflows.get(workflow_id).get("server"):
+                if servers.get(catalogs.home, named) is None:
+                    raise HTTPException(422, "server: no server of this Studio has that id")
+            workflows.save(workflow_id, body.steps, body.name, body.description, **chosen)
             return one_workflow(workflow_id)
 
     @protected.delete("/workflows/{workflow_id}", dependencies=owner)
@@ -2389,126 +2380,6 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
-
-    # The Recce server and its render nodes (recon.service.nodes)
-
-    class ServerBody(BaseModel):
-        server: str
-        token: str
-        pin: str = ""
-
-    def server_client() -> httpx.Client:
-        saved = nodes_mod.load(catalogs.home)
-        if saved is None:
-            raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
-        return client_factory(saved["server"], saved["token"])
-
-    def relay(call: Callable[[httpx.Client], httpx.Response]) -> dict:
-        client = server_client()
-        try:
-            r = call(client)
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, f"the Recce server did not answer: {exc}") from exc
-        finally:
-            client.close()
-        if r.status_code >= 400:
-            raise HTTPException(r.status_code, r.text[:300])
-        return r.json()
-
-    @protected.get("/server")
-    def server_saved() -> dict:
-        saved = nodes_mod.load(catalogs.home)
-        if saved is None:
-            return {"server": None}
-        try:
-            health = relay(lambda c: c.get("health"))
-        except HTTPException as exc:
-            return {"server": saved["server"], "reachable": False, "error": exc.detail}
-        link = {
-            "server": saved["server"],
-            "reachable": True,
-            "name": health.get("name"),
-            "version": health.get("version"),
-        }
-        if warning := _link_warning(health.get("protocol"), relay):
-            link["warning"] = warning
-        return link
-
-    @protected.post("/server", dependencies=owner)
-    def server_save(body: ServerBody) -> dict:
-        if not body.server.startswith(("http://", "https://")):
-            raise HTTPException(422, "server must be an http(s) URL")
-        pin = ""
-        if body.pin.strip():
-            if not body.server.startswith("https://"):
-                raise HTTPException(422, "a certificate pin needs an https:// address")
-            try:
-                pin = normal_pin(body.pin)
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-        nodes_mod.save(catalogs.home, body.server, body.token, pin)
-        return server_saved()
-
-    @protected.delete("/server", dependencies=owner)
-    def server_forget() -> dict:
-        nodes_mod.forget(catalogs.home)
-        return {"server": None}
-
-    @protected.get("/nodes")
-    def nodes_list() -> dict:
-        built = install.manifest(agent_dist or install.default_dist())
-        return {**relay(lambda c: c.get("nodes")), "studio_build": built and built.get("build")}
-
-    @protected.post("/nodes/{node_id}/{action}", dependencies=owner)
-    def node_action(node_id: str, action: str) -> dict:
-        if action not in ("pause", "resume"):
-            raise HTTPException(404, "action must be pause or resume")
-        return relay(lambda c: c.post(f"nodes/{node_id}/{action}"))
-
-    @protected.delete("/nodes/{node_id}", dependencies=owner)
-    def node_unpair(node_id: str) -> dict:
-        return relay(lambda c: c.delete(f"nodes/{node_id}"))
-
-    @protected.post("/nodes/pair-code", dependencies=owner)
-    def node_pair_code(request: Request) -> dict:
-        saved = nodes_mod.load(catalogs.home)
-        if saved is None:
-            raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
-        server_pin = saved.get("pin", "")
-        try:
-            code = nodes_mod.pair_code(saved["server"], server_pin)
-        except nodes_mod.NoServerError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        # The one line to run on the new node, per address this Studio answers on there.
-        used_port = port or request.url.port or 80
-        pin = install.curl_pin(tls)
-        studios = [f"{scheme}://{h}:{used_port}" for h in phone_hosts_now()]
-        built = install.manifest(agent_dist or install.default_dist())
-        lines = [
-            {
-                "studio": s,
-                "line": install.install_line(
-                    s, pin, saved["server"], code["code"], server_pin=server_pin
-                ),
-            }
-            for s in studios
-        ]
-        # The server hands out the same build to a node that reaches only its port.
-        if built and install.server_build(saved["server"], server_pin) == built.get("build"):
-            via = install.install_line(
-                saved["server"],
-                install.curl_form(server_pin),
-                saved["server"],
-                code["code"],
-                server_pin=server_pin,
-            )
-            lines.append({"studio": saved["server"], "line": via, "via": "server"})
-        return {
-            **code,
-            "server": saved["server"],
-            "build": built and built.get("build"),
-            "install": lines if built else [],
-        }
 
     @protected.get("/notifications")
     def notifications(limit: int = 50) -> dict:
@@ -2609,8 +2480,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     running: dict[str, jobs_mod.JobControl] = {}
 
-    def start_job(project: Project, rt: ProjectRuntime, job_id: str, server: str, token: str, **kw):
-        control = running[job_id] = jobs_mod.JobControl(project, rt, job_id, server, token)
+    def start_job(project: Project, rt: ProjectRuntime, job_id: str, link: dict, **kw):
+        def linked() -> bool:
+            return servers.find(catalogs.home, link["server"]) is not None
+
+        control = running[job_id] = jobs_mod.JobControl(
+            project, rt, job_id, link["server"], link["token"], linked
+        )
         threading.Thread(
             target=_job_thread, args=(control,), kwargs=kw, name=f"fullpass-{job_id}", daemon=True
         ).start()
@@ -2722,22 +2598,34 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if client is not None:
                 client.close()
 
+    def check_answers(link: dict) -> None:
+        """A pass is not started against a server that does not answer."""
+        try:
+            with client_factory(link["server"], link["token"]) as client:
+                r = client.get("health", timeout=SHORT)
+            why = None if r.status_code == 200 else f"HTTP {r.status_code}"
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            why = str(exc) or exc.__class__.__name__
+        if why:
+            raise HTTPException(
+                502, f"the server {link['label']} does not answer, so nothing was started: {why}"
+            )
+
+    def server_of(ref: dict) -> tuple[dict, str | None]:
+        """The server the project's workflow runs on, and what to tell when it is gone."""
+        named = workflows.get(ref["id"], ref["version"]).get("server")
+        link, said = servers.chosen(catalogs.home, named)
+        if link is None:
+            raise HTTPException(409, "no Recce server linked: add one in Settings")
+        return link, said
+
     @protected.post("/projects/{project_id}/full-pass", dependencies=owner)
-    def full_pass(project_id: str, body: FullPassBody, request: Request) -> dict:
-        may_name_a_server(request, body.server, body.server_token)
+    def full_pass(project_id: str, body: FullPassBody) -> dict:
         with switch_lock:
             return start_full_pass(project_id, body)
 
     def start_full_pass(project_id: str, body: FullPassBody) -> dict:
         project = project_of(project_id)
-        if not body.server and not body.server_token:
-            saved = nodes_mod.load(catalogs.home)
-            if saved is None:
-                raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
-            link = {"server": saved["server"], "server_token": saved["token"]}
-            body = body.model_copy(update=link)
-        if not body.server.startswith(("http://", "https://")):
-            raise HTTPException(422, "server must be an http(s) URL")
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
         if project.photo_count() == project.rejected_count():
@@ -2750,22 +2638,28 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         add = list(dict.fromkeys(body.add or []))
         if unknown := [s for s in add if s not in products_mod.ADDABLE]:
             raise HTTPException(422, f"add: {unknown} is not an optional product step")
-        adding = _adding(project, ref, add, body) if add else {}
-        products, params, _ = _from_workflow(workflows, ref, adding.get("steps", ()))
+        products, params, _ = _from_workflow(workflows, ref)
+        link, gone = server_of(ref)
+        check_answers(link)
+        adding = _adding(project, ref, add, link) if add else {}
+        if add:
+            products, params, _ = _from_workflow(workflows, ref, adding["steps"])
         rt = runtime(project)
-        rt.server = (body.server, body.server_token)
         used = renditions.used_recipes(project)
         job_id = project.create_job(
-            "full_pass", body.server, ref | ({"develop": used} if used else {})
+            "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
+        if gone:
+            products_mod.remember(project, job_id, notes=[gone])
+            project.set_job_warnings(job_id, [gone])
+            project.log(f"full pass {job_id}: {gone}")
         start_job(
             project,
             rt,
             job_id,
-            body.server,
-            body.server_token,
+            link,
             products=products if body.products is None else body.products,
             params=params,
             leave_out=body.products is None,
@@ -2775,13 +2669,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return {"job_id": job_id}
         return {"job_id": job_id, "redo": adding["redo"]}
 
-    def _adding(project: Project, ref: dict, add: list[str], body: FullPassBody) -> dict:
+    def _adding(project: Project, ref: dict, add: list[str], link: dict) -> dict:
         """What a job that adds products to the last pass runs with; 409 when what was asked
         for cannot be made."""
         _, _, resolved = _from_workflow(workflows, ref, add)
         if "fused" in add and not any(p["depth_file"] for p in project.photos()):
             raise HTTPException(409, "The fused mesh needs depth; these photographs have none")
-        client = client_factory(body.server, body.server_token)
+        client = client_factory(link["server"], link["token"])
         try:
             view = nodes_view(client)
         finally:
@@ -2805,15 +2699,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "previous": previous.name,
         }
 
+    def with_label(job: dict) -> dict:
+        link = servers.find(catalogs.home, job["server"])
+        return job | {"server_label": link["label"] if link else None}
+
     @protected.get("/projects/{project_id}/jobs")
     def jobs(project_id: str) -> list[dict]:
-        return project_of(project_id).jobs()
+        return [with_label(j) for j in project_of(project_id).jobs()]
 
     @protected.get("/projects/{project_id}/jobs/{job_id}")
     def job(project_id: str, job_id: str) -> dict:
         project = project_of(project_id)
         try:
-            return project.job(job_id)
+            return with_label(project.job(job_id))
         except ProjectError as exc:
             raise HTTPException(404, str(exc)) from exc
 
@@ -2828,21 +2726,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if state in ("queued", "running"):
             try:
                 state = jobs_mod.cancel(project, runtime(project), job, running.get(job_id),
-                                        nodes_mod.load(catalogs.home), client_factory)  # fmt: skip
+                                        servers.find(catalogs.home, job["server"]),
+                                        client_factory)  # fmt: skip
             except ServerError as exc:
                 raise HTTPException(502, str(exc)) from exc
         return {"job_id": job_id, "state": state}
 
-    def server_links(project: Project) -> list[tuple[str, str]]:
-        """The servers there is a token for: the last full pass's, then the saved one, which is
-        all a restarted Studio has."""
-        saved = nodes_mod.load(catalogs.home)
-        links = [runtime(project).server, saved and (saved["server"], saved["token"])]
-        return [link for link in links if link]
+    def share_link(server: str | None) -> dict | None:
+        """The link to the server a share records; a share from before that is the default's."""
+        if not server:
+            return servers.default(catalogs.home)
+        return servers.find(catalogs.home, server)
 
-    def link_for(links: list[tuple[str, str]], server: str | None) -> tuple[str, str] | None:
-        """The link to the server a share records; a share from before that goes to the first."""
-        return next((x for x in links if not server or same_server(server, x[0])), None)
+    def last_ran_on(project: Project) -> str | None:
+        return next((j["server"] for j in project.jobs() if j["state"] == "done"), None)
 
     @protected.get("/projects/{project_id}/shares")
     def list_shares(project_id: str) -> list[dict]:
@@ -2850,8 +2747,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         shares = project.shares()
         # Views are the gateway's, read through the server. Unknown (null) when there is no token
         # for the server a share lives on, or the server is too old to list.
-        links = server_links(project)
-        used = {x["share_id"]: link_for(links, x["server"]) for x in shares}
+        found = {x["share_id"]: share_link(x["server"]) for x in shares}
+        used = {sid: link and (link["server"], link["token"]) for sid, link in found.items()}
         views: dict[str, int] = {}
         for link in {used[x["share_id"]] for x in shares if not x["revoked_at"]} - {None}:
             client = client_factory(*link)
@@ -2875,18 +2772,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, f"no share {share_id}")
         if share["revoked_at"]:
             return {"ok": True, "revoked_at": share["revoked_at"]}
-        links = server_links(project)
-        server = link_for(links, share["server"])
-        if server is None and not links:
-            raise HTTPException(
-                409, "no Recce server known: save it on the Nodes page, or run a full pass first"
-            )
-        if server is None:
+        link = share_link(share["server"])
+        if link is None:
+            if not share["server"]:
+                raise HTTPException(409, "no Recce server linked: add one in Settings")
             raise HTTPException(
                 409,
-                f"the share lives on {share['server']}; save that server on the Nodes page, or"
-                " run a full pass there, to remove it",
+                f"the share lives on {share['server']}, which is not linked: link it in Settings"
+                " and remove it then",
             )
+        server = (link["server"], link["token"])
         client = client_factory(*server)
         try:
             resp = client.delete(f"shares/{share_id}")
@@ -2906,15 +2801,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return {"ok": True, "revoked_at": revoked_at}
 
     @protected.post("/projects/{project_id}/shares", dependencies=owner)
-    def create_share(project_id: str, body: ShareBody, request: Request) -> dict:
-        may_name_a_server(request, body.server, body.server_token)
+    def create_share(project_id: str, body: ShareBody) -> dict:
         project = project_of(project_id)
         rt = runtime(project)
         _check_share_options(body)
-        saved = next(iter(server_links(project)), None)
-        server = (body.server, body.server_token) if body.server and body.server_token else saved
-        if server is None:
-            raise HTTPException(409, "no Recce server known: run a full pass or send server")
+        link = servers.for_share(catalogs.home, last_ran_on(project))
+        if link is None:
+            raise HTTPException(409, "no Recce server linked: add one in Settings")
+        server = (link["server"], link["token"])
         rec = project.latest_reconstruction("full", status="done")
         if rec is not None:
             project.layout.require("results")
@@ -3107,6 +3001,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if any(same_folder(u["path"].parent, folder) for u in uploads.values()):
                 raise CatalogError("an upload into this catalog is not finished")
 
+    servers_api.add_routes(
+        protected,
+        links,
+        owner,
+        studio_name=name,
+        phone_hosts=phone_hosts_now,
+        machine_hosts=hosts or cached(lambda: default_hosts("0.0.0.0")),  # noqa: S104
+        scheme=scheme,
+        port=port,
+        tls=tls,
+        agent_dist=agent_dist,
+    )
     catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
@@ -3124,54 +3030,33 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     if ui_dir is not None:
         mount_ui(app, ui_dir)
 
-    # Render nodes going offline or coming back become notices while a server is saved.
-    def node_list() -> list[dict]:
-        saved = nodes_mod.load(catalogs.home)
-        if saved is None:
-            raise nodes_mod.NoServerError("no server")
-        client = client_factory(saved["server"], saved["token"])
-        try:
-            return client.get("nodes").json()["nodes"]
-        finally:
-            client.close()
-
+    # Render nodes going offline or coming back become notices while a server is linked.
     app.state.notices = notices
+    app.state.watched_nodes = links.watched_nodes
     app.state.node_watch_stop = threading.Event()
     threading.Thread(
-        target=watch_nodes, args=(notices, node_list, app.state.node_watch_stop),
+        target=watch_nodes, args=(notices, links.watched_nodes, app.state.node_watch_stop),
         name="node-watch", daemon=True,
     ).start()  # fmt: skip
 
-    # A Studio that restarts mid-pass follows its unfinished jobs again through the saved server;
-    # one it cannot follow fails with the reason instead of showing "running" for ever.
+    # A Studio that restarts mid-pass follows its unfinished jobs again through the server they
+    # were sent to; one it cannot follow fails with the reason instead of showing "running".
     def resume_jobs() -> None:
-        saved = nodes_mod.load(catalogs.home)
         for project in store.list():
             for job in project.unfinished_jobs():
                 if job["kind"] != "full_pass" or job["job_id"] in running:
                     continue
-                if (
-                    not job.get("server_job")
-                    or saved is None
-                    or not same_server(job["server"], saved["server"])
-                ):
+                link = servers.find(catalogs.home, job["server"])
+                if not job.get("server_job") or link is None:
                     project.update_job(
                         job["job_id"], "failed", 0.0,
                         error="The Studio restarted and cannot follow this job ("
                         + ("its server job was not recorded" if not job.get("server_job")
-                           else "no Recce server is saved" if saved is None
-                           else "its server is no longer the saved one")
+                           else "its server is no longer linked")
                         + "); start the full pass again: finished stages are reused.",
                     )  # fmt: skip
                     continue
-                start_job(
-                    project,
-                    runtime(project),
-                    job["job_id"],
-                    saved["server"],
-                    saved["token"],
-                    resume=job["server_job"],
-                )
+                start_job(project, runtime(project), job["job_id"], link, resume=job["server_job"])
 
     try:
         resume_jobs()

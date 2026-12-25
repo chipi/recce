@@ -1,7 +1,7 @@
 """The Studio's home and its list of catalogs (ADR-0004).
 
 The home holds what belongs to the install: the certificate (`tls/`), phone pairings, the Recce
-server link, workflows, develop presets, notices, the marker-sheet counter and `catalogs.json`.
+server links, workflows, develop presets, notices, the marker-sheet counter and `catalogs.json`.
 A catalog is a folder of projects; one is open at a time.
 
 A home without `catalogs.json` is a first start: the projects folder becomes the catalog
@@ -27,7 +27,7 @@ from recon.project import layout
 from recon.project.store import atomic_write, projects_root, workflow_ref
 
 MAX_NAME_CHARS = 200
-_OWN_FILES = ("tokens.json", "server.json", "notices.jsonl", "marker-sheets")
+_OWN_FILES = ("tokens.json", "server.json", "servers.json", "notices.jsonl", "marker-sheets")
 _OWN_FOLDERS = ("tls", "workflows", "develop-presets")
 # What a catalog folder holds beside its projects. `imports` is where `recon studio` keeps card
 # copies when the catalog is ~/Recce; it is never deleted with the catalog.

@@ -50,7 +50,7 @@ def test_a_studio_links_by_the_pin_and_hands_it_to_new_nodes(tmp_path):
         saved = c.post("/api/v1/server", json=link).json()
         assert saved["reachable"] is True and "warning" not in saved
         assert nodes.load(tmp_path / "home")["pin"] == ident.pin
-        assert c.get("/api/v1/nodes").json()["nodes"] == []
+        assert c.get("/api/v1/nodes").json()["servers"][0]["nodes"] == []
         got = c.post("/api/v1/nodes/pair-code").json()
     studio_line, server_line = (x["line"] for x in got["install"])
     assert studio_line.endswith(f" {server.url} {got['code']} --pin {ident.pin}")
@@ -67,7 +67,8 @@ def test_a_studio_with_the_wrong_pin_sends_the_server_nothing(tmp_path):
         link = {"server": server.url, "token": TOKEN, "pin": wrong}
         saved = c.post("/api/v1/server", json=link).json()
         assert saved["reachable"] is False and "not the pinned one" in saved["error"]
-        assert c.get("/api/v1/nodes").status_code == 502
+        (row,) = c.get("/api/v1/nodes").json()["servers"]
+        assert row["reachable"] is False and "not the pinned one" in row["error"]
         assert server.requests == []
 
 

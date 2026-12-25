@@ -13,6 +13,7 @@ import logging
 import os
 import socket
 import ssl
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -239,10 +240,26 @@ class _PinnedClient(httpx.Client):
         return super().send(request, **kwargs)
 
 
-class _PlainClient(httpx.Client):
-    """For an `http://` address: says so when the server there has turned to TLS."""
+# Plain-HTTP addresses found to speak TLS. Kept for the process, not the client: callers make a
+# client per call.
+_turned: set[tuple[str, int]] = set()
+_turned_lock = threading.Lock()
 
-    _turned = False
+
+def _where(url: str) -> tuple[str, int]:
+    parts = urlsplit(url)
+    return (parts.hostname or ""), parts.port or 80
+
+
+def forget_turned(server: str) -> None:
+    """A link was made anew: its address is asked again."""
+    with _turned_lock:
+        _turned.discard(_where(server))
+
+
+class _PlainClient(httpx.Client):
+    """For an `http://` address. Before anything that carries a credential or a body, the address
+    is asked for its health without either; one that answers as TLS gets nothing more."""
 
     def send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         url = request.url
@@ -253,9 +270,24 @@ class _PlainClient(httpx.Client):
             f"{url.host}:{where[1]} serves TLS now: pair or link again with its https address and"
             " the pin it prints"
         )
-        # Once known, ask before sending: a token is not repeated in the clear.
-        if self._turned and speaks_tls(*where):
-            raise ServerIsTlsError(said, request=request)
+        with _turned_lock:
+            if where in _turned:
+                raise ServerIsTlsError(said, request=request)
+
+        def turned(cause: Exception | None) -> ServerIsTlsError:
+            with _turned_lock:
+                _turned.add(where)
+            error = ServerIsTlsError(said, request=request)
+            error.__cause__ = cause
+            return error
+
+        anonymous = (
+            request.method in ("GET", "HEAD")
+            and "authorization" not in request.headers
+            and not url.query
+        )
+        if not anonymous:
+            self._ask_first(request, where, turned)
         try:
             return super().send(request, **kwargs)
         except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -263,8 +295,24 @@ class _PlainClient(httpx.Client):
         except httpx.TransportError as exc:
             if not speaks_tls(*where):
                 raise
-            self._turned = True
-            raise ServerIsTlsError(said, request=request) from exc
+            raise turned(exc) from exc
+
+    def _ask_first(self, request: httpx.Request, where: tuple[str, int], turned) -> None:
+        # Every time, not once: a server may turn to TLS between two calls.
+        health = request.url.copy_with(path="/server/v1/health", query=None)
+        probe = httpx.Request("GET", health, extensions=request.extensions)
+        try:
+            answer = super().send(probe)
+        except httpx.ConnectTimeout:
+            raise
+        except httpx.TransportError as exc:
+            if speaks_tls(*where):
+                raise turned(exc) from exc
+            # Nothing of the request was sent, so it is safe to try again.
+            raise httpx.ConnectError(str(exc), request=request) from exc
+        # A proxy says "plain HTTP sent to an HTTPS port" with a 400.
+        if answer.status_code == 400 and speaks_tls(*where):
+            raise turned(None)
 
 
 def server_client(server: str, pin: str = "", **kwargs) -> httpx.Client:
@@ -280,10 +328,18 @@ def server_client(server: str, pin: str = "", **kwargs) -> httpx.Client:
     return httpx.Client(**kwargs)
 
 
+def normal_server(url: str) -> str:
+    """scheme://host[:port][/path]: scheme and host lower-cased, a default port left out."""
+    parts = urlsplit(url.strip().rstrip("/"))
+    scheme, netloc = parts.scheme.lower(), parts.netloc.lower()
+    netloc = netloc.removesuffix({"http": ":80", "https": ":443"}.get(scheme, ""))
+    return f"{scheme}://{netloc}{parts.path}"
+
+
 def same_server(recorded: str, current: str) -> bool:
     """Whether `current` is the server `recorded` names: the same address, or that address now
     over https. Never the other way round: nothing is downgraded to plain HTTP."""
-    a, b = urlsplit(recorded.rstrip("/")), urlsplit(current.rstrip("/"))
+    a, b = urlsplit(normal_server(recorded)), urlsplit(normal_server(current))
     if a == b:
         return True
-    return b.scheme == "https" and a.netloc.lower() == b.netloc.lower()
+    return b.scheme == "https" and (a.netloc, a.path) == (b.netloc, b.path)

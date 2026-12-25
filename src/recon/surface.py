@@ -25,8 +25,8 @@ import numpy as np
 import open3d as o3d
 import open3d.core as o3c
 
-VOXEL_M = 0.02
-TRUNC_M = 0.08
+from recon.stages import TRUNC_M, VOXEL_M
+
 DEPTH_MAX_M = 5.0  # LiDAR depth is unreliable beyond a few metres
 MIN_CONFIDENCE = 2  # RC-P10 kept ARKit's confidence 2 only
 # Open3D keeps a voxel only when its weight exceeds this; 1 drops what a single view saw, and its

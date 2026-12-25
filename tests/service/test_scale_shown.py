@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, HEADER, make_app, upload
-from test_fullpass import DATASHEET, SERVER, SERVER_TOKEN, FakeServer, start, wait_for
+from test_fullpass import DATASHEET, FakeServer, link, start, wait_for
 from test_measure import fake_full, refer
 
 API = "/api/v1"
@@ -62,7 +62,8 @@ def sheet_of(client, pid) -> dict:
 
 
 def publish(client, fake, pid) -> dict:
-    body = {"kind": "anonymous", "server": SERVER, "server_token": SERVER_TOKEN}
+    link(client)
+    body = {"kind": "anonymous"}
     resp = client.post(f"{API}/projects/{pid}/shares", json=body)
     assert resp.status_code == 200, resp.text
     bundle = fake.blobs[fake.shares[-1]["bundle"]]

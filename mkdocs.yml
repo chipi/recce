@@ -112,6 +112,7 @@ nav:
       - reference/index.md
       - Step 0 close-out report: reference/step0-closeout-2026-11-27.md
       - RC audit, 2026-12-23: reference/RC-audit-2026-12-23.md
+      - Run a server on its own machine: reference/run-a-server.md
       - Hardware and parallelism: reference/hardware-and-parallelism.md
       - GPU rental for RC-P7: reference/gpu-rental-p7.md
       - Robotics-lab contract: reference/robotics-lab-contract.md

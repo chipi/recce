@@ -1,61 +1,43 @@
-"""The Studio's link to its Recce server: the saved connection, and the render nodes through it.
+"""The default server's link (recon.service.servers), and a pairing code for a new node.
 
-The Studio keeps one server (address, token and, over TLS, its certificate pin) in `server.json`
-in its home, readable by its owner only, so a full pass needs no token typed and the Nodes page
-can show and steer the server's render nodes (RFC-0020). Nothing here reaches a node: pausing,
-resuming and
-unpairing go to the server, and a node learns of them the next time it asks for work.
+Nothing here reaches a node: pausing, resuming and unpairing go to the server, and a node learns
+of them the next time it asks for work (RFC-0020).
 """
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from recon.tlspin import same_server, server_client
+from recon.service import servers
+from recon.tlspin import server_client
 
 
 class NoServerError(Exception):
-    """No Recce server is saved yet."""
-
-
-def path(home: Path) -> Path:
-    return home / "server.json"
+    """There is no server to ask, or it cannot give what was asked."""
 
 
 def load(home: Path) -> dict | None:
-    p = path(home)
-    if not p.is_file():
-        return None
-    try:
-        data = json.loads(p.read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if data.get("server") and data.get("token") else None
+    """The default server's link."""
+    return servers.default(home)
 
 
 def save(home: Path, server: str, token: str, pin: str = "") -> None:
-    p = path(home)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        link = {"server": server.rstrip("/"), "token": token}
-        json.dump(link | ({"pin": pin} if pin else {}), f)
+    """Link a server and make it the default."""
+    servers.add(home, server.rstrip("/"), token, pin, make_default=True)
 
 
 def forget(home: Path) -> None:
-    path(home).unlink(missing_ok=True)
+    if entry := servers.default(home):
+        servers.remove(home, entry["id"])
 
 
 def linked(home: Path, server: str) -> tuple[str, str]:
     """The address and pin to reach `server` by: the saved link's when it is that server."""
-    saved = load(home)
-    if saved and saved.get("pin") and same_server(server, saved["server"]):
-        return saved["server"], saved["pin"]
+    if entry := servers.find(home, server):
+        return entry["server"], entry["pin"]
     return server, ""
 
 

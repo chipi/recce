@@ -13,7 +13,7 @@ help:
 	@echo "  make docs-serve   live-reload docs at http://127.0.0.1:8000"
 	@echo "  make docs-check   scripts/check_docs.sh (links, voice, artifact rules, data leaks)"
 	@echo "  make check        lint + test + ui + docs + docs-check (the full local gate)"
-	@echo "  make dist         the render-agent build a Studio serves: Python and wheels per platform"
+	@echo "  make dist         the agent and server builds a Studio serves: Python and wheels per platform"
 	@echo "  make clean        remove caches and build output"
 
 setup:
@@ -64,12 +64,18 @@ check:
 # What a Studio ships to its render nodes (RFC-0020, install), so a node downloads nothing from
 # outside: this Recce as a wheel, and per platform a standalone Python and every wheel it needs
 # (scripts/dist_platforms.py; downloads kept in dist/.cache), with a manifest of every file's sha256.
+# dist/server is the same for a Recce server on its own machine, without what renders.
 dist:
 	rm -rf dist/agent && mkdir -p dist/agent
 	uv build --wheel --out-dir dist/agent
 	uv run --with pip python scripts/dist_platforms.py dist/agent
 	cp scripts/install-agent.sh dist/agent/agent.sh
 	uv run python scripts/dist_manifest.py dist/agent
+	rm -rf dist/server && mkdir -p dist/server
+	cp dist/agent/recon-*.whl dist/server/
+	uv run --with pip python scripts/dist_platforms.py dist/server --package server
+	cp scripts/install-server.sh dist/server/server.sh
+	uv run python scripts/dist_manifest.py dist/server
 	@echo "dist: DONE"
 
 clean:

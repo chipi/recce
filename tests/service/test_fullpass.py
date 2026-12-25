@@ -21,6 +21,8 @@ from svc_helpers import (
     upload,
 )
 
+from recon import SERVER_PROTOCOL
+
 API = "/api/v1"
 SERVER = "http://recce.test:9000"
 SERVER_TOKEN = "server-token"  # noqa: S105
@@ -104,6 +106,9 @@ class FakeServer:
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {SERVER_TOKEN}"
         path = request.url.path.removeprefix("/server/v1/")
+        if path == "health":
+            health = {"ok": True, "name": "recce", "version": "0", "protocol": SERVER_PROTOCOL}
+            return httpx.Response(200, json=health)
         if path.startswith("blobs/"):
             key = path.removeprefix("blobs/")
             if request.method == "HEAD":
@@ -169,10 +174,15 @@ def filled(fclient):
     return pid
 
 
+def link(client, server=SERVER, token=SERVER_TOKEN):
+    """Link the Studio to the server, as a person does before a first pass."""
+    got = client.post(f"{API}/server", json={"server": server, "token": token})
+    assert got.status_code == 200, got.text
+
+
 def start(client, pid):
-    resp = client.post(
-        f"{API}/projects/{pid}/full-pass", json={"server": SERVER, "server_token": SERVER_TOKEN}
-    )
+    link(client)
+    resp = client.post(f"{API}/projects/{pid}/full-pass", json={})
     assert resp.status_code == 200, resp.text
     return resp.json()["job_id"]
 
@@ -279,10 +289,9 @@ def test_job_status_events_reach_the_stream(tmp_path, fake):
             f"{live.url}{API}/projects/{pid}/events", 3, timeout=10
         )
         assert ready.wait(5)
-        http.post(
-            f"/projects/{pid}/full-pass",
-            json={"server": SERVER, "server_token": SERVER_TOKEN},
-        )
+        linked = {"server": SERVER, "token": SERVER_TOKEN}
+        assert http.post("/server", json=linked).status_code == 200
+        http.post(f"/projects/{pid}/full-pass", json={})
         assert done.wait(10) or events
         states = [e[1]["state"] for e in events if e[0] == "job_status"]
         assert states[0] == "running"
@@ -299,21 +308,15 @@ def test_a_failed_server_job_fails_ours_with_the_reason(tmp_path):
         job = wait_for(c, pid, start(c, pid))
         assert job["state"] == "failed" and "no gpu" in job["error"]
         # A failed job leaves the project free to try again.
-        assert (
-            c.post(
-                f"{API}/projects/{pid}/full-pass",
-                json={"server": SERVER, "server_token": SERVER_TOKEN},
-            ).status_code
-            == 200
-        )
+        assert c.post(f"{API}/projects/{pid}/full-pass", json={}).status_code == 200
 
 
 def test_full_pass_refusals(fclient):
     pid = fclient.post(f"{API}/projects", json={"name": "Empty"}).json()["id"]
-    body = {"server": SERVER, "server_token": SERVER_TOKEN}
-    assert fclient.post(f"{API}/projects/{pid}/full-pass", json=body).status_code == 409
-    bad = {"server": "ftp://x", "server_token": "t"}
-    assert fclient.post(f"{API}/projects/{pid}/full-pass", json=bad).status_code == 422
+    link(fclient)
+    assert fclient.post(f"{API}/projects/{pid}/full-pass", json={}).status_code == 409
+    bad = {"server": "ftp://x", "token": "t"}
+    assert fclient.post(f"{API}/server", json=bad).status_code == 422
     assert fclient.get(f"{API}/projects/{pid}/jobs/job-nope").status_code == 404
 
 
@@ -394,7 +397,7 @@ def test_the_advice_route_answers_for_a_project_and_checks_the_kind(fclient, fil
 
 
 def test_the_saved_server_and_its_nodes(tmp_path):
-    """The Studio keeps one Recce server (mode 600) and relays the node view and its actions."""
+    """The default Recce server (mode 600), the node view and the actions relayed to it."""
     import os
 
     seen = []
@@ -425,7 +428,7 @@ def test_the_saved_server_and_its_nodes(tmp_path):
     app = make_app(tmp_path, server_client_factory=factory)
     with TestClient(app, headers=AUTH) as c:
         assert c.get(f"{API}/server").json() == {"server": None}
-        assert c.get(f"{API}/nodes").status_code == 409
+        assert c.get(f"{API}/nodes").json()["servers"] == []
         body = {"server": "http://srv:8711/", "token": stand_in}
         saved = c.post(f"{API}/server", json=body).json()
         assert saved == {
@@ -436,17 +439,16 @@ def test_the_saved_server_and_its_nodes(tmp_path):
         }
         stored = tmp_path / "home" / "server.json"
         assert oct(os.stat(stored).st_mode & 0o777) == "0o600"
-        assert c.get(f"{API}/nodes").json()["nodes"][0]["name"] == "x3"
+        assert c.get(f"{API}/nodes").json()["servers"][0]["nodes"][0]["name"] == "x3"
         assert c.post(f"{API}/nodes/abc/pause").status_code == 200
         assert c.post(f"{API}/nodes/abc/reboot").status_code == 404
         assert c.delete(f"{API}/nodes/abc").json() == {"unpaired": True}
         assert ("POST", "nodes/abc/pause") in seen and ("DELETE", "nodes/abc") in seen
 
 
-def test_a_full_pass_uses_the_saved_server_when_none_is_given(fclient, filled):
+def test_a_full_pass_needs_a_linked_server(fclient, filled):
     assert fclient.post(f"{API}/projects/{filled}/full-pass", json={}).status_code == 409
-    body = {"server": SERVER, "token": SERVER_TOKEN}
-    fclient.post(f"{API}/server", json=body)
+    link(fclient)
     job = wait_for(
         fclient,
         filled,

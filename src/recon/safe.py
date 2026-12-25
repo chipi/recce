@@ -62,3 +62,9 @@ def resolve_within(root: Path, relative: str | Path) -> Path:
 def is_sha256(text: object) -> bool:
     """A SHA-256 as `hashlib` writes it: 64 lower-case hexadecimal digits."""
     return isinstance(text, str) and _SHA256.fullmatch(text) is not None
+
+
+def errors_without_input(errors: list[dict]) -> list[dict]:
+    """Validation errors as they may be answered: where and what, never the value sent, which may
+    be a token or a password."""
+    return [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in errors]
