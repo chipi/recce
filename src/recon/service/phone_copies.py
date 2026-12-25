@@ -372,9 +372,11 @@ _making: dict[Path, _Making] = {}
 _failed: dict[Path, str] = {}
 
 
-def _staging_base() -> str | None:
-    # Not tempfile.tempdir, which the Studio keeps on the catalog's disk (as recon.decode).
-    return os.environ.get("TMPDIR") or os.environ.get("TEMP") or None
+def _staging_base() -> str:
+    # Never Python's own temporary folder: the Studio keeps that on the catalog's disk, and asking
+    # for it (`tempfile.gettempdir()`) sets it for the whole process.
+    named = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    return named or "/tmp"  # noqa: S108 - a folder of our own is made inside, mode 0700
 
 
 class _Making:
@@ -453,7 +455,7 @@ def _sweep_staging() -> None:
     """The folders a Studio that was killed left behind; its children ended with it."""
     if sys.platform == "win32":  # there, signal 0 is not a question
         return
-    for folder in Path(_staging_base() or tempfile.gettempdir()).glob(f"{_STAGING}*"):
+    for folder in Path(_staging_base()).glob(f"{_STAGING}*"):
         pid = folder.name.removeprefix(_STAGING).split("-")[0]
         if not pid.isdigit():
             continue

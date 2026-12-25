@@ -500,3 +500,18 @@ def test_a_photographs_pass_keeps_its_own_line(studio):
     finished_pass(app, pid, kinds=("mesh",))
     got = client.get(f"{API}/projects/{pid}/phone").json()
     assert got["photographs"]["placed"] == 1 and got["line"] is None
+
+
+def test_the_staging_folder_is_never_pythons_own_temporary_folder(tmp_path, monkeypatch):
+    """On Linux no TMPDIR is set: asking Python for its folder would set it for the process, and
+    the Studio keeps that one on the open catalog's disk."""
+    import tempfile
+
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    assert phone_copies._staging_base() == "/tmp"  # noqa: S108
+    phone_copies._sweep_staging()
+    assert tempfile.tempdir is None
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "catalog" / ".uploads" / "tmp"))
+    assert phone_copies._staging_base() == "/tmp"  # noqa: S108
