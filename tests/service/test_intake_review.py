@@ -5,8 +5,10 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from concurrent.futures import CancelledError
@@ -743,3 +745,59 @@ def test_an_archive_cannot_point_a_set_aside_row_outside_its_folder(
     client.delete(f"{API}/projects/{project}", params={"confirm": name}).raise_for_status()
     got = client.post(f"{API}/projects/import-archive", files={"file": ("p.zip", tampered)})
     assert got.status_code == 422 and "set-aside" in got.json()["detail"], got.text
+
+
+# the decoder's own folder (CI on Linux, where no TMPDIR is set)
+
+
+@pytest.fixture
+def no_tmpdir(monkeypatch):
+    """As on a Linux machine: the only temporary folder named is Python's own, which the Studio
+    keeps on the open catalog's disk."""
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    decode.shutdown()
+    yield
+    decode.shutdown()
+
+
+def a_picture(tmp_path) -> Path:
+    path = tmp_path / "picture.jpg"
+    path.write_bytes(shot(1))
+    return path
+
+
+def test_the_decoder_works_in_no_catalogs_folder(client, project, app, tmp_path, no_tmpdir):
+    path = a_picture(tmp_path)
+    assert decode.call(importing.read_header, path)
+    other = {"name": "B", "path": str(tmp_path / "second")}
+    client.post(f"{API}/catalogs", json=other).raise_for_status()
+    listed = client.get(f"{API}/catalogs").json()["catalogs"]
+    client.post(f"{API}/catalogs/{listed[-1]['id']}/open").raise_for_status()
+    decode.shutdown()  # the next call starts a worker, with the other catalog open
+    assert decode.call(importing.read_header, path)
+    for catalog in (tmp_path / "projects", tmp_path / "second"):
+        assert list(catalog.rglob("recce-decode-*")) == []
+
+
+def test_a_temporary_folder_that_went_away_stops_no_decode(tmp_path, monkeypatch, no_tmpdir):
+    gone = tmp_path / "catalog" / ".uploads" / "tmp"
+    gone.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(gone))
+    decode.isolate()
+    path = a_picture(tmp_path)
+    assert decode.call(importing.read_header, path)
+    shutil.rmtree(tmp_path / "catalog")
+    decode.shutdown()
+    assert decode.call(importing.read_header, path)
+
+
+def test_a_worker_whose_folder_went_is_started_again(tmp_path, no_tmpdir):
+    decode.isolate(scratch=tmp_path / "scratch")
+    path = a_picture(tmp_path)
+    assert decode.call(importing.read_header, path)
+    [first] = (tmp_path / "scratch").iterdir()
+    shutil.rmtree(tmp_path / "scratch")
+    assert decode.call(importing.read_header, path)
+    [second] = (tmp_path / "scratch").iterdir()
+    assert second.name != first.name

@@ -1,4 +1,5 @@
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,9 @@ def studio_home_under_tmp(tmp_path, monkeypatch) -> Path:
     """A test never reads or writes this machine's Studio home or projects folder."""
     # A Studio made by a test turns the decode worker on for the process: off again after it.
     monkeypatch.setattr(decode, "_isolated", False)
+    monkeypatch.setattr(decode, "_scratch", None)
+    # A Studio a test leaves frozen never restores Python's temporary folder.
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
     home = tmp_path / "home"
     monkeypatch.setenv("RECCE_STUDIO_HOME", str(home))
     # Everything the code writes by default (an agent's cache and task folders, a server's

@@ -1101,7 +1101,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
     presets = develop_api.PresetStore(catalogs.home)
     workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
-    decode.isolate()  # a hostile file must not take the Studio with it
+    # A hostile file must not take the Studio with it.
+    decode.isolate(scratch=catalogs.home / "decode")
     auth = Auth(catalogs.home / "tokens.json", launch_token, clock)
     bus = EventBus()
     factory = preview_factory or default_preview_factory

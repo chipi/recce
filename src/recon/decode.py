@@ -63,11 +63,32 @@ class DecodeUnavailableError(RuntimeError):
 
 
 _isolated = False
+_scratch: Path | None = None
 
 
-def isolate(on: bool = True) -> None:
-    global _isolated
-    _isolated = on
+def isolate(on: bool = True, scratch: Path | None = None) -> None:
+    """`scratch` is where a worker's folder is made: the Studio's home. Never a catalog, whose
+    caches a move carries off and whose disk may be away."""
+    global _isolated, _scratch
+    _isolated, _scratch = on, scratch
+
+
+def _system_temp() -> Path:
+    # Not `tempfile.gettempdir()`: the Studio points that at the open catalog's disk.
+    named = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    return Path(named or "/tmp")  # noqa: S108 - a folder of our own is made inside, mode 0700
+
+
+def _workdir() -> Path:
+    """A new folder for one worker, its base made if it is not there: asked at each start, so
+    that a folder removed since the last one stops nothing."""
+    if _scratch is not None:
+        try:
+            _scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return Path(tempfile.mkdtemp(prefix="recce-decode-", dir=_scratch))
+        except OSError:
+            log.warning("no folder for the decoder under %s", _scratch, exc_info=True)
+    return Path(tempfile.mkdtemp(prefix="recce-decode-", dir=_system_temp()))
 
 
 # the wire
@@ -149,9 +170,7 @@ class _Worker:
         self.since = 0.0
         self.calls = 0
         token = secrets.token_hex(16)
-        # Not under tempfile.tempdir, which the Studio keeps on the catalog's disk.
-        base = os.environ.get("TMPDIR") or os.environ.get("TEMP")
-        workdir = Path(tempfile.mkdtemp(prefix="recce-decode-", dir=base or None))
+        workdir = self.workdir = _workdir()
         with socket.create_server(("127.0.0.1", 0)) as server:
             server.settimeout(0.2)
             params = {"port": server.getsockname()[1], "token": token}
@@ -211,7 +230,8 @@ class _Worker:
 
     @property
     def alive(self) -> bool:
-        return not self.stop.is_set() and self.thread.is_alive()
+        running = not self.stop.is_set() and self.thread.is_alive()
+        return running and self.workdir.is_dir()
 
     def close(self) -> None:
         self.stop.set()
@@ -255,6 +275,7 @@ def _take(fresh: bool) -> _Worker:
             worker = _idle.pop()
         if worker.alive:
             return worker
+        worker.close()  # died, or its folder went: another is started
     try:
         return _start()
     except DecodeUnavailableError:

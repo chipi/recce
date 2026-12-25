@@ -79,8 +79,12 @@ create table if not exists history (
 );
 """
 
-# Columns added after the first catalogs were made: table -> column -> declaration.
+# Columns added after the first catalogs were made: table -> column -> declaration. A migration
+# adds a column here and nowhere else: `_add_columns` is what survives another process adding it.
 _ADDED_COLUMNS = {
+    "inventory": {"source_frame": "integer", "was": "text"},
+    "imported_files": {"edge_sha256": "text", "edge_version": "integer"},
+    "deleted_photos": {"edge_sha256": "text", "edge_version": "integer"},
     "photos": {"flag": "text", "name": "text", "taken": "text", "bytes": "integer"},
     "jobs": {"stages": "text", "server_job": "text", "workflow": "text", "warnings": "text"},
     "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
@@ -263,6 +267,8 @@ class Project:
     def init_catalog(self) -> None:
         with self.db() as conn:
             conn.executescript(_SCHEMA + inventory.SCHEMA + measure.SCHEMA + imported.SCHEMA)
+        with _migrated_lock:  # a new file may have the inode of one migrated before
+            _migrated.difference_update({k for k in _migrated if k[0] == str(self.catalog_path)})
         self._migrate()
 
     def _raise_schema(self) -> None:
@@ -281,15 +287,9 @@ class Project:
             if key in _migrated:
                 return
             with self.db() as conn:
-                _add_columns(conn)
                 conn.executescript(inventory.SCHEMA + measure.SCHEMA)
-                if "source_frame" not in {
-                    r["name"] for r in conn.execute("pragma table_info(inventory)")
-                }:
-                    conn.execute("alter table inventory add column source_frame integer")
-                if "was" not in {r["name"] for r in conn.execute("pragma table_info(inventory)")}:
-                    conn.execute("alter table inventory add column was text")
                 imported.migrate(conn)
+                _add_columns(conn)  # after the tables it adds to are there
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
             if self._repair():  # else a location is not connected: tried again at the next open

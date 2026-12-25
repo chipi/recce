@@ -73,11 +73,6 @@ def migrate(conn: sqlite3.Connection) -> None:
     inventory, which kept each deleted photograph's hash."""
     had = conn.execute("select 1 from sqlite_master where name = 'deleted_photos'").fetchone()
     conn.executescript(SCHEMA)
-    for table in ("imported_files", "deleted_photos"):
-        if "edge_sha256" not in {r[1] for r in conn.execute(f"pragma table_info({table})")}:
-            conn.execute(f"alter table {table} add column edge_sha256 text")
-        if "edge_version" not in {r[1] for r in conn.execute(f"pragma table_info({table})")}:
-            conn.execute(f"alter table {table} add column edge_version integer")
     if not had:
         conn.execute(
             "insert or ignore into deleted_photos (sha256, deleted_at)"

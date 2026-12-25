@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from pathlib import Path
 
 from recon.project import store as st
 from recon.project.store import ProjectStore
@@ -173,3 +174,56 @@ def test_an_older_project_gains_the_inventory_table_on_open(tmp_path):
     project = ProjectStore(tmp_path).get(made.id)
     with project.db() as conn:
         assert conn.execute("select count(*) from inventory").fetchone()[0] == 0
+
+
+def test_every_column_a_migration_adds_survives_another_process_adding_it_first(
+    tmp_path, monkeypatch
+):
+    project = ProjectStore(tmp_path).create("Old")
+    added = [(t, c) for t, columns in st._ADDED_COLUMNS.items() for c in columns]
+    assert {("inventory", "was"), ("inventory", "source_frame")} <= set(added)
+    assert {("deleted_photos", "edge_version"), ("imported_files", "edge_sha256")} <= set(added)
+    with project.db() as conn:
+        for table, column in added:
+            conn.execute(f"alter table {table} drop column {column}")
+    path = project.catalog_path
+    st._migrated.clear()
+    real_connect, raced = sqlite3.connect, []
+
+    class Racing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("alter table"):
+                other = real_connect(path)
+                other.execute(sql)
+                other.commit()
+                other.close()
+                raced.append((sql.split()[2], sql.split()[5]))
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(
+        st.sqlite3, "connect", lambda *a, **kw: real_connect(*a, **kw, factory=Racing)
+    )
+    ProjectStore(tmp_path).get(project.id)
+    monkeypatch.undo()
+    assert sorted(raced) == sorted(added)  # every step ran, and met a column already there
+
+
+def test_no_migration_adds_a_column_past_the_one_that_tolerates_the_race():
+    source = Path(st.__file__).parent
+    found = [
+        f"{module.name}:{number}"
+        for module in source.glob("*.py")
+        for number, line in enumerate(module.read_text().splitlines(), 1)
+        if "add column" in line.lower()
+    ]
+    assert len(found) == 1, found
+
+
+def test_a_catalog_made_anew_is_migrated_though_its_file_was_seen_before(tmp_path):
+    # Linux gives a new file the inode of the one just removed, so path and inode say nothing.
+    project = ProjectStore(tmp_path).create("Again")
+    with project.db() as conn:
+        conn.execute("alter table inventory drop column was")
+    project.init_catalog()
+    with project.db() as conn:
+        assert "was" in {r["name"] for r in conn.execute("pragma table_info(inventory)")}
