@@ -5,7 +5,10 @@
   import { api, type ImportAnswer, type ImportRun, type WorkflowSummary } from '#lib/api.ts';
   import type { InventoryCounts } from '#lib/inventory.ts';
   import InventoryLine from '#lib/InventoryLine.svelte';
-  import { sumImports } from '#lib/importing.ts';
+  import { readingVideo, sumImports } from '#lib/importing.ts';
+  import VideoResult from '#lib/VideoResult.svelte';
+  import Icon from '#lib/Icon.svelte';
+  import StopIcon from 'phosphor-svelte/lib/StopIcon';
   import ImportResult from '#lib/ImportResult.svelte';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
@@ -44,6 +47,19 @@
   );
   const running = $derived(!!started && made.some((r) => !r.row?.ended_at));
   const stored = $derived(made.reduce((n, r) => n + (r.row?.photos ?? 0), 0));
+  // A video's frames are counted only once they are taken: its run says how many.
+  const found = $derived(made.reduce((n, r) => n + (r.video ? (r.row?.import?.found ?? 0) : r.found), 0));
+  const videos = $derived(made.flatMap((r) => (r.row?.import?.video ? [r.row.import.video] : [])));
+  let stopping = $state(false);
+  async function stop() {
+    stopping = true;
+    try {
+      await api.cancelImport(info.id);
+    } catch (err) {
+      stopping = false;
+      error = `The video was not stopped: ${(err as Error).message}`;
+    }
+  }
   // The answer says what was left out at once; the runs say the rest as each one ends.
   const result = $derived.by(() => {
     const sum = sumImports(made.flatMap((r) => r.row?.import ?? []));
@@ -62,6 +78,7 @@
   });
 
   async function added(answer: ImportAnswer, again?: () => void) {
+    stopping = false;
     started = answer;
     bringBack = again && (() => ((bringBack = undefined), again()));
     await info.reload();
@@ -106,10 +123,10 @@
   <div hidden={shownSource !== 'here'}>
     <FromThisComputer projectId={info.id} {workflow} {running} onadded={added} />
   </div>
-  <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time. A photograph the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
+  <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time, and videos (MP4, MOV, M4V, MKV, AVI) up to 8 GB and 2 hours each: sharp frames of a video become photographs. A photograph or video the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
-    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
+    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length, as a video's frames, is not placed in the live view; a full pass estimates its camera from the pictures.
   </Banner>
 
   {#if error}<Banner tone="warn" ondismiss={() => (error = '')}>{error}</Banner>{/if}
@@ -127,20 +144,24 @@
   {#if started && !started.runs.length}
     <Banner tone="info">Nothing new to add.</Banner>
   {:else if started}
-    <Panel title="This import" meta={started.found + ' found'}>
+    <Panel title="This import" meta={found + ' found'}>
       <dl class="kv">
         <dt>Runs made</dt><dd>{made.length}</dd>
         <dt>Stored so far</dt><dd>{stored}</dd>
         <dt>State</dt><dd>{running ? 'importing' : 'done'}</dd>
       </dl>
-      <div class="bar" aria-hidden="true"><i style:width="{Math.min(100, (stored / Math.max(1, started.found)) * 100)}%"></i></div>
+      <div class="bar" aria-hidden="true"><i style:width="{Math.min(100, (stored / Math.max(1, found)) * 100)}%"></i></div>
+      {#each videos as v, i (i)}<div class="made"><VideoResult video={v} /></div>{/each}
+      {#if running && readingVideo(made.map((r) => r.row?.import))}
+        <div class="made"><button type="button" class="btn" disabled={stopping} onclick={stop}><Icon of={StopIcon} />{stopping ? 'Stopping' : 'Stop reading video'}</button></div>
+      {/if}
       <div class="made"><ImportResult counts={result} message={started.message} /></div>
       <div class="runs made">
         {#each made as r (r.run_id)}
           <div class="run">
             <span class="mono">{r.run_id}</span>
-            <span>{span(r)}</span>
-            <span class="mono">{r.row?.photos ?? 0} <span class="unit">of {r.found}</span></span>
+            <span>{r.video ?? span(r)}</span>
+            <span class="mono">{r.row?.photos ?? 0} <span class="unit">of {r.video ? r.row?.import?.found || (r.row?.ended_at ? 0 : '?') : r.found}</span></span>
             <span class="faint">{r.row?.ended_at ? 'done' : 'importing'}</span>
           </div>
         {/each}
@@ -158,6 +179,7 @@
             <span>{r.kind === 'capture_set' && r.device === 'import' ? 'Imported' : (r.device ?? r.kind)}</span>
             <span class="mono">{r.photos} <span class="unit">photographs</span></span>
             <span class="faint">{r.ended_at ? when(r.started_at) : 'open'}</span>
+            {#if r.import?.video && !shownAbove.has(r.run_id)}<div class="wide"><VideoResult video={r.import.video} /></div>{/if}
             {#if r.import?.stored !== undefined && !shownAbove.has(r.run_id)}<div class="wide"><ImportResult counts={r.import} /></div>{/if}
             {#if inventories[r.run_id]?.declared}<div class="wide"><InventoryLine counts={inventories[r.run_id]} /></div>{/if}
           </div>
@@ -178,6 +200,7 @@
   .runs { display: grid; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); }
   .run { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); align-items: center; }
   .run:first-child { border-top: 0; }
+  .run > span { min-width: 0; overflow-wrap: anywhere; }
   .wide { grid-column: 1 / -1; min-width: 0; }
   @media (max-width: 600px) {
     .choices { flex-direction: column; align-items: stretch; }

@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from recon import develop
+from recon import develop, limits
 from recon.project.store import atomic_write, new_id, now_iso
 
 MAX_NAME_CHARS = 200
@@ -57,6 +57,11 @@ _DENSE = (
     {"key": "resolution_level", "label": "Halvings before densifying", "type": "number",
      "default": 1},
 )  # fmt: skip
+_FRAMES = (
+    {"key": "frames_per_second", "label": "Frames a second", "type": "number", "default": 2},
+    {"key": "max_frames", "label": "Most frames from one video", "type": "number",
+     "default": 1500},
+)  # fmt: skip
 _SPLAT_SETTINGS = (
     {"key": "splat_resolution", "label": "Training size, pixels", "type": "number",
      "default": 1920},
@@ -68,18 +73,20 @@ _RANGES = {
     "resolution_level": (0, 6),
     "splat_resolution": (640, 4096),
     "splat_steps": (1000, 100000),
+    # A range given as decimals takes a decimal.
+    "frames_per_second": (0.2, 10.0),
+    "max_frames": (10, limits.VIDEO_FRAMES),
 }
 
 _STEPS = [
     _step("input", "photos", "Photographs", "Stills from a camera or card", "always", "studio"),
-    _step("input", "video", "Video", "Clips to take frames from", "optional", "studio",
-          built=False),
+    _step("input", "video", "Video", "Clips to take frames from", "optional", "studio"),
     _step("input", "phone", "Phone capture", "Photographs with depth and pose", "optional",
           "phone"),
     _step("prepare", "develop", "Develop RAW", "Colour from the originals", "optional", "studio",
           settings=_DEVELOP),
     _step("prepare", "frames", "Extract frames", "Sharp stills from video", "optional", "studio",
-          built=False),
+          settings=_FRAMES),
     _step("prepare", "groups", "Group by light", "One setting per kind of light", "always",
           "studio"),
     _step("geometry", "preview", "Live preview", "Cameras and gaps as photographs arrive",
@@ -147,8 +154,10 @@ def _value(sid: str, setting: dict, value: object) -> object:
             raise WorkflowError(f"{where} must be one of {setting['choices']}")
     elif kind == "number":
         low, high = _RANGES[key]
-        if type(value) is not int or not low <= value <= high:
-            raise WorkflowError(f"{where} must be a whole number from {low} to {high}")
+        decimal = isinstance(low, float)
+        if type(value) not in ((int, float) if decimal else (int,)) or not low <= value <= high:
+            kind_of = "number" if decimal else "whole number"
+            raise WorkflowError(f"{where} must be a {kind_of} from {low:g} to {high}")
     elif not isinstance(value, str) or not value or len(value) > MAX_TEXT_CHARS:
         raise WorkflowError(f"{where} must be text of 1 to {MAX_TEXT_CHARS} characters")
     return value
@@ -254,6 +263,7 @@ _NO_DEPTH = {
     "dense": {"on": True},
 }
 _SPLAT = {"splat": {"on": True}}
+_VIDEO_STEPS = {"video": {"on": True}, "frames": {"on": True}}
 
 
 def _develop(**settings: str) -> dict:
@@ -265,13 +275,13 @@ SYSTEM_WORKFLOWS = [
             phone={"on": True}),
     _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
     _system("action", "Action camera", "Wide-angle stills from an action camera.",
-            **_NO_DEPTH, **_SPLAT),
+            **_NO_DEPTH, **_SPLAT, **_VIDEO_STEPS),
     _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT,
             **_develop()),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
             **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
-            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"), **_VIDEO_STEPS),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
@@ -295,6 +305,16 @@ def products_and_targets(resolved: dict) -> tuple[list[str], dict[str, list[str]
 
 _RAW = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw"}
 _VIDEO = {".mp4", ".mov", ".m4v", ".insv"}
+
+
+def video_settings(workflow: dict | None) -> tuple[dict, bool]:
+    """How a video's frames are chosen under this workflow, and whether these are the defaults
+    for want of its Extract frames step: a video is taken either way."""
+    if workflow is not None:
+        step = resolve(workflow)["frames"]
+        if step["on"]:
+            return dict(step["settings"]), False
+    return {s["key"]: s["default"] for s in _FRAMES}, True
 
 
 def suggest(files: list) -> dict:

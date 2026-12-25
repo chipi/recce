@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileHasher, HASH_MAX_BYTES, itemsOf, MAX_BYTES, progressOf, unverified, retrying, sendAll, sieve, walkEntries, type Entry, type Item } from '../src/lib/uploading.ts';
+import { fileHasher, HASH_MAX_BYTES, itemsOf, MAX_BYTES, progressOf, unverified, retrying, sendAll, sieve, VIDEO_MAX_BYTES, walkEntries, type Entry, type Item } from '../src/lib/uploading.ts';
 
 const chosen = (path: string, size = 10) => ({ path, file: { name: path.split('/').pop()!, size } });
 const items = (n: number) => itemsOf(Array.from({ length: n }, (_, i) => chosen(`${i}.jpg`)));
@@ -23,8 +23,14 @@ test('only photographs are taken, and each other file says why', () => {
     ['card/._a.jpg', 'hidden'],
     ['empty.png', 'empty'],
     ['huge.dng', 'larger than 200 MB'],
-    ['notes.txt', 'not a photograph']
+    ['notes.txt', 'not a photograph or a video']
   ]);
+});
+
+test('a video is taken up to its own size', () => {
+  const { take, skipped } = sieve([chosen('GX010001.MP4', MAX_BYTES + 1), chosen('long.mov', VIDEO_MAX_BYTES + 1), chosen('GX010001.LRV')]);
+  assert.deepEqual(take.map((c) => c.path), ['GX010001.MP4']);
+  assert.deepEqual(skipped.map((s) => s.why), ['not a photograph or a video', 'larger than 8 GB']);
 });
 
 test('a dropped folder is walked to its end, part by part', async () => {

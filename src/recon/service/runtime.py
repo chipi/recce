@@ -46,6 +46,7 @@ class ProjectRuntime:
         self.lock = threading.Lock()
         self.upload_lock = threading.Lock()
         self.import_lock = threading.Lock()
+        self.import_stop = threading.Event()  # set: the running import reads no more video
         self._session_lock = threading.Lock()
         self.executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"preview-{project.id}"
@@ -543,6 +544,7 @@ class ProjectRuntime:
     def shutdown(self) -> None:
         with self._count_lock:
             self._closed = True
+            self.import_stop.set()
             if self._surface_timer is not None:
                 self._surface_timer.cancel()
         for pool in (self.placer, self.executor, self.surfacer):

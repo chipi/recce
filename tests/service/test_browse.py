@@ -139,13 +139,22 @@ def test_browsing_counts_each_folder_and_names_samples(client):
     got = client.get(f"{API}/import/browse", params={"root": card["root"], "rel": "DCIM"}).json()
     assert got["state"] == "ok" and got["parent"] == ""
     assert got["folders"] == [
-        {"name": "100CANON", "rel": "DCIM/100CANON", "photographs": 3, "raw": 1, "complete": True}
+        {
+            "name": "100CANON",
+            "rel": "DCIM/100CANON",
+            "photographs": 3,
+            "raw": 1,
+            "videos": 0,
+            "complete": True,
+        }
     ]
-    assert got["under"] == {"photographs": 3, "raw": 1, "complete": True}
+    assert got["under"] == {"photographs": 3, "raw": 1, "videos": 0, "complete": True}
     inside = client.get(
         f"{API}/import/browse", params={"root": card["root"], "rel": "DCIM/100CANON"}
     ).json()
-    assert inside["here"] == {"photographs": 3, "raw": 1} and inside["parent"] == "DCIM"
+    assert (
+        inside["here"] == {"photographs": 3, "raw": 1, "videos": 0} and inside["parent"] == "DCIM"
+    )
     assert inside["samples"] == ["IMG_0001.CR3", "IMG_0001.JPG", "IMG_0002.JPG"]
     top = client.get(f"{API}/import/browse", params={"root": card["root"]}).json()
     assert top["parent"] is None and top["rel"] == ""

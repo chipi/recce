@@ -7,7 +7,8 @@
   import { prefs, sceneTheme } from '../frame.svelte.ts';
   import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
   import { scaleBar } from '../stats.ts';
-  import { splatStands } from '../pass.ts';
+  import { fitPhoto, splatStands, standCamera } from '../pass.ts';
+  import { productStep, progressText, type Product } from '../products.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
@@ -63,7 +64,8 @@
   let fittedAt = 0;
 
   export function fit() {
-    if (!standAt(shownPhoto)) scene?.fit(true);
+    const key = shownProduct === 'splat' && shownPhoto ? fitPhoto(store.pass, store.cam(picked), picked, shownPhoto) : shownPhoto;
+    if (!standAt(key)) scene?.fit(true);
   }
   export function frame(a: [number, number, number], b: [number, number, number]) {
     scene?.frameSegment(a, b);
@@ -185,47 +187,58 @@
           .filter((p): p is { kind: string; path: string } => !!p)
       : []
   );
-  let shownProduct = $state<string | null>(null);
-  let productBusy = $state(false);
-  async function showProduct(kind: string) {
-    const p = products.find((x) => x.kind === kind);
-    if (!scene || !p || productBusy || kind === shownProduct) return;
-    productBusy = true;
+  const productNames: Record<string, string> = { mesh_textured: 'textured mesh', mesh_dense: 'dense mesh', splat: 'splat', mesh: 'plain mesh' };
+  let chosenProduct = $state<string | null>(null);
+  let drawnPath = $state<string | null>(null);
+  let failedPath = $state<string | null>(null);
+  let loading = $state.raw<{ product: Product; abort: AbortController; received: number; total: number | null; drawing: boolean } | null>(null);
+  const step = $derived(productStep(products, chosenProduct, drawnPath));
+  const shownProduct = $derived(step.drawn);
+
+  // One load at a time. A download no longer wanted is dropped; a model being drawn is not.
+  $effect(() => {
+    const next = step.load;
+    const current = loading;
+    if (!scene) return;
+    if (current) {
+      if (!current.drawing && next?.path !== current.product.path) current.abort.abort();
+    } else if (next && next.path !== failedPath) untrack(() => void load(next));
+  });
+  async function load(product: Product) {
+    const abort = new AbortController();
+    let shown = { product, abort, received: 0, total: null as number | null, drawing: false };
+    loading = shown;
     try {
-      const buf = await api.file(store.id, p.path);
-      if (kind === 'splat') await scene.setSplat(buf);
-      else {
+      const buf = await api.file(store.id, product.path, abort.signal, (received, total) => {
+        shown = { ...shown, received, total };
+        loading = shown;
+      });
+      if (abort.signal.aborted || !scene) return;
+      loading = { ...shown, drawing: true };
+      if (product.kind === 'splat') await scene.setSplat(buf);
+      else if (shownProduct) {
         await scene.swapMeshGlb(buf);
         scene.level();
+      } else {
+        await scene.setSplat(null);
+        await scene.setMeshGlb(buf);
       }
-      shownProduct = kind;
+      if (product.kind !== 'splat') meshPath = loadedMesh = product.path;
+      drawnPath = product.path;
+      takePicture(2500, true);
     } catch (err) {
-      store.error = `The ${productLabels[kind]?.toLowerCase() ?? kind} product did not load: ${(err as Error).message}`;
+      if (abort.signal.aborted) return;
+      failedPath = product.path;
+      store.error = `The ${productNames[product.kind]} did not load: ${(err as Error).message}`;
     } finally {
-      productBusy = false;
+      loading = null;
     }
   }
-  $effect(() => {
-    const path = store.fullMeshPath;
-    if (!scene || !path || meshPath === path) return;
-    meshPath = path;
-    loadedMesh = null;
-    api
-      .file(store.id, path)
-      .then(async (buf) => {
-        await scene!.setSplat(null);
-        await scene!.setMeshGlb(buf);
-      })
-      .then(() => {
-        loadedMesh = path;
-        shownProduct = products[0]?.kind ?? null;
-        takePicture(2500, true);
-      })
-      .catch((err) => {
-        meshPath = null;
-        store.error = `The full pass mesh did not load: ${(err as Error).message}`;
-      });
-  });
+  function showProduct(kind: string) {
+    chosenProduct = kind;
+    failedPath = null;
+  }
+  onMount(() => () => loading?.abort.abort());
 
   // A splat reads well only from near where a photograph was taken, so it is looked at from the
   // photograph the timeline is on, with the camera of the frame the splat was trained in.
@@ -245,6 +258,15 @@
   $effect(() => {
     const key = shownPhoto;
     untrack(() => standAt(key));
+  });
+
+  // A chosen photograph is stood at once; an orbit afterwards is the person's.
+  $effect(() => {
+    const key = picked;
+    untrack(() => {
+      if (!key || shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return;
+      if (standCamera(store.pass, store.cam(key), key)) standAt(key);
+    });
   });
 
   const bar = $derived(store.factor !== null ? scaleBar(metresPerPx * store.factor) : null);
@@ -280,9 +302,16 @@
   const coverage = $derived(layers.cameras || layers.gaps);
   const caption = $derived.by(() => {
     if (!s.received) return null;
+    const res = store.results;
     const big =
-      cursor === null ? `${store.placed.length} of ${s.received} photographs placed` : `The walk at photograph ${cursor} of ${s.received}`;
+      cursor === null ? `${res.placed} of ${res.received} photographs placed` : `The walk at photograph ${cursor} of ${s.received}`;
+    if (res.source === 'pass') {
+      const px = store.passReprojection;
+      const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean)`, meshShown ? 'the full pass mesh' : ''];
+      return { big, small: small.filter(Boolean).join(' · ') };
+    }
     const parts = [
+      res.pass === 'none' ? '' : 'Preview',
       store.byDevice ? `${store.byDevice} by the phone` : '',
       `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median)` : ''}`,
       meshShown ? 'the full pass mesh' : s.surface ? `surface from ${s.surface.views} depth maps` : ''
@@ -298,42 +327,47 @@
   <div class="canvas" bind:this={host}></div>
   {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
 
-  {#if caption && coverage}
-    <div class="caption" aria-live="polite">
-      <div class="big">{caption.big}</div>
-      <div class="small">{caption.small}</div>
+  <!-- In flow, one under the other: whatever height the toolbar takes, nothing lies beneath it. -->
+  <div class="top">
+    <div class="viewtools">
+      {@render tools?.()}
+      {#if products.length > 1}
+        <div class="seg" role="group" aria-label="Product shown">
+          {#each products as p (p.kind)}
+            <button aria-pressed={shownProduct === p.kind} disabled={loading?.drawing} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product">{productLabels[p.kind] ?? p.kind}</button>
+          {/each}
+        </div>
+      {/if}
+      <div class="seg" role="group" aria-label="Measure">
+        <button
+          aria-pressed={measurer.tool.on}
+          disabled={!measurer.available && !measurer.tool.on}
+          onclick={() => measurer.send({ type: 'toggle' })}
+          title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
+        ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
+      </div>
+      {#if onview}
+        <div class="seg" role="group" aria-label="Show on the model">
+          <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
+          <button aria-pressed={coverage} onclick={() => onview({ coverage: !coverage })} title="What was seen and what is missing: dots, gap pins, legend (V)"><Icon of={MapPin} /><span>Coverage</span></button>
+        </div>
+      {/if}
+      <div class="seg" role="group" aria-label="View">
+        <button onclick={fit} title="Fit (F)"><Icon of={CornersOut} /><span>Fit</span></button>
+        <button onclick={() => viewFrom([0, 0, 1])}>Top</button>
+        <button onclick={() => viewFrom([0, -1, 0.35])}>Front</button>
+        <button onclick={() => viewFrom([1, 0, 0.35])}>Side</button>
+      </div>
     </div>
-  {/if}
-
-  <div class="viewtools">
-    {@render tools?.()}
-    {#if products.length > 1}
-      <div class="seg" role="group" aria-label="Product shown">
-        {#each products as p (p.kind)}
-          <button aria-pressed={shownProduct === p.kind} disabled={productBusy} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product">{productLabels[p.kind] ?? p.kind}</button>
-        {/each}
+    {#if loading && scene}
+      <p class="loading" role="status">{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
+    {/if}
+    {#if caption && coverage}
+      <div class="caption" aria-live="polite">
+        <div class="big">{caption.big}</div>
+        <div class="small">{caption.small}</div>
       </div>
     {/if}
-    <div class="seg" role="group" aria-label="Measure">
-      <button
-        aria-pressed={measurer.tool.on}
-        disabled={!measurer.available && !measurer.tool.on}
-        onclick={() => measurer.send({ type: 'toggle' })}
-        title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
-      ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
-    </div>
-    {#if onview}
-      <div class="seg" role="group" aria-label="Show on the model">
-        <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
-        <button aria-pressed={coverage} onclick={() => onview({ coverage: !coverage })} title="What was seen and what is missing: dots, gap pins, legend (V)"><Icon of={MapPin} /><span>Coverage</span></button>
-      </div>
-    {/if}
-    <div class="seg" role="group" aria-label="View">
-      <button onclick={fit} title="Fit (F)"><Icon of={CornersOut} /><span>Fit</span></button>
-      <button onclick={() => viewFrom([0, 0, 1])}>Top</button>
-      <button onclick={() => viewFrom([0, -1, 0.35])}>Front</button>
-      <button onclick={() => viewFrom([1, 0, 0.35])}>Side</button>
-    </div>
   </div>
 
   {#if store.loaded && !s.received && !s.rebuilding && stored > 0 && !store.error && !meshShown}
@@ -383,10 +417,10 @@
     background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
   }
   .canvas { position: absolute; inset: 0; }
-  .caption { position: absolute; left: var(--sp-4); top: var(--sp-4); right: 340px; pointer-events: none; }
+  .top { position: absolute; left: var(--sp-4); right: var(--sp-4); top: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); pointer-events: none; z-index: 2; }
   .caption .big { font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
   .caption .small { color: var(--text-dim); margin-top: var(--sp-1); }
-  .viewtools { position: absolute; right: var(--sp-4); top: var(--sp-4); display: flex; gap: var(--sp-2); align-items: center; z-index: 2; }
+  .viewtools { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); align-items: center; pointer-events: auto; }
   .seg { display: inline-flex; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-3); padding: 2px; }
   .seg button {
     height: 24px; border: 0; background: transparent; padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim);
@@ -395,6 +429,10 @@
   .seg button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: var(--seg-shadow); }
   .seg button:hover:not(:disabled) { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
   .seg button:disabled { opacity: .5; cursor: default; }
+  .loading {
+    align-self: center; margin: 0; max-width: 100%;
+    padding: var(--sp-1) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); color: var(--text-dim); font-size: var(--fs-sm);
+  }
   .legend {
     position: absolute; left: var(--sp-4); bottom: var(--sp-4); right: 160px; margin: 0; list-style: none;
     display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--text-dim); pointer-events: none; font-size: var(--fs-sm);
@@ -405,11 +443,10 @@
   .dotk.hollow { background: none; border: 1.5px solid var(--unconfirmed); }
   .scalebar { position: absolute; right: var(--sp-4); bottom: var(--sp-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); color: var(--text-dim); pointer-events: none; }
   .scalebar div { height: 6px; border: 1px solid var(--text-dim); border-top: 0; }
-  @media (max-width: 1279px) { .caption { right: 300px; } }
   @media (max-width: 760px) {
-    .caption { right: var(--sp-4); top: 56px; }
     .caption .big { font-size: var(--fs-xl); }
-    .viewtools { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); justify-content: space-between; flex-wrap: wrap; }
+    .top { left: var(--sp-3); right: var(--sp-3); top: var(--sp-3); }
+    .viewtools { align-self: stretch; justify-content: space-between; }
     .seg button span { display: none; }
     .legend { display: none; }
   }

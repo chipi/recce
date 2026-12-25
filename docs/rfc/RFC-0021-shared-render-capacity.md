@@ -1,6 +1,6 @@
 # RFC-0021: Shared render capacity: a server several Studios use, shared nodes, and a rendering service
 
-> Status · Draft v0.2 · 2026-12-25
+> Status · Draft v0.3 · 2026-12-25
 > TA anchor · [RC-TA §components/render-agent](../adr/RC-TA.md) · §components/server
 > Related · [RFC-0004](RFC-0004-rented-agents.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -208,10 +208,25 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
 6. A phone-only user (use case 3 without a computer) needs a hosted Studio. Is that in scope here
    or its own RFC? *Its own RFC.*
 
+### Decided for the build (owner, 2026-12-25)
+
+- **One server per workflow.** A workflow names one server and all its render steps run there; a
+  step still names its nodes. A server per step (cameras here, the splat on a friend's machine)
+  waits: it needs a pass split into several jobs and results moved between servers.
+- **The owner's own Studios stay owners.** Two Studios that share the server's first token are both
+  the owner; only an invited Studio is a member.
+- **TLS before invitations.** A server invites only when it runs with a certificate, and the
+  invitation's last field is that certificate's pin. The server's TLS listener, the pin in the
+  node's and the Studio's clients, and the installer over the pinned connection come before step 2.
+- **Removing a member stops everything and deletes its data:** its tokens, its queued and running
+  jobs, its shares, and every stored result no other member also holds. The owner types the
+  member's name to confirm. A count of what was deleted stays.
+
 ### Order of work
 
 1. Members and tokens on the server (§1): a member table, a token per member, every job, blob
    reference, cache entry and share owned by a member, routes filtered by the caller.
+1a. TLS on the server, pinned by nodes and Studios.
 2. Invitations (§2): made by the owner, redeemed once by a Studio; members listed and removed.
 3. The Studio: `Invite a Studio` and the member list on Render nodes; `Join with an invitation` in
    Settings; the member's switch for the owner's access.

@@ -71,8 +71,8 @@ _PRIOR_COLUMNS = (
     "run", "photo", "position", "quaternion", "frame", "source", "sigma", "tracking_state",
 )  # fmt: skip
 _ITEM_COLUMNS = (
-    "scope", "scope_id", "item_id", "role", "bytes", "sha256", "source_sha256", "status",
-    "reason", "at",
+    "scope", "scope_id", "item_id", "role", "bytes", "sha256", "source_sha256",
+    "source_frame", "status", "reason", "at",
 )  # fmt: skip
 _RUN_COLUMNS = (
     "id", "folder", "kind", "device", "started_at", "ended_at", "notes", "pose_convention",

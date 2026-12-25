@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, textureCorners, type PassView } from '../src/lib/pass.ts';
+import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, fitPhoto, textureCorners, type PassView } from '../src/lib/pass.ts';
 import type { Camera, Gap } from '../src/lib/api.ts';
 
 // Looking along +y from (1, 2, 3), the image's top to +z: camera-to-world, columns right, down, forward.
@@ -83,4 +83,25 @@ test("a picture turned upright is turned back onto a camera that is in the store
   assert.deepEqual(textureCorners(0), [[0, 1], [1, 1], [1, 0], [0, 0]]);
   // The thumbnail was turned 90 degrees clockwise: the stored top left is now its top right.
   assert.deepEqual(textureCorners(90), [[1, 1], [1, 0], [0, 0], [0, 1]]);
+});
+
+test('a chosen photograph is stood at by the pass camera, or not at all', () => {
+  const sent = { made_at: null, stored: 2, sent: 2, placed: 1, added: 0, removed: 0, runs: [], unplaced: [{ run_id: 'r', photo_id: 'p', name: 'p' }] };
+  const posed = { ...preview, orientation: { x: 0, y: 0, z: 0, w: 1 } } as Camera;
+  const own = pass({ photographs: sent });
+  assert.deepEqual(standCamera(own, posed, 'r/000001.jpg')?.position, { x: 1, y: 2, z: 3 });
+  // The preview placed it, the pass did not: its pose is in another frame.
+  assert.equal(standCamera(own, posed, 'r/p'), null);
+  const shared = pass({ own_frame: false, photographs: sent });
+  assert.equal(standCamera(shared, posed, 'r/p'), null);
+  assert.equal(standCamera({ ...shared, photographs: null }, posed, 'r/p'), posed);
+  assert.equal(standCamera(null, posed, 'r/p'), posed);
+  assert.equal(standCamera(null, null, 'r/p'), null);
+});
+
+test('Fit in the splat goes to the chosen photograph when the pass placed it, else as before', () => {
+  const posed = { ...preview, orientation: { x: 0, y: 0, z: 0, w: 1 } } as Camera;
+  assert.equal(fitPhoto(pass(), posed, 'r/000001.jpg', 'r/last'), 'r/000001.jpg');
+  assert.equal(fitPhoto(pass(), posed, 'r/p', 'r/last'), 'r/last');
+  assert.equal(fitPhoto(pass(), null, null, 'r/last'), 'r/last');
 });

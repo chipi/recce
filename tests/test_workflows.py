@@ -8,10 +8,10 @@ from recon import workflows as wf
 
 CATALOGUE = [
     ("input", "photos", "always", "studio", None, True),
-    ("input", "video", "optional", "studio", None, False),
+    ("input", "video", "optional", "studio", None, True),
     ("input", "phone", "optional", "phone", None, True),
     ("prepare", "develop", "optional", "studio", None, True),
-    ("prepare", "frames", "optional", "studio", None, False),
+    ("prepare", "frames", "optional", "studio", None, True),
     ("prepare", "groups", "always", "studio", None, True),
     ("geometry", "preview", "optional", "studio", None, True),
     ("geometry", "sfm", "always", "node", "sfm/colmap", True),
@@ -57,6 +57,8 @@ def test_each_number_setting_carries_its_range():
         "resolution_level": (0, 6),
         "splat_resolution": (640, 4096),
         "splat_steps": (1000, 100000),
+        "frames_per_second": (0.2, 10.0),
+        "max_frames": (10, 5000),
     }
     assert all("min" not in s for s in settings if s["type"] != "number")
 
@@ -88,7 +90,7 @@ def test_resolve_fills_the_defaults():
         ({"sfm": {"settings": {"speed": 9}}}, "unknown setting"),
         ({"sfm": {"on": False}}, "cannot be switched off"),
         ({"groups": {"on": False}}, "cannot be switched off"),
-        ({"video": {"on": True}}, "not built"),
+        ({"range": {"on": True}}, "not built"),
         ({"sfm": {"nodes": []}}, "nodes"),
         ({"sfm": {"nodes": "x3"}}, "nodes"),
         ({"sfm": {"nodes": [""]}}, "nodes"),

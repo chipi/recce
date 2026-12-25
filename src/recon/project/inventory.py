@@ -8,6 +8,7 @@ file held whose sender declared no hash.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections import Counter
@@ -19,7 +20,8 @@ from recon.capture_set import sha256_file
 SCHEMA = """
 create table if not exists inventory (
   scope text not null, scope_id text not null, item_id text not null, role text not null,
-  bytes integer, sha256 text, source_sha256 text, status text not null, reason text,
+  bytes integer, sha256 text, source_sha256 text, source_frame integer,
+  status text not null, reason text,
   at text not null,
   primary key (scope, scope_id, item_id, role)
 );
@@ -32,7 +34,9 @@ SCOPES = ("run", "import", "job", "cull")
 HELD = ("verified", "duplicate", "unverified")
 _ARRIVED = (*HELD, "mismatch", "rejected")
 _COUNTED = ("rejected", "omitted", "missing", "mismatch", "dropped", "unverified")
-_COLUMNS = ("item_id", "role", "bytes", "sha256", "source_sha256", "status", "reason")
+_COLUMNS = (
+    "item_id", "role", "bytes", "sha256", "source_sha256", "source_frame", "status", "reason",
+)  # fmt: skip
 
 
 def _now() -> str:
@@ -52,7 +56,8 @@ def put(conn: sqlite3.Connection, scope: str, scope_id: str, rows: Iterable[dict
     at = _now()
     conn.executemany(
         "insert or replace into inventory (scope, scope_id, item_id, role, bytes, sha256,"
-        " source_sha256, status, reason, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " source_sha256, source_frame, status, reason, at)"
+        " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [(scope, scope_id, *(r.get(c) for c in _COLUMNS), at) for r in rows],
     )
 
@@ -103,7 +108,8 @@ def items(conn: sqlite3.Connection, scopes: tuple[str, ...], scope_id: str) -> l
             "status": r["status"],
             "at": r["at"],
         }
-        entry |= {k: r[k] for k in ("source_sha256", "reason") if r[k] is not None}
+        kept = ("source_sha256", "source_frame", "reason")
+        entry |= {k: r[k] for k in kept if r[k] is not None}
         out.append(entry)
     return out
 
@@ -131,35 +137,59 @@ def photo_files(photo: dict) -> Iterator[tuple[str, str, str | None]]:
             yield role, relative, record.get(f"{role}_sha256")
 
 
+def video_files(project) -> Iterator[dict]:
+    """The videos the project holds, as the runs that keep them say: {"run", "id", "file",
+    "sha256"}."""
+    with project.db() as conn:
+        headers = conn.execute("select id, header from runs order by rowid").fetchall()
+    for run, header in headers:
+        video = json.loads(header or "{}").get("video")
+        if isinstance(video, dict) and video.get("file") and video.get("sha256"):
+            yield {
+                "run": run,
+                "id": video["file"],
+                "file": video["file"],
+                "sha256": video["sha256"],
+            }
+
+
 def verify_files(
     project,
     progress: Callable[[int, int], None] | None = None,
     photos: list[dict] | None = None,
 ) -> dict:
-    """Every stored original, depth map and confidence map against the catalog's hash.
+    """Every stored original, depth map and confidence map against the catalog's hash; without
+    `photos`, the videos too.
 
     `progress(done, photographs)` is called after each photograph; it may raise to stop."""
+    videos = list(video_files(project)) if photos is None else []
     photos = project.photos() if photos is None else photos
     result: dict = {"checked": 0, "ok": 0, "mismatch": [], "missing": [], "unhashed": 0}
+
+    def check(where: dict, relative: str, expected: str | None) -> None:
+        path = project.stored(where["run"], relative)
+        got = None
+        if path is not None and path.is_file():
+            if expected is None:
+                result["unhashed"] += 1
+                return
+            got = sha256_file(path)
+        result["checked"] += 1
+        if got is None:
+            result["missing"].append(where)
+        elif got != expected:
+            result["mismatch"].append({**where, "expected": expected, "got": got})
+        else:
+            result["ok"] += 1
+
     for done, photo in enumerate(photos, 1):
         for role, relative, expected in photo_files(photo):
-            where = {"run": photo["run"], "id": photo["id"], "role": role}
-            path = project.stored(photo["run"], relative)
-            got = None
-            if path is not None and path.is_file():
-                if expected is None:
-                    result["unhashed"] += 1
-                    continue
-                got = sha256_file(path)
-            result["checked"] += 1
-            if got is None:
-                result["missing"].append(where)
-            elif got != expected:
-                result["mismatch"].append({**where, "expected": expected, "got": got})
-            else:
-                result["ok"] += 1
+            check({"run": photo["run"], "id": photo["id"], "role": role}, relative, expected)
         if progress is not None:
             progress(done, len(photos))
+    for video in videos:
+        where = {"run": video["run"], "id": video["id"], "role": "video"}
+        check(where, video["file"], video["sha256"])
     return result
 
 
@@ -170,7 +200,7 @@ def record_verification(project, result: dict) -> None:
         bad[e["run"], e["id"], e["role"]] = ("mismatch", f"the file on disk hashes to {e['got']}")
     hashes = {
         (p["run"], p["id"], role): sha for p in project.photos() for role, _, sha in photo_files(p)
-    }
+    } | {(v["run"], v["id"], "video"): v["sha256"] for v in video_files(project)}
     with project.db() as conn:
         headers = dict(conn.execute("select id, header from runs").fetchall())
         # What a check before this one found wrong and is whole again.

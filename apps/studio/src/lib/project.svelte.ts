@@ -6,6 +6,7 @@ import type { Scale } from './measure.ts';
 import { fromEngine, isMetric, median, stat } from './stats.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 import { drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
+import { results, sourceLabel, type Source } from './results.ts';
 
 export class ProjectStore {
   readonly id: string;
@@ -17,6 +18,9 @@ export class ProjectStore {
   /** The full pass's cameras and frame; null without a full pass. */
   pass = $state.raw<PassView | null>(null);
   name = $state('');
+  /** What the person chose to read the panel's numbers from; null takes the full pass when current. */
+  chosenSource = $state<Source | null>(null);
+  private receivedAtPass = $state(0);
   connected = $state(false);
   loaded = $state(false);
   error = $state('');
@@ -52,6 +56,31 @@ export class ProjectStore {
     if (this.datasheet?.kind !== 'full') return null;
     return fullMeshProduct(this.datasheet.products)?.path ?? null;
   });
+
+  /** Every placement number on the page, from one source. */
+  readonly results = $derived(
+    results(
+      {
+        received: this.s.received,
+        placed: this.placed.length,
+        byDevice: this.byDevice,
+        confirmed: this.confirmed.length,
+        reprojection: this.reprojection,
+        runs: this.perRun,
+        unplaced: this.unplacedHeld
+      },
+      this.pass?.photographs ?? null,
+      this.chosenSource,
+      Math.max(0, this.s.received - this.receivedAtPass)
+    )
+  );
+  readonly sourceLabel = $derived(sourceLabel(this.results.source, this.pass?.photographs?.made_at));
+  /** The mean the pass's datasheet states; the preview's is a median over its photographs. */
+  readonly passReprojection = $derived.by(() => {
+    const px = (this.datasheet?.sfm as { reprojection_px?: unknown } | undefined)?.reprojection_px;
+    return typeof px === 'number' ? px : null;
+  });
+  readonly passTriangles = $derived((this.datasheet?.mesh as { triangles?: number } | undefined)?.triangles ?? null);
 
   // What the Live view draws: the preview's, or a photo-only pass's in that pass's frame.
   readonly ownPass = $derived(ownPass(this.pass));
@@ -145,6 +174,7 @@ export class ProjectStore {
       sheet = null;
     }
     await this.loadScale();
+    this.receivedAtPass = this.s.received;
     this.pass = pass;
     this.datasheet = sheet;
   }

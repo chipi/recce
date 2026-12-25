@@ -274,6 +274,10 @@ class Project:
                             if "duplicate column" not in str(exc):
                                 raise
                 conn.executescript(inventory.SCHEMA + measure.SCHEMA)
+                if "source_frame" not in {
+                    r["name"] for r in conn.execute("pragma table_info(inventory)")
+                }:
+                    conn.execute("alter table inventory add column source_frame integer")
                 imported.migrate(conn)
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
@@ -563,10 +567,12 @@ class Project:
         scope: str = "run",
         statuses: dict[str, str] | None = None,
         read_back: bool = False,
+        source: tuple[str, int] | None = None,
     ) -> dict:
         """Write one original, its catalog rows and its inventory items, all on disk when this
         returns; the caller has checked for duplicates. `statuses` says by role what the sender's
-        hash showed; `read_back` compares the copy with `sha256` before it counts."""
+        hash showed; `read_back` compares the copy with `sha256` before it counts. `source` is the
+        video's sha256 and the frame's index of a photograph taken from a video."""
         name = f"{idx:06d}.{ext}"
         rdir = self.run_dir(run_id)
         files = {"image": (f"images/{name}", image)}
@@ -609,6 +615,8 @@ class Project:
             )
             for role, (_, data) in files.items()
         ]
+        if source:
+            stored[0] |= {"source_sha256": source[0], "source_frame": source[1]}
         with self.db(durable_commit=True) as conn:
             inventory.settle(conn, run_id, stored)
             inventory.put(conn, scope, run_id, stored)

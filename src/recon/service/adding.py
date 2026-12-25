@@ -111,7 +111,7 @@ class _Held:
         return {sha}
 
 
-class _Twins:
+class Twins:
     """Files of one set with the same bytes, read in full only when size and edges agree."""
 
     def __init__(self, hashes: dict[Path, str] | None) -> None:
@@ -147,7 +147,7 @@ def sort_files(
     files are a sender's staged copies, whose names and times say nothing."""
     held = _Held(project)
     out = Sorted(gone=held.gone)
-    twins = _Twins(hashes)
+    twins = Twins(hashes)
     learned: list[tuple[imported.Key, str, str | None]] = []
     for path in files:
         if hashes is not None:

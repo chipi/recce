@@ -69,7 +69,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | The capture queue goes on when the app leaves the front: it hands what is unsent to the background uploader and takes it back on return | built (12 tests with a stand-in transport); open: seen on the owner's phone, locked and with another app in front |
 | Phone feedback, a few and no clutter: warn on a blurred frame; ask for a second height during the walk | open |
 | Phone feedback: small previews of the photographs just taken; the model building on the phone | later |
-| Phone: record video and take frames | later (with the frames step) |
+| Phone: record video and take frames | later (the Studio takes frames from a video; the phone sends none) |
 | A new build on the owner's phone; the X3 Studio updated; instructions for the RAW test | part: a signed build of e58ed75 installed on the phone; open: the build with the background uploader, the X3 Studio, the instructions |
 
 ## Storage and settings (owner, 2026-12-24)
@@ -95,7 +95,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Icons and colour before words: the Develop panel | done; the rest of the UI as one design pass | 
 | Develop: white balance in Kelvin with tint and a neutral picker; tone curve; HSL; highlights, shadows, whites, blacks; collapsible sections that remember what is open | doing |
 | Develop: load a preset from a Lightroom sidecar or a developed photograph | done for the basics and colour grading; curves and HSL with the engine work |
-| Phone: Add video (with the Extract frames step) | open |
+| Phone: Add video (with the Extract frames step) | open (the Studio side is built: `POST .../uploads/{id}/videos`) |
 
 ## Robustness and observability
 
@@ -114,7 +114,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Develop: the engine (recipes, group white balance and exposure, presets) | done |
 | Develop: RAW at import, renditions, the panel, presets store | doing |
 | Develop: the look in texturing, Lightroom XMP and LUT import, light groups from EXIF, vignetting, a clean timing | part: the look reaches the texture and the splat, Lightroom XMP import is done; the rest open |
-| Video frames from GoPro and other clips, chosen by sharpness and motion | open |
+| Video frames from GoPro and other clips, chosen by sharpness and motion | built in the Studio: folder and browser import, the Extract frames step, MP4, MOV, M4V, MKV, AVI; open: real GoPro, DJI and iPhone files, and a full pass of frames from one |
 | Camera grouping from EXIF (body, lens, size); wide and fisheye lenses | done: grouped by body, lens, focal length and size, fisheye model for action cameras; open: a real capture from such a camera |
 | GoPro (13 Pro and others), DJI, Insta360, Nikon, Sony, Fuji tested | blocked: the owner's sets (S5) |
 | Stereo depth cameras (OAK-D Lite, RealSense D435f): a Depth camera input and workflow; poses from the photographs, scale and fused mesh from the depth; set S6 | open (plan: cameras, scale, print, section 6) |

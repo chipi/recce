@@ -387,7 +387,7 @@ export class StudioScene {
     // Matched points stand in for the surface until there is one.
     this.points.visible = l.points || (!this.surface && !this.mesh);
     if (this.surface) this.surface.visible = l.surface && !this.mesh;
-    if (this.mesh) this.mesh.visible = l.surface;
+    if (this.mesh) this.mesh.visible = l.surface && !this.splat;
     this.markerGroup.visible = l.cameras;
     this.photoGroup.visible = l.cameras;
     this.gapGroup.visible = l.gaps;
@@ -985,7 +985,7 @@ export class StudioScene {
       this.splat.remove();
       this.splat = null;
     }
-    if (this.mesh) this.mesh.visible = !buf && this.layers.surface;
+    if (this.mesh) this.mesh.visible = this.layers.surface;
     if (!buf) return;
     const GS = await import('@mkkellogg/gaussian-splats-3d');
     const url = URL.createObjectURL(new Blob([buf]));
@@ -997,6 +997,7 @@ export class StudioScene {
     }
     // Brush trains in the model's own frame, which is the scene's (z up): no turn, unlike glTF.
     this.scene.add(viewer);
+    if (this.mesh) this.mesh.visible = false;
     this.splat = {
       object: viewer,
       remove: () => {

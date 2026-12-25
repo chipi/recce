@@ -1,12 +1,14 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
 import { parseFrame, splitFrames } from './sse.ts';
+import { isVideo } from './uploading.ts';
 
 export const API_BASE: string =
   (typeof import.meta.env !== 'undefined' ? (import.meta.env.VITE_API_BASE as string | undefined) : undefined) ?? '/api/v1';
@@ -397,6 +399,19 @@ export interface ImportCounts {
   /** Left out by the limit of one import. */
   not_imported?: number;
   unreadable_folders?: number;
+  /** Only on the run of a video's frames. */
+  video?: VideoRead;
+}
+
+export interface VideoRead {
+  name: string;
+  state: 'waiting' | 'copying' | 'reading' | 'storing' | 'done' | 'cancelled' | 'refused' | 'failed';
+  looked: number;
+  kept: number;
+  settings: { frames_per_second: number; max_frames: number };
+  /** The workflow has Extract frames off: the settings are the defaults. */
+  defaults: boolean;
+  reason?: string;
 }
 
 /** `run_id` is absent when nothing was new: `found` is then 0 and `runs` empty. */
@@ -412,6 +427,8 @@ export type PairedPhone = { id: string; client_name: string; paired_at: number |
 export interface ImportRun {
   run_id: string;
   found: number;
+  /** The video this run takes its frames from; its `found` is 0 in the answer. */
+  video?: string;
   /** Capture times on the camera's own clock, without a zone. */
   captured?: { from: string; to: string };
   /** The run of photographs that carry no capture time. */
@@ -428,6 +445,7 @@ export interface ImportPlace {
   state?: 'unreadable';
   photographs?: number;
   raw?: number;
+  videos?: number;
 }
 
 export interface BrowseAnswer {
@@ -436,10 +454,12 @@ export interface BrowseAnswer {
   path: string;
   parent: string | null;
   state: 'ok' | 'waiting_permission' | 'unreadable';
-  here: { photographs: number; raw: number };
-  under: { photographs: number; raw: number; complete: boolean };
-  folders: { name: string; rel: string; photographs: number; raw: number; complete: boolean }[];
+  here: { photographs: number; raw: number; videos?: number };
+  under: { photographs: number; raw: number; videos?: number; complete: boolean };
+  folders: { name: string; rel: string; photographs: number; raw: number; videos?: number; complete: boolean }[];
   samples: string[];
+  /** The videos in this folder itself; the duration where the container says it. */
+  videos?: { name: string; duration_s?: number }[];
   truncated: boolean;
 }
 
@@ -675,6 +695,8 @@ export const api = {
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
   permissionsDue: () => request<{ ask: boolean }>('/import/permissions'),
+  /** No more video is read; what is stored stays. */
+  cancelImport: (id: string) => request<{ cancelling: boolean }>(`/projects/${id}/import/cancel`, { method: 'POST' }),
   askPermissions: (skip = false) => request<{ places: { label: string; state: PermissionState }[] }>('/import/permissions', json({ skip })),
   startUpload: (id: string, body: { device: string; workflow?: { id: string }; items: { index: number; name: string; bytes: number }[] }) =>
     request<{ run_id: string }>(`/projects/${id}/uploads`, json(body)),
@@ -686,7 +708,7 @@ export const api = {
     if (sha256) form.append('sha256', sha256);
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open('POST', `${API_BASE}/projects/${id}/uploads/${enc(upload)}/files`);
+      x.open('POST', `${API_BASE}/projects/${id}/uploads/${enc(upload)}/${isVideo(name) ? 'videos' : 'files'}`);
       for (const [key, value] of Object.entries(authHeaders())) x.setRequestHeader(key, value);
       x.upload.onprogress = (e) => progress(e.loaded);
       x.onerror = () => reject(new ApiError(0, 'the Studio did not answer'));
@@ -808,13 +830,13 @@ export const api = {
     if (res.status === 401) auth.refused();
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
-  async file(id: string, path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  async file(id: string, path: string, signal?: AbortSignal, progress?: Progress): Promise<ArrayBuffer> {
     const res = await fetch(`${API_BASE}/projects/${id}/files/${path.split('/').map(enc).join('/')}`, {
       headers: authHeaders(),
       signal
     });
     if (!res.ok) await fail(res);
-    return res.arrayBuffer();
+    return progress ? readBytes(res, progress) : res.arrayBuffer();
   }
 };
 

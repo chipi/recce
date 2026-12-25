@@ -25,6 +25,7 @@ _PHOTOGRAPHS = {
     "/api/v1/develop/presets/import",
 }
 _ARCHIVE = "/api/v1/projects/import-archive"
+_VIDEO = "/api/v1/projects/{project_id}/uploads/{upload_id}/videos"
 # A run's ledger: three items a photograph, each an id, a hash and a size.
 _END = "/api/v1/projects/{project_id}/runs/{run_id}/end"
 LEDGER_BODY_BYTES = limits.PHOTOGRAPHS * 3 * 220
@@ -64,12 +65,15 @@ class Gate:
     def _cap(self, template: str | None) -> int:
         if template in _PHOTOGRAPHS:
             return limits.PHOTOGRAPH_BYTES + limits.MULTIPART_MARGIN_BYTES
-        if template == _ARCHIVE:
+        if template in (_ARCHIVE, _VIDEO):
             try:
                 free = shutil.disk_usage(self.catalog_root()).free
             except OSError:  # its disk is out: the route says so, to a small body
                 return limits.JSON_BODY_BYTES
-            return max(free - limits.FREE_RESERVE_BYTES, 0)
+            room = max(free - limits.FREE_RESERVE_BYTES, 0)
+            if template == _VIDEO:
+                return min(room, limits.VIDEO_BYTES + limits.MULTIPART_MARGIN_BYTES)
+            return room
         if template == _END:
             return LEDGER_BODY_BYTES
         return limits.JSON_BODY_BYTES

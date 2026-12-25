@@ -4,7 +4,10 @@
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import { heldKey, runVar } from '../model.ts';
+  import type { Source } from '../results.ts';
   import Panel from '../ui/Panel.svelte';
+  import Segmented from '../ui/Segmented.svelte';
+  import Warning from 'phosphor-svelte/lib/WarningIcon';
   import Icon from '../Icon.svelte';
   import Eye from 'phosphor-svelte/lib/EyeIcon';
   import EyeSlash from 'phosphor-svelte/lib/EyeSlashIcon';
@@ -34,6 +37,11 @@
       };
     });
   });
+  const res = $derived(store.results);
+  const full = $derived(res.source === 'pass');
+  const shownRuns = $derived(
+    full ? res.runs.map((r) => ({ id: r.id, i: Math.max(0, store.s.runs.indexOf(r.id)), stored: r.of ?? 0, placed: r.placed, confirmed: 0, imported: false })) : runRows
+  );
   const s = $derived(store.s);
   const ms = (x: number) => String(Math.round(x));
   const rows = $derived.by(() => {
@@ -51,7 +59,7 @@
   });
 </script>
 
-<Panel title="Layers">
+<Panel title="Layers" meta={store.pass ? (store.ownPass ? 'Full pass' : 'Preview') : ''}>
   {#each rows as r (r.key)}
     <button class={['row', !layers[r.key] && 'off']} onclick={() => (layers = { ...layers, [r.key]: !layers[r.key] })} aria-pressed={layers[r.key]}>
       <span class="sw" style:background={r.swatch}></span><span class="label">{r.label}</span>
@@ -62,27 +70,51 @@
   {#if store.gapView.hidden}<p class="note">Gaps are shown in the preview only</p>{/if}
 </Panel>
 
-<Panel title="Runs" meta={String(runRows.length)}>
-  {#each runRows as r (r.id)}
-    <div class="row static" title="{r.stored} stored, {r.placed} placed, {r.confirmed} confirmed by the images{r.imported ? '; imported' : ''}">
+{#if res.pass !== 'none'}
+  <Panel title="Numbers from">
+    {#if res.pass === 'current'}
+      <Segmented
+        label="Numbers from"
+        options={[{ id: 'pass', label: 'Full pass' }, { id: 'preview', label: 'Preview' }]}
+        value={res.source}
+        onchange={(id) => (store.chosenSource = id as Source)}
+      />
+      <p class="note source">{store.sourceLabel}</p>
+    {:else}
+      <p class="source"><span class="chip small warn"><Icon of={Warning} on />Preview</span></p>
+      <p class="note">{res.note}</p>
+    {/if}
+  </Panel>
+{/if}
+
+<Panel title="Runs" meta={String(shownRuns.length)}>
+  {#each shownRuns as r (r.id)}
+    <div class="row static" title={full ? `${r.stored} given to the full pass, ${r.placed} placed` : `${r.stored} stored, ${r.placed} placed, ${r.confirmed} confirmed by the images${r.imported ? '; imported' : ''}`}>
       <span class="sw round" style:background={runVar(r.i)}></span>
       <span class="mono">{r.id}</span>
-      <span class="sub end">{r.placed} / {r.stored} placed{r.confirmed ? ` · ${r.confirmed} confirmed` : ''}</span>
+      <span class="sub end"><span>{r.placed} / {r.stored} placed</span>{#if r.confirmed}<span>&nbsp;· {r.confirmed} confirmed</span>{/if}</span>
     </div>
   {:else}
     <p class="note">No run yet. A run starts when the phone sends its first photograph, or with an import.</p>
   {/each}
 </Panel>
 
-<Panel title="Photographs">
+<Panel title="Photographs" meta={full ? 'Full pass' : 'Preview'}>
   <dl class="kv">
-    <dt>Received</dt><dd>{s.received}</dd>
-    {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd>{store.byDevice}</dd>{/if}
-    <dt>Confirmed by the images</dt><dd>{store.confirmed.length}</dd>
-    <dt>Reprojection error, median</dt><dd>{#if store.reprojection === null}<span class="unit">none yet</span>{:else}{store.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
-    {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}
-    <dt>Surface</dt><dd>{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
-    {#if s.surface?.triangles}<dt>Triangles</dt><dd>{s.surface.triangles.toLocaleString()}</dd>{/if}
+    <dt>Received</dt><dd>{res.received}</dd>
+    {#if full}
+      <dt>Placed</dt><dd>{res.placed}</dd>
+      {#if res.received > res.placed + res.unplaced.length}<dt>Not in the pass</dt><dd>{res.received - res.placed - res.unplaced.length}</dd>{/if}
+      <dt>Reprojection error, mean</dt><dd>{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      {#if store.passTriangles}<dt>Mesh triangles</dt><dd>{store.passTriangles.toLocaleString()}</dd>{/if}
+    {:else}
+      {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd>{res.byDevice}</dd>{/if}
+      <dt>Confirmed by the images</dt><dd>{res.confirmed}</dd>
+      <dt>Reprojection error, median</dt><dd>{#if res.reprojection === null}<span class="unit">none yet</span>{:else}{res.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}
+      <dt>Surface</dt><dd>{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
+      {#if s.surface?.triangles}<dt>Triangles</dt><dd>{s.surface.triangles.toLocaleString()}</dd>{/if}
+    {/if}
   </dl>
 </Panel>
 
@@ -96,11 +128,18 @@
   {#if store.mockMode}<p class="note">Mock mode: VGA frames understate HEIC cost; these are not the engine's numbers.</p>{/if}
 </Panel>
 
-{#if store.unplacedHeld.length}
-  <Panel title="Not placed" meta={String(store.unplacedHeld.length)}>
+{#if res.unplaced.length}
+  <Panel title="Not placed" meta={String(res.unplaced.length)}>
+    {#if full}
+      <p class="note source"><a href={`/projects/${store.id}/library?show=unplaced`}>Show them in the Library</a></p>
+    {/if}
     <ul class="held">
-      {#each store.unplacedHeld as h (heldKey(h))}
-        <li><span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span><span class="faint" title={h.detail}>{h.reason.replaceAll('_', ' ')}</span></li>
+      {#each res.unplaced as h (heldKey(h))}
+        <li>
+          <span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span>
+          {#if h.reason}<span class="faint" title={h.detail}>{h.reason.replaceAll('_', ' ')}</span>
+          {:else if h.name && h.name !== h.photo_id}<span class="faint name">{h.name}</span>{/if}
+        </li>
       {/each}
     </ul>
   </Panel>
@@ -115,6 +154,9 @@
   .row:hover { background: var(--bg-hover); }
   .row.static { cursor: default; }
   .row.static:hover { background: transparent; }
+  /* The counts take a line of their own where they do not fit beside the run: nothing is cut off. */
+  .row.static { height: auto; min-height: 28px; flex-wrap: wrap; row-gap: 0; }
+  .row.static .sub { display: flex; flex-wrap: wrap; justify-content: flex-end; overflow: visible; }
   .row.off { color: var(--text-faint); }
   .label { overflow: hidden; text-overflow: ellipsis; }
   .sw { width: 10px; height: 10px; border-radius: var(--r-1); flex: none; }
@@ -126,4 +168,6 @@
   .row.off .eye { opacity: .5; }
   .held { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
   .held li { display: grid; gap: 2px; }
+  .name { overflow-wrap: anywhere; }
+  .source { margin-top: var(--sp-2); }
 </style>

@@ -332,7 +332,7 @@
                   {#each choiceOptions(f, String(value)) as c (c)}<option value={c}>{c || 'None'}</option>{/each}
                 </select>
               {:else}
-                <input class="input" type={f.type === 'number' ? 'number' : 'text'} step={num ? 1 : undefined} min={num?.min} max={num?.max} {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
+                <input class="input" type={f.type === 'number' ? 'number' : 'text'} step={num ? (Number.isInteger(num.min) ? 1 : 'any') : undefined} min={num?.min} max={num?.max} {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
                 {#if num?.hint}<small class="faint">{num.hint}</small>{/if}
               {/if}
             </label>

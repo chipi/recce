@@ -11,7 +11,7 @@
   const mesh = $derived(sheet?.mesh as { triangles?: number; unit?: string } | undefined);
 </script>
 
-<Panel title="Datasheet" meta={sheet?.kind === 'full' ? 'full pass' : sheet ? 'preview' : ''}>
+<Panel title="Datasheet" meta={sheet?.kind === 'full' ? (store.results.pass === 'stale' ? 'full pass, out of date' : 'full pass') : sheet ? 'preview' : ''}>
   {#if sheet}
     {#if store.scale?.statement ?? sheet.scale?.statement}<p class="statement">{store.scale?.statement ?? sheet.scale?.statement}</p>{/if}
     <dl class="kv">

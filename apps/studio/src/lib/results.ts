@@ -1,0 +1,91 @@
+// Which result the Live page's numbers come from: the finished full pass when it is current, else
+// the preview. Every count on the page reads this one answer, so that no two can disagree.
+
+export interface PassPhotographs {
+  made_at: string | null;
+  /** Photographs the project holds. */
+  stored: number;
+  sent: number;
+  placed: number;
+  added: number;
+  removed: number;
+  runs: { run_id: string; sent: number; placed: number }[];
+  unplaced: { run_id: string; photo_id: string; name: string }[];
+}
+
+export interface Unplaced {
+  run_id?: string;
+  photo_id: string;
+  name?: string;
+  reason?: string;
+  detail?: string;
+}
+
+export interface PreviewCounts {
+  received: number;
+  placed: number;
+  byDevice: number;
+  confirmed: number;
+  reprojection: number | null;
+  runs: { id: string; placed: number; confirmed: number }[];
+  unplaced: Unplaced[];
+}
+
+export type Source = 'pass' | 'preview';
+export type PassState = 'current' | 'stale' | 'none';
+
+export interface Results extends Omit<PreviewCounts, 'runs'> {
+  source: Source;
+  pass: PassState;
+  /** Why the full pass's numbers are not shown, when there is a pass to show. */
+  note: string;
+  runs: { id: string; placed: number; of: number | null; confirmed: number }[];
+}
+
+/** `arrived`: photographs received since the pass's numbers were read. */
+export function passState(pass: PassPhotographs | null, arrived: number): PassState {
+  if (!pass) return 'none';
+  return pass.added + arrived > 0 || pass.removed > 0 ? 'stale' : 'current';
+}
+
+function staleNote(added: number, removed: number) {
+  const since = [
+    added ? `${added} ${added === 1 ? 'photograph' : 'photographs'} added` : '',
+    removed ? `${removed} deleted or rejected` : ''
+  ].filter(Boolean);
+  return `The full pass is out of date: ${since.join(', ')} since. These numbers are the preview's.`;
+}
+
+export function results(preview: PreviewCounts, pass: PassPhotographs | null, choice: Source | null, arrived: number): Results {
+  const state = passState(pass, arrived);
+  if (pass && state === 'current' && choice !== 'preview') {
+    return {
+      source: 'pass',
+      pass: state,
+      note: '',
+      received: Math.max(preview.received, pass.stored),
+      placed: pass.placed,
+      byDevice: 0,
+      confirmed: 0,
+      reprojection: null,
+      runs: pass.runs.map((r) => ({ id: r.run_id, placed: r.placed, of: r.sent, confirmed: 0 })),
+      unplaced: pass.unplaced
+    };
+  }
+  return {
+    ...preview,
+    source: 'preview',
+    pass: state,
+    note: pass && state === 'stale' ? staleNote(pass.added + arrived, pass.removed) : '',
+    runs: preview.runs.map((r) => ({ ...r, of: null }))
+  };
+}
+
+export function sourceLabel(source: Source, madeAt: string | null | undefined) {
+  if (source === 'preview') return 'Preview';
+  if (!madeAt) return 'Full pass';
+  const at = new Date(madeAt);
+  const day = at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return `Full pass · ${day} ${time}`;
+}

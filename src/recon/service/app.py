@@ -43,6 +43,7 @@ from recon import SERVER_PROTOCOL, __version__, develop, limits, markers
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
+from recon import video as video_mod
 from recon import workflows as wf
 from recon.project import (
     Project,
@@ -53,6 +54,7 @@ from recon.project import (
     library,
     measure,
     new_id,
+    placement,
 )
 from recon.project.store import CopyMismatchError, atomic_write
 from recon.safe import UnsafeNameError, safe_name
@@ -70,6 +72,7 @@ from recon.service import (
     pass_cameras,
     renditions,
     thumbnails,
+    videos,
 )
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
@@ -180,6 +183,39 @@ def _said_unreadable(found: adding.Sorted, base: Path | None, names: dict | None
         for p, why in found.unreadable[:MAX_LISTED]
     ]
     return {"unreadable": len(found.unreadable), "not_imported_files": listed}
+
+
+def _unread_rows(
+    unreadable: list[tuple[Path, str]], base: str | Path | None, names: dict | None = None
+) -> list[dict]:
+    """The inventory's lines for files that were refused before any run was made."""
+    return [
+        inventory.row(
+            path.relative_to(base).as_posix() if base else (names or {}).get(path, path.name),
+            "image",
+            "rejected",
+            reason=why,
+        )
+        for path, why in unreadable
+    ]
+
+
+def _not_taken(name: str, size: int | None, moving: bool) -> tuple[int, str] | None:
+    """Why an upload's file is not taken by its route, from its name and size: (status, why)."""
+    shown = name or "the file"
+    if moving:
+        if not video_mod.is_video(name):
+            return 422, f"{shown} is not a video (MP4, MOV, M4V, MKV or AVI)"
+        if size is not None and size > limits.VIDEO_BYTES:
+            most = limits.VIDEO_BYTES / 1024**3
+            return 413, f"{name} is larger than {most:g} GB, the most for one video"
+        return None
+    if Path(name).suffix.lower() not in IMPORT_SUFFIXES:
+        return 422, f"{shown} is not a photograph (JPEG, PNG, HEIC or RAW)"
+    if size is not None and size > MAX_UPLOAD_BYTES:
+        most = MAX_UPLOAD_BYTES >> 20
+        return 413, f"{name} is larger than {most} MB, the most for one photograph"
+    return None
 
 
 def default_hosts(bind_host: str) -> list[str]:
@@ -599,6 +635,7 @@ def store_upload(
     scope: str = "run",
     statuses: dict[str, str] | None = None,
     read_back: bool = False,
+    source: tuple[str, int] | None = None,
 ) -> tuple[dict, bool]:
     """Store one checked photograph in a run: (photo, new). Bytes the run already holds are
     answered with the held photograph, as a phone's retry after a lost answer needs."""
@@ -632,6 +669,7 @@ def store_upload(
             scope=scope,
             statuses=statuses,
             read_back=read_back,
+            source=source,
         )
     return {**stored, "sha256": sha}, True
 
@@ -1301,6 +1339,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         known: set[str],
         reasons: dict[str, str],
         refused: set[str],
+        source: tuple[str, int] | None = None,
     ) -> tuple[str, dict | None, str | None]:
         """Store one file: ("stored" | "duplicates" | "deleted" | "unreadable", its calibration,
         its sha256). `refused` are the hashes of what a person deleted. The copy is read back
@@ -1320,6 +1359,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if sha in refused:
             return "deleted", None, sha
         record: dict = {"source_name": source_name, "taken": iso(capture_time(path)) or ""}
+        if source is not None:
+            record["video"] = {"sha256": source[0], "frame": source[1]}
         k = _intrinsics(path, data, size)
         if k is not None:
             record["intrinsics"] = k
@@ -1335,6 +1376,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             scope="import",
             statuses={"image": "verified"},
             read_back=True,
+            source=source,
         )
         known.add(sha)
         if not new:
@@ -1367,11 +1409,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         known: set[str],
         reasons: dict[str, str],
         refused: set[str],
+        source: tuple[str, int] | None,
     ) -> tuple[str, tuple]:
         """`_import_file`'s outcome with what goes with it: for a file that did not get in, its
         inventory status and why; else its sha256 and whether it carried a calibration."""
         try:
-            outcome, k, sha = _import_file(project, rt, run_id, path, name, known, reasons, refused)
+            outcome, k, sha = _import_file(
+                project, rt, run_id, path, name, known, reasons, refused, source
+            )
         except CopyMismatchError as exc:
             log.error("importing %s into %s: %s", path, run_id, exc)
             reasons[name] = str(exc)
@@ -1430,6 +1475,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         staging: Path | None,
         base: Path | None,
         refused: set[str],
+        sources: dict[Path, tuple[str, int]] | None = None,
     ) -> int:
         """Store one run's photographs and record what became of each file in its header;
         returns how many could not be stored."""
@@ -1456,7 +1502,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             key = None if base is None else adding.file_key(path)
             edge = None if key is None else imported.edge_sha256(path)
             outcome, extra_of = _try_import(
-                project, rt, run_id, path, name, known, reasons, refused
+                project, rt, run_id, path, name, known, reasons, refused, (sources or {}).get(path)
             )
             if outcome in listed:
                 lost(outcome, path, *extra_of)
@@ -1475,12 +1521,41 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         try:
             develop_api.import_group(project, run_id, files, workflows, presets)
             for path in files:
+                # Only a video's frames stop here: the person asked for no more of them.
+                if sources is not None and rt.import_stop.is_set():
+                    done = len(files)
+                    break
                 calibrated += take(path)
                 done += 1
         finally:
             untried()
             _close_import(project, run_id, counts, listed, reasons, calibrated, extra, staging)
         return counts["failed"]
+
+    def _import_clip(
+        project: Project,
+        rt: ProjectRuntime,
+        run_id: str,
+        job: videos.Job,
+        known: set[str],
+        refused: set[str],
+    ) -> int:
+        """Read one video into its run; 1 when it failed."""
+
+        def store(frames: list[Path], sources: dict, sha: str) -> int:
+            said = dict(project.run(run_id)["header"].get("import", {}))
+            # So that the page can say how many of how many are stored.
+            project.update_run_header(run_id, {"import": {**said, "found": len(frames)}})
+            said.pop("found", None)
+            taken = [capture_time(p) for p in (frames[0], frames[-1])]
+            if None not in taken:
+                captured = {"from": iso(taken[0]), "to": iso(taken[1])}
+                project.update_run_header(run_id, {"captured": captured})
+            return _import_run(
+                project, rt, run_id, frames, known, {}, said, None, None, refused, sources
+            )
+
+        return 0 if videos.take(project, run_id, job, rt.import_stop, store) else 1
 
     def _import_thread(
         project: Project,
@@ -1491,6 +1566,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         staging: Path | None,
         base: Path | None,
         refused: set[str],
+        clips: list[tuple[str, videos.Job]],
     ) -> None:
         ended: set[str] = set()
         failed = 0
@@ -1505,12 +1581,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         try:
             known = project.known_hashes()
+            every = [run_id for run_id, _ in (*runs, *clips)]
             for i, (run_id, files) in enumerate(runs):
                 first = extra if i == 0 else {}
                 failed += _import_run(
                     project, rt, run_id, files, known, names, first, staging, base, refused
                 )
-                if i < len(runs) - 1:
+                if run_id != every[-1]:
+                    end(run_id)
+            for run_id, job in clips:
+                failed += _import_clip(project, rt, run_id, job, known, refused)
+                if run_id != every[-1]:
                     end(run_id)
             complete = True
         finally:
@@ -1521,7 +1602,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             # again; every run ends whatever happened above, or a client waiting for it waits
             # forever.
             rt.import_lock.release()
-            for run_id, _ in runs:
+            for run_id, _ in (*runs, *clips):
                 if run_id not in ended:
                     end(run_id)
 
@@ -1553,7 +1634,42 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     "an import is already running for this project",
                     headers={"Retry-After": "10"},
                 )
+            rt.import_stop.clear()
         return rt
+
+    def jobs_for(
+        project: Project,
+        chosen: dict | None,
+        paths: list[Path],
+        names: dict[Path, str],
+        staged: bool = False,
+    ) -> list[videos.Job]:
+        """The videos to read, with how this import's workflow chooses their frames."""
+        ref = chosen or project.workflow
+        try:
+            found = workflows.get(ref["id"], ref["version"])
+        except wf.WorkflowError:
+            found = None
+        settings, defaults = wf.video_settings(found)
+        return [
+            videos.Job(
+                path,
+                names.get(path, path.name),
+                settings,
+                defaults,
+                None if staged else adding.file_key(path),
+            )
+            for path in paths
+        ]
+
+    @protected.post("/projects/{project_id}/import/cancel", dependencies=owner)
+    def cancel_import(project_id: str) -> dict:
+        """No more video is read; what is stored stays."""
+        rt = runtime(project_of(project_id))
+        running = rt.import_lock.locked()
+        if running:
+            rt.import_stop.set()
+        return {"cancelling": running}
 
     @protected.post("/projects/{project_id}/import", dependencies=owner)
     def import_folder(project_id: str, body: ImportBody) -> dict:
@@ -1569,23 +1685,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except OSError as exc:
             raise HTTPException(422, f"{folder} cannot be read: {exc.strerror}") from exc
         if not found:
-            raise HTTPException(422, f"{folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
+            raise HTTPException(
+                422, f"{folder} holds no photographs or videos (JPEG, PNG, HEIC, RAW, MP4 or MOV)"
+            )
         chosen = _chosen(workflows, body.workflow)
         # Held from here: what is new must not change before the runs are made of it.
         rt = hold_import(project)
         started = False
         try:
-            sorted_ = adding.sort_files(project, found, body.include_deleted, why_unreadable)
+            stills = [p for p in found if not video_mod.is_video(p)]
+            moving = [p for p in found if video_mod.is_video(p)]
+            sorted_ = adding.sort_files(project, stills, body.include_deleted, why_unreadable)
+            clips = videos.sort_videos(project, moving, body.include_deleted)
             files = sorted_.add[:MAX_IMPORT_PHOTOS]
             left = len(sorted_.add) - len(files)
+            unread = adding.Sorted(unreadable=[*sorted_.unreadable, *clips.unreadable])
             said = {
                 "not_imported": left,
                 "unreadable_folders": refused_folders,
-                "already": len(sorted_.already),
-                "deleted": len(sorted_.deleted),
-                **_said_unreadable(sorted_, folder),
+                "already": len(sorted_.already) + len(clips.already),
+                "deleted": len(sorted_.deleted) + len(clips.deleted),
+                **_said_unreadable(unread, folder),
             }
-            if not files:
+            if not files and not clips.add:
                 return {"found": 0, "runs": [], **said}
             extra = {"not_imported": left} if left else {}
             if refused_folders:
@@ -1600,6 +1722,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 extra=extra,
                 riders=_riders(sorted_, files),
                 refused=set() if body.include_deleted else sorted_.gone,
+                clips=jobs_for(project, chosen, clips.add, {}),
+                unstored=_unread_rows(clips.unreadable, folder),
             )
         finally:
             if not started:
@@ -1625,6 +1749,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         unstored: list[dict] | None = None,
         refused: set[str] | None = None,
         riders: dict[Path | None, list[Path]] | None = None,
+        clips: list[videos.Job] | None = None,
     ) -> dict:
         """Runs for these files, grouped by capture session, imported on a thread. `staging` is a
         folder of uploaded copies, removed when all of them are in; `names` their own names.
@@ -1639,7 +1764,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 {p: capture_time(p) for p in files},
                 order=lambda p: f"{names[p]}/{p}" if p in names else str(p),
             )
-            _join(groups, riders or {})
+            if groups:
+                _join(groups, riders or {})
+            else:  # no run of photographs: what cannot be read is recorded on a video's
+                left = [
+                    (p, "not a photograph that can be read") for p in (riders or {}).get(None, [])
+                ]
+                unstored = [*(unstored or []), *_unread_rows(left, origin.get("folder"), names)]
             made: list[tuple[str, list[Path]]] = []
             answer = []
             for group in groups:
@@ -1656,20 +1787,35 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 made.append((run_id, group["files"]))
                 when = {k: header[k] for k in ("captured", "undated") if k in header}
                 answer.append({"run_id": run_id, "found": len(group["files"]), **when})
+            read = []
+            for job in clips or []:
+                first = {} if made or read else dict(extra or {})
+                reading = {"name": job.name, "state": "waiting", "looked": 0, "kept": 0}
+                reading |= {"settings": job.settings, "defaults": job.defaults}
+                header = {**origin, "import": {"found": 0, **first, "video": reading}}
+                if chosen:
+                    header["workflow"] = chosen
+                run_id = project.create_run("capture_set", f"video: {job.name}"[:60], header)
+                project.log(f"started run {run_id}; taking frames from {job.name}")
+                rt.submit_start(run_id, header)
+                read.append((run_id, job))
+                answer.append({"run_id": run_id, "found": 0, "video": job.name})
+            first_run = (made or read)[0][0]
             if unstored:  # what was refused before any run: on the first
-                _note_import(project, made[0][0], unstored)
+                _note_import(project, first_run, unstored)
             base = Path(origin["folder"]) if "folder" in origin else None
+            done = (extra or {}, staging, base, refused or set(), read)
             threading.Thread(
                 target=_import_thread,
-                args=(project, rt, made, names, extra or {}, staging, base, refused or set()),
-                name=f"import-{made[0][0]}",
+                args=(project, rt, made, names, *done),
+                name=f"import-{first_run}",
                 daemon=True,
             ).start()
         except BaseException:
             rt.import_lock.release()
             raise
         found = sum(len(members) for _, members in made)
-        return {"run_id": made[0][0], "found": found, "runs": answer}
+        return {"run_id": first_run, "found": found, "runs": answer}
 
     # Photographs sent file by file: from the phone's library, a card reader on the phone, or the
     # browser's own computer (owner, 2026-12-24). They are staged, then imported like a folder.
@@ -1779,6 +1925,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         sha256: str | None = Form(None),
     ) -> dict:
         entry = upload_of(project_id, upload_id)
+        return take_upload(entry, file, index, sha256, False)
+
+    # A video has a route of its own, so that only it may send a body of its size.
+    @protected.post("/projects/{project_id}/uploads/{upload_id}/videos")
+    def upload_video(
+        project_id: str,
+        upload_id: str,
+        file: UploadFile = File(...),  # noqa: B008
+        index: int | None = Form(None),
+        sha256: str | None = Form(None),
+    ) -> dict:
+        entry = upload_of(project_id, upload_id)
+        return take_upload(entry, file, index, sha256, True)
+
+    def take_upload(
+        entry: dict, file: UploadFile, index: int | None, sha256: str | None, moving: bool
+    ) -> dict:
         name = Path(file.filename or "").name
         refusal_key = ("index", index) if index is not None else ("name", name)
 
@@ -1789,11 +1952,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         said = integrity.declared_hash(sha256, "sha256")
 
-        if Path(name).suffix.lower() not in IMPORT_SUFFIXES:
-            raise refuse(422, f"{name or 'the file'} is not a photograph (JPEG, PNG, HEIC or RAW)")
-        if file.size is not None and file.size > MAX_UPLOAD_BYTES:
-            limit = MAX_UPLOAD_BYTES >> 20
-            raise refuse(413, f"{name} is larger than {limit} MB, the most for one photograph")
+        if wrong := _not_taken(name, file.size, moving):
+            raise refuse(*wrong)
         # The import copies what is staged, so all of it has to fit again.
         room = shutil.disk_usage(entry["folder"]).free - limits.FREE_RESERVE_BYTES
         if entry["bytes"] + (file.size or 0) > room:
@@ -1866,21 +2026,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """(what an upload's answer says was left out, the files to add, those beside them)."""
         names = {path: name for path, name, _, _ in held.values()}
         indices = {path: key[1] for key, (path, *_) in held.items() if key[0] == "index"}
-        found = adding.sort_files(
-            project,
-            sorted(names),
-            False,
-            why_unreadable,
-            hashes={path: sha for path, _, sha, _ in held.values()},
-        )
+        hashes = {path: sha for path, _, sha, _ in held.values()}
+        stills = [p for p in sorted(names) if not video_mod.is_video(names[p])]
+        found = adding.sort_files(project, stills, False, why_unreadable, hashes=hashes)
+        moving = [p for p in sorted(names) if video_mod.is_video(names[p])]
+        clips = videos.sort_videos(project, moving, False, hashes=hashes)
+        already = [*found.already, *clips.already]
+        deleted = [*found.deleted, *clips.deleted]
+        unread = adding.Sorted(unreadable=[*found.unreadable, *clips.unreadable])
         said = {
-            "already": len(found.already),
-            "already_indices": sorted(indices[p] for p in found.already if p in indices),
-            "deleted": len(found.deleted),
-            "deleted_indices": sorted(indices[p] for p in found.deleted if p in indices),
-            **_said_unreadable(found, None, names),
+            "already": len(already),
+            "already_indices": sorted(indices[p] for p in already if p in indices),
+            "deleted": len(deleted),
+            "deleted_indices": sorted(indices[p] for p in deleted if p in indices),
+            **_said_unreadable(unread, None, names),
         }
-        return said, found.add, _riders(found, found.add)
+        riders = _riders(found, found.add)
+        return said, [*found.add, *clips.add], riders, _unread_rows(clips.unreadable, None, names)
 
     def finish_staged(project_id: str, upload_id: str, partial: bool, only_new: bool) -> dict:
         entry = upload_of(project_id, upload_id)
@@ -1928,14 +2090,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         skipped, files, riders, started = {}, sorted(names), None, False
         try:
             if only_new:
-                skipped, files, riders = sort_staged(project, held)
+                skipped, files, riders, refused_videos = sort_staged(project, held)
+                unstored += refused_videos
                 names = {path: names[path] for path in (*files, *_all(riders))}
             if files:
                 started = True
+                stills = [p for p in files if not video_mod.is_video(names[p])]
+                moving = [p for p in files if video_mod.is_video(names[p])]
                 made = begin_import(
-                    project, rt, files, entry["workflow"], {"source": "upload"},
+                    project, rt, stills, entry["workflow"], {"source": "upload"},
                     device=entry["device"], staging=entry["folder"], names=names,
                     unstored=unstored, riders=riders,
+                    clips=jobs_for(project, entry["workflow"], moving, names, staged=True),
                 )  # fmt: skip
             else:
                 made = {"run_id": None, "runs": []}
@@ -2321,6 +2487,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "from_preview": pass_cameras.from_preview(
                 runtime(project).snapshot()["cameras"], found["cameras"], own
             ),
+            "photographs": placement.standing(project),
         }
 
     def event_stream(source: EventBus, key: str, token: str | None) -> StreamingResponse:

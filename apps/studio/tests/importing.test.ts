@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importError, listed, resultParts, sumImports } from '../src/lib/importing.ts';
+import { importError, listed, readingVideo, resultParts, sumImports, videoWords } from '../src/lib/importing.ts';
 
 test('a result line appears once the outcome is written, and a zero raises no alarm', () => {
   assert.deepEqual(resultParts({ found: 4 }), []);
@@ -29,4 +29,14 @@ test('a running import is busy, not a failure; a missing disk is a failure', () 
   assert.ok(importError(503, '503 an import is already running for this project').busy);
   assert.ok(!importError(503, "503 the catalog's folder is not there").busy);
   assert.equal(importError(403, '403 only the Studio itself may do this').text, 'The import did not start: 403 only the Studio itself may do this');
+});
+
+test('a video says the frames kept, how they were chosen and whether it can still be stopped', () => {
+  const video = { name: 'GX01.MP4', state: 'reading', looked: 60, kept: 9, settings: { frames_per_second: 2, max_frames: 1500 }, defaults: true } as const;
+  const words = videoWords({ ...video });
+  assert.equal(words.kept, '9 frames kept of 60 looked at');
+  assert.equal(words.settings, '2 a second, at most 1500');
+  assert.match(words.defaults, /default settings/);
+  assert.equal(readingVideo([undefined, { found: 0, video: { ...video } }]), true);
+  assert.equal(readingVideo([{ found: 9, video: { ...video, state: 'done' } }]), false);
 });

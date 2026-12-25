@@ -3,7 +3,9 @@
 // is moved over by `from_preview`, or not drawn. A phone's pass shares the preview's frame and
 // draws as the preview does.
 import type { Camera, Gap } from './api.ts';
+import { camKey, heldKey } from './model.ts';
 import type { PointBuffer } from './reducer.ts';
+import type { PassPhotographs } from './results.ts';
 
 /** `target = scale * rotation * source + translation`, preview's frame onto the pass's. */
 export interface Similarity {
@@ -39,6 +41,7 @@ export interface PassView {
   /** `[x, y, z, r, g, b]` each. */
   points: number[][] | null;
   from_preview: Similarity | null;
+  photographs?: PassPhotographs | null;
 }
 
 /** The pass whose frame the view is in; null when the preview's layers are to be drawn as they are. */
@@ -119,6 +122,25 @@ export function drawnGaps(pass: PassView | null, gaps: Gap[]): { gaps: Gap[]; hi
     ),
     hidden: false
   };
+}
+
+/** Whether the pass was given this photograph and could not place it. */
+export const passMissed = (pass: PassView | null, key: string) => !!pass?.photographs?.unplaced.some((u) => heldKey(u) === key);
+
+/** The camera to stand at for a chosen photograph in a full pass's model; null leaves the view.
+    A pass with a frame of its own has only its own cameras: the preview's pose would be elsewhere. */
+export function standCamera(pass: PassView | null, preview: Camera | null, key: string): Camera | null {
+  const own = ownPass(pass);
+  if (own) {
+    const found = own.cameras.find((c) => camKey(c) === key);
+    return found ? passCamera(found) : null;
+  }
+  return !passMissed(pass, key) && preview?.position ? preview : null;
+}
+
+/** The photograph Fit stands at in a splat: the chosen one when the pass placed it. */
+export function fitPhoto(pass: PassView | null, preview: Camera | null, chosen: string | null, walk: string | null) {
+  return chosen && standCamera(pass, preview, chosen) ? chosen : walk;
 }
 
 /** Whether the splat can be looked at from a photograph: the cameras drawn are in its frame.

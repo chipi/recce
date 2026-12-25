@@ -7,7 +7,13 @@
   import Icon from '../Icon.svelte';
   import X from 'phosphor-svelte/lib/XIcon';
 
-  let { cam, thumbs, onclose }: { cam: Camera; thumbs: ThumbCache; onclose: () => void } = $props();
+  let {
+    cam,
+    fullPass,
+    missed = false,
+    thumbs,
+    onclose
+  }: { cam: Camera; fullPass?: boolean; missed?: boolean; thumbs: ThumbCache; onclose: () => void } = $props();
   const placedBy = $derived(cam.placed_by === 'device' ? 'the phone' : cam.placed_by === 'images' ? 'the images' : 'nothing yet');
 </script>
 
@@ -17,14 +23,19 @@
   <dl class="kv">
     <dt>Photo</dt><dd>{cam.photo_id}</dd>
     <dt>Run</dt><dd>{cam.run_id}</dd>
-    <dt>Placed by</dt><dd>{placedBy}</dd>
-    <dt>Confirmed</dt><dd>{isConfirmed(cam) ? 'yes' : 'no'}</dd>
+    {#if !fullPass}
+      <dt>Placed by</dt><dd>{placedBy}</dd>
+      <dt>Confirmed</dt><dd>{isConfirmed(cam) ? 'yes' : 'no'}</dd>
+    {/if}
     {#if typeof cam.agreement_m === 'number'}<dt>Off the phone's position</dt><dd>{(cam.agreement_m * 100).toFixed(1)} <span class="unit">cm</span></dd>{/if}
     {#if typeof cam.reprojection_px === 'number'}<dt>Reprojection error</dt><dd>{cam.reprojection_px.toFixed(1)} <span class="unit">px, median over its tracks</span></dd>{/if}
     {#if typeof cam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{cam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
   </dl>
+  {#if missed}<p class="note missed">Not placed by the full pass</p>{/if}
   <p class="note">
-    {#if cam.placed_by === 'device'}
+    {#if fullPass}
+      {missed ? 'It did not connect to the other photographs.' : 'The full pass placed this photograph from the images.'}
+    {:else if cam.placed_by === 'device'}
       {isConfirmed(cam)
         ? "Confirmed by the images: points triangulated at the phone's poses land on this photograph."
         : 'The phone placed this photograph; the images have not confirmed it. The held list says why.'}
@@ -40,4 +51,5 @@
   .close { height: 22px; min-width: 22px; padding: 0; }
   .photo { width: 100%; aspect-ratio: 4/3; border-radius: var(--r-2); background: var(--bg-field) center/cover no-repeat; border: 1px solid var(--border); margin-bottom: var(--sp-3); }
   .note { margin-top: var(--sp-3); }
+  .missed { color: var(--warn-ink); }
 </style>

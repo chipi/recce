@@ -124,15 +124,17 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)) |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"root", "rel"?}` or `{"folder": "/path"}`, and optionally `"workflow": {"id"}`, `"include_deleted": true` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "already", "deleted", "unreadable", "not_imported_files": [{"name", "reason"}], "not_imported", "unreadable_folders", "message"?}`, and with nothing to add `{"found": 0, "runs": [], "already", "deleted", "unreadable", ..}` with no `run_id` and no run made: which files are new is settled before any run is. The folder is a [place](#where-the-studio-looks) (`root`, `rel`) or a `folder` that lies inside one. The engine reads JPEG, PNG, HEIC and camera RAW from it and every folder under it on its own computer (hidden and system folders and the Studio's own are passed over, links to files and folders are not followed), at most 50,000 new files; `unreadable` counts the files that are no photograph it can store, judged by their headers, and `not_imported_files` names at most 100 of them (beside new files they are also recorded on the first run); `not_imported` counts the new ones over the limit (`message` says so) and `unreadable_folders` the folders it could not open. `found` counts the files of the runs made. `already` counts those the project holds and `deleted` those a person [deleted from it](#what-an-import-remembers), which `include_deleted` brings back. It splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. `503` with `Retry-After` while another import runs; `422` for a folder outside every place, the home folder or above it, one that holds no photograph or cannot be read, both or neither of `root` and `folder`, or an unknown workflow; a chosen workflow is recorded in each run's header |
-| `GET /import/places` | | `{"local", "ask", "places": [{"root", "rel", "label", "kind": "card", "volume", "home" or "folder", "state"?: "unreadable", "camera"?, "photographs"?, "raw"?}]}`, cards first; `local` says the browser is on the Studio's computer; `photographs` counts every photograph file, `raw` those among them that are RAW, and only a card carries them and `camera`; on a Mac it opens nothing under Pictures, Desktop or Downloads, and while `ask` is true ([permissions](#where-the-studio-looks)) it opens no mounted volume: each is listed by name, without `camera` or counts. A mount or named folder that has not answered in 2 s has `state: "unreadable"` |
-| `GET /import/browse?root=&rel=` | | `{"root", "rel", "path", "parent" (null at the root), "state": "ok", "waiting_permission" or "unreadable", "here": {"photographs", "raw"}, "under": {"photographs", "raw", "complete"}, "folders": [{"name", "rel", "photographs", "raw", "complete"}], "samples": [name], "truncated"}`; at most 500 folders and 6 samples; counting stops after 40,000 entries or 2 s and answers `complete: false`; `waiting_permission` when the listing has not returned in 5 s; `404` for anything that is not a place |
+| `POST /projects/{id}/import` | `{"root", "rel"?}` or `{"folder": "/path"}`, and optionally `"workflow": {"id"}`, `"include_deleted": true` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "already", "deleted", "unreadable", "not_imported_files": [{"name", "reason"}], "not_imported", "unreadable_folders", "message"?}`, and with nothing to add `{"found": 0, "runs": [], "already", "deleted", "unreadable", ..}` with no `run_id` and no run made: which files are new is settled before any run is. The folder is a [place](#where-the-studio-looks) (`root`, `rel`) or a `folder` that lies inside one. The engine reads JPEG, PNG, HEIC and camera RAW from it and every folder under it, with [videos](#videos) (MP4, MOV, M4V, MKV, AVI), on its own computer (hidden and system folders and the Studio's own are passed over, links to files and folders are not followed), at most 50,000 new files; `unreadable` counts the files that are no photograph it can store, judged by their headers, and `not_imported_files` names at most 100 of them (beside new files they are also recorded on the first run); `not_imported` counts the new ones over the limit (`message` says so) and `unreadable_folders` the folders it could not open. `found` counts the files of the runs made. `already` counts those the project holds and `deleted` those a person [deleted from it](#what-an-import-remembers), which `include_deleted` brings back. It splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. Each video makes a run of its own, listed in `runs` as `{"run_id", "found": 0, "video": name}`; `already` and `deleted` count videos too. `503` with `Retry-After` while another import runs; `422` for a folder outside every place, the home folder or above it, one that holds no photograph or video or cannot be read, both or neither of `root` and `folder`, or an unknown workflow; a chosen workflow is recorded in each run's header |
+| `POST /projects/{id}/import/cancel` | | `{"cancelling"}`: whether an import was running; no more video is read and no more of its frames are stored, what is stored stays; photographs of the same import still come in; the Studio's own token only |
+| `GET /import/places` | | `{"local", "ask", "places": [{"root", "rel", "label", "kind": "card", "volume", "home" or "folder", "state"?: "unreadable", "camera"?, "photographs"?, "raw"?, "videos"?}]}`, cards first; `local` says the browser is on the Studio's computer; `photographs` counts every photograph file, `raw` those among them that are RAW, and only a card carries them and `camera`; on a Mac it opens nothing under Pictures, Desktop or Downloads, and while `ask` is true ([permissions](#where-the-studio-looks)) it opens no mounted volume: each is listed by name, without `camera` or counts. A mount or named folder that has not answered in 2 s has `state: "unreadable"` |
+| `GET /import/browse?root=&rel=` | | `{"root", "rel", "path", "parent" (null at the root), "state": "ok", "waiting_permission" or "unreadable", "here": {"photographs", "raw", "videos"}, "under": {"photographs", "raw", "videos", "complete"}, "folders": [{"name", "rel", "photographs", "raw", "videos", "complete"}], "samples": [name], "videos": [{"name", "duration_s"?}], "truncated"}`; `photographs` counts no video; `videos` lists at most 50 of this folder's, with the duration an MP4 or QuickTime header states, nothing decoded; at most 500 folders and 6 samples; counting stops after 40,000 entries or 2 s and answers `complete: false`; `waiting_permission` when the listing has not returned in 5 s; `404` for anything that is not a place |
 | `GET /import/thumbnail?root=&rel=` | | A JPEG with a long side of 192 px of a photograph in a place, a RAW file's from the preview it carries; held in memory, nothing written; `404` for anything else |
 | `GET /import/permissions` | | `{"ask"}`: true on a Mac, to a browser on the Studio's computer, until the next row is answered |
 | `POST /import/permissions` | `{"skip"?: true}` | `{"places": [{"label", "state": "allowed", "refused" or "not_answered"}]}`: opens Pictures, Desktop, Downloads and each mounted volume in turn, so that macOS asks, waiting at most 30 s for each; records `first_run.json` in the Studio's home |
 | `POST /projects/{id}/uploads` | `{"device"?, "count"?, "items"?: [{"index", "name", "bytes"}], "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends; with `items`, `count` is their number; `429` with `Retry-After` while the token has 4 uploads in progress |
 | `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full or too full |
-| `POST /projects/{id}/uploads/{upload_id}/finish?partial=&only_new=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project; with `only_new=true`, which the browser sends and the phone does not, files the project holds and files a person deleted from it are left out, the answer adds `already`, `already_indices`, `deleted`, `deleted_indices`, `unreadable` and `not_imported_files`, and with nothing to add `run_id` is null and `runs` empty |
+| `POST /projects/{id}/uploads/{upload_id}/videos` | multipart, as `files` | As `files`, for a [video](#videos): `413` over 8 GiB, `422` for a name that is not a video's |
+| `POST /projects/{id}/uploads/{upload_id}/finish?partial=&only_new=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are, a video into a run of its own. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project; with `only_new=true`, which the browser sends and the phone does not, files the project holds and files a person deleted from it are left out, the answer adds `already`, `already_indices`, `deleted`, `deleted_indices`, `unreadable` and `not_imported_files`, and with nothing to add `run_id` is null and `runs` empty |
 | `DELETE /projects/{id}/uploads/{upload_id}` | | `{"ok": true}`; the staged files are removed; only the token that started the upload may, anyone else is answered `404` |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
@@ -147,7 +149,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
-| `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `404` without a full pass; phones may read |
+| `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name}]}` (`added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages", "warnings"}]`, newest first; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -258,7 +260,7 @@ refusal from the gate closes the connection.
 |---|---|
 | `401` | No token, or an unknown one, at a route that is not public; answered before the body |
 | `403` | A paired phone at an owner's route |
-| `413` | The body is over the route's cap: a photograph, a staged file or a preset import, 200 MiB plus 16 MiB for the rest of the form; a project archive, the free space less the reserve; the end of a run, 33 MB (its ledger); any other body, 8 MiB |
+| `413` | The body is over the route's cap: a photograph, a staged file or a preset import, 200 MiB plus 16 MiB for the rest of the form; a staged video, 8 GiB plus 16 MiB, and no more than the free space less the reserve; a project archive, the free space less the reserve; the end of a run, 33 MB (its ledger); any other body, 8 MiB |
 | `429` | Too many open uploads (`Retry-After: 60`); too many wrong pairing codes (no `Retry-After`) |
 | `507` | The disk is full, or too full for a staged upload |
 
@@ -272,6 +274,9 @@ refusal from the gate closes the connection.
 | Pixels in one image, read from its header before decoding | 250 megapixels |
 | Pixels in one depth or confidence map | 16 megapixels, and no more than its photograph has (1,048,576 for a smaller one) |
 | Photographs in one run or one upload | 50,000 |
+| One video | 8 GiB, 2 hours, and the pixels of one image in a frame |
+| Frames taken from one video | 5,000 at most; the workflow says how many (1,500) |
+| Reading one video | 2 hours and 4 GB of memory, in a process of its own |
 | Files in a project archive | 500,000 |
 | A project archive's size unpacked, over packed | 200 to 1 (above 1 MiB unpacked) |
 | A preset file, or the XMP packet inside a photograph | 2 MiB |
@@ -335,6 +340,43 @@ folders. A root that lies inside a catalog, as `~/Recce/imports` does, is browse
 Mounts and named folders are looked at on their own threads, so one that does not answer delays no
 other: it is listed as unreadable, and an import from it is refused (`422`).
 
+#### Videos
+
+A video given to an import, from a folder or the browser, becomes photographs
+(`service/videos.py`, `recon/video.py`). The video is the original: it is copied into
+`runs/<run>/video/` of the run that first reads it, read back, listed in the inventory with role
+`video` and its sha256, checked by `verify`, and carried by exports and the trash with that run.
+
+**The workflow's `frames` step** says how frames are chosen: `frames_per_second` (default 2, 0.2 to
+10) and `max_frames` (default 1,500, 10 to 5,000). The `action` and `uw-action` workflows have the
+`video` and `frames` steps on. A video given to a project whose workflow has `frames` off is taken
+with the defaults, and the run says so.
+
+**Which frames.** Time is cut into windows of `1 / frames_per_second` seconds, wider where the
+video would otherwise give more than `max_frames`. About five frames of each window are measured
+and the sharpest (the variance of the Laplacian) is kept, unless it differs from the last one kept
+by less than 2 of 255 on a 64 by 36 grey thumbnail: the camera stood still. Each is stored as a
+JPEG (quality 95) named `<video>_f<frame index>.jpg`, turned as the container says, with the
+capture time (the video's creation time plus the frame's offset), the make and model where the
+container gives them, and `LensModel` `video <first 8 of the sha256>`. That tag makes the frames of
+one video one camera to `sfm/colmap`, which estimates its focal length; they have none of their
+own, so the live preview holds them and a full pass places them. A GoPro's file is known by the
+firmware and telemetry it writes and gets the fisheye model, as its photographs do. A frame's
+inventory row carries the video's sha256 in `source_sha256` and the frame's index in
+`source_frame`.
+
+**Reading it** is the work of a short-lived process with the limits above (`stages/child.py`). The
+file must start as its suffix says: a decoder that guesses from the content follows a playlist to
+other files. A video that cannot be read, or is over a limit, is `refused` and not kept; one whose
+reading fails for want of time or memory is `failed`, not remembered, and tried again by the next
+import. The run's `import.video` in `GET /projects/{id}` says `{"name", "state": "waiting",
+"copying", "reading", "storing", "done", "cancelled", "refused" or "failed", "looked", "kept",
+"of"?, "settings", "defaults", "reason"?}`.
+
+**Again.** A video whose frames are all stored is not read again; one of whose frames a person
+deleted, or whose run was deleted, is left out as deleted until `include_deleted`, which stores
+only what is missing.
+
 #### What an import remembers
 
 A folder import records each file it reads by its name, size, modification time and edge hash: the
@@ -352,9 +394,9 @@ again, by any route, forgets the deletion.
 #### The inventory
 
 Each project's catalog holds the table `inventory(scope, scope_id, item_id, role, bytes, sha256,
-source_sha256, status, reason, at)` (`project/inventory.py`). The scope is `run`, `import`, `job` or
+source_sha256, source_frame, status, reason, at)` (`project/inventory.py`). The scope is `run`, `import`, `job` or
 `cull` (the files of photographs the person deleted, `dropped` with `deleted by the person`);
-`source_sha256` links a working or look copy to its original. Captures, run ends, uploads, imports,
+`source_sha256` links a working or look copy to its original, and a video's frame to its video. Captures, run ends, uploads, imports,
 full passes and deletes write it.
 
 | Status | Means |
@@ -896,7 +938,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0018](../rfc/RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | ADR (pending) | The first build that needs a structured model |
 | [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
-| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.2 | ADR (pending) | Two Studios joined by invitation to one server |
+| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.3 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 
 ### ADRs

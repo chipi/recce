@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { productStep, progressText, readBytes, type Product } from '../src/lib/products.ts';
+
+const product = (kind: string) => ({ kind, path: `rec/${kind}` }) as Product;
+const splatAndMesh = [product('splat'), product('mesh')];
+
+test('the mesh beneath is loaded first, and nothing is pressed until something is drawn', () => {
+  const got = productStep(splatAndMesh, null, null);
+  assert.equal(got.drawn, null);
+  assert.equal(got.wanted?.kind, 'splat');
+  assert.equal(got.load?.kind, 'mesh');
+});
+
+test('with the mesh drawn it is the pressed one, and the splat is still to load', () => {
+  const got = productStep(splatAndMesh, null, 'rec/mesh');
+  assert.equal(got.drawn, 'mesh');
+  assert.equal(got.load?.kind, 'splat');
+  assert.equal(productStep(splatAndMesh, null, 'rec/splat').load, null);
+});
+
+test("the person's choice stands while the pass holds it; a textured mesh needs no second load", () => {
+  assert.equal(productStep(splatAndMesh, 'mesh', 'rec/mesh').load, null);
+  const all = [product('mesh_textured'), product('splat'), product('mesh')];
+  assert.equal(productStep(all, null, null).load?.kind, 'mesh_textured');
+  assert.equal(productStep(all, null, 'rec/mesh_textured').load, null);
+  assert.equal(productStep(all, 'mesh_dense', 'rec/mesh_textured').wanted?.kind, 'mesh_textured');
+});
+
+test('a pass with no plain or textured mesh loads what it has; another pass starts over', () => {
+  assert.equal(productStep([product('splat')], null, null).load?.kind, 'splat');
+  assert.equal(productStep(splatAndMesh, null, 'older/splat').drawn, null);
+  assert.equal(productStep([], null, null).load, null);
+});
+
+test('the progress of a download in words', () => {
+  assert.equal(progressText('splat', 120_400_000, 387_000_000), 'Loading the splat · 120 of 387 MB');
+  assert.equal(progressText('textured mesh', 5_000_000, null), 'Loading the textured mesh · 5 MB');
+  assert.equal(progressText('splat', 0, null), 'Loading the splat');
+});
+
+test('a response is read whole, telling how far it is', async () => {
+  const body = () => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1, 2])); c.enqueue(new Uint8Array([3])); c.close(); } });
+  for (const headers of [{ 'content-length': '3' }, {}, { 'content-length': '2' }] as Record<string, string>[]) {
+    const seen: [number, number | null][] = [];
+    const got = await readBytes(new Response(body(), { headers }), (n, of) => seen.push([n, of]));
+    assert.deepEqual([...new Uint8Array(got)], [1, 2, 3]);
+    assert.equal(seen.at(-1)?.[0], 3);
+  }
+});

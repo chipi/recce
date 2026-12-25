@@ -8,7 +8,8 @@
   import { Measurer } from '#lib/measurer.svelte.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
-  import { camKey } from '#lib/model.ts';
+  import { camKey, heldKey } from '#lib/model.ts';
+  import { passMissed } from '#lib/pass.ts';
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
@@ -95,7 +96,14 @@
 
   const s = $derived(store.s);
   // A photo-only pass places photographs the preview did not: theirs is the pass's camera.
-  const pickedCam = $derived(store.cam(picked) ?? (picked ? (store.drawnByKey.get(picked) ?? null) : null));
+  const fromPass = $derived(store.results.source === 'pass');
+  const pickedCam = $derived.by(() => {
+    if (!picked) return null;
+    const drawn = store.drawnByKey.get(picked) ?? null;
+    const own = store.cam(picked);
+    return fromPass ? (drawn ?? own) : (own ?? drawn);
+  });
+  const unplacedInPass = $derived(fromPass ? new Set(store.results.unplaced.map(heldKey)) : undefined);
   const name = $derived(store.name || info.name || info.id);
 
   $effect(() => {
@@ -113,7 +121,9 @@
       },
       { label: 'Showing', value: store.fullMeshPath ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
       { label: 'Frame', value: s.frameName || 'unknown', title: 'The frame the model is in' },
-      { label: 'Confirmed', value: `${store.confirmed.length} / ${store.placed.length}`, title: 'Photographs the images confirmed, of those placed' }
+      store.results.source === 'pass'
+        ? { label: 'Placed', value: `${store.results.placed} / ${store.results.received}`, title: `Photographs placed, of those received. ${store.sourceLabel}` }
+        : { label: 'Confirmed', value: `${store.results.confirmed} / ${store.results.placed}`, title: 'Photographs the images confirmed, of those placed. Preview' }
     ];
   });
   $effect(() => {
@@ -227,7 +237,9 @@
 
   <aside class="right scroll" aria-label="Inspector">
     <div class="sheethead"><b>Gaps and details</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
-    {#if pickedCam}<PhotoPanel cam={pickedCam} {thumbs} onclose={() => (picked = null)} />{/if}
+    {#if pickedCam}
+      <PhotoPanel cam={pickedCam} fullPass={fromPass} missed={passMissed(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
+    {/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
     <WorkflowNote {info} />
@@ -238,7 +250,7 @@
   </aside>
 
   <div class="timeline">
-    <Timeline cams={store.camList} bind:cursor {picked} {thumbs} onpick={pickPhoto} compact={phone} />
+    <Timeline cams={store.camList} unplaced={unplacedInPass} bind:cursor {picked} {thumbs} onpick={pickPhoto} compact={phone} />
   </div>
 
   <div class="statusbar"><StatusBar {store} /></div>

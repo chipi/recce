@@ -245,3 +245,40 @@ def test_a_phones_photograph_keeps_the_sensors_landscape(studio):
     assert size_of(thumb.content) == (64, 48)
     camera = client.get(f"{API}/projects/{pid}/preview").json()["cameras"][0]
     assert not camera.get("upright") and not camera.get("turn")
+
+
+def test_a_pass_says_how_the_photographs_stand_against_it(studio, tmp_path):
+    client, app, fake = studio
+    fake.sheet, fake.cameras = PHOTO_ONLY, cameras_for
+    pid = five(client, app, tmp_path)
+    job = wait_for(client, pid, start(client, pid))
+    project = app.state.store.get(pid)
+    rec = project.recce_dir / "reconstructions" / job["result"]["reconstruction"]
+    url = f"{API}/projects/{pid}/full-pass/cameras"
+    # A pass that does not list what went in cannot be compared with the project.
+    assert client.get(url).json()["photographs"] is None
+
+    stored = project.photos()
+    sent = [{"run_id": p["run"], "photo_id": p["id"]} for p in stored]
+    sheet = json.loads((rec / "datasheet.json").read_text())
+    sheet |= {"made_at": "2026-12-25T09:10:00Z", "inputs": {"photos": sent, "omitted": []}}
+    (rec / "datasheet.json").write_text(json.dumps(sheet))
+    cameras = json.loads((rec / "cameras.json").read_text())
+    cameras["cameras"] = cameras["cameras"][:3]
+    (rec / "cameras.json").write_text(json.dumps(cameras))
+
+    got = client.get(url).json()["photographs"]
+    assert got["made_at"] == "2026-12-25T09:10:00Z"
+    assert (got["stored"], got["sent"], got["placed"]) == (5, 5, 3)
+    assert (got["added"], got["removed"]) == (0, 0)
+    assert got["runs"] == [{"run_id": sent[0]["run_id"], "sent": 5, "placed": 3}]
+    listed = client.get(f"{API}/projects/{pid}/photos", params={"status": "unplaced"}).json()
+    assert [(u["run_id"], u["photo_id"], u["name"]) for u in got["unplaced"]] == sorted(
+        (p["run_id"], p["photo_id"], p["name"]) for p in listed["photos"]
+    )
+
+    # One that was not part of the pass, and one of its own that is gone.
+    sheet["inputs"]["photos"] = [*sent[1:], {"run_id": sent[0]["run_id"], "photo_id": "gone.jpg"}]
+    (rec / "datasheet.json").write_text(json.dumps(sheet))
+    got = client.get(url).json()["photographs"]
+    assert (got["added"], got["removed"]) == (1, 1)

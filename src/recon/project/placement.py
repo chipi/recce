@@ -53,6 +53,52 @@ def placed(project: Project) -> dict[tuple[str, str], bool]:
     return _read(folder, stamps)
 
 
+def standing(project: Project) -> dict | None:
+    """The photographs as they are now against the latest finished full pass: how many it was given
+    and placed, which it did not place, and how many were added or taken away since. None when the
+    pass does not say what went in or brought no cameras home."""
+    from recon.project import library  # it imports this module
+
+    was = placed(project)
+    folder = project.latest_reconstruction("full", status="done")
+    if not was or folder is None:
+        return None
+    sheet = _document(folder / "datasheet.json")
+    omitted = sheet["inputs"].get("omitted")
+    left_out = {
+        o["id"]: o.get("reason")
+        for o in (omitted if isinstance(omitted, list) else [])
+        if isinstance(o, dict) and isinstance(o.get("id"), str)
+    }
+    photos = project.photos()
+    now = {(p["run"], p["id"]) for p in photos if p["flag"] != library.REJECTED}
+    added = sum(
+        1
+        for run, pid in now - was.keys()
+        if left_out.get(f"{run}/{pid}", library.REJECTED_REASON) == library.REJECTED_REASON
+    )
+    runs: dict[str, dict] = {}
+    for (run, _), got in sorted(was.items()):
+        row = runs.setdefault(run, {"run_id": run, "sent": 0, "placed": 0})
+        row["sent"] += 1
+        row["placed"] += got
+    made_at = sheet.get("made_at")
+    return {
+        "made_at": made_at if isinstance(made_at, str) else None,
+        "stored": len(photos),
+        "sent": len(was),
+        "placed": sum(was.values()),
+        "added": added,
+        "removed": len(was.keys() - now),
+        "runs": list(runs.values()),
+        "unplaced": [
+            {"run_id": p["run"], "photo_id": p["id"], "name": p["name"] or p["id"]}
+            for p in sorted(photos, key=lambda p: (p["run"], p["id"]))
+            if was.get((p["run"], p["id"])) is False
+        ],
+    }
+
+
 def share(project: Project) -> float | None:
     """The datasheet's `registration.share` of the latest finished full pass."""
     folder = project.latest_reconstruction("full", status="done")

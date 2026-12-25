@@ -27,6 +27,7 @@
 </script>
 
 <Panel title="Gap list" meta="{store.openGaps.length} open">
+  {#if store.pass}<p class="note first">From the preview</p>{/if}
   {#if leftOutTotal}
     <p class="note first">
       The largest of each kind; {leftOutTotal} smaller {leftOutTotal === 1 ? 'area is' : 'areas are'} left out

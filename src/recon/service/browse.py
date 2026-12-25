@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PIL import ExifTags, Image, ImageOps
 
-from recon import develop, limits
+from recon import develop, limits, video
 from recon.safe import UnsafeNameError, resolve_within
 from recon.service.importing import IMPORT_SUFFIXES, SYSTEM_FOLDERS, embedded_preview
 
@@ -30,6 +30,7 @@ PROTECTED = ("Desktop", "Documents", "Downloads", "Pictures")
 _PACKAGES = (".photoslibrary",)
 MAX_FOLDERS = 500
 SAMPLES = 6
+MAX_VIDEOS = 50
 COUNT_ENTRIES = 40_000
 COUNT_S = 2.0
 # How long an answer waits for a listing before it says the computer is waiting for permission.
@@ -148,6 +149,14 @@ class _Budget:
     def spend(self) -> bool:
         self.left -= 1
         return self.left >= 0 and time.monotonic() < self.until
+
+
+def _described(name: str, path: Path) -> dict:
+    """A video's row in a folder: its duration from the container's header, nothing decoded."""
+    out: dict = {"name": name}
+    if (seconds := video.container(path).get("duration_s")) is not None:
+        out["duration_s"] = round(seconds, 1)
+    return out
 
 
 class Places:
@@ -333,7 +342,7 @@ class Places:
     def _entries(
         self, folder: Path, skip: Callable[[Path], bool]
     ) -> Iterator[tuple[str, Path, bool]]:
-        """(name, path, is a folder) of what may be shown: folders, and photographs."""
+        """(name, path, is a folder) of what may be shown: folders, photographs and videos."""
         with os.scandir(folder) as found:
             for entry in found:
                 if entry.name.startswith(".") or entry.is_symlink():
@@ -343,12 +352,13 @@ class Places:
                     if not skip(path):
                         yield entry.name, path, True
                 elif entry.is_file(follow_symlinks=False):
-                    if path.suffix.lower() in IMPORT_SUFFIXES:
+                    if path.suffix.lower() in IMPORT_SUFFIXES or video.is_video(path):
                         yield entry.name, path, False
 
     def count(self, folder: Path, skip: Callable[[Path], bool], budget: _Budget) -> dict:
-        """The photographs in a folder and every folder under it, as far as the budget goes."""
-        photographs = raw = 0
+        """The photographs and videos in a folder and every folder under it, as far as the
+        budget goes."""
+        photographs = raw = videos = 0
         complete = True
         todo = [folder]
         while todo and complete:
@@ -363,12 +373,19 @@ class Places:
                         break
                     if is_folder:
                         todo.append(path)
+                    elif video.is_video(path):
+                        videos += 1
                     else:
                         photographs += 1
                         raw += develop.is_raw(path)
             except OSError:
                 complete = False
-        return {"photographs": photographs, "raw": raw, "complete": complete and not todo}
+        return {
+            "photographs": photographs,
+            "raw": raw,
+            "videos": videos,
+            "complete": complete and not todo,
+        }
 
     def _listing(self, root: Root, path: Path) -> dict:
         skip = self.skipper(root)
@@ -377,6 +394,8 @@ class Places:
             (folders if is_folder else files).append((name, found))
         folders.sort(key=lambda f: (f[0].casefold(), f[0]))
         files.sort(key=lambda f: (f[0].casefold(), f[0]))
+        moving = [f for f in files if video.is_video(f[1])]
+        files = [f for f in files if not video.is_video(f[1])]
         budget = _Budget()
         rows = [
             {"name": name, "path": found, **self.count(found, skip, budget)}
@@ -385,6 +404,7 @@ class Places:
         here = {
             "photographs": len(files),
             "raw": sum(develop.is_raw(f) for _, f in files),
+            "videos": len(moving),
         }
         truncated = len(folders) > MAX_FOLDERS
         return {
@@ -392,10 +412,12 @@ class Places:
             "under": {
                 "photographs": here["photographs"] + sum(r["photographs"] for r in rows),
                 "raw": here["raw"] + sum(r["raw"] for r in rows),
+                "videos": here["videos"] + sum(r["videos"] for r in rows),
                 "complete": not truncated and all(r["complete"] for r in rows),
             },
             "folders": rows,
             "samples": [name for name, _ in files[:SAMPLES]],
+            "videos": [_described(name, found) for name, found in moving[:MAX_VIDEOS]],
             "truncated": truncated,
         }
 
@@ -407,10 +429,11 @@ class Places:
             "path": "",
             "parent": "/".join(parts[:-1]) if parts else None,
             "state": "ok",
-            "here": {"photographs": 0, "raw": 0},
-            "under": {"photographs": 0, "raw": 0, "complete": False},
+            "here": {"photographs": 0, "raw": 0, "videos": 0},
+            "under": {"photographs": 0, "raw": 0, "videos": 0, "complete": False},
             "folders": [],
             "samples": [],
+            "videos": [],
             "truncated": False,
         }
         root = self.root(root_id)
@@ -450,7 +473,9 @@ class Places:
                 entries = sorted(self._entries(todo.pop(), skip))
             except OSError:
                 continue
-            files = [path for _, path, is_folder in entries if not is_folder]
+            files = [
+                path for _, path, is_folder in entries if not is_folder and not video.is_video(path)
+            ]
             if files:
                 return min(files, key=develop.is_raw)
             todo += [path for _, path, is_folder in entries if is_folder and budget.spend()]
@@ -465,7 +490,7 @@ class Places:
             return held[1]
         skip = self.skipper(root)
         counted = self.count(dcim, skip, _Budget())
-        found = {"photographs": counted["photographs"], "raw": counted["raw"]}
+        found = {k: counted[k] for k in ("photographs", "raw", "videos")}
         one = self._a_photograph(dcim, skip)
         if one and (camera := camera_of(one)):
             found["camera"] = camera

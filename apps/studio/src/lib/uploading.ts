@@ -3,12 +3,15 @@
 
 export const SUFFIXES = ['.jpg', '.jpeg', '.png', '.heic', '.nef', '.arw', '.raf', '.cr2', '.cr3', '.dng', '.orf', '.rw2'];
 export const MAX_BYTES = 200 * 1024 * 1024;
+export const VIDEO_SUFFIXES = ['.mp4', '.mov', '.m4v', '.mkv', '.avi'];
+export const VIDEO_MAX_BYTES = 8 * 1024 ** 3;
+export const isVideo = (name: string) => VIDEO_SUFFIXES.some((s) => name.toLowerCase().endsWith(s));
 
 export type Chosen<F = File> = { file: F; path: string };
 export type Skipped = { path: string; why: string };
 type FileLike = { name: string; size: number };
 
-/** The photographs among what was chosen, in path order, and why each other file is left. */
+/** The photographs and videos among what was chosen, in path order, and why each other file is left. */
 export function sieve<F extends FileLike>(chosen: Chosen<F>[]): { take: Chosen<F>[]; skipped: Skipped[] } {
   const take: Chosen<F>[] = [];
   const skipped: Skipped[] = [];
@@ -16,12 +19,12 @@ export function sieve<F extends FileLike>(chosen: Chosen<F>[]): { take: Chosen<F
     const name = c.file.name.toLowerCase();
     const why = c.path.split('/').some((part) => part.startsWith('.'))
       ? 'hidden'
-      : !SUFFIXES.some((s) => name.endsWith(s))
-        ? 'not a photograph'
+      : !SUFFIXES.some((s) => name.endsWith(s)) && !isVideo(name)
+        ? 'not a photograph or a video'
         : !c.file.size
           ? 'empty'
-          : c.file.size > MAX_BYTES
-            ? 'larger than 200 MB'
+          : c.file.size > (isVideo(name) ? VIDEO_MAX_BYTES : MAX_BYTES)
+            ? `larger than ${isVideo(name) ? '8 GB' : '200 MB'}`
             : '';
     if (why) skipped.push({ path: c.path, why });
     else take.push(c);

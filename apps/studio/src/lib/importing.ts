@@ -1,5 +1,5 @@
 // What the Import page says about an import, apart from its markup.
-import type { ImportCounts } from './api.ts';
+import type { ImportCounts, VideoRead } from './api.ts';
 
 export type Tone = 'ok' | 'dim' | 'warn' | 'err';
 export type Part = { id: 'stored' | 'duplicates' | 'unreadable' | 'failed'; label: string; n: number; tone: Tone };
@@ -48,3 +48,29 @@ export function importError(status: number | undefined, message: string): { busy
   if (status === 503 && message.includes('already running')) return { busy: true, text: 'Busy: try again when it ends. An import is already running for this project.' };
   return { busy: false, text: `The import did not start: ${message}` };
 }
+
+const VIDEO_STATE: Record<VideoRead['state'], string> = {
+  waiting: 'waiting',
+  copying: 'copying into the project',
+  reading: 'taking frames',
+  storing: 'storing frames',
+  done: 'done',
+  cancelled: 'stopped',
+  refused: 'not imported',
+  failed: 'failed'
+};
+
+/** What became of a video, or is becoming of it, in words. */
+export function videoWords(v: VideoRead) {
+  const s = v.settings;
+  return {
+    state: VIDEO_STATE[v.state],
+    kept: v.looked ? `${v.kept} ${v.kept === 1 ? 'frame' : 'frames'} kept of ${v.looked} looked at` : '',
+    settings: `${s.frames_per_second} a second, at most ${s.max_frames}`,
+    defaults: v.defaults ? 'The workflow has Extract frames off, so the default settings were used.' : '',
+    reason: v.reason ?? ''
+  };
+}
+
+/** Whether there is still a video to stop. */
+export const readingVideo = (runs: (ImportCounts | undefined)[]) => runs.some((c) => c?.video && ['waiting', 'copying', 'reading', 'storing'].includes(c.video.state));

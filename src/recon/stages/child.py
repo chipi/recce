@@ -154,7 +154,8 @@ def run(
 ) -> dict[str, Path]:
     """The stage's outputs, by name. `memory_gb` bounds the resident memory of the child and all
     it starts; `allowed_gb` is what the stage is told it may size itself to. `entry`
-    (`module:function`, instead of the registered one) is for tests: never from a task."""
+    (`module:function`, instead of the registered one) is for tests and the Studio's own fixed
+    callers: never from a task."""
     spec = workdir / _SPEC
     result = workdir / _RESULT
     result.unlink(missing_ok=True)

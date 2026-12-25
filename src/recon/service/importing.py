@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from recon import develop
+from recon.video import VIDEO_SUFFIXES
 
 # A new run starts when two photographs, taken in order, are more than this far apart. Half an
 # hour separates a visit to one place from a visit another day or another place, and keeps a
@@ -143,10 +144,10 @@ def too_broad(folder: Path) -> bool:
 def walk_photographs(
     folder: Path, skip: Callable[[Path], bool] | None = None
 ) -> tuple[list[Path], int]:
-    """The photographs in a folder and every folder under it, in path order, and how many of
-    those folders could not be read. Hidden and system folders and files are passed over, and
-    links are not followed; `skip` says which other folders are passed over. Raises OSError when
-    the folder itself cannot be read."""
+    """The photographs and videos in a folder and every folder under it, in path order, and how
+    many of those folders could not be read. Hidden and system folders and files are passed
+    over, and links are not followed; `skip` says which other folders are passed over. Raises
+    OSError when the folder itself cannot be read."""
     found: list[Path] = []
     refused: list[OSError] = []
     for where, folders, files in os.walk(folder, onerror=refused.append):
@@ -159,7 +160,8 @@ def walk_photographs(
         ]
         for name in files:
             # "._name" is what macOS leaves beside a file on a card.
-            if not name.startswith(".") and Path(name).suffix.lower() in IMPORT_SUFFIXES:
+            suffix = Path(name).suffix.lower()
+            if not name.startswith(".") and suffix in IMPORT_SUFFIXES | VIDEO_SUFFIXES:
                 path = Path(where) / name
                 if not path.is_symlink() and path.is_file():
                     found.append(path)

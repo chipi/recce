@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addText, countText, crumbs, LAST_KEY, loadLast, placeOf, saveLast, skippedText, startAt } from '../src/lib/browse.ts';
+import { addText, countText, crumbs, durationText, LAST_KEY, loadLast, placeOf, saveLast, skippedText, startAt } from '../src/lib/browse.ts';
 import type { ImportPlace } from '../src/lib/api.ts';
 
 const card: ImportPlace = { root: 'v-1', rel: 'DCIM', label: 'EOS', kind: 'card' };
@@ -60,4 +60,13 @@ test('what was left out is said, and nothing when nothing was', () => {
 test('a disk that does not answer is never opened by itself', () => {
   const dead: ImportPlace = { ...card, state: 'unreadable' };
   assert.deepEqual(startAt([dead, home], { root: 'v-1', rel: 'DCIM' }), { root: 'home', rel: '' });
+});
+
+test('videos are counted beside photographs, and named in the button', () => {
+  assert.equal(countText({ photographs: 3, raw: 1, videos: 3 }), '2 JPEG, 1 RAW, 3 videos');
+  assert.equal(countText({ photographs: 0, raw: 0, videos: 1 }), '1 video');
+  assert.equal(addText(12, true, 2), 'Add 12 photographs and 2 videos');
+  assert.equal(addText(0, true, 1), 'Add 1 video');
+  assert.equal(addText(1, false, 1), 'Add 1+ photographs and 1+ videos');
+  assert.deepEqual([durationText(6.2), durationText(65), durationText(3725)], ['0:06', '1:05', '1:02:05']);
 });

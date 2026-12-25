@@ -2,7 +2,7 @@
 import type { ImportPlace } from './api.ts';
 
 export type At = { root: string; rel: string };
-type Counted = { photographs: number; raw: number; complete?: boolean };
+type Counted = { photographs: number; raw: number; videos?: number; complete?: boolean };
 
 export const LAST_KEY = 'recce.studio.import.last';
 
@@ -50,17 +50,27 @@ export function crumbs(rootLabel: string, rel: string): { label: string; rel: st
 
 export const join = (rel: string, name: string) => (rel ? `${rel}/${name}` : name);
 
-/** A folder's photographs in words. "+" where the count stopped short. */
-export function countText({ photographs, raw, complete = true }: Counted): string {
-  if (!photographs) return complete ? 'no photographs' : 'not counted';
+/** A folder's photographs and videos in words. "+" where the count stopped short. */
+export function countText({ photographs, raw, videos = 0, complete = true }: Counted): string {
+  if (!photographs && !videos) return complete ? 'no photographs' : 'not counted';
   const more = complete ? '' : '+';
   const other = photographs - raw;
-  return [other ? `${other}${more} JPEG` : '', raw ? `${raw}${more} RAW` : ''].filter(Boolean).join(', ');
+  const clips = videos ? `${videos}${more} ${videos === 1 && complete ? 'video' : 'videos'}` : '';
+  return [other ? `${other}${more} JPEG` : '', raw ? `${raw}${more} RAW` : '', clips].filter(Boolean).join(', ');
 }
 
-export function addText(n: number, complete = true): string {
-  if (!n) return 'Add photographs';
-  return `Add ${n}${complete ? '' : '+'} ${n === 1 && complete ? 'photograph' : 'photographs'}`;
+export function addText(n: number, complete = true, videos = 0): string {
+  const many = (count: number, word: string) => `${count}${complete ? '' : '+'} ${count === 1 && complete ? word : `${word}s`}`;
+  const parts = [n ? many(n, 'photograph') : '', videos ? many(videos, 'video') : ''].filter(Boolean);
+  return parts.length ? `Add ${parts.join(' and ')}` : 'Add photographs';
+}
+
+/** A video's duration as a camera shows it: minutes and seconds, hours when there are any. */
+export function durationText(seconds: number): string {
+  const s = Math.round(seconds);
+  const two = (v: number) => String(v).padStart(2, '0');
+  const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
 }
 
 /** What an import left where it was, in words; empty when it left nothing. */

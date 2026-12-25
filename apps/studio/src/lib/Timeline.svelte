@@ -12,6 +12,7 @@
 
   let {
     cams,
+    unplaced,
     cursor = $bindable(null),
     picked,
     thumbs,
@@ -19,6 +20,8 @@
     compact = false
   }: {
     cams: Camera[];
+    /** The photographs to mark as not placed; without it, those with no position. */
+    unplaced?: Set<string>;
     cursor: number | null;
     picked: string | null;
     thumbs: ThumbCache;
@@ -105,7 +108,7 @@
   <div class="strip scroll" bind:this={strip}>
     {#each cams as c, i (camKey(c))}
       <button
-        class={['ph', uprightTurn(c) % 180 !== 0 && 'portrait', i < at && 'in', i === at - 1 && 'now', camKey(c) === picked && 'sel', !c.position && 'unplaced']}
+        class={['ph', uprightTurn(c) % 180 !== 0 && 'portrait', i < at && 'in', i === at - 1 && 'now', camKey(c) === picked && 'sel', (unplaced ? unplaced.has(camKey(c)) : !c.position) && 'unplaced']}
         {@attach lazyThumb(thumbs, c.run_id, c.photo_id, uprightTurn(c))}
         onclick={() => onpick(camKey(c))}
         aria-label="Photo {c.photo_id}, run {c.run_id}"

@@ -1,9 +1,9 @@
 <script lang="ts">
-  // Add photographs from the Studio's own computer: its cards, disks and folders, one folder at a
+  // Add photographs and videos from the Studio's own computer: its cards, disks and folders, one folder at a
   // time. The engine reads them; nothing passes through the browser but small pictures.
   import { onMount } from 'svelte';
   import { api, ApiError, type BrowseAnswer, type ImportAnswer, type ImportPlace } from './api.ts';
-  import { addText, countText, crumbs, join, loadLast, placeOf, saveLast, startAt, type At } from './browse.ts';
+  import { addText, countText, crumbs, durationText, join, loadLast, placeOf, saveLast, startAt, type At } from './browse.ts';
   import { plain } from './errors.ts';
   import { importError } from './importing.ts';
   import { lazyThumb, thumbCache } from './thumbs.ts';
@@ -12,6 +12,7 @@
   import ArrowUp from 'phosphor-svelte/lib/ArrowUpIcon';
   import Folder from 'phosphor-svelte/lib/FolderIcon';
   import FolderOpen from 'phosphor-svelte/lib/FolderOpenIcon';
+  import FilmStrip from 'phosphor-svelte/lib/FilmStripIcon';
   import HardDrive from 'phosphor-svelte/lib/HardDriveIcon';
   import House from 'phosphor-svelte/lib/HouseIcon';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
@@ -57,7 +58,7 @@
   // The whole home folder is too much to search: its folders are what is added.
   const wholeHome = $derived(at?.root === 'home' && at.rel === '');
   const under = $derived(listing?.under);
-  const nothing = $derived(!!under && under.complete && !under.photographs);
+  const nothing = $derived(!!under && under.complete && !under.photographs && !under.videos);
 
   // A new cache for each folder: the same path on another card is another photograph.
   let cache = thumbCache('', 4, api.importThumb);
@@ -159,7 +160,7 @@
           <span>{p.label}</span>
           {#if p.state}<small class="faint">not answering</small>{/if}
           {#if p.camera}<small class="faint">{p.camera}</small>{/if}
-          {#if p.photographs !== undefined}<small class="faint">{countText({ photographs: p.photographs, raw: p.raw ?? 0 })}</small>{/if}
+          {#if p.photographs !== undefined}<small class="faint">{countText({ photographs: p.photographs, raw: p.raw ?? 0, videos: p.videos })}</small>{/if}
         </span>
       </button>
     {:else}
@@ -204,6 +205,18 @@
         </ul>
       {/if}
       {#if listing.truncated}<p class="note">Only the first {listing.folders.length} folders are shown.</p>{/if}
+      {#if listing.videos?.length}
+        <ul class="clips">
+          {#each listing.videos as v (v.name)}
+            <li>
+              <Icon of={FilmStrip} />
+              <span class="name mono">{v.name}</span>
+              <span class="mono faint">{v.duration_s === undefined ? '' : durationText(v.duration_s)}</span>
+            </li>
+          {/each}
+        </ul>
+        {#if (listing.here.videos ?? 0) > listing.videos.length}<p class="note">Only the first {listing.videos.length} videos are shown.</p>{/if}
+      {/if}
       {#if listing.samples.length}
         <ul class="samples">
           {#each listing.samples as name (`${listing.rel}/${name}`)}
@@ -216,7 +229,7 @@
       {/if}
       <div class="foot">
         <button type="button" class="btn primary" disabled={busy || running || wholeHome || nothing} onclick={() => add({ root: listing!.root, rel: listing!.rel }, workflow)}>
-          <Icon of={wholeHome ? FolderOpen : Images} />{wholeHome ? 'Add photographs' : addText(under!.photographs, under!.complete)}
+          <Icon of={wholeHome ? FolderOpen : Images} />{wholeHome ? 'Add photographs' : addText(under!.photographs, under!.complete, under!.videos)}
         </button>
         <span class="note">{wholeHome ? 'Open a folder inside Home to add from it.' : `In this folder and every folder under it: ${countText(under!)}.`}</span>
       </div>
@@ -243,6 +256,8 @@
   .folders button { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); width: 100%; min-height: 36px; padding: var(--sp-1) var(--sp-3); border: 0; background: transparent; cursor: pointer; text-align: left; }
   .folders button:hover { background: var(--bg-hover); }
   .name { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
+  .clips { display: grid; gap: var(--sp-1); }
+  .clips li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
   .samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: var(--sp-2); }
   .samples li { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
   .pic { display: block; aspect-ratio: 4 / 3; border-radius: var(--r-2); background: var(--bg-field) center / cover no-repeat; }

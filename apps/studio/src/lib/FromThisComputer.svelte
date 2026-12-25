@@ -1,11 +1,11 @@
 <script lang="ts">
-  // Add photographs from the computer the browser runs on: chosen or dropped, sent to the Studio
+  // Add photographs and videos from the computer the browser runs on: chosen or dropped, sent to the Studio
   // a few at a time, then imported there.
   import { onMount } from 'svelte';
   import { api, type ImportAnswer } from './api.ts';
   import { plain } from './errors.ts';
   import { addText } from './browse.ts';
-  import { fileHasher, itemsOf, progressOf, retrying, sendAll, sieve, unverified, walkEntries, type Chosen, type Entry, type Item, type Skipped } from './uploading.ts';
+  import { fileHasher, isVideo, itemsOf, progressOf, retrying, sendAll, sieve, SUFFIXES, unverified, VIDEO_SUFFIXES, walkEntries, type Chosen, type Entry, type Item, type Skipped } from './uploading.ts';
   import Banner from './ui/Banner.svelte';
   import Icon from './Icon.svelte';
   import FilesIcon from 'phosphor-svelte/lib/FilesIcon';
@@ -39,6 +39,8 @@
   const now = $derived(items.filter((i) => i.state === 'sending'));
   const failed = $derived(items.filter((i) => i.state === 'failed'));
   const LISTED = 200;
+  const clips = $derived(chosen.filter((c) => isVideo(c.file.name)).length);
+  const accept = [...SUFFIXES, ...VIDEO_SUFFIXES].join(',');
   const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
   function take(list: Chosen[]) {
@@ -167,17 +169,17 @@
     <div
       class={['zone', over && 'over']}
       role="group"
-      aria-label="Photographs from this computer"
+      aria-label="Photographs and videos from this computer"
       ondragover={(e) => (e.preventDefault(), (over = true))}
       ondragleave={() => (over = false)}
       ondrop={dropped}
     >
-      <p>Drop photographs or folders here</p>
+      <p>Drop photographs, videos or folders here</p>
       <div class="pickers">
-        <button type="button" class="btn" onclick={() => files?.click()}><Icon of={FilesIcon} />Choose photographs</button>
+        <button type="button" class="btn" onclick={() => files?.click()}><Icon of={FilesIcon} />Choose files</button>
         <button type="button" class="btn" onclick={() => folder?.click()}><Icon of={FolderOpen} />Choose a folder</button>
       </div>
-      <input type="file" multiple hidden accept=".jpg,.jpeg,.png,.heic,.nef,.arw,.raf,.cr2,.cr3,.dng,.orf,.rw2" bind:this={files} onchange={picked} />
+      <input type="file" multiple hidden {accept} bind:this={files} onchange={picked} />
       <input type="file" webkitdirectory hidden bind:this={folder} onchange={picked} />
     </div>
   {/if}
@@ -196,7 +198,7 @@
 
   {#if phase === 'choosing' && chosen.length}
     <div class="row">
-      <button type="button" class="btn primary" disabled={running} onclick={() => begin(chosen, true)}><Icon of={UploadSimple} />{addText(chosen.length)}</button>
+      <button type="button" class="btn primary" disabled={running} onclick={() => begin(chosen, true)}><Icon of={UploadSimple} />{addText(chosen.length - clips, true, clips)}</button>
       <button type="button" class="btn" onclick={cancel}><Icon of={X} />Clear</button>
       <span class="note mono">{mb(progress.total)}</span>
     </div>

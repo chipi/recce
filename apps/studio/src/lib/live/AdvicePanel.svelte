@@ -34,6 +34,7 @@
 </script>
 
 <Panel title="Next capture" meta={advice ? `${advice.items.length} to change` : ''}>
+  {#if store.pass}<p class="note">From the preview</p>{/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
     {#each kinds as k (k.id)}
       <button class="chip" role="radio" aria-checked={(chosen ?? advice?.kind) === k.id} onclick={() => (chosen = k.id)}>{k.label}</button>
