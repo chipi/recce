@@ -47,6 +47,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var stored: [StoredRun] = []
     @State private var dropping: StoredRun?
+    @State private var videos = (count: 0, bytes: Int64(0))
 
     var body: some View {
         NavigationStack {
@@ -86,6 +87,11 @@ struct SettingsView: View {
                     if stored.contains(where: { $0.damaged > 0 }) {
                         Button("Delete damaged photographs", role: .destructive) { app.queue.deleteDamaged(); refresh() }
                     }
+                    if videos.count > 0 {
+                        LabeledContent("Videos the Studio has not confirmed",
+                                       value: "\(videos.count) · " + ByteCountFormatter.string(fromByteCount: videos.bytes, countStyle: .file))
+                        Button("Delete these video copies", role: .destructive) { Sends.coordinator.deleteKeptVideos(); refresh() }
+                    }
                 } header: {
                     Text("On this phone")
                 } footer: {
@@ -120,7 +126,10 @@ struct SettingsView: View {
         }
     }
 
-    private func refresh() { stored = app.queue.stored() }
+    private func refresh() {
+        stored = app.queue.stored()
+        videos = Sends.coordinator.keptVideos
+    }
 }
 
 /// The projects on the paired Studio; a tap chooses one for the next run.

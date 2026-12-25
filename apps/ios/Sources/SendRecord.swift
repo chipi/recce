@@ -38,6 +38,9 @@ struct SendItem: Codable, Equatable {
     /// The content types the picker offered, kept to diagnose a photograph that was not read as expected.
     var offered: [String]?
     var rawLost: RawLost?
+    /// Nil for a photograph.
+    var video: Bool?
+    var duration: Double?
     var state = State.waiting
     /// Sends that failed and were counted against the retry limit.
     var attempts = 0
@@ -215,6 +218,13 @@ struct SendRecord: Codable, Equatable {
     var recent: [Date] = []
 
     var isDone: Bool { outcome != nil }
+    /// A send holds photographs or videos, never both.
+    var isVideo: Bool { items.first?.video == true }
+    /// The videos arrived and the Studio is not through with their frames.
+    var awaitingFrames: Bool {
+        guard isVideo, imported == .pending, case .finished(let finished) = outcome else { return false }
+        return finished.runs?.isEmpty == false
+    }
     var total: Int { items.count }
     var sent: Int { items.count { if case .sent = $0.state { return true }; return false } }
     var held: Int { items.count(where: \.isHeld) }
@@ -232,7 +242,7 @@ struct SendRecord: Codable, Equatable {
     // MARK: Transitions
 
     mutating func prepared(_ index: Int, name: String, bytes: Int, bodyBytes: Int, sha256: String, boundary: String,
-                           rawLost: RawLost? = nil) {
+                           rawLost: RawLost? = nil, duration: Double? = nil) {
         change(index) {
             guard $0.state == .waiting else { return }
             $0.name = name
@@ -241,6 +251,7 @@ struct SendRecord: Codable, Equatable {
             $0.sha256 = sha256
             $0.boundary = boundary
             $0.rawLost = rawLost
+            $0.duration = duration
             $0.state = .prepared
         }
     }
@@ -266,6 +277,13 @@ struct SendRecord: Codable, Equatable {
         problem = why
     }
 
+    /// A file the phone itself does not prepare.
+    mutating func leftOut(_ index: Int, _ why: UploadReport.Why, problem words: String) {
+        guard let item = item(index), !item.state.isFinal else { return }
+        change(index) { $0.state = .failed(why) }
+        problem = words
+    }
+
     /// The source did not survive a relaunch.
     mutating func lostSource(_ index: Int) {
         guard let item = item(index), !item.state.isFinal else { return }
@@ -279,7 +297,15 @@ struct SendRecord: Codable, Equatable {
                             now: Date) -> Bool {
         guard task.sendID == id, !isDone, let item = item(task.index), !item.state.isFinal,
               item.state != .waiting else { return false }
-        let outcome = ItemOutcome.of(result, name: item.name, attempts: item.attempts, policy: policy)
+        var outcome = ItemOutcome.of(result, name: item.name, attempts: item.attempts, policy: policy)
+        if item.video == true {
+            if case .answer(404, let data) = result, StudioClient.isMissingRoute(data) {
+                let words = "This Studio does not take videos. Update it."
+                outcome = .stop(words, problem: words)
+            } else if case .refused(.tooLarge, let words) = outcome {
+                outcome = .refused(.refused("over 8 GB"), problem: words)
+            }
+        }
         if task.serial != item.serial {
             guard case .sent = outcome else { return false }
         }
@@ -389,6 +415,7 @@ struct SendRecord: Codable, Equatable {
 
     var report: UploadReport {
         var report = UploadReport(total: total)
+        report.video = isVideo
         report.imported = imported
         report.message = stopped
         report.downgraded = items.compactMap { item in
@@ -419,9 +446,10 @@ struct SendRecord: Codable, Equatable {
     /// What goes on without the app in front.
     var note: String? {
         guard !isDone, held + toPrepare > 0 else { return nil }
+        let noun = isVideo ? "videos" : "photographs"
         if toPrepare == 0 { return "All are prepared: sending continues in the background." }
-        if held == 0 { return "Keep Recce open while it prepares the photographs." }
-        return "Sending continues in the background for the photographs already prepared (\(held)). "
+        if held == 0 { return "Keep Recce open while it prepares the \(noun)." }
+        return "Sending continues in the background for the \(noun) already prepared (\(held)). "
             + "Open Recce to prepare the rest."
     }
 
@@ -448,10 +476,48 @@ struct SendStore {
     private var bookmarksURL: URL { root.appendingPathComponent("bookmarks.json") }
     var bodies: URL { root.appendingPathComponent("bodies", isDirectory: true) }
     var thumbs: URL { root.appendingPathComponent("thumbs", isDirectory: true) }
+    /// Apart from `bodies`, which go with their send.
+    var videos: URL { root.appendingPathComponent("videos", isDirectory: true) }
+    private var copiesURL: URL { root.appendingPathComponent("videos.json") }
 
     func thumbnail(sendID: String, index: Int) -> URL { thumbs.appendingPathComponent("\(sendID)-\(index).jpg") }
 
-    func body(sendID: String, index: Int) -> URL { bodies.appendingPathComponent("\(sendID)-\(index)") }
+    func body(sendID: String, index: Int, video: Bool = false) -> URL {
+        (video ? videos : bodies).appendingPathComponent("\(sendID)-\(index)")
+    }
+
+    func copies() -> [VideoCopy] {
+        (try? Data(contentsOf: copiesURL)).flatMap { try? JSONDecoder().decode([VideoCopy].self, from: $0) } ?? []
+    }
+
+    func save(copies: [VideoCopy]) {
+        prepare()
+        if let data = try? JSONEncoder().encode(copies) { try? data.write(to: copiesURL, options: .atomic) }
+    }
+
+    func removeCopies(where matches: (VideoCopy) -> Bool) {
+        let all = copies()
+        let gone = all.filter(matches)
+        guard !gone.isEmpty else { return }
+        for copy in gone {
+            try? FileManager.default.removeItem(at: body(sendID: copy.sendID, index: copy.index, video: true))
+        }
+        save(copies: all.filter { !matches($0) })
+    }
+
+    func bytes(of copy: VideoCopy) -> Int64 {
+        let url = body(sendID: copy.sendID, index: copy.index, video: true)
+        return Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    /// A body half written when the app ended is in no list, and may be gigabytes.
+    func sweepCopies() {
+        let listed = Set(copies().map { "\($0.sendID)-\($0.index)" })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: videos.path)) ?? []
+        where !listed.contains(name) {
+            try? FileManager.default.removeItem(at: videos.appendingPathComponent(name))
+        }
+    }
 
     func load() -> SendRecord? {
         guard let data = try? Data(contentsOf: recordURL),
@@ -481,6 +547,7 @@ struct SendStore {
     func prepare() {
         try? FileManager.default.createDirectory(at: bodies, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: videos, withIntermediateDirectories: true)
         var folder = root
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -502,7 +569,7 @@ struct SendStore {
 
     /// The places in the batch of `sendID` that have a whole body on disk.
     func bodyIndices(sendID: String) -> Set<Int> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: bodies.path)) ?? []
+        let names = [bodies, videos].flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
         return Set(names.compactMap { name in
             name.hasPrefix(sendID + "-") ? Int(name.dropFirst(sendID.count + 1)) : nil
         })

@@ -22,6 +22,8 @@ struct PhotoSource: Sendable {
     var libraryID: String?
     /// The content types the picker offered, for a library photograph.
     var offered: [String]?
+    var raw = false
+    var video = false
     let open: @Sendable () async throws -> OutgoingFile
 
     /// A file from Files (a card reader, a drive), read where it is.
@@ -37,12 +39,15 @@ struct PhotoSource: Sendable {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try? url.bookmarkData()
         }
-        return PhotoSource(label: url.lastPathComponent, declared: declared, bookmark: bookmark) {
+        var source = PhotoSource(label: url.lastPathComponent, declared: declared, bookmark: bookmark) {
             let scoped = url.startAccessingSecurityScopedResource()
             return OutgoingFile(url: url, filename: url.lastPathComponent) {
                 if scoped { url.stopAccessingSecurityScopedResource() }
             }
         }
+        source.raw = WorkflowFit.rawExtensions.contains(url.pathExtension.lowercased())
+        source.video = VideoFile.isVideo(url.lastPathComponent)
+        return source
     }
 
     /// A file from Files, found again after a relaunch by the bookmark the record keeps.

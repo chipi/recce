@@ -10,7 +10,7 @@ final class BackgroundTransport: NSObject, UploadTransport {
     nonisolated static let identifier = "io.github.chipi.recce.capture.send"
 
     var onComplete: ((TransportTask, TransportResult) -> Void)?
-    var onSending: ((TransportTask) -> Void)?
+    var onSending: ((TransportTask, Int64) -> Void)?
     /// The system has handed over everything it held for this app.
     var onEventsDelivered: (() -> Void)?
 
@@ -93,7 +93,7 @@ extension BackgroundTransport: URLSessionDataDelegate {
         let id = task.taskIdentifier
         let label = task.taskDescription
         MainActor.assumeIsolated {
-            if let ours = TransportTask(id: id, label: label) { onSending?(ours) }
+            if let ours = TransportTask(id: id, label: label) { onSending?(ours, totalBytesSent) }
         }
     }
 
@@ -148,7 +148,7 @@ final class TransportSplit {
         base.onComplete = { task, result in
             (live.owns(task.sendID) ? live : staged).onComplete?(task, result)
         }
-        base.onSending = { task in (live.owns(task.sendID) ? live : staged).onSending?(task) }
+        base.onSending = { task, sent in (live.owns(task.sendID) ? live : staged).onSending?(task, sent) }
         self.staged = staged
         self.live = live
     }
@@ -158,7 +158,7 @@ final class TransportSplit {
 @MainActor
 final class TransportLane: UploadTransport {
     var onComplete: ((TransportTask, TransportResult) -> Void)?
-    var onSending: ((TransportTask) -> Void)?
+    var onSending: ((TransportTask, Int64) -> Void)?
     let owns: (String) -> Bool
     private let base: UploadTransport
 

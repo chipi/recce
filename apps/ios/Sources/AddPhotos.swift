@@ -3,8 +3,34 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Sends photographs taken elsewhere (the Camera app, a card in a reader) into the chosen project.
+/// The Studio's workflow for what was picked from the library or Files.
+enum WorkflowFit {
+    static let capture = "iphone"
+    static let rawExtensions: Set<String> = ["dng", "nef", "arw", "raf", "cr2", "cr3", "orf", "rw2", "pef", "srw"]
+
+    /// Nil, so that the upload follows the project's, when nothing is picked or the Studio has no such one.
+    static func id(for sources: [PhotoSource], offered: [WorkflowChoice]) -> String? {
+        guard !sources.isEmpty else { return nil }
+        let wanted = sources.allSatisfy(\.video) ? "action" : sources.allSatisfy(\.raw) ? "dslr" : "camera"
+        return offered.contains { $0.id == wanted } ? wanted : nil
+    }
+
+    static func label(_ choice: WorkflowChoice) -> String {
+        choice.id == capture ? "\(choice.name) (for capture in the app)" : choice.name
+    }
+}
+
+/// Sends photographs or videos taken elsewhere (the Camera app, a card in a reader) into the chosen project.
 struct AddPhotosView: View {
+    enum Purpose: String, Identifiable {
+        case photographs, videos
+        /// The send there is, opened from its line on the start screen.
+        case status
+        var id: String { rawValue }
+    }
+
+    var purpose = Purpose.photographs
+
     @EnvironmentObject var app: AppState
     @EnvironmentObject var sends: SendCoordinator
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +38,8 @@ struct AddPhotosView: View {
     @State private var sources: [PhotoSource] = []
     @State private var files = false
     @State private var workflows: [WorkflowChoice] = []
-    @State private var workflow: String?
+    /// The person's own choice, once made; `.some(nil)` is "follows the project".
+    @State private var override: String??
     @State private var message: String?
     @State private var outcomeSeen = false
 
@@ -23,7 +50,8 @@ struct AddPhotosView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let record = sends.record {
+                // A send whose videos the Studio is still reading does not stand in the way of another.
+                if let record = sends.record, !record.awaitingFrames || purpose == .status {
                     sent(record)
                 } else {
                     List {
@@ -37,26 +65,40 @@ struct AddPhotosView: View {
                     }
                 }
             }
-            .navigationTitle("Add photographs")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() } }
         }
-        .fileImporter(isPresented: $files, allowedContentTypes: Self.fileTypes, allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $files, allowedContentTypes: videos ? VideoFile.fileTypes : Self.fileTypes,
+                      allowsMultipleSelection: true) { result in
+            override = nil
             switch result {
             case .success(let urls): sources = urls.map(PhotoSource.file)
             case .failure(let error): message = error.localizedDescription
             }
         }
         .onChange(of: library) { _, items in
-            sources = items.enumerated().map { PhotoSource.library($1, number: $0 + 1) }
+            override = nil
+            sources = items.enumerated().map {
+                videos ? PhotoSource.video($1, number: $0 + 1) : PhotoSource.library($1, number: $0 + 1)
+            }
         }
         .task { workflows = (try? await app.client?.workflows()) ?? [] }
         .onDisappear { if outcomeSeen { sends.acknowledge() } }
     }
 
+    private var videos: Bool { purpose == .videos }
+
+    private var title: String {
+        let sent = sends.record.flatMap { !$0.awaitingFrames || purpose == .status ? $0.isVideo : nil }
+        return sent ?? videos ? "Add video" : "Add photographs"
+    }
+
+    private var chosen: String? { override ?? WorkflowFit.id(for: sources, offered: workflows) }
+
     @ViewBuilder private var choose: some View {
         Section {
-            PhotosPicker(selection: $library, matching: .images, preferredItemEncoding: .current,
+            PhotosPicker(selection: $library, matching: videos ? .videos : .images, preferredItemEncoding: .current,
                          photoLibrary: .shared()) {
                 Text("From the photo library").foregroundStyle(.primary)
             }
@@ -67,11 +109,11 @@ struct AddPhotosView: View {
 
     @ViewBuilder private var review: some View {
         Section {
-            Text(sources.count == 1 ? "1 photograph" : "\(sources.count) photographs")
+            Text("\(sources.count) \(videos ? "video" : "photograph")\(sources.count == 1 ? "" : "s")")
             if !workflows.isEmpty {
-                Picker("Workflow", selection: $workflow) {
+                Picker("Workflow", selection: Binding(get: { chosen }, set: { override = .some($0) })) {
                     Text("Follows the project").tag(String?.none)
-                    ForEach(workflows) { Text($0.name).tag(String?.some($0.id)) }
+                    ForEach(workflows) { Text(WorkflowFit.label($0)).tag(String?.some($0.id)) }
                 }
                 .pickerStyle(.menu)
             }
@@ -94,7 +136,8 @@ struct AddPhotosView: View {
                         Text(verbatim: "\(record.sent) of \(record.total)").font(.largeTitle.weight(.heavy).monospacedDigit())
                             .contentTransition(.numericText())
                             .accessibilityLabel("\(record.sent) of \(record.total) sent")
-                        Text(ByteCountFormatter.string(fromByteCount: record.bytesSent, countStyle: .file))
+                        Text(ByteCountFormatter.string(fromByteCount: record.bytesSent + sends.bytesFlowing,
+                                                       countStyle: .file))
                             .font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
                     }
                 }
@@ -114,7 +157,12 @@ struct AddPhotosView: View {
                         UINotificationFeedbackGenerator().notificationOccurred(arrived ? .success : .warning)
                     }
                 }
-                MosaicView(record: record, sending: sends.sendingIndex, thumbnail: sends.thumbnail)
+                if record.isVideo {
+                    VideoTiles(record: record, sending: sends.sendingIndex, flowing: sends.bytesFlowing,
+                               thumbnail: sends.thumbnail)
+                } else {
+                    MosaicView(record: record, sending: sends.sendingIndex, thumbnail: sends.thumbnail)
+                }
                 if let note = record.note {
                     Text(note).font(.footnote).foregroundStyle(Ink.dim)
                 }
@@ -139,10 +187,13 @@ struct AddPhotosView: View {
                 return
             }
             await app.holdingCatalog {
-                guard let project = await app.projectForPhotographs() else { return }
+                // Sent before the list arrived, the photographs would take the project's workflow unasked.
+                if workflows.isEmpty { workflows = (try? await app.client?.workflows()) ?? [] }
+                let workflow = chosen
+                guard let project = await app.projectForPhotographs(workflow: workflow) else { return }
                 message = await sends.send(sources, to: project.id, named: project.name,
                                            device: UIDevice.current.name, workflow: workflow)
-                if message == nil { sources = []; library = [] }
+                if message == nil { sources = []; library = []; override = nil }
             }
         }
     }
@@ -154,8 +205,8 @@ extension PhotoSource {
     /// The original file of a library photograph (for ProRAW, the DNG), copied out only when its turn comes.
     static func library(_ item: PhotosPickerItem, number: Int) -> PhotoSource {
         let offered = item.supportedContentTypes
-        return PhotoSource(label: "Photograph \(number)", libraryID: item.itemIdentifier,
-                           offered: offered.map(\.identifier)) {
+        var source = PhotoSource(label: "Photograph \(number)", libraryID: item.itemIdentifier,
+                                 offered: offered.map(\.identifier)) {
             let type = PickedName.type(from: offered)
             let loaded = try await PickedName.load(item, as: type, number: number)
             let folder = loaded.url.deletingLastPathComponent()
@@ -170,6 +221,8 @@ extension PhotoSource {
                 try? FileManager.default.removeItem(at: folder)
             }
         }
+        source.raw = offered.contains { $0.conforms(to: .rawImage) }
+        return source
     }
 }
 

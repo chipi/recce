@@ -125,6 +125,8 @@ extension SendRecord {
         guard !isDone else { return nil }
         if closing != .wait { return "closing the upload" }
         if held == 0 { return toPrepare > 0 ? "preparing…" : nil }
+        // Videos are too few and too large for a rate by the piece; their bytes are shown instead.
+        if isVideo { return nil }
         return SendPace.perSecond(recent).map { SendPace.words(rate: $0, left: held + toPrepare) }
     }
 
@@ -240,6 +242,45 @@ private struct MosaicTile: View {
         .task(id: picture) {
             image = picture.flatMap { UIImage(contentsOfFile: $0.path) }
         }
+    }
+}
+
+/// One tile for each video, large enough to say how long it is and how much of it has gone.
+struct VideoTiles: View {
+    let record: SendRecord
+    let sending: Int?
+    let flowing: Int64
+    let thumbnail: (Int) -> URL
+    private static let side: CGFloat = 104
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.side), spacing: 8)], alignment: .leading, spacing: 8) {
+            ForEach(record.items, id: \.index) { item in
+                MosaicTile(state: .of(item.state, sending: item.index == sending), side: Self.side,
+                           picture: item.sha256 == nil ? nil : thumbnail(item.index))
+                    .overlay(alignment: .bottom) {
+                        HStack {
+                            if let duration = item.duration { Text(VideoFile.length(duration)) }
+                            Spacer(minLength: 0)
+                            if let bytes = bytes(of: item) {
+                                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                            }
+                        }
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(5)
+                        .background(.black.opacity(0.45))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: Self.side / 8))
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityLabel(record.spoken)
+    }
+
+    private func bytes(of item: SendItem) -> Int64? {
+        if case .sent = item.state { return item.bytes.map(Int64.init) }
+        return item.index == sending ? flowing : item.bytes.map(Int64.init)
     }
 }
 

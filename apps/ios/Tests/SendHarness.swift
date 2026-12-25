@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class FakeTransport: UploadTransport {
     var onComplete: ((TransportTask, TransportResult) -> Void)?
-    var onSending: ((TransportTask) -> Void)?
+    var onSending: ((TransportTask, Int64) -> Void)?
     private(set) var pending: [(task: TransportTask, job: UploadJob)] = []
     private(set) var handed: [UploadJob] = []
     private(set) var cancelled: [TransportTask] = []
@@ -61,6 +61,7 @@ final class SendHarness {
     var inFront = true
     private let client: StudioClient
     private let window: PreparationWindow
+    var free: Int64 = 1_000_000_000_000
 
     var store: SendStore { SendStore(root: root) }
     var record: SendRecord? { coordinator.record }
@@ -74,10 +75,10 @@ final class SendHarness {
     }
 
     private func make() -> SendCoordinator {
-        let host = SendHost(isInFront: { [weak self] in self?.inFront ?? true }, freeBytes: { 1_000_000_000_000 })
+        let host = SendHost(isInFront: { [weak self] in self?.inFront ?? true }, freeBytes: { [weak self] in self?.free ?? 0 })
         return SendCoordinator(store: store, transport: transport, client: { [client] in client }, host: host,
                                policy: RetryPolicy(delays: [0, 0, 0]), window: window, delays: [0, 0, 0],
-                               checks: [0, 0])
+                               checks: [0, 0], frameChecks: [0, 0])
     }
 
     /// `surviving` is what the system still has of the tasks handed over before.

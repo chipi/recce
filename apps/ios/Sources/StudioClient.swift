@@ -93,7 +93,11 @@ struct UploadAck: Decodable {
 
 /// The upload the Studio closed: how many it holds and the runs that import them.
 struct UploadFinished: Codable, Equatable {
-    struct Run: Codable, Equatable { let runId: String }
+    struct Run: Codable, Equatable {
+        let runId: String
+        /// The video's name, on a run that takes its frames.
+        var video: String?
+    }
     let photos: Int
     var runs: [Run]?
     var missing: Int?
@@ -139,6 +143,13 @@ struct ImportRun: Decodable {
         var failed: Int?
         var unreadableNames: [String]?
         var failedNames: [String]?
+        var video: Video?
+    }
+    struct Video: Decodable {
+        var name: String?
+        let state: String
+        var kept: Int?
+        var reason: String?
     }
     let runId: String
     var endedAt: String?
@@ -187,6 +198,9 @@ struct StudioClient {
         }
         return .http(status, detail(of: data))
     }
+
+    /// A route the Studio does not have, as against a thing it does not know.
+    static func isMissingRoute(_ data: Data) -> Bool { detail(of: data) == "Not Found" }
 
     /// The Studio's answer to one file of a staged upload.
     static func ack(_ data: Data) -> UploadAck? { try? decoder.decode(UploadAck.self, from: data) }
@@ -299,8 +313,10 @@ struct StudioClient {
         try json([ProjectSummary].self, try await send("projects", method: "GET"))
     }
 
-    func createProject(name: String) async throws -> String {
-        let body = try jsonBody(["name": name])
+    func createProject(name: String, workflow: String? = nil) async throws -> String {
+        var object: [String: Any] = ["name": name]
+        if let workflow { object["workflow"] = ["id": workflow] }
+        let body = try jsonBody(object)
         struct Made: Decodable { let id: String }
         return try json(Made.self, try await send("projects", body: body, contentType: "application/json")).id
     }

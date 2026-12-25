@@ -7,7 +7,7 @@ struct StartView: View {
     @State private var picking = false
     @State private var studio = false
     @State private var settings = false
-    @State private var adding = false
+    @State private var adding: AddPhotosView.Purpose?
     @AppStorage(Prefs.rateKey) private var rate = 1.0
 
     var body: some View {
@@ -53,14 +53,10 @@ struct StartView: View {
                 .padding(.top, 16)
                 Text("Video: a frame every 15 cm or 10° · up to \(rate, specifier: "%g") a second")
                     .font(.footnote).foregroundStyle(Ink.dim).frame(maxWidth: .infinity)
-                Button { app.catalogNotice = nil; adding = true } label: {
-                    Text("Add photographs").font(.headline).frame(maxWidth: .infinity).frame(height: 54)
-                        .background(Color(red: 0.106, green: 0.125, blue: 0.161), in: Capsule())
-                }
-                .disabled(app.busy)
-                .padding(.top, 8)
+                add("Add photographs", .photographs)
+                add("Add video", .videos)
                 if let record = sends.record {
-                    Button { adding = true } label: {
+                    Button { adding = .status } label: {
                         Text(record.startLine).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
                             .frame(maxWidth: .infinity)
                     }
@@ -73,13 +69,13 @@ struct StartView: View {
         .background(Ink.bg.ignoresSafeArea())
         .foregroundStyle(.white)
         #if DEBUG
-        .onAppear { if ProcessInfo.processInfo.arguments.contains("-addPhotographs") { adding = true } }
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-addPhotographs") { adding = .photographs } }
         #endif
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Settings") { settings = true } } }
         .sheet(isPresented: $picking) { ProjectPicker() }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
-        .sheet(isPresented: $adding, onDismiss: { Task { await app.refreshProject() } }) {
-            AddPhotosView().environmentObject(app).environmentObject(sends)
+        .sheet(item: $adding, onDismiss: { Task { await app.refreshProject() } }) {
+            AddPhotosView(purpose: $0).environmentObject(app).environmentObject(sends)
         }
         .confirmationDialog(app.studioName ?? "Studio", isPresented: $studio, titleVisibility: .visible) {
             Button("Pair another Studio", role: .destructive) { app.unpair() }
@@ -93,6 +89,15 @@ struct StartView: View {
         } message: {
             Text("The Studio's pairing page shows its pin. It should read:\n\n\(app.pinToCompare ?? "")")
         }
+    }
+
+    private func add(_ title: String, _ purpose: AddPhotosView.Purpose) -> some View {
+        Button { app.catalogNotice = nil; adding = purpose } label: {
+            Text(title).font(.headline).frame(maxWidth: .infinity).frame(height: 54)
+                .background(Color(red: 0.106, green: 0.125, blue: 0.161), in: Capsule())
+        }
+        .disabled(app.busy)
+        .padding(.top, 8)
     }
 
     private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {

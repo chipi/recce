@@ -16,6 +16,8 @@ struct UploadReport: Equatable {
         case failed(String)
         /// A library photograph not prepared before the app was closed.
         case chooseAgain
+        /// A video there is no room to prepare.
+        case noRoom
         /// Not tried, or not finished, once the send stopped; the message says why it stopped.
         case stopped
 
@@ -31,6 +33,7 @@ struct UploadReport: Equatable {
             case .failed(let reason): return "not accepted (\(reason))"
             case .chooseAgain: return "because Recce was closed first: open Add photographs and choose them again"
             case .stopped: return "after that"
+            case .noRoom: return "for want of free space on this phone"
             }
         }
     }
@@ -52,7 +55,11 @@ struct UploadReport: Equatable {
         var failedNames: [String] = []
     }
 
-    enum Import: Codable, Equatable { case pending, counted(Imported), unconfirmed }
+    enum Import: Codable, Equatable {
+        case pending, counted(Imported), unconfirmed
+        /// What the Studio made of the videos; `failed` names each it took nothing from, with the reason.
+        case frames(kept: Int, videos: Int, failed: [String])
+    }
 
     struct Downgrade: Equatable {
         let name: String
@@ -60,6 +67,7 @@ struct UploadReport: Equatable {
     }
 
     var total = 0
+    var video = false
     /// What the finish said the Studio holds; nil while nothing is confirmed.
     var received: Int?
     var imported = Import.pending
@@ -102,7 +110,7 @@ struct UploadReport: Equatable {
 
     /// Takes the Studio's word over the phone's own tally.
     mutating func account(for finished: UploadFinished) {
-        received = finished.photos
+        received = video ? (finished.runs ?? []).filter { $0.video != nil }.count : finished.photos
         if let items = finished.items { return take(items) }
         let known = Set(notSent.compactMap(\.name))
         let unheard = (finished.refused ?? []).filter { !known.contains($0) }
@@ -117,7 +125,24 @@ struct UploadReport: Equatable {
         if unexplained > 0 { notSent += (1...unexplained).map { _ in .init(why: .missing) } }
     }
 
+    private static func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
+
+    private var videoHeadline: String {
+        guard !gone, let received else {
+            return closeFailed && !gone ? "The Studio confirmed no videos" : "No videos were sent"
+        }
+        if case .frames(let kept, let videos, _) = imported {
+            if videos == 0 { return "No frames were taken" }
+            return Self.counted(videos, "video") + " · " + Self.counted(kept, "frame") + " kept"
+        }
+        if received == 0 { return "No videos were sent" }
+        let number = received == total ? "\(received)" : "\(received) of \(total)"
+        let sent = "\(number) video\(total == 1 ? "" : "s") sent"
+        return imported == .pending ? sent + " · the Studio is taking frames" : sent
+    }
+
     func headline(project: String) -> String {
+        if video { return videoHeadline }
         guard !gone, let received else {
             return closeFailed && !gone ? "The Studio confirmed no photographs" : "No photographs were sent"
         }
@@ -135,16 +160,27 @@ struct UploadReport: Equatable {
     var troubled: Bool {
         if gone || message != nil || !notSent.isEmpty || !downgraded.isEmpty { return true }
         if case .counted(let counts) = imported { return counts.unreadable > 0 || counts.failed > 0 }
+        if case .frames(_, _, let failed) = imported { return !failed.isEmpty }
         return false
     }
 
     var detail: String? {
         if gone { return Self.goneMessage }
         var lines = message.map { [$0] } ?? []
-        if !notSent.isEmpty { lines.append("Not sent: " + Self.grouped(notSent) + ".") }
-        if received != nil {
+        if !notSent.isEmpty {
+            let grouped = Self.grouped(notSent)
+            lines.append("Not sent: " + (video ? grouped.replacingOccurrences(of: "open Add photographs",
+                                                                             with: "open Add video") : grouped) + ".")
+        }
+        if video {
+            if case .frames(_, _, let failed) = imported, !failed.isEmpty {
+                lines.append("No frames from " + failed.prefix(3).joined(separator: "; ") + ".")
+            }
+            if received != nil && imported == .unconfirmed { lines.append("The Studio has not confirmed the frames.") }
+        } else if received != nil {
             lines += Self.said(downgraded)
             switch imported {
+            case .frames: break
             case .pending: lines.append("The Studio is storing them.")
             case .unconfirmed: lines.append("The Studio has not confirmed the import yet.")
             case .counted(let counts):

@@ -17,8 +17,8 @@ struct UploadJob: Equatable {
 @MainActor
 protocol UploadTransport: AnyObject {
     var onComplete: ((TransportTask, TransportResult) -> Void)? { get set }
-    /// The task whose bytes are leaving now.
-    var onSending: ((TransportTask) -> Void)? { get set }
+    /// The task whose bytes are leaving now, and how many of its body have left.
+    var onSending: ((TransportTask, Int64) -> Void)? { get set }
     /// Hands the job over and gives the task's identifier.
     func start(_ job: UploadJob) -> Int
     func tasks() async -> [TransportTask]
@@ -64,6 +64,8 @@ final class SendCoordinator: ObservableObject {
     @Published private(set) var starting = false
     /// The place in the batch of the file the uploader last said it is sending.
     @Published private var active: Int?
+    /// Bytes of the active video that have left.
+    @Published private(set) var flowing: Int64 = 0
 
     private let store: SendStore
     private let transport: UploadTransport
@@ -74,6 +76,9 @@ final class SendCoordinator: ObservableObject {
     /// The waits before each further try of the finish, and before each look at the running import.
     private let delays: [TimeInterval]
     private let checks: [TimeInterval]
+    /// The waits between looks at a run that is taking frames; past them it is looked at again in front.
+    private let frameChecks: [TimeInterval]
+    private var checking: Task<Void, Never>?
     /// What was picked, for as long as this process lives.
     private var sources: [Int: PhotoSource] = [:]
     private var recovered = false
@@ -85,7 +90,8 @@ final class SendCoordinator: ObservableObject {
     init(store: SendStore, transport: UploadTransport, client: @escaping () -> StudioClient?,
          host: SendHost? = nil, policy: RetryPolicy = RetryPolicy(),
          window: PreparationWindow = PreparationWindow(), delays: [TimeInterval] = [1, 3, 9],
-         checks: [TimeInterval] = Array(repeating: 1, count: 60), now: Date = Date()) {
+         checks: [TimeInterval] = Array(repeating: 1, count: 60),
+         frameChecks: [TimeInterval] = Array(repeating: 3, count: 2400), now: Date = Date()) {
         self.store = store
         self.transport = transport
         self.client = client
@@ -94,13 +100,19 @@ final class SendCoordinator: ObservableObject {
         self.window = window
         self.delays = delays
         self.checks = checks
+        self.frameChecks = frameChecks
         record = store.load()
         if record?.isStale(at: now) == true { record = nil; store.retire() }
         try? FileManager.default.removeItem(at: PickScratch.folder)
         transport.onComplete = { [weak self] task, result in self?.completed(task, result) }
-        transport.onSending = { [weak self] task in
-            guard let self, task.sendID == record?.id, active != task.index else { return }
-            active = task.index
+        transport.onSending = { [weak self] task, sent in
+            guard let self, task.sendID == record?.id else { return }
+            if active != task.index {
+                active = task.index
+                flowing = sent
+            } else if record?.isVideo == true, abs(sent - flowing) >= 1 << 20 {
+                flowing = sent
+            }
         }
         work = Task { await recover() }
     }
@@ -116,6 +128,26 @@ final class SendCoordinator: ObservableObject {
     }
 
     func thumbnail(_ index: Int) -> URL { store.thumbnail(sendID: record?.id ?? "", index: index) }
+
+    /// Bytes of the video going now that have left; 0 when none is going.
+    var bytesFlowing: Int64 {
+        guard let record, record.isVideo, let index = sendingIndex, active == index else { return 0 }
+        return min(flowing, Int64(record.item(index)?.bytes ?? 0))
+    }
+
+    /// The copies of videos the Studio has not yet confirmed, of sends that are over.
+    var keptVideos: (count: Int, bytes: Int64) {
+        let kept = store.copies().filter { !isSendingCopy($0) }
+        return (kept.count, kept.reduce(0) { $0 + store.bytes(of: $1) })
+    }
+
+    func deleteKeptVideos() {
+        store.removeCopies { !isSendingCopy($0) }
+    }
+
+    private func isSendingCopy(_ copy: VideoCopy) -> Bool {
+        record.map { !$0.isDone && $0.id == copy.sendID } ?? false
+    }
 
     // MARK: What the person does
 
@@ -153,7 +185,8 @@ final class SendCoordinator: ObservableObject {
             createdAt: now, updatedAt: now,
             items: picked.enumerated().map { offset, source in
                 SendItem(index: offset + 1, name: source.label, bytes: looked[offset].declared?.bytes,
-                         bookmark: looked[offset].bookmark, libraryID: source.libraryID, offered: source.offered)
+                         bookmark: looked[offset].bookmark, libraryID: source.libraryID, offered: source.offered,
+                         video: source.video ? true : nil)
             })
         if let record { store.keepBookmarks(of: record) }
         save()
@@ -169,12 +202,17 @@ final class SendCoordinator: ObservableObject {
         save()
         transport.cancel(sendID: current.id)
         store.sweep(keeping: current)
+        store.removeCopies { copy in
+            guard copy.sendID == current.id else { return false }
+            if case .sent = current.item(copy.index)?.state { return false }
+            return true
+        }
         kick()
     }
 
     /// The result has been seen: forget the send.
     func acknowledge() {
-        guard record?.isDone == true else { return }
+        guard let record, record.isDone, !record.awaitingFrames else { return }
         discard()
     }
 
@@ -183,6 +221,8 @@ final class SendCoordinator: ObservableObject {
         if let record { transport.cancel(sendID: record.id) }
         counting?.cancel()
         counting = nil
+        active = nil
+        flowing = 0
         record = nil
         sources = [:]
         store.retire()
@@ -193,12 +233,14 @@ final class SendCoordinator: ObservableObject {
         // A pause is not part of the rate.
         update { $0.recent = [] }
         kick()
+        lookForFrames()
     }
 
     /// Returns when nothing more can be done until a task answers.
     func settle() async {
         await settleWork()
         await counting?.value
+        await checking?.value
     }
 
     /// As `settle`, without waiting for the import to be counted: what there is time for on a wake.
@@ -245,8 +287,10 @@ final class SendCoordinator: ObservableObject {
             transport.cancel(tasks)
         }
         store.sweep(keeping: record)
+        store.sweepCopies()
         recovered = true
         await step()
+        lookForFrames()
     }
 
     private func kick() {
@@ -262,6 +306,14 @@ final class SendCoordinator: ObservableObject {
               let item = current.item(task.index) else { return }
         record = current
         save()
+        if item.video == true, case .sent = item.state, case .answer(_, let data) = result,
+           let ack = StudioClient.ack(data), ack.status != "unverified", ack.sha256 == item.sha256 {
+            var copies = store.copies()
+            if let at = copies.firstIndex(where: { $0.sendID == current.id && $0.index == item.index }) {
+                copies[at].verified = true
+                store.save(copies: copies)
+            }
+        }
         if current.stopped != nil || current.isDone {
             transport.cancel(sendID: current.id)
             store.sweep(keeping: current)
@@ -280,13 +332,13 @@ final class SendCoordinator: ObservableObject {
     private func handOver(soon: Bool = false) {
         guard recovered, var current = record, !current.isDone, let client = client() else { return }
         let url = client.base.appendingPathComponent(
-            "projects/\(current.projectID)/uploads/\(current.uploadID)/files")
+            "projects/\(current.projectID)/uploads/\(current.uploadID)/\(current.isVideo ? "videos" : "files")")
         var handed = false
         for item in current.items where item.state == .prepared {
             guard let boundary = item.boundary, let serial = current.handingOver(item.index) else { continue }
             let task = transport.start(UploadJob(
                 url: url, token: client.token, contentType: UploadBody.contentType(boundary: boundary),
-                body: store.body(sendID: current.id, index: item.index), earliest: item.notBefore,
+                body: store.body(sendID: current.id, index: item.index, video: current.isVideo), earliest: item.notBefore,
                 sendID: current.id, index: item.index, serial: serial))
             current.started(item.index, task: task)
             handed = true
@@ -320,7 +372,8 @@ final class SendCoordinator: ObservableObject {
                                      heldCount: current.held, free: host.freeBytes())
             if ready == 0 {
                 if current.held == 0 {
-                    update { $0.stop("Not enough free space on this phone to prepare a photograph.") }
+                    let noun = current.isVideo ? "video" : "photograph"
+                    update { $0.stop("Not enough free space on this phone to prepare a \(noun).") }
                 }
                 return
             }
@@ -333,19 +386,35 @@ final class SendCoordinator: ObservableObject {
                 if host.isInFront() { host.keepAwake(true) }
             }
             store.prepare()
-            let body = store.body(sendID: current.id, index: next.index)
+            let video = next.video == true
+            let body = store.body(sendID: current.id, index: next.index, video: video)
             let picture = store.thumbnail(sendID: current.id, index: next.index)
             do {
-                let made = try await Self.write(source, index: next.index, to: body, picture: picture)
+                let made = try await Self.write(source, index: next.index, to: body, picture: picture,
+                                                video: video, free: host.freeBytes())
                 guard record?.id == current.id, record?.item(next.index)?.state == .waiting else {
                     try? FileManager.default.removeItem(at: body)
                     continue
                 }
-                update(soon: true) {
+                // Listed before the record says it is prepared: an unlisted body is swept at launch.
+                if video {
+                    var copies = store.copies().filter { $0.sendID != current.id || $0.index != next.index }
+                    copies.append(VideoCopy(sendID: current.id, index: next.index, projectID: current.projectID,
+                                            name: made.name, sha256: made.sha256))
+                    store.save(copies: copies)
+                }
+                update(soon: !video) {
                     $0.prepared(next.index, name: made.name, bytes: made.bytes, bodyBytes: made.bodyBytes,
-                                sha256: made.sha256, boundary: made.boundary, rawLost: made.rawLost)
+                                sha256: made.sha256, boundary: made.boundary, rawLost: made.rawLost,
+                                duration: made.duration)
                 }
                 handOver(soon: true)
+            } catch let short as VideoRoom.Short {
+                guard record?.id == current.id else { return }
+                update { $0.leftOut(next.index, .noRoom, problem: short.localizedDescription) }
+            } catch is VideoRoom.TooLarge {
+                guard record?.id == current.id else { return }
+                update { $0.leftOut(next.index, .refused("over 8 GB"), problem: "\(source.label) is over 8 GB.") }
             } catch {
                 guard record?.id == current.id else { return }
                 // Behind the front it stays waiting and is tried again when the app is in front.
@@ -364,12 +433,22 @@ final class SendCoordinator: ObservableObject {
         let sha256: String
         let boundary: String
         let rawLost: RawLost?
+        let duration: Double?
     }
 
-    nonisolated private static func write(_ source: PhotoSource, index: Int, to body: URL,
-                                          picture: URL) async throws -> Made {
+    nonisolated private static func write(_ source: PhotoSource, index: Int, to body: URL, picture: URL,
+                                          video: Bool, free: Int64) async throws -> Made {
         let file = try await source.open()
         defer { file.release() }
+        var duration: Double?
+        if video {
+            let size = Int64((try? file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            if size > VideoFile.largest { throw VideoRoom.TooLarge() }
+            if !VideoRoom.fits(bytes: size, free: free) { throw VideoRoom.Short(bytes: size) }
+            duration = await VideoFile.seconds(of: file.url)
+            await VideoFile.picture(of: file.url, to: picture)
+        }
+        let seconds = duration
         let boundary = "recce-" + UUID().uuidString
         let part = body.appendingPathExtension("part")
         return try await Task.detached(priority: .userInitiated) {
@@ -380,9 +459,9 @@ final class SendCoordinator: ObservableObject {
             let bytes = try file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? bodyBytes
             try? FileManager.default.removeItem(at: body)
             try FileManager.default.moveItem(at: part, to: body)
-            Thumbnail.write(of: file.url, to: picture)
+            if !video { Thumbnail.write(of: file.url, to: picture) }
             return Made(name: file.filename, bytes: bytes, bodyBytes: bodyBytes, sha256: sha256, boundary: boundary,
-                        rawLost: file.rawLost)
+                        rawLost: file.rawLost, duration: seconds)
         }.value
     }
 
@@ -403,6 +482,7 @@ final class SendCoordinator: ObservableObject {
             guard record?.id == current.id, record?.isDone == false else { return false }
             switch reply {
             case .finished(let finished):
+                if current.isVideo { note(finished.runs ?? [], of: current.id) }
                 outcome = .finished(finished)
             case .missing(let indices):
                 let inMemory = Set(sources.keys)
@@ -455,11 +535,72 @@ final class SendCoordinator: ObservableObject {
         let wanted = Set((finished.runs ?? []).map(\.runId))
         guard !wanted.isEmpty else { return }
         counting = Task {
-            let imported = await count(wanted, of: current.projectID, with: client)
+            let imported = current.isVideo
+                ? await frames(wanted, of: current.projectID, with: client)
+                : await count(wanted, of: current.projectID, with: client)
             guard !Task.isCancelled, record?.id == current.id else { return }
             update { $0.imported = imported }
             counting = nil
         }
+    }
+
+    // MARK: Videos
+
+    /// Two videos of one name both wait for both runs: the finish does not say which is which.
+    private func note(_ runs: [UploadFinished.Run], of sendID: String) {
+        var copies = store.copies()
+        for at in copies.indices where copies[at].sendID == sendID {
+            copies[at].runIDs = runs.filter { $0.video == copies[at].name }.map(\.runId)
+        }
+        store.save(copies: copies)
+    }
+
+    /// Removes the copies whose frames the Studio has stored.
+    private func drop(confirmedBy runs: [ImportRun], of projectID: String) {
+        let done = Set(runs.filter { $0.import?.video?.state == "done" }.map(\.runId))
+        store.removeCopies { copy in
+            copy.projectID == projectID && copy.verified && !copy.runIDs.isEmpty && copy.runIDs.allSatisfy(done.contains)
+        }
+    }
+
+    /// Asks after the copies of earlier sends.
+    private func lookForFrames() {
+        guard checking == nil, host.isInFront(), let client = client() else { return }
+        let projects = Set(store.copies().filter { !$0.runIDs.isEmpty && $0.verified }.map(\.projectID))
+        guard !projects.isEmpty else { return }
+        checking = Task {
+            for projectID in projects {
+                if let runs = try? await client.importRuns(projectID: projectID) {
+                    drop(confirmedBy: runs, of: projectID)
+                }
+            }
+            checking = nil
+        }
+    }
+
+    /// Follows the videos' runs until the Studio is through with each; `pending` when it still is not.
+    private func frames(_ wanted: Set<String>, of projectID: String, with client: StudioClient) async
+        -> UploadReport.Import {
+        for wait in frameChecks {
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+            if Task.isCancelled || !host.isInFront() { break }
+            let runs: [ImportRun]
+            do {
+                runs = try await client.importRuns(projectID: projectID)
+            } catch StudioError.http(404, _) {
+                return .unconfirmed
+            } catch {
+                continue
+            }
+            drop(confirmedBy: runs, of: projectID)
+            let videos = runs.filter { wanted.contains($0.runId) }.compactMap(\.import?.video)
+            guard videos.count == wanted.count,
+                  videos.allSatisfy({ ["done", "refused", "failed", "cancelled"].contains($0.state) }) else { continue }
+            let done = videos.filter { $0.state == "done" }
+            return .frames(kept: done.reduce(0) { $0 + ($1.kept ?? 0) }, videos: done.count,
+                           failed: videos.filter { $0.state != "done" }.map { "\($0.name ?? "a video"): \($0.reason ?? $0.state)" })
+        }
+        return .pending
     }
 
     /// Waits for the import's runs to end and reports their counts.

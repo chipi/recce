@@ -218,12 +218,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// The chosen project, or a new one named for today when none is chosen.
-    func projectForPhotographs() async -> ProjectSummary? {
+    /// The chosen project, or a new one named for today when none is chosen; a new one takes `workflow`.
+    func projectForPhotographs(workflow: String? = nil) async -> ProjectSummary? {
         if project == nil, let client {
             await attempt {
                 let name = "Capture " + Date().formatted(.dateTime.year().month().day().hour().minute())
-                let id = try await client.createProject(name: name)
+                let id = try await client.createProject(name: name, workflow: workflow)
                 choose(ProjectSummary(id: id, name: name, photoCount: 0))
             }
         }

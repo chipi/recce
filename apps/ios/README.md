@@ -15,6 +15,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
 | Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
 | Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
+| Add video | Sends one or more videos the same way; the Studio takes the frames |
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and a debug panel |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
@@ -37,6 +38,26 @@ its place in the batch, from 1, and after the file its `sha256`, taken while the
 `.../finish`. Files from Files are also declared at the start (`items`: index, name, bytes); library photographs
 are not, because their size is unknown until each is opened.
 
+**The workflow** of an upload follows what is picked: `dslr` when every file is RAW (ProRAW, DNG, camera RAW),
+otherwise `camera`, and `action` for videos. It shows as one line with a menu of the Studio's workflows, where
+`iphone` is marked as for capture in the app; the app never preselects it. The upload start carries it as
+`workflow: {id}`, and a project made for the upload is created with it. A Studio without that workflow leaves
+the upload on the project's own. The override applies to the import: a full pass follows the project's
+workflow.
+
+**Add video** (`Sources/Videos.swift`) takes MP4, MOV and M4V from the library or Files, each up to 8 GiB, and
+sends each with `.../uploads/{run_id}/videos` through the same background uploader and send record, its body
+written from the file in pieces and uploaded from disk. A library video is copied into the app's scratch folder
+only when the phone has room for its body and 300 MB more; the library's and the card's originals are never
+deleted. The sending screen shows one tile per video with its length and the bytes sent.
+
+The body is the phone's copy of the video. It is kept, apart from the send (`send/videos/`, listed in
+`send/videos.json`), until the Studio has answered with the phone's own SHA-256 and every run that takes its
+frames says `done`. The line reads "2 videos sent · the Studio is taking frames" until then, and
+"2 videos · 312 frames kept" after. A lost upload (404), a stopped send or a failed run keeps the copy; Cancel
+removes the copies of videos not yet sent. Settings, "On this phone", counts the copies the Studio has not
+confirmed and deletes them on request. The app asks for them again when it comes to the front.
+
 **What goes on in the background, and what does not.** The background uploader sends only bodies that are
 already on disk, and writing one needs the app running. So the app prepares ahead: as many bodies as fit in 2 GB
 or a fifth of the free space, whichever is less, and at most 500; one goes alone when it is larger than that.
@@ -56,7 +77,8 @@ upload, each file's state, size, hash, and for library photographs the identifie
 picker offered), `bookmarks.json`, `bodies/` and `thumbs/`. It is written as the send goes, so a relaunch
 carries on from it, and the sheet and the start screen show it. One send at a time. A send that has ended is
 forgotten once its result has been seen (its record stays as `last.json` until the next one), and after seven
-days at the latest.
+days at the latest. A send of videos stays on the start screen while the Studio takes their frames; a new send
+replaces it, and the video copies stay.
 
 **The sending screen** (`Sources/Mosaic.swift`) is a count in a ring, the rate and the time left from the last
 20 answers (after five), and one tile per photograph: dim until prepared, then its thumbnail faintly, lit when
@@ -289,4 +311,7 @@ These need a real device and are checked on the first run:
 - Add photographs: that the photo library hands over the DNG of a ProRAW photograph, reading from a card reader
   through Files, the send with the phone locked, the finish after the system woke the app, the haptic, and that
   the picker with `photoLibrary: .shared()` asks for no permission;
+- Add video: what the library hands over and how long the copy takes, a multi-GB video sent with the phone
+  locked, its length and picture on the tile, a card reader's videos through Files, and the frames count from a
+  real Studio;
 - the two hints' thresholds.
