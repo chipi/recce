@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from recon import develop
-from recon.project import inventory, placement
+from recon.project import imported, inventory, placement
 from recon.project.store import Project, atomic_write, flush
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -568,6 +568,16 @@ def _delete(project: Project, rows: list[dict], whole_run: str | None) -> dict:
     return batch
 
 
+def _trashed_edge(folder: Path, entry: dict, record: dict) -> str | None:
+    """The edge hash of a deleted photograph, read where the trash now holds it."""
+    original = f"runs/{entry['run']}/{record.get('file')}"
+    there = next((there for here, there in entry["files"] if here == original), None)
+    try:
+        return None if there is None else imported.edge_sha256(resolve_within(folder, there))
+    except UnsafeNameError:
+        return None
+
+
 def _finish_delete(project: Project, folder: Path, batch: dict) -> None:
     entries, other = batch["photos"], batch["other"]
     _move(_pairs(project, folder, batch, [*entries, other]))
@@ -588,6 +598,13 @@ def _finish_delete(project: Project, folder: Path, batch: dict) -> None:
                 (run, photo_id),
             )
             record = json.loads(entry["row"]["record"])
+            imported.note_deleted(
+                conn,
+                entry["row"]["sha256"],
+                entry["row"].get("name"),
+                entry["row"].get("bytes"),
+                _trashed_edge(folder, entry, record),
+            )
             hashes = {"image": entry["row"]["sha256"]} | {
                 role: record.get(f"{role}_sha256")
                 for role in ("depth", "confidence")

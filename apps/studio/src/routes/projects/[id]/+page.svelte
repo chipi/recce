@@ -151,7 +151,7 @@
       { id: 'jobs', label: 'Open the jobs of this project', run: () => goto(`/projects/${info.id}/jobs`) },
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
       { id: 'report', label: 'Open the quality report', run: () => goto(`/projects/${info.id}/report`) },
-      { id: 'import', label: 'Import photographs from a folder', run: () => goto(`/projects/${info.id}/import`) }
+      { id: 'import', label: 'Add photographs', run: () => goto(`/projects/${info.id}/import`) }
     ];
   });
 

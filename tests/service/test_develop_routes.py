@@ -5,6 +5,7 @@ a real NEF when the dataset is on the machine."""
 import io
 import json
 import os
+import shutil
 import threading
 import time
 import zipfile
@@ -130,12 +131,13 @@ def test_import_accepts_raw_and_dates_it_by_its_file(raw, client, project, app, 
 
 
 def test_the_card_list_counts_raw(tmp_path):
-    from recon.service.importing import list_sources
+    from recon.service.browse import Places
 
     card = tmp_path / "mnt" / "CARD" / "DCIM" / "100NIKON"
     card.mkdir(parents=True)
     (card / "a.NEF").write_bytes(b"x")
-    assert list_sources([tmp_path / "mnt"])[0]["photographs"] == 1
+    card_found = Places([tmp_path / "mnt"], [], list).places()[0]
+    assert (card_found["kind"], card_found["photographs"], card_found["raw"]) == ("card", 1, 1)
 
 
 def test_a_raw_group_gets_one_white_balance_from_its_workflow(raw, client, project, app, tmp_path):
@@ -471,7 +473,7 @@ def test_a_real_nef_is_imported_and_developed(client, project, app, tmp_path):
     folder = tmp_path / "shots"
     folder.mkdir()
     for name in sorted(p.name for p in NEFS.glob("*.NEF"))[:2]:
-        (folder / name).symlink_to(NEFS / name)
+        shutil.copy2(NEFS / name, folder / name)
     run_id = imported(client, project, folder, workflow="dslr")
     store = app.state.store.get(project)
     photos = store.photos(run_id)

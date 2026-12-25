@@ -63,9 +63,9 @@ project, and the whole pipeline runs with a workflow behind it.
 |---|---|
 | Phone app: send photographs from the phone's library (ProRAW included) into a project, with a workflow | built; open: a ProRAW original and a send in the background seen to work on the owner's phone |
 | Phone app: send photographs from Files, so a card reader on the phone works (the files are never on the phone) | built; open: a card reader on the owner's phone |
-| Studio import: browse to a folder on the Studio's machine: local disk, a card in a reader | exists for listed roots; check the browsing and RAW |
+| Studio import: browse to a folder on the Studio's machine: local disk, a card in a reader | built: a folder browser over the home folder, cards, disks, network mounts, `~/Recce/imports` and `--import-from`, JPEG and RAW counts, only what is new, deleted photographs stay out; open: seen with a real card, RAW thumbnails on real camera files, macOS's permission questions on the owner's Mac |
 | Studio import: a camera attached by cable, found like a card | open (a camera does not mount as a disk; needs the system's camera access) |
-| Studio import: from the browser's own computer, when the Studio runs on another machine | open |
+| Studio import: from the browser's own computer, when the Studio runs on another machine | built: drop or choose files and folders, sent a few at a time, with cancel and retry; open: tried in a browser against a Studio on another machine |
 | The capture queue goes on when the app leaves the front: it hands what is unsent to the background uploader and takes it back on return | built (12 tests with a stand-in transport); open: seen on the owner's phone, locked and with another app in front |
 | Phone feedback, a few and no clutter: warn on a blurred frame; ask for a second height during the walk | open |
 | Phone feedback: small previews of the photographs just taken; the model building on the phone | later |
@@ -199,3 +199,27 @@ project, and the whole pipeline runs with a workflow behind it.
 | Reports: orthomosaic, plan and side views, measurements, annotations, flythrough | later |
 | Change between surveys; reef metrics | later |
 | A robot's planner (advice recorded in the products and nodes plan) | later |
+
+## What the photographs alone can give (owner, 2026-12-25)
+
+Most people shoot with a camera or an action camera and bring the photographs in afterwards; advice
+during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no depth) is the test:
+139 placed, and the 16 left out show plain cabinet fronts, worktop, floor and oven glass.
+
+| Item | Status |
+|---|---|
+| A matcher that holds on low texture, beside SIFT, chosen by the workflow; its licence and weights checked first | open |
+| Flat blank areas filled from an estimated depth, marked on the datasheet as estimated | open |
+| After an import or a pass: which photographs gave nothing to hold and why, in the Library | part: the not-placed list; open: the reason per photograph |
+| A splat in the photographs-only workflows by default, once Kitchen2's shows what it gives | open: the pass runs (`Kitchen2 photos and splat` on the X3) |
+| The phone picks a photographs-only workflow when photographs come from the library: Kitchen2 ran as `iPhone with LiDAR` | open |
+| The Live page shows the full pass's numbers once there is one: it showed the preview's 115 placed beside the pass's 139 | open |
+
+## AI pathways (owner, 2026-12-25; after the items above)
+
+| Item | Status |
+|---|---|
+| An MCP server in the Studio: a person's own agent reads projects, runs, datasheets, the not-placed and gap lists and the nodes, and may start a pass or an export, each tool with a declared caller like every route | open: an RFC first (what an agent may read and do, how it signs in) |
+| The reverse: the Studio calls an OpenAI-compatible endpoint the person names (a local model or a hosted one) for features such as advice on a weak reconstruction, a written summary of a datasheet, tags and a description for a project | open: in the same RFC; nothing leaves the machine unless the person names an endpoint |
+| A first few built-in features on those two paths, chosen once the RFC is settled | open |
+

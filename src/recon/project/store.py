@@ -26,7 +26,7 @@ from pathlib import Path
 
 from recon import limits
 from recon.capture_set import sha256_file
-from recon.project import inventory, measure
+from recon.project import imported, inventory, measure
 from recon.project.archive import unpack
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -37,8 +37,9 @@ _ARCHIVE_FAULTS = (
     zipfile.BadZipFile, zlib.error, lzma.LZMAError, sqlite3.Error,
 )  # fmt: skip
 
-# 2: the inventory table (RFC-0022); 3: the photograph list's columns; 4: measurements and scale
-PROJECT_SCHEMA = 4
+# 2: the inventory table (RFC-0022); 3: the photograph list's columns; 4: measurements and scale;
+# 5: the files a folder import has taken in, and the photographs deleted
+PROJECT_SCHEMA = 5
 # How long a connection waits for another one's write before it gives up.
 BUSY_TIMEOUT_S = 30.0
 HISTORY_LIMIT = 50
@@ -242,7 +243,7 @@ class Project:
 
     def init_catalog(self) -> None:
         with self.db() as conn:
-            conn.executescript(_SCHEMA + inventory.SCHEMA + measure.SCHEMA)
+            conn.executescript(_SCHEMA + inventory.SCHEMA + measure.SCHEMA + imported.SCHEMA)
         self._migrate()
 
     def _raise_schema(self) -> None:
@@ -273,6 +274,7 @@ class Project:
                             if "duplicate column" not in str(exc):
                                 raise
                 conn.executescript(inventory.SCHEMA + measure.SCHEMA)
+                imported.migrate(conn)
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
             from recon.project import library  # it is built on this module
@@ -610,6 +612,7 @@ class Project:
         with self.db(durable_commit=True) as conn:
             inventory.settle(conn, run_id, stored)
             inventory.put(conn, scope, run_id, stored)
+            imported.forget_deleted(conn, [sha256])
             conn.execute(
                 "insert into photos (run, id, idx, sha256, format, lossy, width, height,"
                 " taken_at, sensor, depth_file, confidence_file, record, name, taken, bytes)"

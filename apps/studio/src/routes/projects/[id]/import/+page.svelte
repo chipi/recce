@@ -1,12 +1,11 @@
 <script lang="ts">
-  // Import (RC-05 sections 8 and 9): photographs already on this computer join the project, one run
-  // for each capture session.
-  // The engine reads the folder itself; nothing is uploaded through the browser.
+  // Add photographs (RC-05 sections 8 and 9): from the Studio's own computer, where the engine
+  // reads them itself, or from the browser's, which sends them. One run for each capture session.
   import { onMount } from 'svelte';
-  import { api, ApiError, type ImportAnswer, type ImportRun, type ImportSource, type WorkflowSummary } from '#lib/api.ts';
+  import { api, type ImportAnswer, type ImportRun, type WorkflowSummary } from '#lib/api.ts';
   import type { InventoryCounts } from '#lib/inventory.ts';
   import InventoryLine from '#lib/InventoryLine.svelte';
-  import { importError, sumImports } from '#lib/importing.ts';
+  import { sumImports } from '#lib/importing.ts';
   import ImportResult from '#lib/ImportResult.svelte';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
@@ -14,26 +13,29 @@
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
   import Banner from '#lib/ui/Banner.svelte';
-  import Icon from '#lib/Icon.svelte';
-  import FolderOpen from 'phosphor-svelte/lib/FolderOpenIcon';
+  import Segmented from '#lib/ui/Segmented.svelte';
+  import FolderBrowser from '#lib/FolderBrowser.svelte';
+  import FromThisComputer from '#lib/FromThisComputer.svelte';
+  import SkippedLine from '#lib/SkippedLine.svelte';
 
   const info = projectInfo();
-  let folder = $state('');
+  // null until a person chooses, or the Studio says where the browser is.
+  let source = $state<'studio' | 'here' | null>(null);
+  let local = $state<boolean | null>(null);
+  const shownSource = $derived(source ?? (local === false ? 'here' : 'studio'));
+  let bringBack = $state<(() => void) | undefined>();
   let error = $state('');
-  let tone = $state<'err' | 'warn' | 'info'>('err');
   let started = $state<ImportAnswer | null>(null);
-  let sources = $state<ImportSource[]>([]);
   let workflows = $state<WorkflowSummary[]>([]);
   // Empty: this import follows the project's workflow.
   let workflow = $state('');
 
   onMount(() => {
-    api.importSources().then((l) => (sources = l), () => (sources = []));
-    api.workflows().then((l) => (workflows = l.workflows), (e) => ((tone = 'warn'), (error = `The workflows did not load: ${(e as Error).message}`)));
+    api.workflows().then((l) => (workflows = l.workflows), (e) => (error = `The workflows did not load: ${(e as Error).message}`));
     return clearFrame;
   });
   $effect(() => {
-    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Import' }];
+    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Add photographs' }];
   });
 
   // Each run this import made, as the engine's catalog now holds it.
@@ -59,17 +61,10 @@
     return () => clearInterval(t);
   });
 
-  async function submit(e: Event) {
-    e.preventDefault();
-    error = '';
-    try {
-      started = await api.importFolder(info.id, folder.trim(), workflow ? { id: workflow } : undefined);
-      await info.reload();
-    } catch (err) {
-      const why = importError(err instanceof ApiError ? err.status : undefined, (err as Error).message);
-      tone = why.busy ? 'info' : 'err';
-      error = why.text;
-    }
+  async function added(answer: ImportAnswer, again?: () => void) {
+    started = answer;
+    bringBack = again && (() => ((bringBack = undefined), again()));
+    await info.reload();
   }
   const runs = $derived([...(info.detail?.runs ?? [])].reverse());
 
@@ -88,44 +83,50 @@
   });
 </script>
 
-<Page title="Import photographs" lede="Bring photographs already on this computer into the project. A gap of half an hour between shots starts a new run, beside the phone's captures.">
-  {#if sources.length}
-    <section>
-      <h3 class="subhead">Cards and drives found</h3>
-      <div class="sources">
-        {#each sources as src (src.path)}
-          <button class="source" type="button" onclick={() => (folder = src.path)} disabled={running}>
-            <span>{src.label}</span>
-            <span class="mono">{src.photographs} <span class="unit">photographs</span></span>
-          </button>
-        {/each}
-      </div>
-    </section>
-  {/if}
-
-  <form class="form" onsubmit={submit}>
-    <label class="field grow">Folder on this computer
-      <input class="input mono" required placeholder="/home/you/Pictures/site-visit" bind:value={folder} disabled={running} />
-    </label>
+<Page title="Add photographs" lede="Bring photographs into the project from a card, a disk or a folder. A gap of half an hour between shots starts a new run, beside the phone's captures.">
+  <div class="choices">
+    <Segmented
+      label="Where the photographs are"
+      options={[{ id: 'studio', label: "On the Studio's computer" }, { id: 'here', label: 'On this computer' }]}
+      value={shownSource}
+      onchange={(id) => (source = id as 'studio' | 'here')}
+    />
     {#if workflows.length}
       <label class="field">Workflow
-        <select class="input" bind:value={workflow} disabled={running}>
+        <select class="input" bind:value={workflow}>
           <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : ''}</option>
           {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
         </select>
       </label>
     {/if}
-    <button class="btn primary" type="submit" disabled={running || !folder.trim()}><Icon of={FolderOpen} />Import</button>
-  </form>
-  <p class="note hint">JPEG, PNG, HEIC and RAW, from the folder and every folder under it, up to 50,000 an import. A photograph the project already holds is skipped. A phone over USB is not read; pair it instead.</p>
+  </div>
+  <div hidden={shownSource !== 'studio'}>
+    <FolderBrowser projectId={info.id} {workflow} {running} active={shownSource === 'studio'} onlocal={(l) => (local = l)} onadded={added} />
+  </div>
+  <div hidden={shownSource !== 'here'}>
+    <FromThisComputer projectId={info.id} {workflow} {running} onadded={added} />
+  </div>
+  <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time. A photograph the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
     <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length is stored but not placed.
   </Banner>
 
-  {#if error}<Banner {tone} ondismiss={() => (error = '')}>{error}</Banner>{/if}
+  {#if error}<Banner tone="warn" ondismiss={() => (error = '')}>{error}</Banner>{/if}
 
   {#if started}
+    <SkippedLine
+      already={started.already}
+      deleted={started.deleted}
+      unreadable={started.runs.length ? 0 : started.unreadable}
+      files={started.not_imported_files}
+      unverified={started.unverified}
+      onbringback={bringBack}
+    />
+  {/if}
+  {#if started && !started.runs.length}
+    <Banner tone="info">Nothing new to add.</Banner>
+  {:else if started}
     <Panel title="This import" meta={started.found + ' found'}>
       <dl class="kv">
         <dt>Runs made</dt><dd>{made.length}</dd>
@@ -167,23 +168,19 @@
 </Page>
 
 <style>
-  .form { display: flex; gap: var(--sp-3); align-items: end; }
-  .grow { flex: 1; min-width: 0; }
+  .choices { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; justify-content: space-between; }
   .bar { height: 4px; border-radius: 2px; background: var(--bg-field); overflow: hidden; margin-top: var(--sp-3); }
   .bar i { display: block; height: 100%; background: var(--accent); transition: width var(--dur); }
   :global(.page > .sec) { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); }
   .hint { margin-top: calc(var(--sp-3) * -1); }
   .subhead { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: var(--sp-2); }
   .made { margin-top: var(--sp-3); }
-  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--sp-2); }
-  .source { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); color: inherit; font: inherit; cursor: pointer; text-align: left; }
-  .source:hover:not(:disabled) { border-color: var(--accent); }
   .runs { display: grid; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-raised); }
   .run { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); align-items: center; }
   .run:first-child { border-top: 0; }
   .wide { grid-column: 1 / -1; min-width: 0; }
   @media (max-width: 600px) {
-    .form { flex-direction: column; align-items: stretch; }
+    .choices { flex-direction: column; align-items: stretch; }
     .run { grid-template-columns: minmax(0, 1fr) auto; }
     .run > :nth-child(2), .run > :nth-child(4) { display: none; }
   }

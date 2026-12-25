@@ -351,7 +351,7 @@
       <p class="faint">Or bring photographs you already have from the Import page.</p>
       {#snippet actions()}
         <a class="btn primary" href="/pairing">Pair a phone</a>
-        <a class="btn" href={`/projects/${store.id}/import`}>Import photographs</a>
+        <a class="btn" href={`/projects/${store.id}/import`}>Add photographs</a>
       {/snippet}
     </EmptyState>
   {:else if !store.loaded}

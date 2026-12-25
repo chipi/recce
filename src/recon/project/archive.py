@@ -20,7 +20,8 @@ from recon.safe import resolve_within, safe_name
 _CATALOG = "recce/catalog.sqlite3"
 _TABLES = {
     "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history", "inventory",
-    "measurements", "scale_references", "scale_trust", "sqlite_sequence", "sqlite_stat1",
+    "measurements", "scale_references", "scale_trust", "imported_files", "deleted_photos",
+    "sqlite_sequence", "sqlite_stat1",
 }  # fmt: skip
 _NEEDED = {"runs", "photos", "history"}
 # A server's ids go into request addresses; they may start with "_" or "-", unlike a file's name.

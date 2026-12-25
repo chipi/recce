@@ -7,6 +7,7 @@ import getpass
 import io
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -139,21 +140,28 @@ def too_broad(folder: Path) -> bool:
     return folder == Path(folder.anchor) or folder == home or folder in home.parents
 
 
-def walk_photographs(folder: Path) -> tuple[list[Path], int]:
+def walk_photographs(
+    folder: Path, skip: Callable[[Path], bool] | None = None
+) -> tuple[list[Path], int]:
     """The photographs in a folder and every folder under it, in path order, and how many of
     those folders could not be read. Hidden and system folders and files are passed over, and
-    links are not followed. Raises OSError when the folder itself cannot be read."""
+    links are not followed; `skip` says which other folders are passed over. Raises OSError when
+    the folder itself cannot be read."""
     found: list[Path] = []
     refused: list[OSError] = []
     for where, folders, files in os.walk(folder, onerror=refused.append):
         folders[:] = [
-            d for d in folders if not d.startswith(".") and d.lower() not in SYSTEM_FOLDERS
+            d
+            for d in folders
+            if not d.startswith(".")
+            and d.lower() not in SYSTEM_FOLDERS
+            and not (skip and skip(Path(where) / d))
         ]
         for name in files:
             # "._name" is what macOS leaves beside a file on a card.
             if not name.startswith(".") and Path(name).suffix.lower() in IMPORT_SUFFIXES:
                 path = Path(where) / name
-                if path.is_file():
+                if not path.is_symlink() and path.is_file():
                     found.append(path)
     if refused and Path(refused[0].filename) == folder:
         raise refused[0]
@@ -161,63 +169,11 @@ def walk_photographs(folder: Path) -> tuple[list[Path], int]:
 
 
 def default_source_roots() -> list[Path]:
-    """Where an operating system mounts removable volumes: Linux under the user's name, macOS
-    under /Volumes."""
+    """The folders whose children are mounted cards, disks and network shares: Linux under the
+    user's name, /media, /mnt and the desktop's own network mounts, macOS under /Volumes."""
     user = getpass.getuser()
-    return [Path("/media") / user, Path("/run/media") / user, Path("/Volumes")]
-
-
-def photographs_in(folder: Path) -> list[Path]:
-    """The photographs directly in a folder, in name order."""
-    try:
-        return sorted(
-            (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMPORT_SUFFIXES),
-            key=lambda p: p.name,
-        )
-    except OSError:
-        return []
-
-
-def list_sources(roots: list[Path]) -> list[dict]:
-    """Volumes under the mount roots and the folders of camera cards (DCIM/<folder>) on them.
-
-    Each is {"path", "label", "kind": "card" | "volume", "photographs"}; one that holds no
-    photograph a folder import could read is left out."""
-    out: list[dict] = []
-    for root in roots:
-        try:
-            mounts = sorted(p for p in root.iterdir() if p.is_dir())
-        except OSError:
-            continue
-        for mount in mounts:
-            dcim = mount / "DCIM"
-            for card in _card_folders(dcim):
-                n = len(photographs_in(card))
-                if n:
-                    label = f"{mount.name}, {card.relative_to(mount).as_posix()}"
-                    out.append(
-                        {"path": str(card), "label": label, "kind": "card", "photographs": n}
-                    )
-            n = len(photographs_in(mount))
-            if n:
-                out.append(
-                    {"path": str(mount), "label": mount.name, "kind": "volume", "photographs": n}
-                )
-    return out
-
-
-def _is_dir(path: Path) -> bool:
-    try:
-        return path.is_dir()
-    except OSError:
-        return False
-
-
-def _card_folders(dcim: Path) -> list[Path]:
-    """The folders of a card's DCIM that hold photographs: DCIM/100CANON, or DCIM itself."""
-    if not _is_dir(dcim):
-        return []
-    try:
-        return [dcim, *sorted(p for p in dcim.iterdir() if p.is_dir())]
-    except OSError:
-        return [dcim]
+    roots = [Path("/media") / user, Path("/run/media") / user, Path("/Volumes")]
+    roots += [Path("/media"), Path("/mnt")]
+    if sys.platform.startswith("linux"):
+        roots.append(Path(f"/run/user/{os.getuid()}/gvfs"))
+    return roots

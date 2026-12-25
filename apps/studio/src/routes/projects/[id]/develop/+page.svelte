@@ -470,7 +470,7 @@
     {#if view && !view.groups.length}
       <EmptyState icon={Images} title="No photographs to develop">
         <p>Light groups appear once the project holds photographs.</p>
-        {#snippet actions()}<a class="btn primary" href={`/projects/${info.id}/import`}>Import photographs</a>{/snippet}
+        {#snippet actions()}<a class="btn primary" href={`/projects/${info.id}/import`}>Add photographs</a>{/snippet}
       </EmptyState>
     {:else if view && group && draft && recipe}
       <div class="cols">

@@ -44,13 +44,25 @@ from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import workflows as wf
-from recon.project import Project, ProjectError, ProjectStore, inventory, library, measure, new_id
+from recon.project import (
+    Project,
+    ProjectError,
+    ProjectStore,
+    imported,
+    inventory,
+    library,
+    measure,
+    new_id,
+)
 from recon.project.store import CopyMismatchError, atomic_write
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import (
+    adding,
+    browse,
     catalogs_api,
     client_json,
     develop_api,
+    import_api,
     install,
     integrity,
     library_api,
@@ -64,6 +76,7 @@ from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
+from recon.service.browse import Places
 from recon.service.calibration import intrinsics_from_exif
 from recon.service.events import EventBus
 from recon.service.fullpass import (
@@ -86,7 +99,6 @@ from recon.service.importing import (
     embedded_preview,
     group_runs,
     iso,
-    list_sources,
     too_broad,
     walk_photographs,
 )
@@ -119,6 +131,8 @@ MAX_LISTED = 100
 # While a check of a project's files runs, a byte this often keeps the connection alive.
 VERIFY_HEARTBEAT_S = 10.0
 MAX_WORKFLOW_BYTES = 1 << 20
+# What a file that was read and not stored is in the inventory, and why.
+_SKIPPED = {"duplicates": ("duplicate", None), "deleted": ("dropped", library.DELETED_REASON)}
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
 
@@ -130,6 +144,42 @@ def sniff_format(data: bytes) -> str | None:
     if data[4:8] == b"ftyp" and data[8:12] in _HEIC_BRANDS:
         return "heic"
     return None
+
+
+def _remember(project: Project, path_key: tuple | None, edge: str | None, sha: str) -> None:
+    if path_key is None:
+        return
+    try:
+        adding.remember(project, [(path_key, sha, edge)])
+    except Exception:  # without it the file is only read again
+        log.exception("recording what was read from a folder failed")
+
+
+def _all(riders: dict | None) -> list[Path]:
+    return [path for listed in (riders or {}).values() for path in listed]
+
+
+def _join(groups: list[dict], riders: dict[Path | None, list[Path]]) -> None:
+    """Each rider into the run of the file it is listed under, else into the first run."""
+    for group in groups:
+        group["files"] = [f for p in group["files"] for f in (p, *riders.get(p, []))]
+    groups[0]["files"] += riders.get(None, [])
+
+
+def _riders(found: adding.Sorted, files: list[Path]) -> dict[Path | None, list[Path]]:
+    """The files recorded beside the ones added: their twins, and those that cannot be read."""
+    out: dict[Path | None, list[Path]] = {p: found.twins[p] for p in files if p in found.twins}
+    out[None] = [path for path, _ in found.unreadable]
+    return out
+
+
+def _said_unreadable(found: adding.Sorted, base: Path | None, names: dict | None = None) -> dict:
+    """The files that cannot be read, by name, for the answer: a run may not be made."""
+    listed = [
+        {"name": (names or {}).get(p) or p.relative_to(base).as_posix(), "reason": why}
+        for p, why in found.unreadable[:MAX_LISTED]
+    ]
+    return {"unreadable": len(found.unreadable), "not_imported_files": listed}
 
 
 def default_hosts(bind_host: str) -> list[str]:
@@ -196,8 +246,12 @@ class FullPassBody(BaseModel):
 
 
 class ImportBody(BaseModel):
-    folder: str
+    # A place (recon.service.browse), or a folder's own path that lies inside one.
+    root: str | None = None
+    rel: str = ""
+    folder: str | None = None
     workflow: WorkflowRef | None = None  # for this import's photographs; none: the project's
+    include_deleted: bool = False  # bring back what a person deleted from the project
 
 
 class ShareBody(BaseModel):
@@ -474,21 +528,43 @@ def _detail(resp: httpx.Response) -> str | None:
     return body.get("detail") if isinstance(body, dict) else None
 
 
-def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
-    """A file's bytes, format and size, or None when it is too large or not a photograph.
-    Raises OSError when the file cannot be read and LimitError over the pixel limit."""
+def photograph_header(path: Path) -> tuple[str, tuple[int, int]] | None:
+    """A file's format and size from its header alone, or None when it is too large or not a
+    photograph. Raises OSError when it cannot be read and LimitError over the pixel limit."""
     if path.stat().st_size > MAX_UPLOAD_BYTES:
         return None
     limits.check_pixels(path, what="the photograph")
-    data = path.read_bytes()
     if develop.is_raw(path):
         try:
-            return data, path.suffix.lower()[1:], renditions.upright_size(path)
+            return path.suffix.lower()[1:], renditions.upright_size(path)
         except Exception:  # LibRaw's errors have no common base with OSError
             return None
-    fmt = sniff_format(data)
-    size = _image_size(data) if fmt else None
-    return (data, fmt, size) if fmt and size else None
+    with path.open("rb") as f:
+        fmt = sniff_format(f.read(16))
+    if not fmt:
+        return None
+    try:
+        with Image.open(path) as im:
+            return fmt, im.size
+    except Exception:  # an unreadable image is reported by the caller
+        return None
+
+
+def read_photograph(path: Path) -> tuple[bytes, str, tuple[int, int]] | None:
+    """A file's bytes, format and size, or None as `photograph_header`, which raises as this."""
+    head = photograph_header(path)
+    return None if head is None else (path.read_bytes(), *head)
+
+
+def why_unreadable(path: Path) -> str | None:
+    """Why an import would not take this file, found without reading it through."""
+    try:
+        head = photograph_header(path)
+    except limits.LimitError as exc:
+        return str(exc)
+    except OSError as exc:
+        return f"could not be read: {exc.strerror or exc}"[:300]
+    return None if head else "not a photograph that can be read"
 
 
 def _intrinsics(path: Path, data: bytes, size: tuple[int, int]) -> dict | None:
@@ -674,6 +750,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     port: int | None = None,
     ui_dir: Path | None = None,
     source_roots: list[Path] | None = None,
+    import_from: list[Path] | None = None,
     tls: TlsIdentity | None = None,
     hosts: Callable[[], list[str]] | None = None,
     agent_dist: Path | None = None,
@@ -681,6 +758,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
+    places = Places(
+        roots, import_from or [], lambda: [catalogs.home, *(c.path for c in catalogs.all())]
+    )
     store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
     presets = develop_api.PresetStore(catalogs.home)
     workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
@@ -714,6 +794,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             spool.stop()
 
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
+    app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
     # Added last, so it is first: nothing is read of a request it refuses.
     app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root)
@@ -1219,9 +1300,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         source_name: str,
         known: set[str],
         reasons: dict[str, str],
+        refused: set[str],
     ) -> tuple[str, dict | None, str | None]:
-        """Store one file: ("stored" | "duplicates" | "unreadable", its calibration, its
-        sha256). The copy is read back before it counts as stored."""
+        """Store one file: ("stored" | "duplicates" | "deleted" | "unreadable", its calibration,
+        its sha256). `refused` are the hashes of what a person deleted. The copy is read back
+        before it counts as stored."""
         try:
             read = read_photograph(path)
         except limits.LimitError as exc:
@@ -1234,6 +1317,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         sha = hashlib.sha256(data).hexdigest()
         if sha in known:
             return "duplicates", None, sha
+        if sha in refused:
+            return "deleted", None, sha
         record: dict = {"source_name": source_name, "taken": iso(capture_time(path)) or ""}
         k = _intrinsics(path, data, size)
         if k is not None:
@@ -1281,11 +1366,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         name: str,
         known: set[str],
         reasons: dict[str, str],
+        refused: set[str],
     ) -> tuple[str, tuple]:
         """`_import_file`'s outcome with what goes with it: for a file that did not get in, its
         inventory status and why; else its sha256 and whether it carried a calibration."""
         try:
-            outcome, k, sha = _import_file(project, rt, run_id, path, name, known, reasons)
+            outcome, k, sha = _import_file(project, rt, run_id, path, name, known, reasons, refused)
         except CopyMismatchError as exc:
             log.error("importing %s into %s: %s", path, run_id, exc)
             reasons[name] = str(exc)
@@ -1325,6 +1411,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 f" ({counts['duplicates']} already in the project)"
                 + (f"; {calibrated} calibrated from EXIF" if calibrated else "")
                 + (f"; {held} held for want of a focal length" if held else "")
+                + (f"; {counts['deleted']} deleted earlier" if counts.get("deleted") else "")
                 + (f"; {counts['unreadable']} unreadable" if counts["unreadable"] else "")
                 + (f"; {counts['failed']} failed to store" if counts["failed"] else "")
                 + (f"; {left} more were not imported" if left else "")
@@ -1342,6 +1429,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         extra: dict,
         staging: Path | None,
         base: Path | None,
+        refused: set[str],
     ) -> int:
         """Store one run's photographs and record what became of each file in its header;
         returns how many could not be stored."""
@@ -1364,13 +1452,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         def take(path: Path) -> bool:
             """One file in; True when it was stored with a calibration."""
             name = names.get(path, path.name)
-            outcome, extra_of = _try_import(project, rt, run_id, path, name, known, reasons)
+            # Before the file is read: one changed meanwhile is read again the next time.
+            key = None if base is None else adding.file_key(path)
+            edge = None if key is None else imported.edge_sha256(path)
+            outcome, extra_of = _try_import(
+                project, rt, run_id, path, name, known, reasons, refused
+            )
             if outcome in listed:
                 lost(outcome, path, *extra_of)
                 return False
-            counts[outcome] += 1
-            if outcome == "duplicates":
-                note(path, "duplicate", extra_of[0])
+            counts[outcome] = counts.get(outcome, 0) + 1
+            if outcome in _SKIPPED:
+                status, why = _SKIPPED[outcome]
+                note(path, status, extra_of[0], why)
+            _remember(project, key, edge, extra_of[0])
             return extra_of[1]
 
         def untried() -> None:  # the import broke off: these were never tried
@@ -1395,6 +1490,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         extra: dict,
         staging: Path | None,
         base: Path | None,
+        refused: set[str],
     ) -> None:
         ended: set[str] = set()
         failed = 0
@@ -1412,7 +1508,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             for i, (run_id, files) in enumerate(runs):
                 first = extra if i == 0 else {}
                 failed += _import_run(
-                    project, rt, run_id, files, known, names, first, staging, base
+                    project, rt, run_id, files, known, names, first, staging, base, refused
                 )
                 if i < len(runs) - 1:
                     end(run_id)
@@ -1429,60 +1525,25 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 if run_id not in ended:
                     end(run_id)
 
-    @protected.post("/projects/{project_id}/import", dependencies=owner)
-    def import_folder(project_id: str, body: ImportBody) -> dict:
-        project = project_of(project_id)
-        folder = Path(body.folder).expanduser()
-        if not folder.is_dir():
-            raise HTTPException(422, f"{body.folder} is not a folder")
-        if too_broad(folder):
-            raise HTTPException(
-                422,
-                f"{body.folder} is too much to search: choose the folder the photographs are in",
-            )
+    def chosen_folder(body: ImportBody) -> tuple[browse.Root, Path]:
+        """The folder an import asks for, when the Studio may read it."""
+        if (body.root is None) == (body.folder is None):
+            raise HTTPException(422, "say which folder: a place (root, rel) or a folder")
         try:
-            found, refused_folders = walk_photographs(folder)
-        except OSError as exc:
-            raise HTTPException(422, f"{body.folder} cannot be read: {exc.strerror}") from exc
-        files = found[:MAX_IMPORT_PHOTOS]
-        if not files:
-            raise HTTPException(422, f"{body.folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
-        chosen = _chosen(workflows, body.workflow)
-        left = len(found) - len(files)
-        extra = {"not_imported": left} if left else {}
-        if refused_folders:
-            extra["unreadable_folders"] = refused_folders
-        answer = begin_import(
-            project, files, chosen, {"source": "folder", "folder": str(folder)}, extra=extra
-        )
-        answer = {**answer, "not_imported": left, "unreadable_folders": refused_folders}
-        if left:
-            answer["message"] = (
-                f"{left} more were not imported: one import holds at most {MAX_IMPORT_PHOTOS}."
-                " Import their folders one by one."
-            )
-        return answer
+            if body.root is not None:
+                root, path = places.resolve(body.root, body.rel)
+            else:
+                # Located before it is looked at: a folder on a dead disk would not return.
+                found, rel = places.locate(Path(body.folder).expanduser())
+                root, path = places.resolve(found.id, rel)
+        except browse.NotAPlaceError as exc:
+            raise HTTPException(422, f"{body.folder or body.rel or body.root}: {exc}") from exc
+        if not path.is_dir():
+            raise HTTPException(422, f"{path} is not a folder")
+        return root, path
 
-    def begin_import(
-        project: Project,
-        files: list[Path],
-        chosen: dict | None,
-        origin: dict,
-        device: str = "import",
-        staging: Path | None = None,
-        names: dict[Path, str] | None = None,
-        extra: dict | None = None,
-        unstored: list[dict] | None = None,
-    ) -> dict:
-        """Runs for these files, grouped by capture session, imported on a thread. `staging` is a
-        folder of uploaded copies, removed when all of them are in; `names` their own names."""
-        folder = origin.get("folder") or origin["source"]
-        names = names or {}
-        groups = group_runs(
-            files,
-            {p: capture_time(p) for p in files},
-            order=lambda p: f"{names[p]}/{p}" if p in names else str(p),
-        )
+    def hold_import(project: Project) -> ProjectRuntime:
+        """The project's one import, taken; whoever takes it releases it."""
         with switch_lock:
             rt = runtime(project)
             if not rt.import_lock.acquire(blocking=False):
@@ -1492,8 +1553,93 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     "an import is already running for this project",
                     headers={"Retry-After": "10"},
                 )
+        return rt
 
+    @protected.post("/projects/{project_id}/import", dependencies=owner)
+    def import_folder(project_id: str, body: ImportBody) -> dict:
+        project = project_of(project_id)
+        root, folder = chosen_folder(body)
+        if too_broad(folder):
+            raise HTTPException(
+                422,
+                f"{folder} is too much to search: choose the folder the photographs are in",
+            )
         try:
+            found, refused_folders = walk_photographs(folder, places.skipper(root))
+        except OSError as exc:
+            raise HTTPException(422, f"{folder} cannot be read: {exc.strerror}") from exc
+        if not found:
+            raise HTTPException(422, f"{folder} holds no photographs (JPEG, PNG, HEIC or RAW)")
+        chosen = _chosen(workflows, body.workflow)
+        # Held from here: what is new must not change before the runs are made of it.
+        rt = hold_import(project)
+        started = False
+        try:
+            sorted_ = adding.sort_files(project, found, body.include_deleted, why_unreadable)
+            files = sorted_.add[:MAX_IMPORT_PHOTOS]
+            left = len(sorted_.add) - len(files)
+            said = {
+                "not_imported": left,
+                "unreadable_folders": refused_folders,
+                "already": len(sorted_.already),
+                "deleted": len(sorted_.deleted),
+                **_said_unreadable(sorted_, folder),
+            }
+            if not files:
+                return {"found": 0, "runs": [], **said}
+            extra = {"not_imported": left} if left else {}
+            if refused_folders:
+                extra["unreadable_folders"] = refused_folders
+            started = True
+            answer = begin_import(
+                project,
+                rt,
+                files,
+                chosen,
+                {"source": "folder", "folder": str(folder)},
+                extra=extra,
+                riders=_riders(sorted_, files),
+                refused=set() if body.include_deleted else sorted_.gone,
+            )
+        finally:
+            if not started:
+                rt.import_lock.release()
+        answer |= said
+        if left:
+            answer["message"] = (
+                f"{left} more were not imported: one import holds at most {MAX_IMPORT_PHOTOS}."
+                " Add them again to take the next ones."
+            )
+        return answer
+
+    def begin_import(
+        project: Project,
+        rt: ProjectRuntime,
+        files: list[Path],
+        chosen: dict | None,
+        origin: dict,
+        device: str = "import",
+        staging: Path | None = None,
+        names: dict[Path, str] | None = None,
+        extra: dict | None = None,
+        unstored: list[dict] | None = None,
+        refused: set[str] | None = None,
+        riders: dict[Path | None, list[Path]] | None = None,
+    ) -> dict:
+        """Runs for these files, grouped by capture session, imported on a thread. `staging` is a
+        folder of uploaded copies, removed when all of them are in; `names` their own names.
+        `riders` join the run of the file they are listed under, or the first run: they are
+        recorded, and make no run of their own. Called with the project's import held, which this
+        releases."""
+        folder = origin.get("folder") or origin["source"]
+        names = names or {}
+        try:
+            groups = group_runs(
+                files,
+                {p: capture_time(p) for p in files},
+                order=lambda p: f"{names[p]}/{p}" if p in names else str(p),
+            )
+            _join(groups, riders or {})
             made: list[tuple[str, list[Path]]] = []
             answer = []
             for group in groups:
@@ -1515,14 +1661,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             base = Path(origin["folder"]) if "folder" in origin else None
             threading.Thread(
                 target=_import_thread,
-                args=(project, rt, made, names, extra or {}, staging, base),
+                args=(project, rt, made, names, extra or {}, staging, base, refused or set()),
                 name=f"import-{made[0][0]}",
                 daemon=True,
             ).start()
         except BaseException:
             rt.import_lock.release()
             raise
-        return {"run_id": made[0][0], "found": len(files), "runs": answer}
+        found = sum(len(members) for _, members in made)
+        return {"run_id": made[0][0], "found": found, "runs": answer}
 
     # Photographs sent file by file: from the phone's library, a card reader on the phone, or the
     # browser's own computer (owner, 2026-12-24). They are staged, then imported like a folder.
@@ -1609,6 +1756,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise
         return digest.hexdigest(), size
 
+    def still_wanted(entry: dict) -> None:
+        """A cancelled upload keeps nothing of a file that was on its way."""
+        if entry.get("cancelled"):
+            shutil.rmtree(entry["folder"], ignore_errors=True)
+            raise HTTPException(404, "no such upload")
+
+    def stage_in(entry: dict, source, target: Path) -> tuple[str, int]:
+        try:
+            return stage(source, target)
+        except OSError:
+            still_wanted(entry)
+            raise
+
     # A plain def: the copy runs on a worker thread, not on the event loop.
     @protected.post("/projects/{project_id}/uploads/{upload_id}/files")
     def upload_file(
@@ -1646,11 +1806,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             number = entry["staged"]
         # Numbered: two cameras both have a DSC_0001. The end of a long name keeps its suffix.
         target = entry["folder"] / _staged_name(number, name)
-        sha, size = stage(file.file, target)
+        sha, size = stage_in(entry, file.file, target)
         check_staged(entry, refusal_key, name, target, index, said, sha, size)
         identity = ("index", index) if index is not None else ("file", name, sha)
         status = "verified" if said else "unverified"
         with uploads_lock:
+            still_wanted(entry)
             held = entry["files"].get(identity)
             if held is not None and held[2] == sha:
                 target.unlink()
@@ -1690,16 +1851,38 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise wrong
 
     @protected.post("/projects/{project_id}/uploads/{upload_id}/finish")
-    def upload_finish(project_id: str, upload_id: str, partial: bool = False) -> dict:
+    def upload_finish(
+        project_id: str, upload_id: str, partial: bool = False, only_new: bool = False
+    ) -> dict:
         with uploads_lock:
             entry = uploads.get(upload_id)
         # One finish at a time: the second finds the first one's answer.
         with entry["finishing"] if entry else nullcontext():
             folders = [c.path for c in catalogs.all()]
             done = integrity.load_finished(folders, upload_id, project_id, clock)
-            return done or finish_staged(project_id, upload_id, partial)
+            return done or finish_staged(project_id, upload_id, partial, only_new)
 
-    def finish_staged(project_id: str, upload_id: str, partial: bool) -> dict:
+    def sort_staged(project: Project, held: dict) -> tuple[dict, list[Path], dict]:
+        """(what an upload's answer says was left out, the files to add, those beside them)."""
+        names = {path: name for path, name, _, _ in held.values()}
+        indices = {path: key[1] for key, (path, *_) in held.items() if key[0] == "index"}
+        found = adding.sort_files(
+            project,
+            sorted(names),
+            False,
+            why_unreadable,
+            hashes={path: sha for path, _, sha, _ in held.values()},
+        )
+        said = {
+            "already": len(found.already),
+            "already_indices": sorted(indices[p] for p in found.already if p in indices),
+            "deleted": len(found.deleted),
+            "deleted_indices": sorted(indices[p] for p in found.deleted if p in indices),
+            **_said_unreadable(found, None, names),
+        }
+        return said, found.add, _riders(found, found.add)
+
+    def finish_staged(project_id: str, upload_id: str, partial: bool, only_new: bool) -> dict:
         entry = upload_of(project_id, upload_id)
         if not is_project(entry["path"]):
             raise HTTPException(404, f"no project {project_id}")
@@ -1738,15 +1921,33 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             for item in items
             if item["status"] in ("rejected", "mismatch", "missing")
         ]
+        # Asked for by a browser: a phone deletes its copy on the word of the items, so what it
+        # sends is taken, deleted earlier or not.
         names = {path: name for path, name, _, _ in held.values()}
-        started = begin_import(
-            project, sorted(names), entry["workflow"], {"source": "upload"},
-            device=entry["device"], staging=entry["folder"], names=names, unstored=unstored,
-        )  # fmt: skip
+        rt = hold_import(project)
+        skipped, files, riders, started = {}, sorted(names), None, False
+        try:
+            if only_new:
+                skipped, files, riders = sort_staged(project, held)
+                names = {path: names[path] for path in (*files, *_all(riders))}
+            if files:
+                started = True
+                made = begin_import(
+                    project, rt, files, entry["workflow"], {"source": "upload"},
+                    device=entry["device"], staging=entry["folder"], names=names,
+                    unstored=unstored, riders=riders,
+                )  # fmt: skip
+            else:
+                made = {"run_id": None, "runs": []}
+                shutil.rmtree(entry["folder"], ignore_errors=True)
+        finally:
+            if not started:
+                rt.import_lock.release()
         answer = {
-            "run_id": started["run_id"],
-            "photos": len(names),
-            "runs": started["runs"],
+            **skipped,
+            "run_id": made["run_id"],
+            "photos": sum(r["found"] for r in made["runs"]),
+            "runs": made["runs"],
             "missing": missing,
             "refused": sorted(name for name, _ in refused.values())[:MAX_LISTED],
             "items": items,
@@ -1755,6 +1956,21 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with uploads_lock:
             uploads.pop(upload_id, None)
         return answer
+
+    @protected.delete("/projects/{project_id}/uploads/{upload_id}")
+    def upload_cancel(project_id: str, upload_id: str, request: Request) -> dict:
+        owner_of = hashlib.sha256(str(bearer(request)).encode()).hexdigest()
+        with uploads_lock:
+            entry = uploads.get(upload_id)
+        if entry is None or entry["project"] != project_id or entry["owner"] != owner_of:
+            raise HTTPException(404, "no such upload")
+        with entry["finishing"]:
+            with uploads_lock:
+                if uploads.pop(upload_id, None) is None:
+                    raise HTTPException(404, "no such upload")
+                entry["cancelled"] = True
+            shutil.rmtree(entry["folder"], ignore_errors=True)
+        return {"ok": True}
 
     # What arrived whole (RFC-0022 section 3), and whether it still is.
 
@@ -1820,10 +2036,6 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield json.dumps(answer)
 
         return StreamingResponse(body(), media_type="application/json")
-
-    @protected.get("/import/sources", dependencies=owner)
-    def import_sources() -> list[dict]:
-        return list_sources(roots)
 
     @protected.get("/projects/{project_id}/preview")
     def preview(project_id: str) -> dict:
@@ -2587,6 +2799,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
+    import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
 
     api.include_router(protected)

@@ -96,6 +96,9 @@ def make_app(tmp_path: Path, **kw):
     kw.setdefault("preview_factory", factory)
     kw.setdefault("home", tmp_path / "home")
     assert kw["home"].is_relative_to(tmp_path), "a test's Studio home stays in its tmp folder"
+    # Never this machine's own cards and disks; a test's folders are named ones.
+    kw.setdefault("source_roots", [])
+    kw.setdefault("import_from", [tmp_path])
     app = create_app(projects_dir=tmp_path / "projects", launch_token=TOKEN, **kw)
     app.state.sessions = sessions
     return app

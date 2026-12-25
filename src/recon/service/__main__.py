@@ -13,21 +13,17 @@ import uvicorn
 from recon.preview import compute
 from recon.service.app import create_app
 from recon.service.home import CatalogError, Catalogs, lock_home, studio_home
-from recon.service.importing import default_source_roots
 from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.serving import HttpsListener
 from recon.service.tls import load_or_create
 
 
 def import_roots(extra: list[Path]) -> list[Path]:
-    """Where the Import page looks: removable volumes (a camera's card), ~/Recce/imports (a card
-    copied to disk), and any folders named. Not ~/Pictures: on a Mac, a service reading it waits
-    on a privacy prompt nobody sees (2026-12-24)."""
+    """The folders named for "Add photographs", besides the home folder, cards and disks.
+    ~/Recce/imports, for files copied to this computer, is made here."""
     env = [Path(p) for p in os.environ.get("RECCE_IMPORT_FROM", "").split(os.pathsep) if p]
-    imports = Path.home() / "Recce" / "imports"
-    imports.mkdir(parents=True, exist_ok=True)
-    roots = [*default_source_roots(), imports, *env, *extra]
-    return [r.expanduser() for r in roots]
+    (Path.home() / "Recce" / "imports").mkdir(parents=True, exist_ok=True)
+    return [r.expanduser() for r in [*env, *extra]]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         action="append",
         default=[],
-        help="a folder the Import page lists besides removable volumes and ~/Recce/imports "
-        "(repeatable; also $RECCE_IMPORT_FROM, separated by the path separator)",
+        help="a folder to add photographs from besides the home folder, cards, disks and "
+        "~/Recce/imports (repeatable; also $RECCE_IMPORT_FROM, separated by the path separator)",
     )
     ap.add_argument(
         "--threads",
@@ -130,7 +126,7 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
         ui_dir=args.ui,
         tls=identity,
         hosts=(lambda: hosts) if hosts else None,
-        source_roots=import_roots(args.import_from),
+        import_from=import_roots(args.import_from),
     )
     listener = None
     if identity:

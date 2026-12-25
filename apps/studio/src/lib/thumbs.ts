@@ -2,7 +2,11 @@
 // gap cards and the scene all ask for the same ones.
 import { api } from './api.ts';
 
-export function thumbCache(projectId: string, parallel = 6) {
+export function thumbCache(
+  projectId: string,
+  parallel = 6,
+  load: (run: string, photo: string) => Promise<string | null> = (run, photo) => api.thumb(projectId, run, photo)
+) {
   const urls = new Map<string, Promise<string | null>>();
   const queue: (() => void)[] = [];
   let running = 0;
@@ -49,8 +53,7 @@ export function thumbCache(projectId: string, parallel = 6) {
     if (!p) {
       p = new Promise<string | null>((resolve) => {
         queue.push(() =>
-          api
-            .thumb(projectId, runId, photoId)
+          load(runId, photoId)
             .catch(() => null)
             .then((u) => {
               running -= 1;

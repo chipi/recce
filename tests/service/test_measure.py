@@ -360,4 +360,4 @@ def test_an_older_catalog_gains_the_measurement_tables(tmp_path):
     project = ProjectStore(tmp_path).get(made.id)
     assert measure.measurements(project) == [] and measure.references(project) == []
     assert measure.trust(project, "rec-1") == "model"
-    assert json.loads(meta.read_text())["project"] == 4
+    assert json.loads(meta.read_text())["project"] == 5

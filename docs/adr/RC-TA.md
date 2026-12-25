@@ -7,7 +7,8 @@
 > `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24);
 > the Library, a pass's cameras, the print form and the phone's sending at commit 4202e9a (2026-12-24);
 > measurements, scale, true-size export and what a pass left out after commit 5ca6bde (2026-12-25);
-> leases, retries and waiting reasons at commit cc33d8f (2026-12-25)
+> leases, retries and waiting reasons at commit cc33d8f (2026-12-25);
+> adding photographs, from the change that follows commit 2fa9e2b (2026-12-25)
 > Anchors · §components/X · §contracts/X · §constraints · §stack · §map
 
 RC-TA says what is true about the architecture now: which components exist, what crosses between
@@ -123,11 +124,16 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)) |
 | `GET /projects/{id}/events` | | Server-sent events, below |
-| `POST /projects/{id}/import` | `{"folder": "/path", "workflow"?: {"id"}}` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "not_imported", "unreadable_folders", "message"?}`; the engine reads JPEG, PNG, HEIC and camera RAW from the folder and every folder under it on its own computer (hidden and system folders are passed over, links are not followed), at most 50,000 files; `not_imported` counts those over the limit (`message` says so) and `unreadable_folders` the folders it could not open. It skips bytes the project holds, splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. `503` with `Retry-After` while another import runs; `422` for a folder that is the file system's root, the home folder or above it, holds no photograph or cannot be read, or an unknown workflow; a chosen workflow is recorded in each run's header |
-| `GET /import/sources` | | `[{"path", "label", "kind": "card" or "volume", "photographs"}]`: camera card folders (`DCIM/<folder>`) and removable volumes under `/media/<user>`, `/run/media/<user>` and `/Volumes` that hold photographs; the path is what `POST /projects/{id}/import` takes |
+| `POST /projects/{id}/import` | `{"root", "rel"?}` or `{"folder": "/path"}`, and optionally `"workflow": {"id"}`, `"include_deleted": true` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "already", "deleted", "unreadable", "not_imported_files": [{"name", "reason"}], "not_imported", "unreadable_folders", "message"?}`, and with nothing to add `{"found": 0, "runs": [], "already", "deleted", "unreadable", ..}` with no `run_id` and no run made: which files are new is settled before any run is. The folder is a [place](#where-the-studio-looks) (`root`, `rel`) or a `folder` that lies inside one. The engine reads JPEG, PNG, HEIC and camera RAW from it and every folder under it on its own computer (hidden and system folders and the Studio's own are passed over, links to files and folders are not followed), at most 50,000 new files; `unreadable` counts the files that are no photograph it can store, judged by their headers, and `not_imported_files` names at most 100 of them (beside new files they are also recorded on the first run); `not_imported` counts the new ones over the limit (`message` says so) and `unreadable_folders` the folders it could not open. `found` counts the files of the runs made. `already` counts those the project holds and `deleted` those a person [deleted from it](#what-an-import-remembers), which `include_deleted` brings back. It splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. `503` with `Retry-After` while another import runs; `422` for a folder outside every place, the home folder or above it, one that holds no photograph or cannot be read, both or neither of `root` and `folder`, or an unknown workflow; a chosen workflow is recorded in each run's header |
+| `GET /import/places` | | `{"local", "ask", "places": [{"root", "rel", "label", "kind": "card", "volume", "home" or "folder", "state"?: "unreadable", "camera"?, "photographs"?, "raw"?}]}`, cards first; `local` says the browser is on the Studio's computer; `photographs` counts every photograph file, `raw` those among them that are RAW, and only a card carries them and `camera`; on a Mac it opens nothing under Pictures, Desktop or Downloads, and while `ask` is true ([permissions](#where-the-studio-looks)) it opens no mounted volume: each is listed by name, without `camera` or counts. A mount or named folder that has not answered in 2 s has `state: "unreadable"` |
+| `GET /import/browse?root=&rel=` | | `{"root", "rel", "path", "parent" (null at the root), "state": "ok", "waiting_permission" or "unreadable", "here": {"photographs", "raw"}, "under": {"photographs", "raw", "complete"}, "folders": [{"name", "rel", "photographs", "raw", "complete"}], "samples": [name], "truncated"}`; at most 500 folders and 6 samples; counting stops after 40,000 entries or 2 s and answers `complete: false`; `waiting_permission` when the listing has not returned in 5 s; `404` for anything that is not a place |
+| `GET /import/thumbnail?root=&rel=` | | A JPEG with a long side of 192 px of a photograph in a place, a RAW file's from the preview it carries; held in memory, nothing written; `404` for anything else |
+| `GET /import/permissions` | | `{"ask"}`: true on a Mac, to a browser on the Studio's computer, until the next row is answered |
+| `POST /import/permissions` | `{"skip"?: true}` | `{"places": [{"label", "state": "allowed", "refused" or "not_answered"}]}`: opens Pictures, Desktop, Downloads and each mounted volume in turn, so that macOS asks, waiting at most 30 s for each; records `first_run.json` in the Studio's home |
 | `POST /projects/{id}/uploads` | `{"device"?, "count"?, "items"?: [{"index", "name", "bytes"}], "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends; with `items`, `count` is their number; `429` with `Retry-After` while the token has 4 uploads in progress |
 | `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full or too full |
-| `POST /projects/{id}/uploads/{upload_id}/finish?partial=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project |
+| `POST /projects/{id}/uploads/{upload_id}/finish?partial=&only_new=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project; with `only_new=true`, which the browser sends and the phone does not, files the project holds and files a person deleted from it are left out, the answer adds `already`, `already_indices`, `deleted`, `deleted_indices`, `unreadable` and `not_imported_files`, and with nothing to add `run_id` is null and `runs` empty |
+| `DELETE /projects/{id}/uploads/{upload_id}` | | `{"ok": true}`; the staged files are removed; only the token that started the upload may, anyone else is answered `404` |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
@@ -234,7 +240,7 @@ where they start with `/projects` or a name under it.
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
-| Uploads and folder import | | Start an upload, send its files, finish it | `POST /projects/{id}/import`, `GET /import/sources` |
+| Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
 | Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, the project's picture, product files, model export, events; `GET /events` | |
 | Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
@@ -315,6 +321,31 @@ code does.
   `rejected`, `mismatch`, `missing`) and is kept on disk for 24 hours, so a lost answer is asked
   for again, after a restart of the Studio too.
 - **A folder import** reads each copy back and compares it with the source's hash.
+
+#### Where the Studio looks
+
+A place is a root's id and a path under it (`service/browse.py`). The roots are the home folder,
+each mounted card, disk and network share (the folders under `/Volumes`, `/media/<user>`,
+`/run/media/<user>`, `/media`, `/mnt` and, on Linux, `/run/user/<uid>/gvfs`), `~/Recce/imports`, and
+each folder of `--import-from` or `RECCE_IMPORT_FROM`. Nothing outside them is listed, counted, shown
+or imported (the owner, 2026-12-25). Passed over inside them: links, mount points that are links,
+hidden entries, system folders and photo libraries, `~/Library`, the Studio's home and the catalog
+folders. A root that lies inside a catalog, as `~/Recce/imports` does, is browsed.
+
+Mounts and named folders are looked at on their own threads, so one that does not answer delays no
+other: it is listed as unreadable, and an import from it is refused (`422`).
+
+#### What an import remembers
+
+A folder import records each file it reads by its name, size, modification time and edge hash: the
+SHA-256 of its size and its first and last 64 KiB. A later import passes over a file without reading
+it in full only when all four are those of a photograph the project still holds; two cameras' files
+of one name, size and time differ in the edge hash and are both taken. A row without an edge hash
+matches nothing until the file is read in full once. A file that may be a photograph held or
+deleted, by its size and edge hash, is read in full before any run is made. A photograph a person
+deletes is kept
+by its hash, size and edge hash, and an import leaves it out until `include_deleted` asks for it; storing those bytes
+again, by any route, forgets the deletion.
 - **Durability.** An original, its depth and confidence maps, their folders and the catalog row
   that names them are flushed to disk before the answer.
 
@@ -401,8 +432,10 @@ holds again stays in the trash and counts as `skipped`; one whose number another
 returns under a new number. A run's end reconciliation answers `dropped` for a deleted file, so a
 sender is not asked for it again.
 
-**The catalog's schema** is 3, recorded as `project` in `recce/project.json`. It adds `flag`, `name`,
-`taken` and `bytes` to the table `photos`; an older catalog gains them when it is opened.
+**The catalog's schema** is 5, recorded as `project` in `recce/project.json`; an older catalog gains
+what it lacks when it is opened. 2 adds the inventory, 3 `flag`, `name`, `taken` and `bytes` to the
+table `photos`, 4 the measurements and scale, and 5 the tables `imported_files(name, size, mtime_ns,
+sha256, edge_sha256)` and `deleted_photos(sha256, name, bytes, edge_sha256, deleted_at)`.
 
 #### The full pass
 
@@ -874,6 +907,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md) | Confirm each photograph by triangulation at its device pose | Accepted; its 4 px limit superseded by ADR-0003 |
 | [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md) | The confirmation limit is an angle, and skipped photographs are matched later | Accepted |
 | [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home and several catalogs built, storage locations not |
+| [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
 
 ### Decisions awaiting an ADR
 
@@ -917,3 +951,7 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-25.** The server API gains `need_gb` in the lease answer, `not_this_node` on a failure,
   the rule for where a task goes again after a node dies in it or refuses it, and the list of
   waiting reasons; `datasheet/full` is 13.
+- **2026-12-25.** "Add photographs": the places of the Studio's computer replace `GET /import/sources`,
+  with browsing, thumbnails and the Mac's first-run questions; folder import is confined to them,
+  takes only what is new and leaves out what was deleted; an upload can do the same and can be
+  cancelled; catalog schema 5.

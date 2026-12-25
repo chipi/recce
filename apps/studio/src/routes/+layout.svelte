@@ -22,6 +22,7 @@
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import FlowArrow from 'phosphor-svelte/lib/FlowArrowIcon';
   import Notifications from '#lib/Notifications.svelte';
+  import FirstRun from '#lib/FirstRun.svelte';
   import CatalogMenu from '#lib/CatalogMenu.svelte';
   import { catalogs, followCatalogs } from '#lib/catalogs.svelte.ts';
   import Banner from '#lib/ui/Banner.svelte';
@@ -223,6 +224,7 @@
     </div>
   </header>
   <main>{@render children()}</main>
+  <FirstRun />
   {#if catalogs.refused}
     <Banner floating ondismiss={() => (catalogs.refused = '')}>{catalogs.refused}</Banner>
   {/if}

@@ -76,20 +76,18 @@ def test_import_skips_what_the_project_already_holds(client, project, tmp_path):
     first = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)}).json()
     settle(client, project, first["run_id"])
     again = client.post(f"{API}/projects/{project}/import", json={"folder": str(folder)}).json()
-    run = settle(client, project, again["run_id"])
-    assert again["found"] == 2 and run["photos"] == 0
-    detail = client.get(f"{API}/projects/{project}").json()
-    assert detail["photo_count"] == 2
-    assert f"imported 0 photographs into {again['run_id']} (2 already in the project)" in [
-        h["what"] for h in detail["history"]
-    ]
-    assert next(r for r in detail["runs"] if r["run_id"] == again["run_id"])["import"] == {
-        "found": 2,
-        "stored": 0,
-        "duplicates": 2,
+    assert again == {
+        "found": 0,
+        "runs": [],
+        "already": 2,
+        "deleted": 0,
+        "not_imported": 0,
+        "unreadable_folders": 0,
         "unreadable": 0,
-        "failed": 0,
+        "not_imported_files": [],
     }
+    detail = client.get(f"{API}/projects/{project}").json()
+    assert detail["photo_count"] == 2 and len(detail["runs"]) == 1
 
 
 def test_import_refusals(client, project, tmp_path):
@@ -312,38 +310,6 @@ def test_held_photographs_stay_in_the_snapshot_of_a_fresh_runtime(client, projec
     assert snap["held"] == live["held"]
 
 
-def test_the_sources_route_lists_cards_and_volumes_under_the_mount_roots(tmp_path):
-    from fastapi.testclient import TestClient
-    from svc_helpers import AUTH, make_app
-
-    root = tmp_path / "media"
-    card = root / "EOS_DIGITAL" / "DCIM" / "100CANON"
-    card.mkdir(parents=True)
-    (card / "IMG_0001.JPG").write_bytes(jpeg_bytes())
-    (card / "IMG_0002.JPG").write_bytes(jpeg_bytes((1, 2, 3)))
-    (card / "IMG_0001.CR3").write_bytes(b"raw")
-    stick = root / "STICK"
-    stick.mkdir()
-    (stick / "a.png").write_bytes(png_bytes())
-    (root / "EMPTY").mkdir()
-    app = make_app(tmp_path, source_roots=[root, tmp_path / "no-such-root"])
-    with TestClient(app, headers=AUTH) as client:
-        sources = client.get(f"{API}/import/sources").json()
-        assert (
-            client.get(f"{API}/import/sources", headers={"Authorization": "Bearer x"}).status_code
-            == 401
-        )
-    assert sources == [
-        {
-            "path": str(card),
-            "label": "EOS_DIGITAL, DCIM/100CANON",
-            "kind": "card",
-            "photographs": 3,
-        },
-        {"path": str(stick), "label": "STICK", "kind": "volume", "photographs": 1},
-    ]
-
-
 def test_photographs_sent_from_a_phone_or_a_browser_become_an_import(client, project, app):
     """The phone's library, a card reader on the phone, or the browser's own computer: files are
     sent one by one and imported like a folder (owner, 2026-12-24)."""
@@ -376,3 +342,18 @@ def test_an_upload_with_nothing_in_it_is_refused(client, project):
     base = f"{API}/projects/{project}/uploads"
     upload = client.post(base, json={}).json()["run_id"]
     assert client.post(f"{base}/{upload}/finish").status_code == 422
+
+
+def test_a_folder_walk_follows_no_link_to_a_file_or_a_folder(tmp_path):
+    from recon.service.importing import walk_photographs
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "private.jpg").write_bytes(jpeg_bytes())
+    card = tmp_path / "card"
+    card.mkdir()
+    (card / "own.jpg").write_bytes(jpeg_bytes((1, 2, 3)))
+    (card / "linked.jpg").symlink_to(elsewhere / "private.jpg")
+    (card / "linked-folder").symlink_to(elsewhere)
+    found, refused = walk_photographs(card)
+    assert [p.name for p in found] == ["own.jpg"] and refused == 0

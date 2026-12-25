@@ -439,7 +439,7 @@
         <div class="blank">
         {#if !photographs && !filtered(lib.filter)}
           <EmptyState icon={Images} title="No photographs yet">
-            {#snippet actions()}<a class="btn primary" href="/projects/{info.id}/import">Import photographs</a>{/snippet}
+            {#snippet actions()}<a class="btn primary" href="/projects/{info.id}/import">Add photographs</a>{/snippet}
           </EmptyState>
         {:else}
           <EmptyState icon={Funnel} title="Nothing matches the filter">

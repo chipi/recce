@@ -38,7 +38,11 @@ OWNER_ONLY = [
     ("GET", "projects/{project}/export", None),
     ("POST", "projects/import-archive", None),
     ("POST", "projects/{project}/import", {"folder": "/no/such/folder"}),
-    ("GET", "import/sources", None),
+    ("GET", "import/places", None),
+    ("GET", "import/browse?root=nowhere", None),
+    ("GET", "import/thumbnail?root=nowhere&rel=a.jpg", None),
+    ("GET", "import/permissions", None),
+    ("POST", "import/permissions", {"skip": True}),
     (
         "POST",
         "projects/{project}/full-pass",

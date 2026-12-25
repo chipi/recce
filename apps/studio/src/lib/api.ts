@@ -399,7 +399,12 @@ export interface ImportCounts {
   unreadable_folders?: number;
 }
 
-export type ImportAnswer = { run_id: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string };
+/** `run_id` is absent when nothing was new: `found` is then 0 and `runs` empty. */
+export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number };
+
+export type NotImported = { name: string; reason: string };
+
+export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; items: { index: number | null; status: string }[] };
 
 /** A paired phone; times are epoch seconds, null when never recorded. */
 export type PairedPhone = { id: string; client_name: string; paired_at: number | null; last_used_at: number | null };
@@ -413,12 +418,32 @@ export interface ImportRun {
   undated?: boolean;
 }
 
-export interface ImportSource {
-  path: string;
+export interface ImportPlace {
+  root: string;
+  rel: string;
   label: string;
-  kind: 'card' | 'volume';
-  photographs: number;
+  kind: 'card' | 'volume' | 'home' | 'folder';
+  camera?: string;
+  /** A disk or share that did not answer: named, not opened. */
+  state?: 'unreadable';
+  photographs?: number;
+  raw?: number;
 }
+
+export interface BrowseAnswer {
+  root: string;
+  rel: string;
+  path: string;
+  parent: string | null;
+  state: 'ok' | 'waiting_permission' | 'unreadable';
+  here: { photographs: number; raw: number };
+  under: { photographs: number; raw: number; complete: boolean };
+  folders: { name: string; rel: string; photographs: number; raw: number; complete: boolean }[];
+  samples: string[];
+  truncated: boolean;
+}
+
+export type PermissionState = 'allowed' | 'refused' | 'not_answered';
 
 export interface ProjectDetail extends ProjectRow {
   runs: RunRow[];
@@ -638,8 +663,55 @@ export const api = {
     request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
-  importFolder: (id: string, folder: string, workflow?: { id: string }) =>
-    request<ImportAnswer>(`/projects/${id}/import`, json({ folder, workflow })),
+  addPhotographs: (id: string, body: { root: string; rel: string; workflow?: { id: string }; include_deleted?: boolean }) =>
+    request<ImportAnswer>(`/projects/${id}/import`, json(body)),
+  importPlaces: (signal?: AbortSignal) => request<{ local: boolean; ask: boolean; places: ImportPlace[] }>('/import/places', { signal }),
+  importBrowse: (root: string, rel: string, signal?: AbortSignal) =>
+    request<BrowseAnswer>(`/import/browse?root=${enc(root)}&rel=${enc(rel)}`, { signal }),
+  /** A picture of a file not yet in a project, as an object URL. */
+  async importThumb(root: string, rel: string): Promise<string | null> {
+    const res = await fetch(`${API_BASE}/import/thumbnail?root=${enc(root)}&rel=${enc(rel)}`, { headers: authHeaders() });
+    if (res.status === 401) auth.refused();
+    return res.ok ? URL.createObjectURL(await res.blob()) : null;
+  },
+  permissionsDue: () => request<{ ask: boolean }>('/import/permissions'),
+  askPermissions: (skip = false) => request<{ places: { label: string; state: PermissionState }[] }>('/import/permissions', json({ skip })),
+  startUpload: (id: string, body: { device: string; workflow?: { id: string }; items: { index: number; name: string; bytes: number }[] }) =>
+    request<{ run_id: string }>(`/projects/${id}/uploads`, json(body)),
+  /** One file of an upload. XMLHttpRequest, for fetch tells nothing of what has been sent. */
+  sendUpload(id: string, upload: string, file: Blob, name: string, index: number, sha256: string | null, progress: (bytes: number) => void, signal?: AbortSignal): Promise<void> {
+    const form = new FormData();
+    form.append('file', file, name);
+    form.append('index', String(index));
+    if (sha256) form.append('sha256', sha256);
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `${API_BASE}/projects/${id}/uploads/${enc(upload)}/files`);
+      for (const [key, value] of Object.entries(authHeaders())) x.setRequestHeader(key, value);
+      x.upload.onprogress = (e) => progress(e.loaded);
+      x.onerror = () => reject(new ApiError(0, 'the Studio did not answer'));
+      x.onabort = () => reject(new ApiError(0, 'cancelled'));
+      x.onload = () => {
+        if (x.status >= 200 && x.status < 300) return resolve();
+        if (x.status === 401) auth.refused();
+        let detail = x.statusText;
+        try {
+          const found = JSON.parse(x.responseText).detail;
+          detail = typeof found === 'string' ? found : (found?.message ?? detail);
+        } catch {
+          /* no JSON body */
+        }
+        const after = Number(x.getResponseHeader('Retry-After')) || undefined;
+        reject(Object.assign(new ApiError(x.status, errorText(x.status, detail)), { retryAfter: after }));
+      };
+      signal?.addEventListener('abort', () => x.abort(), { once: true });
+      x.send(form);
+    });
+  },
+  /** `onlyNew`: leave out what the project holds or a person deleted from it. */
+  finishUpload: (id: string, upload: string, partial: boolean, onlyNew: boolean) =>
+    request<UploadAnswer>(`/projects/${id}/uploads/${enc(upload)}/finish?partial=${partial}&only_new=${onlyNew}`, { method: 'POST' }),
+  cancelUpload: (id: string, upload: string) => send(`/projects/${id}/uploads/${enc(upload)}`, { method: 'DELETE' }),
   workflows: (signal?: AbortSignal) => request<WorkflowList>('/workflows', { signal }),
   workflow: (id: string, version?: number, signal?: AbortSignal) =>
     request<Workflow>(`/workflows/${enc(id)}${version === undefined ? '' : `?version=${version}`}`, { signal }),
@@ -730,7 +802,6 @@ export const api = {
     if (got.detail) throw new Error(got.detail);
     return got;
   },
-  importSources: () => request<ImportSource[]>('/import/sources'),
   /** A photograph's thumbnail as an object URL (the bearer header rules out a plain img src). */
   async thumb(id: string, runId: string, photoId: string): Promise<string | null> {
     const res = await fetch(`${API_BASE}/projects/${id}/thumbs/${enc(runId)}/${enc(photoId)}`, { headers: authHeaders() });

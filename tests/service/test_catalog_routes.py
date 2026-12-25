@@ -8,7 +8,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from svc_helpers import AUTH, HEADER, TOKEN, LiveServer, collect_events, make_app, upload
+from svc_helpers import AUTH, HEADER, TOKEN, LiveServer, collect_events, make_app, png_bytes, upload
 
 from recon.project import ProjectStore
 from recon.service import app as app_mod
@@ -207,7 +207,7 @@ def test_a_running_full_pass_blocks_a_switch(client, app, project, default):
 def test_a_running_import_blocks_a_switch(client, app, project, default, tmp_path, monkeypatch):
     other = add(client, "Other")
     (tmp_path / "card").mkdir()
-    (tmp_path / "card" / "a.jpg").write_bytes(b"\xff\xd8\xff")
+    (tmp_path / "card" / "a.png").write_bytes(png_bytes())
     release = threading.Event()
     read = app_mod.read_photograph
     monkeypatch.setattr(app_mod, "read_photograph", lambda p: release.wait(20) and read(p))

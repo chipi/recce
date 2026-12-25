@@ -162,7 +162,7 @@ def test_an_older_project_gains_the_list_columns_on_open_filled_from_its_records
     assert first["taken"] == "2026-01-01T00:00:00Z"
     # An import's capture time is in its file, not its record: left for the background pass.
     assert (second["name"], second["bytes"], second["taken"]) == ("DSC_1.png", 2, None)
-    assert json.loads(meta.read_text())["project"] == st.PROJECT_SCHEMA == 4
+    assert json.loads(meta.read_text())["project"] == st.PROJECT_SCHEMA == 5
 
 
 def test_an_older_project_gains_the_inventory_table_on_open(tmp_path):

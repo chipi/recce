@@ -29,7 +29,7 @@ model" card.
 | §surfaces/report | Report | `/projects/{id}/report` | Built, partial |
 | §surfaces/jobs | Jobs | `/projects/{id}/jobs` | Built |
 | §surfaces/shares | Shares | `/projects/{id}/shares` | Built: anonymous or protected, expiry, views |
-| §surfaces/import | Import | `/projects/{id}/import` | Built: folder, card or volume |
+| §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
 | §surfaces/settings | Settings | `/settings` | Built |
@@ -123,7 +123,7 @@ The top bar is contextual, not a global menu of surfaces (RC-05 §5).
 
 | Anchor | Pattern | Holds |
 |---|---|---|
-| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Import, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, the theme, the Studio token |
+| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Add photographs, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, the theme, the Studio token |
 | §topbar-patterns/projects | On Projects, Pair a phone, Render nodes, Workflows and Settings | These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, the theme, the Studio token |
 
 A 401 from the engine opens the token prompt on any page.
