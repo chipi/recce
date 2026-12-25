@@ -8,8 +8,9 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 
 ## Version 1 and what waits for version 2 (owner, 2026-12-25)
 
-Version 1 is the order below, as it stands, ending with the desktop app and with large sets of up
-to 10,000 photographs in one project. It ships as the first version people outside try. What is
+Version 1 is the order below, as it stands, ending with the desktop app. Large sets (up to 10,000
+photographs in one project) are the first large item of version 2 (owner, 2026-12-25): the owner
+wants to talk them through first. It ships as the first version people outside try. What is
 raised from here on is material for version 2 unless the owner says otherwise: it is written down
 under "For version 2" and not built now.
 
@@ -51,8 +52,6 @@ exist; version 2 is new capabilities.
    pass runs, a notice when it ends, updates; the first-run setup lives in it and can switch on a
    server and a node on this machine. Signed and notarised on macOS; a first pass of the whole
    Studio on Windows.
-10. Large sets: up to 10,000 photographs in one project, after the review. The last item of
-    version 1.
 
 Set aside: a camera attached by cable.
 
@@ -330,6 +329,7 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 
 | Item | Status |
 |---|---|
+| Large sets: up to 10,000 photographs in one project. The first large item of version 2, to be discussed with the owner before any building (moved from version 1, owner, 2026-12-25). The memory estimates measured on real nodes and the test sets S2 to S5 belong to it | not started: a discussion first |
 | A learned matcher (ALIKED with LightGlue through an ONNX runtime) beside SIFT: the installed pycolmap lists it and cannot run it ("requires ONNX support") | [the plan](plan-learned-matcher-2026-12-25.md): onnxruntime in the node package, COLMAP's published models; on 60 kitchen photographs it placed 57 in one model where SIFT made two of 36 and 15, at about 60 times SIFT's matching time on the CPU; not built in version 1 |
 | Flat blank areas filled from an estimated depth or a fitted plane, marked as estimated | not started |
 | AI pathways: an MCP server in the Studio for a person's own agent, and the Studio calling an endpoint the person names (the section above has the detail) | moved from version 1 (owner, 2026-12-25): a new capability |
