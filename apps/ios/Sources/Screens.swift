@@ -127,6 +127,8 @@ struct SettingsView: View {
 struct ProjectPicker: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
+    // The Studio refuses a longer one: a name is one line on its card.
+    static let nameChars = 30
     @State private var newName = ""
 
     var body: some View {
@@ -142,6 +144,9 @@ struct ProjectPicker: View {
                 Section {
                     HStack {
                         TextField("New project", text: $newName).submitLabel(.done).onSubmit(create)
+                            .onChange(of: newName) { _, typed in
+                                if typed.count > Self.nameChars { newName = String(typed.prefix(Self.nameChars)) }
+                            }
                         Button("Create", action: create)
                             .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

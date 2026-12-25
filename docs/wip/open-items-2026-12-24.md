@@ -66,6 +66,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Studio import: browse to a folder on the Studio's machine: local disk, a card in a reader | exists for listed roots; check the browsing and RAW |
 | Studio import: a camera attached by cable, found like a card | open (a camera does not mount as a disk; needs the system's camera access) |
 | Studio import: from the browser's own computer, when the Studio runs on another machine | open |
+| The capture queue goes on when the app leaves the front: it hands what is unsent to the background uploader and takes it back on return | built (12 tests with a stand-in transport); open: seen on the owner's phone, locked and with another app in front |
 | Phone feedback, a few and no clutter: warn on a blurred frame; ask for a second height during the walk | open |
 | Phone feedback: small previews of the photographs just taken; the model building on the phone | later |
 | Phone: record video and take frames | later (with the frames step) |
@@ -165,7 +166,7 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written; open: the owner's decision on what stays open, then the build |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Open: the build, in the RFC's order of work |
 | A server hands a task only to a node whose version of that stage matches | done (tested; not yet shown on real nodes) |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 
@@ -180,13 +181,14 @@ project, and the whole pipeline runs with a workflow behind it.
 | The phone's send stopped when the app left the front (owner's phone, 2026-12-24: 10 of 155): Add photographs now prepares ahead and hands each file to the system's background uploader, keeps a record on disk and carries on after a relaunch; a mosaic shows progress | built; in the simulator uploads went on behind another app and after the app was ended, and 2,000 files posted once each; open: on the owner's phone (locked, in another app, swiped away), and the same for the live-capture queue |
 | A ProRAW original was "not read" from the photo library on a real phone: the picker is now asked for the file by its exact type, then by its bytes; the message says the type and the reason | fixed in the build; open: seen to work on the phone |
 | The intermittent failure of the split-print test: a cut leaves points closer than a print file's 32-bit coordinates tell apart, so a piece closed in memory was written with collapsed triangles or a flap and was not closed for a slicer; pieces are now welded, cleaned, judged and written in the file's own form | fixed: 6 open in 36 exports under load before, none in 64 after |
-| The project's breadcrumb was cut off at laptop widths: the header now measures itself and gives way in a fixed order before any name is shortened | fixed: checked at 163 widths from 390 to 1920 px; open: long project names on the Projects cards |
+| The project's breadcrumb was cut off at laptop widths: the header now measures itself and gives way in a fixed order before any name is shortened | fixed: checked at 163 widths from 390 to 1920 px; a typed project name is at most 30 characters, in the Studio and on the phone (owner, 2026-12-25), so it is one line on its card; an older longer one is shortened with the whole name on hover |
 | The datasheet step read a dense model with every texture merged (a 3 GB node was killed twice on the owner's kitchen): it now reads sizes from the file without building the model; a retry goes to another node; a node refuses what it cannot hold | fixed; open: on the nodes |
 | The Desk capture's table top measures 2.01 m in the Studio: the owner to check with a tape, the first real check of the phone's scale | open: the owner |
 | A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points, with a check when more than one is given; a print at true size 1:N; the size a person gave on the datasheet and on new shares | built; measuring tried on the Desk and Pipes meshes (a pick in under 4 ms on a million triangles); open: real touch, a physical print, the share viewer's card seen, named reference points reused across sessions |
 | Scale from markers states its uncertainty; several bars with one held back as a check | open |
 | An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | done: built, with the Studio's inventory line on runs and jobs, a job's left-out list and Verify the originals; open: RFC-0022's closing evidence |
 | Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: H1 to H5 and H7 fixed, H8 part, H6 and H9 open |
+| A node runs every stage in a child process with a time limit and a memory limit; a stage out of memory goes to a roomier node at once and the agent stays up | built (RFC-0022 step 6, the stages); open: seen on the Linux nodes under their caps, the Studio's half |
 | A changed look redoes the camera stage: the look's undistorted images need a stage of their own | open |
 | The working size and the camera model as workflow settings | open |
 

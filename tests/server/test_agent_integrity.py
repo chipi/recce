@@ -64,7 +64,7 @@ class FakeServer:
 
 def _agent(server: FakeServer, tmp_path: Path, **kw) -> Agent:
     client = httpx.Client(transport=httpx.MockTransport(server), base_url="http://server")
-    agent = Agent(client, cache_dir=tmp_path / "agent", **kw)
+    agent = Agent(client, cache_dir=tmp_path / "agent", in_process=True, **kw)
     agent.agent_id = "agt-1"
     return agent
 

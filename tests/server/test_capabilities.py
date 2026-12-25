@@ -80,7 +80,7 @@ def test_the_systemd_unit_holds_the_agent_to_its_cap(tmp_path):
     unit = settings.systemd_unit(
         settings.Settings(max_memory_gb=6, threads=4), tmp_path / "agent.toml"
     )
-    for line in ("MemoryMax=6000000000", "MemorySwapMax=0", "CPUQuota=400%", "OOMPolicy=kill",
+    for line in ("MemoryMax=6000000000", "MemorySwapMax=0", "CPUQuota=400%", "OOMPolicy=continue",
                  "Restart=on-failure", "Environment=OMP_NUM_THREADS=4", "Nice=15"):  # fmt: skip
         assert line in unit
     assert "MemoryMax" not in settings.systemd_unit(settings.Settings(), tmp_path / "a.toml")

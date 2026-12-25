@@ -56,7 +56,7 @@ final class AppState: ObservableObject {
     /// After a typed-code pairing: the pin the phone accepted, for the person to compare with the Studio's page.
     @Published var pinToCompare: String?
 
-    let queue = UploadQueue()
+    let queue = Sends.queue
     private var hold = CatalogHold()
     private var catalogEvents: Task<Void, Never>?
     private var lastSync: Task<Void, Error>?

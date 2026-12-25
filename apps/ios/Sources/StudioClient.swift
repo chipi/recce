@@ -312,9 +312,13 @@ struct StudioClient {
         return try json(StartedRun.self, data)
     }
 
-    /// `sent` is the ledger's entries for the photograph's files.
-    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto,
-                     sent: [LedgerItem]) async throws -> PhotoAck {
+    static func photosPath(projectID: String, runID: String) -> String {
+        "projects/\(projectID)/runs/\(runID)/photos"
+    }
+
+    /// One photograph's request body, the same whichever uploader sends it. `sent` is the ledger's entries
+    /// for its files.
+    static func photoForm(_ photo: QueuedPhoto, sent: [LedgerItem]) throws -> MultipartForm {
         var form = MultipartForm()
         let name = String(format: "%06d", photo.index)
         form.addFile("image", filename: "\(name).\(photo.format.fileExtension)",
@@ -328,11 +332,21 @@ struct StudioClient {
         let meta = Ledger.meta(try Data(contentsOf: photo.metaURL), declaring: sent)
         form.addField("meta", value: String(decoding: meta, as: UTF8.self))
         form.finish()
-        let data = try await send("projects/\(projectID)/runs/\(runID)/photos", body: form.body,
-                                  contentType: form.contentType, timeout: 120,
-                                  damaged: ["hash_mismatch", "size_mismatch"])
+        return form
+    }
+
+    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto,
+                     sent: [LedgerItem]) async throws -> PhotoAck {
+        let form = try Self.photoForm(photo, sent: sent)
+        let data = try await send(Self.photosPath(projectID: projectID, runID: runID), body: form.body,
+                                  contentType: form.contentType, timeout: 120, damaged: Self.damagedCodes)
         return try json(PhotoAck.self, data)
     }
+
+    static let damagedCodes: Set<String> = ["hash_mismatch", "size_mismatch"]
+
+    /// The Studio's answer to one captured photograph.
+    static func photoAck(_ data: Data) -> PhotoAck? { try? decoder.decode(PhotoAck.self, from: data) }
 
     func workflows() async throws -> [WorkflowChoice] {
         struct List: Decodable { let workflows: [WorkflowChoice] }

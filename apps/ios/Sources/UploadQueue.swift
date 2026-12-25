@@ -65,6 +65,8 @@ struct RunRecord: Codable, Equatable {
     var catalogName: String?
     /// The run is closed (ended, or its end refused) while photographs were still here: it is not asked again.
     var endRefused: Bool?
+    /// Photographs the background uploader is not handed again until the app leaves the front anew.
+    var givenUp: [Int]?
     /// Every file the app made for the run; nil from older builds.
     var ledger: [LedgerItem]?
     /// What the Studio said it holds when the run ended; nil from an older Studio.
@@ -110,6 +112,11 @@ struct StoredRun: Identifiable, Equatable {
 /// A run is held when the Studio answers 404 to one of its photographs or its end: the Studio answers for the
 /// catalog it has open, and for the runs that were open when it left one. Nothing of a held run is parked or
 /// deleted, and it is tried again when the open catalog changes, on re-pairing, at launch and in the foreground.
+///
+/// In front, the queue sends over its own session. When the app enters the background, what is unsent goes to the
+/// system's background uploader, one body file per photograph; its answers are held to the same rules. When the
+/// app is active again those tasks are called off and the queue sends what is left. What was handed over is not
+/// written down: the run's folder says what is unsent, and each task's name says whose it is.
 @MainActor
 final class UploadQueue: ObservableObject {
     @Published private(set) var waiting = 0
@@ -149,8 +156,43 @@ final class UploadQueue: ObservableObject {
     private var damagedSends: [URL: Int] = [:]
     private var rounds: [String: Int] = [:]
 
-    init(firstDelay: TimeInterval = 1.0) {
+    private let transport: UploadTransport?
+    private let host: SendHost
+    private let policy: RetryPolicy
+    private let window: PreparationWindow
+    /// Behind the front: photographs go only by the background uploader.
+    private var away = false
+    /// False after a launch behind the front until the system has delivered every answer it held: a photograph
+    /// whose answer is still on its way must not be handed over again.
+    private var settled = true
+    private var recovered = false
+    private var recovery: Task<Void, Never>?
+    private var handing: Task<Void, Never>?
+    private var ending = false
+    /// By photograph (`key`): the task that has it now, what its next one carries, and those left for the front.
+    private var handed: [String: (task: TransportTask, bytes: Int64)] = [:]
+    private var next: [String: (tries: Int, earliest: Date)] = [:]
+    /// The photograph whose body is being written now.
+    private var writing: String?
+    /// Runs held because the Studio showed another key than the pairing's.
+    private var wrongKey: Set<String> = []
+    private var calledOff: Set<String> = []
+    /// Tasks already answered, so a list of the system's tasks read earlier does not bring one back.
+    private var answered: Set<String> = []
+    private var lastSerial = 0
+
+    init(firstDelay: TimeInterval = 1.0, transport: UploadTransport? = nil, host: SendHost? = nil,
+         policy: RetryPolicy = RetryPolicy(), window: PreparationWindow = PreparationWindow()) {
         self.firstDelay = firstDelay
+        self.transport = transport
+        self.host = host ?? SendHost()
+        self.policy = policy
+        self.window = window
+        guard let transport else { return }
+        away = !self.host.isInFront()
+        settled = !away
+        transport.onComplete = { [weak self] task, result in self?.completed(task, result) }
+        recovery = Task { await recover() }
     }
 
     /// Loads every run a previous launch left, oldest first, and starts sending.
@@ -162,6 +204,7 @@ final class UploadQueue: ObservableObject {
         records = Dictionary(uniqueKeysWithValues: runs.map { ($0.runID, $0) })
         items = runs.flatMap { QueuedPhoto.pending(runID: $0.runID) }
         for r in runs { retally(r.runID) }
+        sweepBodies()
         retryHeld()
     }
 
@@ -194,6 +237,7 @@ final class UploadQueue: ObservableObject {
     /// One more request for each held run.
     func retryHeld() {
         held = []
+        wrongKey = []
         retries += 1
         counts()
         pump()
@@ -210,14 +254,17 @@ final class UploadQueue: ObservableObject {
     }
 
     private static let notFoundWording = "waits: the Studio does not find it"
+    private static let wrongKeyWording = "waits: the Studio's key does not match its pairing code"
 
     /// Why nothing of the run is being sent or ended; nil when nothing holds it.
     func heldNote(runID: String) -> String? {
         guard let r = records[runID], held.contains(runID), r.endRefused != true else { return nil }
+        if wrongKey.contains(runID) { return Self.wrongKeyWording }
         return Self.heldWording(catalogID: r.catalogID, catalogName: r.catalogName, open: openCatalogID)
     }
 
     private func captureNote(_ r: RunRecord) -> String {
+        if wrongKey.contains(r.runID) { return "The Studio's key does not match: photographs stay on the phone" }
         let changed = r.catalogID != nil && openCatalogID != nil && r.catalogID != openCatalogID
         return (changed ? "The Studio changed catalog" : "Not found by the Studio") + ": photographs stay on the phone"
     }
@@ -247,6 +294,7 @@ final class UploadQueue: ObservableObject {
         items.append(photo)
         counts()
         pump()
+        topUp()
     }
 
     /// The run is over on the phone: it ends at the Studio as soon as its last photograph is there.
@@ -331,6 +379,7 @@ final class UploadQueue: ObservableObject {
 
     /// Takes the photograph out of the queue and keeps its folder under another name.
     private func park(_ photo: QueuedPhoto, as status: LedgerItem.Status, reason: String) {
+        try? FileManager.default.removeItem(at: Self.body(of: photo))
         items.removeAll { $0 == photo }
         counts()
         mark([photo], runID: photo.runID, status, reason)
@@ -416,7 +465,7 @@ final class UploadQueue: ObservableObject {
     private func run(generation mine: Int) async {
         var delay = firstDelay
         while let client, !Task.isCancelled {
-            if let photo = items.first(where: { !held.contains($0.runID) }) {
+            if !away, let photo = items.first(where: { !held.contains($0.runID) }) {
                 guard let r = records[photo.runID] else {
                     items.removeAll { $0 == photo }; counts(); continue
                 }
@@ -427,25 +476,17 @@ final class UploadQueue: ObservableObject {
                     let ack = try await client.uploadPhoto(projectID: r.projectID, runID: r.runID, photo: photo,
                                                            sent: declared)
                     if Task.isCancelled { break }
+                    // A background answer for it may have arrived meanwhile.
+                    if !items.contains(photo) { continue }
                     if let doubt = Ledger.doubt(ack, sent: declared) { throw StudioError.mismatch(doubt) }
-                    items.removeAll { $0 == photo }
-                    // The record first: the folder goes only once the phone has written down why.
-                    var rec = records[photo.runID] ?? r
-                    if !rec.acknowledged.contains(ack.sha256) { rec.acknowledged.append(ack.sha256) }
-                    records[photo.runID] = rec
-                    rec.save()
-                    try? FileManager.default.removeItem(at: photo.dir)
-                    if photo.runID == currentRunID { sent += 1 }
-                    counts()
-                    lastError = nil
+                    accept(photo, ack)
                     delay = firstDelay
-                    onAck?(photo, ack)
                 } catch StudioError.mismatch(let why) {
                     if Task.isCancelled { break }
+                    if !items.contains(photo) { continue }
                     damagedSends[photo.dir, default: 0] += 1
                     if damagedSends[photo.dir, default: 0] > Self.resends {
-                        park(photo, as: .damaged, reason: why)
-                        lastError = "Photograph \(photo.index) arrives damaged; it stays on the phone."
+                        parkDamaged(photo, why)
                         delay = firstDelay
                     } else {
                         lastError = "Photograph \(photo.index) arrived damaged. Sending it again in \(Int(delay)) s."
@@ -457,17 +498,13 @@ final class UploadQueue: ObservableObject {
                     hold(r.runID, unlessRetriedSince: asked)
                     lastError = "\(err.localizedDescription) The photographs stay on the phone."
                 } catch let err as StudioError where err.isPermanent {
-                    if photo.runID == currentRunID { rejected += 1 }
-                    lastError = "Photograph \(photo.index) rejected. \(err.localizedDescription)"
-                    var why = err.localizedDescription
-                    if case .http(_, let detail) = err { why = detail }
-                    park(photo, as: .rejected, reason: why)
+                    if items.contains(photo) { reject(photo, err) }
                 } catch let err as StudioError where err.isAuth {
-                    pairingLost = true
-                    lastError = "The Studio no longer accepts this phone. Pair again."
+                    losePairing()
                     break
                 } catch {
                     if Task.isCancelled { break }
+                    if !items.contains(photo) { continue }
                     lastError = "\(error.localizedDescription) Retrying in \(Int(delay)) s."
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     delay = min(delay * 2, 30)
@@ -483,6 +520,8 @@ final class UploadQueue: ObservableObject {
                 })
             else { break }
             let asked = retries
+            ending = true
+            defer { ending = false }
             do {
                 var cameras: [String: Any] = [:]
                 if let k = r.firstIntrinsics {
@@ -504,6 +543,8 @@ final class UploadQueue: ObservableObject {
                     if !recover(r.runID, missing: missing, mismatch: mismatch) {
                         lastError = "Run \(r.runID) could not be ended: \(message)"
                         close(records[r.runID] ?? r)
+                    } else {
+                        topUp()
                     }
                 }
             } catch let err as StudioError where err.isPermanent {
@@ -518,12 +559,52 @@ final class UploadQueue: ObservableObject {
                 }
             } catch {
                 if Task.isCancelled { break }
+                // Behind the front one try: the system waits to be told the app is done.
+                if away {
+                    lastError = error.localizedDescription
+                    break
+                }
                 lastError = "\(error.localizedDescription) Retrying in \(Int(delay)) s."
+                // Only waiting now, so the app coming or going may stop the wait.
+                ending = false
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 delay = min(delay * 2, 30)
             }
         }
         if generation == mine { task = nil }
+    }
+
+    /// The Studio vouches for the photograph's files.
+    private func accept(_ photo: QueuedPhoto, _ ack: PhotoAck) {
+        guard items.contains(photo), var r = records[photo.runID] else { return }
+        items.removeAll { $0 == photo }
+        // The record first: the folder goes only once the phone has written down why.
+        if !r.acknowledged.contains(ack.sha256) { r.acknowledged.append(ack.sha256) }
+        records[photo.runID] = r
+        r.save()
+        try? FileManager.default.removeItem(at: photo.dir)
+        if photo.runID == currentRunID { sent += 1 }
+        counts()
+        lastError = nil
+        onAck?(photo, ack)
+    }
+
+    private func reject(_ photo: QueuedPhoto, _ error: StudioError) {
+        if photo.runID == currentRunID { rejected += 1 }
+        lastError = "Photograph \(photo.index) rejected. \(error.localizedDescription)"
+        var why = error.localizedDescription
+        if case .http(_, let detail) = error { why = detail }
+        park(photo, as: .rejected, reason: why)
+    }
+
+    private func parkDamaged(_ photo: QueuedPhoto, _ why: String) {
+        park(photo, as: .damaged, reason: why)
+        lastError = "Photograph \(photo.index) arrives damaged; it stays on the phone."
+    }
+
+    private func losePairing() {
+        pairingLost = true
+        lastError = "The Studio no longer accepts this phone. Pair again."
     }
 
     /// Nothing more is asked of the Studio for this run. Photographs still here (refused or damaged) are
@@ -544,5 +625,268 @@ final class UploadQueue: ObservableObject {
         try? FileManager.default.removeItem(at: QueuedPhoto.root(runID: r.runID))
         counts()
         onRunEnded?(r)
+    }
+
+    // MARK: Behind the front
+
+    /// The app enters the background: the unsent photographs go to the background uploader, the one going now too.
+    func leave() {
+        guard transport != nil, !away else { return }
+        away = true
+        settled = true
+        // Taken before returning, or the system may suspend the app before a body is written.
+        let giveBack = host.borrowTime()
+        for var r in records.values where r.givenUp != nil {
+            r.givenUp = nil
+            records[r.runID] = r
+            r.save()
+        }
+        // A run's end is let finish: its answer says what the Studio holds.
+        if !ending { stop() }
+        topUp()
+        pump()
+        Task {
+            await settleHandover()
+            giveBack()
+        }
+    }
+
+    /// The app is active again: the tasks are called off and the queue sends what is left itself. One the
+    /// Studio had already taken is sent again, and answered as a duplicate.
+    func comeBack() {
+        guard transport != nil, away else { return }
+        away = false
+        settled = true
+        callOff(handed.values.map(\.task))
+        handed = [:]
+        next = [:]
+        sweepBodies()
+        // A loop waiting to end a run again must not keep the photographs waiting with it.
+        if !ending { stop() }
+        pump()
+    }
+
+    /// The system has handed over every answer it held: hand over more, and end the runs that are done, in the
+    /// time it gives.
+    func delivered() async {
+        guard transport != nil else { return }
+        await recovery?.value
+        settled = true
+        topUp()
+        await handing?.value
+        pump()
+        await task?.value
+        await handing?.value
+    }
+
+    /// Returns when nothing more is being handed over.
+    func settleHandover() async {
+        await recovery?.value
+        await handing?.value
+    }
+
+    private static func key(_ runID: String, _ index: Int) -> String { "\(runID)/\(index)" }
+    private static func key(_ photo: QueuedPhoto) -> String { key(photo.runID, photo.index) }
+    private static let bodyName = "upload.body"
+    private static func body(of photo: QueuedPhoto) -> URL { photo.dir.appendingPathComponent(bodyName) }
+    private static func runID(of task: TransportTask) -> String {
+        String(task.sendID.dropFirst(TransportSplit.livePrefix.count))
+    }
+
+    /// A task's serial is unique, so calling one off never takes its successor, and ends in what the next launch
+    /// must know: how often the photograph arrived damaged, and how often it was tried.
+    private func serial(damaged: Int, tries: Int) -> Int {
+        lastSerial = max(lastSerial + 1, Int(Date().timeIntervalSince1970 * 1000))
+        return lastSerial * 100 + min(damaged, 9) * 10 + min(tries, 9)
+    }
+
+    private func callOff(_ tasks: [TransportTask]) {
+        calledOff.formUnion(tasks.map(\.label))
+        transport?.cancel(tasks)
+        for task in tasks {
+            let dir = QueuedPhoto.dir(runID: Self.runID(of: task), index: task.index)
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.bodyName))
+        }
+    }
+
+    /// What the system still has from before this launch.
+    private func recover() async {
+        guard let transport else { return }
+        let tasks = await transport.tasks()
+        recovered = true
+        guard away else {
+            let ours = Set(handed.values.map(\.task.label))
+            callOff(tasks.filter { !ours.contains($0.label) })
+            return sweepBodies()
+        }
+        for task in tasks where !answered.contains(task.label) {
+            let key = Self.key(Self.runID(of: task), task.index)
+            let body = QueuedPhoto.dir(runID: Self.runID(of: task), index: task.index)
+                .appendingPathComponent(Self.bodyName)
+            let bytes = (try? body.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            if handed[key] == nil { handed[key] = (task, bytes) }
+        }
+        sweepBodies()
+        topUp()
+    }
+
+    /// Removes the bodies no task reads. Only once the system's tasks are known.
+    private func sweepBodies() {
+        guard transport != nil, recovered else { return }
+        for photo in items where handed[Self.key(photo)] == nil && writing != Self.key(photo) {
+            try? FileManager.default.removeItem(at: Self.body(of: photo))
+        }
+    }
+
+    private func topUp() {
+        guard transport != nil, away, settled, recovered else { return }
+        let previous = handing
+        handing = Task {
+            await previous?.value
+            await handOver()
+        }
+    }
+
+    private func handOver() async {
+        guard let transport, away else { return }
+        let giveBack = host.borrowTime()
+        defer { giveBack() }
+        while away, !pairingLost, let client,
+              let photo = items.first(where: { photo in
+                  let key = Self.key(photo)
+                  return !held.contains(photo.runID) && handed[key] == nil
+                      && records[photo.runID]?.givenUp?.contains(photo.index) != true
+              }) {
+            let key = Self.key(photo)
+            let size = (try? photo.imageURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+            guard window.count(next: [size], estimate: nil, held: handed.values.reduce(0) { $0 + $1.bytes },
+                               heldCount: handed.count, free: host.freeBytes()) > 0 else { return }
+            let declared = await entries(of: photo)
+            let body = Self.body(of: photo)
+            writing = key
+            defer { writing = nil }
+            let written = await Task.detached(priority: .userInitiated) { () -> (String, Int64)? in
+                guard let form = try? StudioClient.photoForm(photo, sent: declared),
+                      (try? form.body.write(to: body, options: .atomic)) != nil else { return nil }
+                // The photograph it repeats is the copy that matters.
+                var file = body
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? file.setResourceValues(values)
+                return (form.contentType, Int64(form.body.count))
+            }.value
+            guard away, items.contains(photo), handed[key] == nil, let r = records[photo.runID] else {
+                try? FileManager.default.removeItem(at: body)
+                continue
+            }
+            guard let (contentType, bytes) = written else {
+                giveUp(photo)
+                continue
+            }
+            let again = next.removeValue(forKey: key)
+            let job = UploadJob(
+                url: client.base.appendingPathComponent(
+                    StudioClient.photosPath(projectID: r.projectID, runID: r.runID)),
+                token: client.token, contentType: contentType, body: body, earliest: again?.earliest,
+                sendID: TransportSplit.livePrefix + photo.runID, index: photo.index,
+                serial: serial(damaged: damagedSends[photo.dir] ?? 0, tries: again?.tries ?? 0))
+            let id = transport.start(job)
+            handed[key] = (TransportTask(id: id, sendID: job.sendID, index: job.index, serial: job.serial), bytes)
+        }
+    }
+
+    /// One task's answer. The folder says whether it still matters: a photograph already verified, parked or
+    /// dropped is not on it, so a second answer for it changes nothing.
+    private func completed(_ task: TransportTask, _ result: TransportResult) {
+        let runID = Self.runID(of: task)
+        let key = Self.key(runID, task.index)
+        let current = handed[key]?.task.label == task.label
+        // A later task has the photograph: only a success of this one still counts.
+        let superseded = !current && handed[key] != nil
+        if current { handed[key] = nil }
+        answered.insert(task.label)
+        let ours = calledOff.remove(task.label) != nil
+        // Its body goes with it, unless a later task or the writing of one has the file.
+        if current || (!superseded && recovered && writing != key) {
+            let dir = QueuedPhoto.dir(runID: runID, index: task.index)
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.bodyName))
+        }
+        guard let photo = items.first(where: { $0.runID == runID && $0.index == task.index }) else { return }
+        defer {
+            topUp()
+            pump()
+        }
+        switch result {
+        case .answer(let status, let data) where (200..<300).contains(status):
+            guard let ack = StudioClient.photoAck(data) else {
+                if !superseded { tryAgain(photo, task, counted: true) }
+                return
+            }
+            let declared = (records[runID]?.ledger ?? []).filter { $0.id == photo.photoID }
+            let sent = declared.isEmpty ? Ledger.read(photo) : declared
+            if let why = Ledger.doubt(ack, sent: sent) {
+                if !superseded { arrivedDamaged(photo, task, why) }
+                return
+            }
+            if let other = handed.removeValue(forKey: key) { callOff([other.task]) }
+            note(sent, runID: runID)
+            accept(photo, ack)
+        case .answer(let status, let data):
+            guard !superseded else { return }
+            let error = StudioClient.failure(status: status, data: data, damaged: StudioClient.damagedCodes)
+            if case .mismatch(let why) = error {
+                arrivedDamaged(photo, task, why)
+            } else if error.isNotFound {
+                // In front the queue asks for itself, and a catalog may have opened since this was sent.
+                guard away else { return }
+                lastError = "\(error.localizedDescription) The photographs stay on the phone."
+                hold(runID, unlessRetriedSince: retries)
+            } else if error.isPermanent {
+                reject(photo, error)
+            } else if error.isAuth {
+                if away { losePairing() }
+            } else {
+                tryAgain(photo, task, counted: true)
+            }
+        case .failed(.pinMismatch):
+            // Trying again meets the same key: the run waits, as for a 404.
+            guard !superseded, !ours, away else { return }
+            lastError = "\(StudioError.pinMismatch.localizedDescription) The photographs stay on the phone."
+            giveUp(photo)
+            wrongKey.insert(runID)
+            hold(runID, unlessRetriedSince: retries)
+        case .failed, .interrupted:
+            guard !superseded, !ours else { return }
+            tryAgain(photo, task, counted: result != .interrupted)
+        }
+    }
+
+    private func giveUp(_ photo: QueuedPhoto) {
+        guard var r = records[photo.runID], r.givenUp?.contains(photo.index) != true else { return }
+        r.givenUp = (r.givenUp ?? []) + [photo.index]
+        records[photo.runID] = r
+        r.save()
+    }
+
+    private func arrivedDamaged(_ photo: QueuedPhoto, _ task: TransportTask, _ why: String) {
+        let times = max(task.serial / 10 % 10, damagedSends[photo.dir] ?? 0) + 1
+        damagedSends[photo.dir] = times
+        if times > Self.resends { parkDamaged(photo, why) }
+    }
+
+    /// A few more tries with a wait; then it is left for the queue in front.
+    private func tryAgain(_ photo: QueuedPhoto, _ task: TransportTask, counted: Bool) {
+        guard away else { return }
+        let key = Self.key(photo)
+        let tries = task.serial % 10
+        guard counted else {
+            next[key] = (tries, Date())
+            return
+        }
+        guard tries < policy.delays.count else {
+            giveUp(photo)
+            return
+        }
+        next[key] = (tries + 1, Date().addingTimeInterval(policy.delays[tries]))
     }
 }

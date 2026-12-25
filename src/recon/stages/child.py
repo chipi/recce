@@ -1,0 +1,318 @@
+"""A stage in its own short-lived process, under a time and a memory limit (RFC-0022 §8), so that
+an input that is hostile or too large ends the stage and not the agent.
+
+`run` is the agent's side; `python -m recon.stages.child <spec.json>` is the stage's. The child is
+told to stop, and learns that its parent is gone, over its stdin.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import STAGES, external
+
+log = logging.getLogger("recon.stages.child")
+
+_POLL_S = 0.5
+# For the stage to remove what a kill of its processes would leave running: its containers.
+_GRACE_S = 20.0
+_SPEC = "recce-child-spec.json"
+_RESULT = "recce-child-result.json"
+_CONTAINERS = "recce-child-containers"
+_MAX_RESULT_BYTES = 1 << 20
+_MAX_ERROR_CHARS = 4000
+
+
+class StageError(Exception):
+    """The stage failed; the text is "<Type>: <message>" of what it raised."""
+
+
+class StageMemoryError(Exception):
+    """The stage outgrew the memory it may use here."""
+
+
+class StageTimeoutError(Exception):
+    """The stage ran past its time limit."""
+
+
+# processes
+
+
+def _processes() -> dict[int, tuple[int, int, int]]:
+    """Every process as pid -> (parent, group, resident bytes); empty where it cannot be read."""
+    found: dict[int, tuple[int, int, int]] = {}
+    if sys.platform == "linux":
+        page = os.sysconf("SC_PAGE_SIZE")
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = Path(entry.path, "stat").read_bytes()
+            except OSError:  # gone since it was listed
+                continue
+            # The name is in parentheses and may hold spaces: the fields follow the last one.
+            fields = stat.rpartition(b")")[2].split()
+            found[int(entry.name)] = (int(fields[1]), int(fields[2]), int(fields[21]) * page)
+    elif sys.platform != "win32":
+        try:
+            out = subprocess.run(
+                ["/bin/ps", "-o", "pid=,ppid=,pgid=,rss=", "-A"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return found
+        for line in out.splitlines():
+            pid, ppid, pgid, kib = (int(x) for x in line.split())
+            found[pid] = (ppid, pgid, kib * 1024)
+    return found
+
+
+def _tree(root: int, processes: dict[int, tuple[int, int, int]]) -> set[int]:
+    """`root`, its group and its descendants."""
+    children: dict[int, list[int]] = {}
+    for pid, (ppid, _, _) in processes.items():
+        children.setdefault(ppid, []).append(pid)
+    found = {pid for pid, (_, group, _) in processes.items() if group == root or pid == root}
+    todo = list(found)
+    while todo:
+        for pid in children.get(todo.pop(), ()):
+            if pid not in found:
+                found.add(pid)
+                todo.append(pid)
+    return found
+
+
+def own_resident_bytes() -> int:
+    """This process's resident memory now; 0 where it cannot be read."""
+    return _processes().get(os.getpid(), (0, 0, 0))[2]
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    if sys.platform == "win32":  # no process groups to signal: the child alone
+        proc.kill()
+    else:
+        # Listed before the kill: a descendant in a session of its own is found by its parent.
+        pids = _tree(proc.pid, _processes()) if proc.poll() is None else set()
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+    proc.wait()
+
+
+def _stop_child(proc: subprocess.Popen) -> None:
+    """Ask first when the stage has programs running, then kill whatever is left."""
+    if len(_tree(proc.pid, _processes())) > 1:
+        with contextlib.suppress(OSError):
+            proc.stdin.write(b"stop\n")
+            proc.stdin.flush()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=_GRACE_S)
+    _kill_tree(proc)
+
+
+# the agent's side
+
+
+def _environment(allowed_gb: float | None, noted: Path) -> dict[str, str]:
+    """The agent's, without what names or holds its token."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not (k.startswith("RECCE_") and ("TOKEN" in k or k == "RECCE_AGENT_CONFIG"))
+    }
+    env[external.NOTED_IN] = str(noted)
+    if allowed_gb is not None and "RECCE_MAX_MEMORY_GB" in env:
+        env["RECCE_MAX_MEMORY_GB"] = f"{allowed_gb:.3f}"
+    return env
+
+
+def run(
+    stage_name: str,
+    inputs: dict[str, Path],
+    params: dict,
+    workdir: Path,
+    *,
+    memory_gb: float | None,
+    time_s: float,
+    stop: threading.Event | None = None,
+    allowed_gb: float | None = None,
+    entry: str | None = None,
+) -> dict[str, Path]:
+    """The stage's outputs, by name. `memory_gb` bounds the resident memory of the child and all
+    it starts; `allowed_gb` is what the stage is told it may size itself to. `entry`
+    (`module:function`, instead of the registered one) is for tests: never from a task."""
+    spec = workdir / _SPEC
+    result = workdir / _RESULT
+    result.unlink(missing_ok=True)
+    noted = workdir / _CONTAINERS
+    noted.unlink(missing_ok=True)
+    spec.write_text(
+        json.dumps(
+            {
+                "stage": stage_name,
+                "inputs": {name: str(path) for name, path in inputs.items()},
+                "params": params,
+                "workdir": str(workdir),
+                "entry": entry,
+            }
+        )
+    )
+    proc = subprocess.Popen(  # noqa: S603 - this interpreter, a fixed module, no shell
+        # -P: nothing is imported from the directory the agent happens to be in.
+        [sys.executable, "-P", "-m", "recon.stages.child", str(spec)],
+        stdin=subprocess.PIPE,
+        env=_environment(allowed_gb, noted),
+        start_new_session=True,
+    )
+    try:
+        _watch(proc, memory_gb, time_s, stop)
+    finally:
+        _kill_tree(proc)  # also what the stage left running
+        if proc.returncode != 0:  # it may not have removed its containers itself
+            external.remove_noted(noted)
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+    return _outcome(proc.returncode, result)
+
+
+def _watch(
+    proc: subprocess.Popen,
+    memory_gb: float | None,
+    time_s: float,
+    stop: threading.Event | None,
+) -> None:
+    """Until the child ends by itself; raises after ending one that may not go on."""
+    deadline = time.monotonic() + time_s
+    unmeasured = False
+    while proc.poll() is None:
+        if stop is not None and stop.is_set():
+            _stop_child(proc)
+            break
+        if time.monotonic() >= deadline:
+            _stop_child(proc)
+            raise StageTimeoutError(f"the stage ran past its limit of {time_s:g} s and was stopped")
+        if memory_gb is not None:
+            processes = _processes()
+            used = sum(processes[p][2] for p in _tree(proc.pid, processes) if p in processes)
+            if used > memory_gb * 1e9:
+                _kill_tree(proc)
+                raise StageMemoryError(
+                    f"the stage used {used / 1e9:.2f} GB and may use {memory_gb:.2f} GB here:"
+                    " it was stopped"
+                )
+            if not processes and not unmeasured:
+                unmeasured = True
+                log.warning("process memory cannot be read here: the stage has no memory limit")
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=_POLL_S)
+    if stop is not None and stop.is_set():
+        raise external.StoppedError
+
+
+def _said(result: Path) -> dict:
+    """The child's result file, read as something from outside."""
+    # Not a link or a pipe: reading a pipe would hold the agent for ever.
+    if result.is_symlink() or not result.is_file():
+        raise ValueError("there is none")
+    if result.stat().st_size > _MAX_RESULT_BYTES:
+        raise ValueError("it is too large")
+    said = json.loads(result.read_bytes())
+    if not isinstance(said, dict):
+        raise ValueError("it is not an object")
+    return said
+
+
+def _outcome(code: int, result: Path) -> dict[str, Path]:
+    if code < 0:
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = str(-code)
+        if name == "SIGKILL":
+            raise StageMemoryError(
+                "the system killed the stage (SIGKILL), most likely because the node ran out of"
+                " memory"
+            )
+        raise StageError(f"the stage process crashed with {name}")
+    try:
+        said = _said(result)
+        if isinstance(error := said.get("error"), str):
+            raise StageError(error[:_MAX_ERROR_CHARS])
+        outputs = said.get("outputs")
+        if not isinstance(outputs, dict) or not all(isinstance(v, str) for v in outputs.values()):
+            raise ValueError("it has no outputs by name")
+    except (OSError, ValueError, RecursionError) as exc:
+        raise StageError(
+            f"the stage process ended with code {code} and no usable result: {exc}"
+        ) from exc
+    if code != 0:
+        raise StageError(f"the stage process ended with code {code}")
+    return {name: Path(path) for name, path in outputs.items()}
+
+
+# the stage's side
+
+
+def _listen(control: int, stop: threading.Event) -> None:
+    while os.read(control, 64):
+        stop.set()
+    # The pipe closed: the agent is gone, and nobody else will end this process.
+    stop.set()
+    time.sleep(_GRACE_S)
+    if sys.platform != "win32" and os.getpgrp() == os.getpid():
+        os.killpg(os.getpid(), signal.SIGKILL)
+        # On macOS the signal to oneself may arrive after the next line.
+        time.sleep(_GRACE_S)
+    os._exit(1)
+
+
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    spec = json.loads(Path(argv[0]).read_text())
+    workdir = Path(spec["workdir"])
+    stop = threading.Event()
+    # The programs the stage starts must not share the pipe.
+    control = os.dup(0)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    threading.Thread(target=_listen, args=(control, stop), daemon=True).start()
+    # Out of memory, the kernel takes this process and what it starts before the agent.
+    with contextlib.suppress(OSError):
+        Path("/proc/self/oom_score_adj").write_text("1000")
+    try:
+        if entry := spec.get("entry"):
+            module, _, name = entry.partition(":")
+            fn = getattr(importlib.import_module(module), name)
+        else:
+            fn = STAGES[spec["stage"]].fn
+        inputs = {name: Path(path) for name, path in spec["inputs"].items()}
+        with external.stoppable(stop):
+            produced = fn(inputs, spec["params"], workdir)
+        said, code = {"outputs": {name: str(path) for name, path in produced.items()}}, 0
+    except Exception as exc:
+        log.exception("stage %s failed", spec.get("stage"))
+        kind = type(exc).__name__
+        said, code = {"error": f"{kind}: {exc}"[:_MAX_ERROR_CHARS], "kind": kind}, 1
+    part = workdir / f"{_RESULT}.part"
+    part.write_text(json.dumps(said))
+    os.replace(part, workdir / _RESULT)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

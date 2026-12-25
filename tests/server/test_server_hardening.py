@@ -321,7 +321,7 @@ def test_a_stage_that_raises_still_fails_the_job(app, studio, tmp_path, monkeypa
     monkeypatch.setitem(STAGES, "mesh/tsdf", dataclasses.replace(STAGES["mesh/tsdf"], fn=boom))
     node = _pair(app, "node")
     job = _job(studio)
-    assert Agent(node, cache_dir=tmp_path / "a").run_once()
+    assert Agent(node, cache_dir=tmp_path / "a", in_process=True).run_once()
     state = studio.get(f"{B}/jobs/{job}").json()
     assert state["state"] == "failed" and "no surface" in state["error"]
 

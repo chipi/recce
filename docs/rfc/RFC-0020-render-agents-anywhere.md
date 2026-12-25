@@ -61,7 +61,7 @@ tools only as external processes), and the owner's rule that shared machines are
    it; the coefficients come from the two captures of 2026-12-24 and are refined as captures grow.
    On Linux the service unit also sets `MemoryMax`, `MemoryHigh`, `MemorySwapMax=0`, `CPUQuota`,
    `Nice` and `IOWeight` (systemd), so the kernel enforces the cap without pushing the machine into
-   swap. On macOS and Windows the cap is a scheduling promise: the agent takes no task above it.
+   swap, and `OOMPolicy=continue`, so a stage the kernel ends does not take the agent with it. On macOS and Windows the cap is a scheduling promise: the agent takes no task above it.
 3. **Pairing like the phone.** On the server's machine, `recon server pair-code` asks the server
    for a code over loopback; the server listens on loopback as well as its chosen address, so
    pairing still starts only from its own machine. `recon agent pair <server> <code>` exchanges the
@@ -109,8 +109,8 @@ tools only as external processes), and the owner's rule that shared machines are
      pairing. A node registers the version of each stage it offers and gets no task of a stage at
      another version than the server's; a job's stage that no live node can take reads "waiting for
      a node" with the reason. The database records a schema number (4), and an older server refuses
-     a newer one. The stages are at `mesh/tsdf` 4, `mesh/textured` 2, `sfm/colmap` 4,
-     `mesh/openmvs` 2, `splat/brush` 3 and `datasheet/full` 9.
+     a newer one. The stages are at `mesh/tsdf` 4, `mesh/textured` 2, `sfm/colmap` 6,
+     `mesh/openmvs` 2, `splat/brush` 3 and `datasheet/full` 13.
    - **Declarations.** A stage declares its required and optional outputs and its parameters with
      their ranges. The server refuses a parameter that no stage takes or one out of range, and a
      completion with a missing output or an output the stage does not make. A node checks a task's

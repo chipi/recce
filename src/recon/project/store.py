@@ -24,6 +24,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from recon import limits
 from recon.capture_set import sha256_file
 from recon.project import inventory, measure
 from recon.project.archive import unpack
@@ -359,8 +360,8 @@ class Project:
         meta = json.loads(path.read_text())
         if name is not None:
             name = name.strip()
-            if not name or len(name) > 200:
-                raise ProjectError("name must be 1 to 200 characters")
+            if not name or len(name) > limits.PROJECT_NAME_CHARS:
+                raise ProjectError(f"name must be 1 to {limits.PROJECT_NAME_CHARS} characters")
             meta["name"] = self.name = name
         if tags is not None:
             # One tag whatever its case: the first spelling given is kept.
@@ -972,8 +973,8 @@ class ProjectStore:
 
     def create(self, name: str, workflow: dict | None = None) -> Project:
         name = name.strip()
-        if not name or len(name) > 200:
-            raise ProjectError("name must be 1 to 200 characters")
+        if not name or len(name) > limits.PROJECT_NAME_CHARS:
+            raise ProjectError(f"name must be 1 to {limits.PROJECT_NAME_CHARS} characters")
         self._check_there()
         pid = new_id("prj")
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "project"

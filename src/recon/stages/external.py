@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
+import os
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -11,6 +13,10 @@ from pathlib import Path
 
 _POLL_S = 0.5
 _GRACE_S = 5
+
+# Where a stage's child process notes the containers it starts, for the agent to remove should the
+# child be killed before it can (recon.stages.child).
+NOTED_IN = "RECCE_STAGE_CONTAINERS"
 
 _stop: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("stop", default=None)
 
@@ -39,6 +45,9 @@ def run(cmd: list[str], cwd: Path, container: str | None = None) -> subprocess.C
     """`subprocess.run` with captured text. `container` names the Docker container `cmd` starts:
     stopping only the client would leave it running."""
     check()
+    if container and (noted := os.environ.get(NOTED_IN)):
+        with open(noted, "a") as f:
+            f.write(container + "\n")
     proc = subprocess.Popen(  # noqa: S603
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd
     )
@@ -56,6 +65,17 @@ def run(cmd: list[str], cwd: Path, container: str | None = None) -> subprocess.C
 
 def _remove_container(name: str) -> None:
     subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)  # noqa: S603, S607
+
+
+def remove_noted(noted: Path) -> None:
+    """Remove the containers a killed child had started. The file is the child's: only names of
+    the form a stage gives are acted on."""
+    with contextlib.suppress(OSError):
+        names = noted.read_text(errors="replace").splitlines()[:64]
+        for name in names:
+            if name.startswith("recce-") and name.replace("-", "").isalnum() and len(name) <= 64:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    _remove_container(name)
 
 
 def _end(proc: subprocess.Popen, container: str | None) -> None:

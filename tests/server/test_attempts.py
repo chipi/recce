@@ -100,7 +100,7 @@ def test_an_agent_that_died_in_a_task_reports_it_when_it_starts_again(
 
     monkeypatch.setitem(STAGES, "mesh/tsdf", dataclasses.replace(STAGES["mesh/tsdf"], fn=killed))
     job = _job(server)
-    first = Agent(server, cache_dir=tmp_path / "agent", name="x3")
+    first = Agent(server, cache_dir=tmp_path / "agent", name="x3", in_process=True)
     try:
         first.run_once()
     except KeyboardInterrupt:

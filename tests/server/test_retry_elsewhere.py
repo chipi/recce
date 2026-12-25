@@ -107,7 +107,14 @@ def test_the_datasheet_waits_for_a_node_with_the_memory(server):
 
 def _agent(server, tmp_path, name, memory_gb):
     machine = Machine("linux", "arm64", 2, 3.0, ("cpu",), ("open3d",))
-    agent = Agent(server, cache_dir=tmp_path / name, name=name, machine=machine, allowed=FUSION)
+    agent = Agent(
+        server,
+        cache_dir=tmp_path / name,
+        name=name,
+        machine=machine,
+        allowed=FUSION,
+        in_process=True,
+    )
     agent.register()
     # The limit it runs under is lower than the one it registered with.
     agent.machine = dataclasses.replace(machine, memory_gb=memory_gb)
@@ -132,3 +139,47 @@ def test_an_agent_refuses_a_task_over_its_limit_without_spending_an_attempt(
     other = _node(server, "mac")
     assert _lease(server, other) is not None
     assert _first(server, job)["attempts"] == 1
+
+
+def _starve_in(server, node, task):
+    headers, agent = node
+    body = {
+        "agent_id": agent,
+        "error": "StageMemoryError: the stage used 3.00 GB",
+        "retryable": True,
+        "not_this_node": True,
+    }
+    url = f"{B}/tasks/{task['task_id']}/fail"
+    assert server.post(url, json=body, headers=headers).status_code == 200
+
+
+def test_a_task_stopped_for_memory_goes_to_another_node_at_once(server):
+    x3, job = _node(server, "x3"), _job(server)
+    mac = _node(server, "mac")
+    _starve_in(server, x3, _lease(server, x3))
+    assert _lease(server, x3) is None
+    assert "x3 failed: StageMemoryError" in _first(server, job)["reason"]
+    assert _lease(server, mac) is not None
+    assert _first(server, job)["attempts"] == 2
+
+
+def test_the_only_node_short_of_memory_ends_the_task_at_the_attempts_limit(server):
+    x3, job = _node(server, "x3"), _job(server)
+    for _ in range(3):
+        task = _lease(server, x3)
+        assert task is not None
+        _starve_in(server, x3, task)
+    assert _lease(server, x3) is None
+    state = server.get(f"{B}/jobs/{job}").json()
+    assert state["state"] == "failed" and "StageMemoryError" in state["error"]
+
+
+def test_nodes_all_short_of_memory_do_not_wait_for_each_other(server):
+    x3, job = _node(server, "x3"), _job(server)
+    mac = _node(server, "mac")
+    _starve_in(server, x3, _lease(server, x3))
+    _starve_in(server, mac, _lease(server, mac))
+    task = _lease(server, x3)
+    assert task is not None
+    _starve_in(server, x3, task)
+    assert server.get(f"{B}/jobs/{job}").json()["state"] == "failed"

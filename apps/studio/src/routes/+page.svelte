@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { catalogs, openName } from '#lib/catalogs.svelte.ts';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
-  import { api, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
+  import { api, PROJECT_NAME_CHARS, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
   import { defaultWorkflowId } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
   import { lazyThumb, thumbCache, type ThumbCache } from '#lib/thumbs.ts';
@@ -226,7 +226,7 @@
     <form class="card new" onsubmit={create}>
       <span class="tile add"><Icon of={Plus} size={28} /></span>
       <label class="field">New project
-        <input class="input" placeholder="Name of the place" bind:value={name} />
+        <input class="input" placeholder="Name of the place" maxlength={PROJECT_NAME_CHARS} bind:value={name} />
       </label>
       {#if workflows.length}
         <label class="field">Workflow
@@ -261,7 +261,7 @@
         {:else}
           <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
         {/if}
-        <span class="name">{p.name}</span>
+        <span class="name" title={p.name}>{p.name}</span>
         <span class="meta">
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
@@ -285,7 +285,7 @@
     <div class="scrim" role="presentation" onclick={() => (dialog = null)}></div>
     <form class="dialog" onsubmit={submitDialog}>
       {#if dialog.kind === 'rename'}
-        <label class="field">New name<input class="input" required bind:value={dialog.value} /></label>
+        <label class="field">New name<input class="input" required maxlength={PROJECT_NAME_CHARS} bind:value={dialog.value} /></label>
       {:else if dialog.kind === 'tags'}
         <label class="field">Tags, separated by commas<input class="input" placeholder="home, lidar, gopro" bind:value={dialog.value} /></label>
       {:else if dialog.kind === 'workflow'}
@@ -348,7 +348,7 @@
   .dialog { position: fixed; z-index: 41; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, calc(100vw - 32px)); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); display: grid; gap: var(--sp-3); box-shadow: var(--shadow-pop); }
   .dialog .acts { display: flex; gap: var(--sp-2); justify-content: flex-end; }
   .search .input { width: 240px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-4); }
   .card {
     display: grid; gap: var(--sp-2); align-content: start; padding: var(--sp-4); min-width: 0; color: var(--text);
     background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3);

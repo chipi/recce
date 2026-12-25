@@ -111,7 +111,9 @@ def systemd_unit(settings: Settings, config: Path) -> str:
             f"MemoryHigh={int(cap * 0.9)}",
             f"MemoryMax={cap}",
             "MemorySwapMax=0",
-            "OOMPolicy=kill",
+            # The stage runs in a child that the kernel takes first (recon.stages.child): the agent
+            # stays up to say so and the task goes to a roomier node.
+            "OOMPolicy=continue",
         ]
     lines += ["", "[Install]", "WantedBy=default.target", ""]
     return "\n".join(lines)

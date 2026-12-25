@@ -223,7 +223,7 @@ Built means in the tree with tests; the closing evidence below is a separate bar
 | 3. The inventory and `verify` | The table, the run and job routes, `POST .../verify`, `recon verify`, read-back on import, the check before a full pass; a photograph the person rejected is `omitted` from a full pass with `rejected by the person`, and a deleted one is `dropped` with `deleted by the person` | `verify` on a schedule |
 | 4. Declared inputs, outputs, the blob check | Job items and omissions, stage outputs and parameter ranges, replacement of a damaged blob, `recon server scrub`, the job's inventory, checked products | |
 | 5. What a person sees | The phone's end-of-run line, the datasheet's `inputs` block, the Studio's inventory line on runs and jobs, a job's left-out list, Verify the originals | |
-| 6. Child processes | No network or capabilities for the OpenMVS container | Child processes with time and memory limits, in the Studio and in the stages |
+| 6. Child processes | No network or capabilities for the OpenMVS container; on a node, every stage in a child process with a time limit and a memory limit ([RC-TA](../adr/RC-TA.md), "A stage runs in a child process"), tried on macOS only | The same in the Studio for import, renditions, previews and export; a run on Linux nodes under a real cap; a memory limit on Windows |
 
 ## Alternatives considered
 

@@ -326,7 +326,7 @@ def test_dense_products_run_after_the_model_and_the_datasheet_waits_for_both(
 
     every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "splat/brush",
              "datasheet/full"]  # fmt: skip
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
     job = server.post(f"{B}/jobs", json=body).json()["job_id"]
@@ -378,7 +378,7 @@ def test_a_failed_product_cancels_its_sibling_and_hides_the_stash(server, tmp_pa
         monkeypatch.setitem(STAGES, name, dataclasses.replace(STAGES[name], fn=fn))
     every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "splat/brush",
              "datasheet/full"]  # fmt: skip
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
     body = scene.upload_scene(server)
@@ -496,7 +496,7 @@ def test_photographs_without_depth_make_the_dense_products_from_the_images(
     photos = [{"photo_id": f"{i:06d}.jpg", "sha256": image} for i in range(4)]
     body = {"kind": "full_pass", "recipe": "e2e-1", "inputs": {"working_images": photos}}
     every = ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
 
@@ -738,7 +738,7 @@ def test_with_depth_the_products_asked_for_decide_the_stages(server, tmp_path, m
             STAGES, name, dataclasses.replace(STAGES[name], fn=_fake_stage(produced))
         )
     every = ["mesh/tsdf", "mesh/textured", "sfm/colmap", "mesh/openmvs", "datasheet/full"]
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
 
@@ -805,7 +805,7 @@ def test_a_job_says_what_a_finished_stage_left_out_and_takes_the_matching_budget
     photos = [{"photo_id": f"{i:06d}.jpg", "sha256": image} for i in range(4)]
     body = {"kind": "full_pass", "recipe": "e2e-1", "inputs": {"working_images": photos}}
     every = ["sfm/colmap", "mesh/openmvs", "datasheet/full"]
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
     answer = server.post(f"{B}/jobs", json={**body, "params": {"match_minutes": 45}}).json()

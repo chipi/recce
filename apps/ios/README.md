@@ -163,7 +163,8 @@ and damaged photographs and its size. A run's unsent photographs can be dropped 
 Upload **Live** (the default) makes Video wait while more than five frames wait, so the Studio's feedback
 keeps up; past 15 it switches to **Later** by itself and says so. Later keeps frames whatever the connection.
 Video stops keeping frames below 300 MB free and the bar warns below 1 GB. The capture queue sends while the app
-is open; only Add photographs uses the system's background uploader.
+is in front and hands what is unsent to the system's background uploader when the app leaves the front; it takes
+it back when the app returns. Add photographs uses the background uploader throughout.
 
 ## Build
 

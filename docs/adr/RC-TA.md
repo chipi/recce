@@ -6,7 +6,8 @@
 > [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
 > `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24);
 > the Library, a pass's cameras, the print form and the phone's sending at commit 4202e9a (2026-12-24);
-> measurements, scale, true-size export and what a pass left out after commit 5ca6bde (2026-12-25)
+> measurements, scale, true-size export and what a pass left out after commit 5ca6bde (2026-12-25);
+> leases, retries and waiting reasons at commit cc33d8f (2026-12-25)
 > Anchors · §components/X · §contracts/X · §constraints · §stack · §map
 
 RC-TA says what is true about the architecture now: which components exist, what crosses between
@@ -28,7 +29,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
-| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory and the job's node targets, not cost or privacy; the web module is not built |
+| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets and the task's earlier attempts, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
@@ -117,7 +118,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`), oldest first, `history` (`at`, `who`, `what`), newest first, and [`preview_stale`](#the-library) |
-| `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422` |
+| `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422`; a name is 1 to 30 characters (`limits.PROJECT_NAME_CHARS`), on create and on rename, and an older longer name is kept as it is |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
 | `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)) |
@@ -553,15 +554,15 @@ database written by a newer one.
 | `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task. A second upload replaces a stored copy that no longer hashes to its name |
 | `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing; `403` for a node asking for what is not an input of its task, as `GET` |
 | `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request; `409` when no paired node can run a dense stage |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request; `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes |
 | `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
 | `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none; a task goes only to an agent that offers its stage at the server's version, and a task of a targeted stage only to a listed name; `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}}` | `{"ok": true}`; the same result sent again is accepted; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
-| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job |
-| `GET /nodes` | | `{"nodes": [...], "queue": [...], "offered_stages": [...], "live_s"}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's) |
+| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
+| `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits) |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}` |
 | `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing |
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
@@ -569,8 +570,9 @@ database written by a newer one.
 | `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
 
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
-again, and fails its job after three attempts. A lapsed lease stays the agent's until another is
-given the task, so a late heartbeat or result counts. A done task's result is reused by cache key
+again, or fails its job with `lease lapsed 3 times` at the third attempt. A lapsed lease stays the
+agent's until another is given the task, so a late heartbeat or result counts, and takes the lapse
+out of the history. A done task's result is reused by cache key
 (input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
 A stored result whose blobs are gone or of another size is not reused.
 
@@ -593,10 +595,88 @@ body's size before anything is parsed, and refuses a route that declares nothing
 `recon server scrub` names the stored blobs that no longer hash to their name and exits `1` when it
 finds any; with `--delete` it removes them, and the next job that needs one uploads it again.
 
-**Attempts and restarts.** The server keeps each attempt at a task (node, start, end, how it
-ended). A node that restarts finds the task it left, gives it back as retryable with `restarted
-while running; if this repeats the node is short of memory for this stage`, and the job's stage
-states that in its `reason`.
+**Attempts and restarts.** The server keeps each attempt at a task: node name, start, end and how
+it ended.
+
+| Ending | When |
+|---|---|
+| `done` | The result is in |
+| `stopped answering` | The lease lapsed |
+| `restarted while running; if this repeats the node is short of memory for this stage` | A restarted node gave back the task it left, as retryable |
+| `failed: <error>` | Any other failure the node reported |
+| `refused it: <error>` | `not_this_node`; not counted as an attempt |
+
+A `failed` or `refused it` ending is cut to 200 characters. `GET /jobs/{job_id}` returns a stage's
+`attempts` (the number counted) and, for a queued or running task with an earlier ending other than
+`done`, its history in `reason` (`attempt 3; before: x3 stopped answering, twice`), after the
+[waiting reason](#why-a-task-waits) when there is one.
+
+#### Where a task goes again
+
+Nodes are told apart here by name. A node has died in a task when its attempt ended
+`stopped answering` or `restarted while running`.
+
+| After | The node is not given the task |
+|---|---|
+| It refused it | Until it registers again |
+| It died in it once, and another node can take it | For 60 s (`RETRY_GRACE_S`) from that death |
+| It died in it twice or more, and another node can take it | While such a node exists |
+| It died in it, and no other node can take it | No wait: it may have it at once |
+| It stopped the stage for memory (`StageMemoryError`), and another node can take it | While such a node exists; the attempt is spent |
+| It stopped the stage for memory, and no other node can take it | No wait: it has it again until the attempts are spent |
+
+Another node can take a task when it has died in it fewer than twice, is not paused, was seen
+within 180 s, offers the stage at the server's version with one of its backends, is targeted if the
+job targets the stage, has the memory, and has not refused the task since it registered. Being busy
+does not rule it out. A death counts toward the three attempts, so a task whose third attempt ends
+in one fails its job.
+
+#### A stage runs in a child process
+
+An agent runs a stage's function in a child process of its own (`recon.stages.child`,
+RFC-0022 section 8), in a process group of its own, without the agent's token in its environment.
+The agent watches it and reports what ended it:
+
+| The child | The agent reports |
+|---|---|
+| Holds more resident memory than the node has for it | `StageMemoryError: the stage used X GB and may use Y GB here: it was stopped`, with `retryable` and `not_this_node` |
+| Is killed by the system (`SIGKILL`) | `StageMemoryError: the system killed the stage (SIGKILL), most likely because the node ran out of memory`, the same way |
+| Runs past the stage's time limit | `StageTimeoutError: the stage ran past its limit of N s and was stopped`; not retried |
+| Raises | `<Type>: <message>` as the stage raised it |
+| Ends by another signal, or without a result that reads | `the stage process crashed with SIG...`, or `...ended with code N and no usable result: ...` |
+
+Memory is the resident memory of the child and everything it started, summed, read every 0.5 s
+from `/proc` on Linux and from `ps` on macOS. The limit is the node's memory less what the agent
+itself holds; on Linux it is 0.85 of the node's memory less the agent's, which is under the
+service's `MemoryHigh`. The OpenMVS container is outside this sum and keeps Docker's own cap. The
+time limits are 6 hours for a stage, 12 for `mesh/openmvs` and `splat/brush`, 24 for `sfm/colmap`.
+A stop (a lost lease, a cancelled job) or a time limit asks a child with programs running to stop
+and kills it and what it started after 20 s; a memory stop kills at once. The agent removes the
+containers a killed child had started. A child whose agent is gone ends itself. The systemd unit
+sets `OOMPolicy=continue` and the child raises its own `oom_score_adj`, so out of memory the kernel
+takes the stage and the agent stays up to report it.
+
+This bounds what a stage can use. It is no sandbox: the child runs as the agent's user. On
+Windows there is no memory limit and a stop ends the child alone.
+
+#### Why a task waits
+
+A queued stage that no live, unpaused node can take has the state `waiting for a node` and one of
+these as its `reason`, the first that applies. The queue of `GET /nodes` carries the same text.
+
+| `reason` | When |
+|---|---|
+| `waiting: no paired node offers <stage>` | No paired node registers the stage |
+| `waiting: every node with <stage> is offline or paused (<names>)` | None of those is both live and unpaused |
+| `waiting: no node has <stage> at version <v>; <name> has version <w>` or `<name> sends no version (an older agent)`, per node | All of those are at another version |
+| `waiting: the job aims <stage> at other nodes than <names>` | The job's targets leave none |
+| `waiting: <stage> needs a backend that <names> lacks` | No backend in common |
+| `waiting: no node has <n> GB for <stage>; <name> has <m>`, per node | Memory, for `datasheet/full`, whose need is fixed |
+| `waiting: <stage> needs <n> GB for <p> photographs at <s> px; <name> allows <m> GB`, per node; without `at <s> px` when the size is unknown | Memory, for every other stage |
+| `waiting: <name> refused <stage>: <why>`, per node | Every node with room has refused the task |
+
+A node passed over because it died in the task adds no waiting reason: the stage stays `queued` and
+its history says what happened.
 
 The server also answers these routes (from `src/recon/server/app.py`), besides the agent build
 under `/install/` (RFC-0020):
@@ -658,7 +738,7 @@ and the agent (execution).
 | `sfm/colmap` | 6 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
 | `mesh/openmvs` | 2 | cpu, cuda | OpenMVS | `mesh_dense_glb` | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 12 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
+| `datasheet/full` | 13 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -675,8 +755,12 @@ with relaxed registration. `sfm_stats` lists the pieces (`models`), the photogra
 largest with why (`unplaced`), and below 80% placed a `warning`; the datasheet then says so first
 in `limits` and `registration` carries `share` and `pieces`. A job may set `match_minutes`.
 
-**Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes;
-`stages/memory.py`):
+**Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes); a
+node that registers no cap is given any. The server computes the need with `Stage.memory_gb` from the
+job's photograph count, its working long side and the task's parameters, by the formulas of
+`stages/memory.py` or a base plus a share per photograph, and sends it in the lease answer as
+`need_gb`. The agent checks it again before it starts (`_check_memory`): a need above its own cap
+raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 
 | Stage | Need in GB |
 |---|---|
@@ -779,7 +863,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0018](../rfc/RFC-0018-structured-model-format.md) | The structured model's format | Draft v0.1 | ADR (pending) | The first build that needs a structured model |
 | [RFC-0019](../rfc/RFC-0019-robot-link.md) | The robot link | Draft v0.1 | ADR (pending) | Owner captures (robotics-lab's first real capture sets) |
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
-| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.1 | ADR (pending) | Two Studios joined by invitation to one server |
+| [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.2 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 
 ### ADRs
@@ -830,3 +914,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-25.** Measurements, scale references and the scale in force, on the datasheet the Studio
   serves and on a new share; prints at true size 1:N; a job's warnings on the Studio's record; the
   photographs a full pass did not place (`status=unplaced`, `placed`, `placed_share`).
+- **2026-12-25.** The server API gains `need_gb` in the lease answer, `not_this_node` on a failure,
+  the rule for where a task goes again after a node dies in it or refuses it, and the list of
+  waiting reasons; `datasheet/full` is 13.

@@ -749,6 +749,8 @@ export const api = {
 
 /** The engine sends a keepalive every 15 s; a stream silent for longer than this is dead. */
 export const STREAM_SILENCE_MS = 45_000;
+// The Studio refuses a longer one (`limits.PROJECT_NAME_CHARS`): a name is one line on its card.
+export const PROJECT_NAME_CHARS = 30;
 
 /**
  * Server-sent events over fetch, because EventSource cannot send the bearer header. Reconnects

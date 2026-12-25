@@ -20,7 +20,8 @@ import httpx
 
 from .. import SERVER_PROTOCOL, __version__
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
-from ..stages import RESTARTED, STAGES, external
+from ..stages import RESTARTED, STAGES, Stage, external
+from ..stages import child as stage_child
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
@@ -32,6 +33,9 @@ TASK_PREFIX = "recce-task-"
 # A task folder of a build that did not put its process id in the name may belong to an agent
 # that is running now: a task's folder was removed under a running splat this way (2026-12-24).
 UNOWNED_KEPT_S = 7 * 86400
+# Of the node's memory, what agent and stage may hold together on Linux: under the service's
+# MemoryHigh (0.9), where the kernel starts to throttle and the stage would stall, not end.
+LINUX_MEMORY_SHARE = 0.85
 # In a task's folder, the task it is for: still there at the next start, the agent died in it.
 TASK_ID_FILE = "recce-task-id"
 
@@ -139,7 +143,11 @@ class Agent:
         machine: Machine | None = None,
         allowed: list[str] | None = None,
         cache_max_gb: float = 20,
+        in_process: bool = False,
     ) -> None:
+        """`in_process` runs stages without their child process and its limits: for tests and
+        debugging."""
+        self.in_process = in_process
         self.client = client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -333,7 +341,7 @@ class Agent:
             self._check_version(task)
             self._check_memory(task)
             with external.stoppable(lost):
-                outputs = self._execute(task)
+                outputs = self._execute(task, lost)
             # The heartbeat goes on until the result is in, however long that takes.
             body = {"agent_id": self.agent_id, "outputs": outputs}
             _retried(lambda: self.client.post(done, json=body), "complete").raise_for_status()
@@ -367,12 +375,15 @@ class Agent:
 
     def _report_failure(self, task_id: str, exc: Exception) -> None:
         refused = isinstance(exc, NotThisNodeError)
+        elsewhere = refused or isinstance(exc, stage_child.StageMemoryError)
+        # A StageError already reads "<Type>: <message>" of what the stage raised.
+        as_said = refused or isinstance(exc, stage_child.StageError)
         body = {
             "agent_id": self.agent_id,
-            "error": str(exc) if refused else f"{type(exc).__name__}: {exc}",
+            "error": str(exc) if as_said else f"{type(exc).__name__}: {exc}",
             # The stage's own exception is a real failure; the network and the node are not.
-            "retryable": refused or isinstance(exc, TransferError | httpx.HTTPError),
-            "not_this_node": refused,
+            "retryable": elsewhere or isinstance(exc, TransferError | httpx.HTTPError),
+            "not_this_node": elsewhere,
         }
         for delay in (*RETRY_DELAYS, None):
             try:
@@ -386,7 +397,33 @@ class Agent:
                 break
         log.warning("could not report %s; its lease will lapse and it is offered again", task_id)
 
-    def _execute(self, task: dict) -> dict:
+    def _run_stage(
+        self,
+        stage: Stage,
+        inputs: dict[str, Path],
+        params: dict,
+        folder: Path,
+        stop: threading.Event,
+    ) -> dict[str, Path]:
+        if self.in_process:
+            return stage.fn(inputs, params, folder)
+        limit = allowed = None
+        if self.machine and (have := self.machine.memory_gb):  # 0: not known
+            own = stage_child.own_resident_bytes() / 1e9
+            share = LINUX_MEMORY_SHARE if sys.platform == "linux" else 1.0
+            limit, allowed = max(have * share - own, 0.0), max(have - own, 0.0)
+        return stage_child.run(
+            stage.name,
+            inputs,
+            params,
+            folder,
+            memory_gb=limit,
+            time_s=stage.time_limit_s,
+            stop=stop,
+            allowed_gb=allowed,
+        )
+
+    def _execute(self, task: dict, stop: threading.Event) -> dict:
         stage = STAGES.get(task["stage"])
         if stage is None:
             raise KeyError(f"agent has no stage {task['stage']!r}")
@@ -403,7 +440,7 @@ class Agent:
             try:
                 self._evict(set(wanted.values()))
                 external.check()
-                produced = stage.fn(inputs, task["params"], folder)
+                produced = self._run_stage(stage, inputs, task["params"], folder, stop)
                 external.check()
                 found = {name: _within(folder, name, path) for name, path in produced.items()}
                 return self._send(found, sized=bool(task.get("sized_outputs")))

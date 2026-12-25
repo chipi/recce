@@ -54,3 +54,21 @@ def test_an_archive_that_escapes_its_folder_is_refused(tmp_path):
     with pytest.raises(ProjectError):
         ProjectStore(tmp_path / "s").import_archive(bad)
     assert not (tmp_path / "escape.txt").exists()
+
+
+def test_a_typed_name_fits_one_line_and_an_older_long_one_is_kept(tmp_path):
+    from recon import limits
+
+    store = ProjectStore(tmp_path)
+    most = "x" * limits.PROJECT_NAME_CHARS
+    p = store.create(most)
+    with pytest.raises(ProjectError, match="30 characters"):
+        store.create(most + "x")
+    with pytest.raises(ProjectError, match="30 characters"):
+        p.update_meta(name=most + "x")
+    meta = p.recce_dir / "project.json"
+    meta.write_text(meta.read_text().replace(most, "y" * 120))
+    old = ProjectStore(tmp_path).get(p.id)
+    assert old.name == "y" * 120
+    old.update_meta(tags=["kept"])
+    assert ProjectStore(tmp_path).get(p.id).name == "y" * 120

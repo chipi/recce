@@ -65,6 +65,8 @@ _LAPSED = "stopped answering"
 _DIED = (RESTARTED, _LAPSED)
 # The ending of a task its node would not start; it is no attempt.
 _REFUSED = "refused it: "
+# How an attempt ended that the node stopped for memory: recon.stages.child.StageMemoryError.
+_STARVED = "failed: StageMemoryError: "
 # How long a task its node died in is kept for another node before that one may have it again.
 RETRY_GRACE_S = 60.0
 
@@ -732,20 +734,33 @@ class Coordinator:
             and not self._refusal(task, agent["name"], agent["registered_at"])
         )
 
+    def _starved(self, task: sqlite3.Row) -> set[str]:
+        """The nodes that stopped the task for memory."""
+        rows = self._db.execute(
+            "SELECT node FROM attempts WHERE task_id=? AND substr(ending, 1, ?)=?",
+            (task["task_id"], len(_STARVED), _STARVED),
+        ).fetchall()
+        return {r["node"] for r in rows}
+
     def _passed_over(self, task: sqlite3.Row, name: str, registered_at: float) -> bool:
         """Whether the node is not to be given the task now: it refused it, or it died in it and
         another node can take it (for good after twice, else for RETRY_GRACE_S)."""
         if self._refusal(task, name, registered_at):
             return True
-        deaths = self._deaths(task)
-        if name not in deaths:
+        deaths, starved = self._deaths(task), self._starved(task)
+        if name not in deaths and name not in starved:
             return False
         others = any(
-            a["name"] != name and len(deaths.get(a["name"], ())) < 2 and self._could_take(task, a)
+            a["name"] != name
+            and a["name"] not in starved
+            and len(deaths.get(a["name"], ())) < 2
+            and self._could_take(task, a)
             for a in self._node_rows()
         )
         if not others:
             return False
+        if name in starved:  # it would need as much again
+            return True
         return len(deaths[name]) >= 2 or self._clock() - deaths[name][-1] < RETRY_GRACE_S
 
     # leases
@@ -984,13 +999,17 @@ class Coordinator:
         """A failure of the stage ends the job; a `retryable` one (the network, the node) puts
         the task back until its attempts are spent. A node that restarted has a new agent id:
         it may give back what `caller_sha256`'s earlier registration holds. `not_this_node`: the
-        node would not start it, which spends no attempt and keeps the task from that node."""
+        node would not start it, which spends no attempt and keeps the task from that node. With
+        a StageMemoryError it did start: the attempt is spent, another node is preferred, and the
+        only node gets it again until the attempts are."""
         with self._lock, self._db:
             if retryable and caller_sha256:
                 agent_id = self._earlier_self(task_id, agent_id, caller_sha256)
             row = self._mine(task_id, agent_id, token_sha256)
             self._require_held(row, agent_id)
             ending = error if error == RESTARTED else f"failed: {error}"[:_ENDING_CHARS]
+            if ending.startswith(_STARVED):
+                not_this_node = False
             if not_this_node:
                 ending = f"{_REFUSED}{error}"[:_ENDING_CHARS]
                 self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))

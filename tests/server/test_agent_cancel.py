@@ -91,7 +91,7 @@ def test_cancelling_terminates_the_stage_program(server, tmp_path, monkeypatch):
 
     _stage(monkeypatch, stage)
     seen = _sent(server)
-    agent = Agent(server, cache_dir=tmp_path / "agent")
+    agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     assert agent.run_once()
 
     assert not finished.exists() and not _alive(int(pid_file.read_text()))
@@ -136,7 +136,7 @@ def test_cancelling_removes_the_openmvs_container_and_runs_no_further_step(
 
     _stage(monkeypatch, stage)
     seen = _sent(server)
-    assert Agent(server, cache_dir=tmp_path / "agent").run_once()
+    assert Agent(server, cache_dir=tmp_path / "agent", in_process=True).run_once()
 
     calls = [line.split() for line in log.read_text().splitlines()]
     runs = [c for c in calls if c[0] == "run"]
@@ -161,7 +161,7 @@ def test_an_in_process_stage_runs_on_but_its_result_is_discarded(server, tmp_pat
 
     _stage(monkeypatch, stage)
     seen = _sent(server)
-    assert Agent(server, cache_dir=tmp_path / "agent").run_once()
+    assert Agent(server, cache_dir=tmp_path / "agent", in_process=True).run_once()
 
     sha = scene.sha(b"a result nobody wants")
     assert ran and server.head(f"{B}/blobs/{sha}").status_code == 404

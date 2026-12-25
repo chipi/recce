@@ -1,6 +1,6 @@
 # RFC-0021: Shared render capacity: a server several Studios use, shared nodes, and a rendering service
 
-> Status · Draft v0.1 · 2026-12-24
+> Status · Draft v0.2 · 2026-12-25
 > TA anchor · [RC-TA §components/render-agent](../adr/RC-TA.md) · §components/server
 > Related · [RFC-0004](RFC-0004-rented-agents.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -129,6 +129,10 @@ hardware with less machinery. It is built after §1 to §5, if still wanted.
 
 ### 8. What is open and what a service adds
 
+*Decided by the owner (2026-12-25): the left column is built, in this repository. Credits, billing
+and a private edition are set aside; nothing of the right column and no hook for it is built now.
+The text below stays as the record of how a service would attach later.*
+
 | In the open repository (MIT) | What a hosted service adds, kept by its operator |
 |---|---|
 | Members, invitations, per-member isolation, fair queueing, version checks, usage records | Sign-up without a personal invitation, identity and accounts |
@@ -187,17 +191,35 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
 
 ## Open questions
 
-1. The owner's decision in §8: everything in the left column open, or a boundary further left.
+1. *Answered (2026-12-25):* the left column of §8 is open and is what is built; the right column
+   waits.
 2. Does a member approve the owner's access to their products once, or never (the owner can read
-   the disk anyway, so the setting is about the UI, not security)?
+   the disk anyway, so the setting is about the UI, not security)? *Answered (2026-12-25): a
+   member has a switch, off by default, that lets the owner open that member's products; without
+   it the owner's token has no route to them.*
 3. Does a Studio link to more than one server at a time (its own and a friend's), choosing per
-   workflow step, or exactly one?
+   workflow step, or exactly one? *Answered (2026-12-25): its own
+   and others. A Studio keeps a list of servers, each joined by an invitation or set up as its own,
+   and a workflow step that renders names the server and the nodes it targets.*
 4. Where do large inputs go for a far-away server: through the server as today, or straight to
-   object storage with signed addresses?
+   object storage with signed addresses? *First build: through the server.*
 5. Is fair-share by task time enough, or does a GPU hour weigh more than a CPU hour from the
-   start?
+   start? *First build: task time.*
 6. A phone-only user (use case 3 without a computer) needs a hosted Studio. Is that in scope here
-   or its own RFC?
+   or its own RFC? *Its own RFC.*
+
+### Order of work
+
+1. Members and tokens on the server (§1): a member table, a token per member, every job, blob
+   reference, cache entry and share owned by a member, routes filtered by the caller.
+2. Invitations (§2): made by the owner, redeemed once by a Studio; members listed and removed.
+3. The Studio: `Invite a Studio` and the member list on Render nodes; `Join with an invitation` in
+   Settings; the member's switch for the owner's access.
+3a. Several servers in one Studio: the list in Settings, Render nodes grouped by server, and the
+   server beside the nodes in a workflow's render steps.
+4. Usage records (§5) and fair shares (§3).
+5. Privacy on nodes (§6).
+6. A lent node (§7), if still wanted.
 
 ## Closing evidence
 

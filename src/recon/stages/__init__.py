@@ -86,6 +86,8 @@ class Stage:
     outputs: tuple[str, ...] = ()
     optional: tuple[str, ...] = ()
     params: Mapping[str, Param] = field(default_factory=dict)
+    # Past this the stage is taken to be stuck and is stopped (recon.stages.child).
+    time_limit_s: float = 6 * 3600
 
     def check_params(self, params: Mapping[str, object]) -> None:
         for name, value in params.items():
@@ -241,6 +243,8 @@ STAGES: dict[str, Stage] = {
             _sfm_colmap,
             tools=("pycolmap",),
             memory=memory.sfm_colmap,
+            # `match_minutes` alone may be 12 hours.
+            time_limit_s=24 * 3600,
             outputs=("sfm_tar", "sfm_stats", "sfm_cameras"),
             params={
                 "poses": _POSES,
@@ -256,6 +260,7 @@ STAGES: dict[str, Stage] = {
             _mesh_openmvs,
             tools=("openmvs",),
             memory=memory.mesh_openmvs,
+            time_limit_s=12 * 3600,
             outputs=("mesh_dense_glb",),
             params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
         ),
@@ -266,6 +271,7 @@ STAGES: dict[str, Stage] = {
             _splat_brush,
             tools=("brush",),
             memory=memory.splat_brush,
+            time_limit_s=12 * 3600,
             outputs=("splat_ply",),
             params={
                 "splat_resolution": Param(int, 640, 4096),

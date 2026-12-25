@@ -18,6 +18,7 @@ JSON_BODY_BYTES = 8 * 1024 * 1024  # a request body that is not a file
 MULTIPART_MARGIN_BYTES = 16 * 1024 * 1024  # around a photograph: depth, confidence, meta, envelope
 IMAGE_PIXELS = 250_000_000  # one image, read from its header before decoding
 DEPTH_PIXELS = 16_000_000  # one depth or confidence map: far above any sensor's
+PROJECT_NAME_CHARS = 30  # a name typed for a project: one line on its card (owner, 2026-12-25)
 PHOTOGRAPHS = 50_000  # in one run or one upload
 ARCHIVE_MEMBERS = 500_000  # files in a project archive
 ARCHIVE_RATIO = 200  # a project archive's size unpacked, over packed

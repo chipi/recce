@@ -134,28 +134,71 @@ extension BackgroundTransport: URLSessionDataDelegate {
     }
 }
 
+/// The system allows one background session under one name, so its two users share it: a task belongs to
+/// the capture queue when its send's name says so, and otherwise to "Add photographs".
+@MainActor
+final class TransportSplit {
+    static let livePrefix = "live:"
+    let staged: TransportLane
+    let live: TransportLane
+
+    init(_ base: UploadTransport) {
+        let staged = TransportLane(base) { !$0.hasPrefix(TransportSplit.livePrefix) }
+        let live = TransportLane(base) { $0.hasPrefix(TransportSplit.livePrefix) }
+        base.onComplete = { task, result in
+            (live.owns(task.sendID) ? live : staged).onComplete?(task, result)
+        }
+        base.onSending = { task in (live.owns(task.sendID) ? live : staged).onSending?(task) }
+        self.staged = staged
+        self.live = live
+    }
+}
+
+/// One user's view of the shared uploader: it sees, and can cancel, only its own tasks.
+@MainActor
+final class TransportLane: UploadTransport {
+    var onComplete: ((TransportTask, TransportResult) -> Void)?
+    var onSending: ((TransportTask) -> Void)?
+    let owns: (String) -> Bool
+    private let base: UploadTransport
+
+    init(_ base: UploadTransport, owns: @escaping (String) -> Bool) {
+        self.base = base
+        self.owns = owns
+    }
+
+    func start(_ job: UploadJob) -> Int { base.start(job) }
+    func tasks() async -> [TransportTask] { await base.tasks().filter { owns($0.sendID) } }
+    func cancel(_ tasks: [TransportTask]) { base.cancel(tasks.filter { owns($0.sendID) }) }
+    func cancel(sendID: String) { if owns(sendID) { base.cancel(sendID: sendID) } }
+}
+
 // MARK: The app's side
 
 /// The app's one sender, made at launch so that the system's answers find it.
 @MainActor
 enum Sends {
     static let transport = BackgroundTransport()
+    private static let split = TransportSplit(transport)
+    private static let pinning = PinningDelegate(pin: nil)
+    private static let session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
 
-    static let coordinator: SendCoordinator = {
-        let pinning = PinningDelegate(pin: nil)
-        let session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
-        return SendCoordinator(store: .standard, transport: transport, client: {
-            // Read each time: the phone may have been paired again since.
-            let defaults = UserDefaults.standard
-            let scheme = defaults.string(forKey: Prefs.schemeKey) ?? "http"
-            let pin = Keychain.load(Keychain.pinAccount)
-            guard let token = Keychain.load(), scheme != "https" || pin != nil,
-                  let base = StudioClient.apiBase(from: defaults.string(forKey: Prefs.addressKey) ?? "",
-                                                  scheme: scheme) else { return nil }
-            pinning.pin = pin
-            return StudioClient(base: base, token: token, session: session)
-        }, host: .application)
-    }()
+    static let coordinator = SendCoordinator(store: .standard, transport: split.staged, client: { client() },
+                                             host: .application)
+
+    static let queue = UploadQueue(transport: split.live, host: .application)
+
+    /// Read each time: the phone may have been paired again since.
+    static func client() -> StudioClient? {
+        let defaults = UserDefaults.standard
+        let scheme = defaults.string(forKey: Prefs.schemeKey) ?? "http"
+        let pin = Keychain.load(Keychain.pinAccount)
+        guard let token = Keychain.load(), scheme != "https" || pin != nil,
+              let base = StudioClient.apiBase(from: defaults.string(forKey: Prefs.addressKey) ?? "",
+                                              scheme: scheme) else { return nil }
+        pinning.pin = pin
+        return StudioClient(base: base, token: token, session: session)
+    }
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
@@ -166,8 +209,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = Sends.coordinator
+        _ = Sends.queue
+        Self.watchTheFront(Sends.queue, on: .default)
         Sends.transport.onEventsDelivered = { [weak self] in self?.wake() }
-        Sends.transport.connect()
+        Self.open(Sends.queue, client: Sends.client(), then: Sends.transport.connect)
         return true
     }
 
@@ -177,6 +222,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         eventsDone = completionHandler
         Sends.transport.connect()
         if delivered { wake() }
+    }
+
+    /// The queue is loaded before the session is connected, so no answer finds it empty: the system may have
+    /// started the app for its answers, or the person may open it while they wait.
+    static func open(_ queue: UploadQueue, client: StudioClient?, then connect: () -> Void) {
+        queue.load(client: client)
+        connect()
+    }
+
+    /// Entering the background, not resigning active: Control Center or a banner leaves the upload going.
+    static func watchTheFront(_ queue: UploadQueue, on center: NotificationCenter) {
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { queue.leave() }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { queue.comeBack() }
+        }
     }
 
     /// Uses the time the system gives to prepare and hand over more, then tells it the app is done.
@@ -194,7 +256,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         borrowed = UIApplication.shared.beginBackgroundTask(withName: "Sending photographs") { finish() }
         Task {
+            async let live: Void = Sends.queue.delivered()
             await Sends.coordinator.prepareAndClose()
+            await live
             finish()
         }
     }
