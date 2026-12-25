@@ -148,6 +148,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/servers/{server_id}/invitations/{invitation_id}"): "owner",
     ("GET", "/api/v1/servers/{server_id}/members"): "owner",
     ("DELETE", "/api/v1/servers/{server_id}/members/{member_id}"): "owner",
+    ("GET", "/api/v1/servers/{server_id}/logins"): "owner",
+    ("DELETE", "/api/v1/servers/{server_id}/logins/{login_id}"): "owner",
     ("GET", "/api/v1/servers/{server_id}/me"): "owner",
     ("PATCH", "/api/v1/servers/{server_id}/me"): "owner",
     ("POST", "/api/v1/server"): "owner",
@@ -160,6 +162,14 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/catalogs/{catalog_id}/open"): "owner",
     ("PATCH", "/api/v1/catalogs/{catalog_id}"): "owner",
     ("DELETE", "/api/v1/catalogs/{catalog_id}"): "owner",
+    ("PUT", "/api/v1/catalogs/{catalog_id}/locations/{kind}"): "owner",
+    ("POST", "/api/v1/catalogs/{catalog_id}/locations/{kind}/adopt"): "owner",
+    ("GET", "/api/v1/catalogs/{catalog_id}/delete-preview"): "owner",
+    ("GET", "/api/v1/moves/{move_id}"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/cancel"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/resume"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/discard"): "owner",
+    ("POST", "/api/v1/storage/staging/clear"): "owner",
 }
 
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, configureAuth } from '../src/lib/api.ts';
-import { defaultPath, diskText, formatBytes, markOpen, partShares, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
+import { defaultPath, diskText, formatBytes, markOpen, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
 
 const entry = { id: 'a', name: 'Default', path: '/data/recce/projects', exists: true, open: true, projects: 2, bytes: 10, disk: null };
 const view = { open: 'a', catalogs: [entry, { ...entry, id: 'b', open: false }] };
@@ -18,13 +18,6 @@ test('a disk’s used share stays within 0 and 1', () => {
   assert.equal(usedShare({ free_bytes: 25, total_bytes: 100 }), 0.75);
   assert.equal(usedShare({ free_bytes: 200, total_bytes: 100 }), 0);
   assert.equal(usedShare({ free_bytes: 0, total_bytes: 0 }), 0);
-});
-
-test('the parts share the measured total; an unmeasured part has no width', () => {
-  const got = partShares({ originals: 60, results: 40, caches: null, catalog: 0 });
-  assert.deepEqual(got.map((p) => p.share), [0.6, 0.4, 0, 0]);
-  assert.equal(got[2].bytes, null);
-  assert.deepEqual(partShares(null).map((p) => p.share), [0, 0, 0, 0]);
 });
 
 test('a new catalog is previewed beside the first one, named from its name', () => {

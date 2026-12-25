@@ -55,9 +55,30 @@ All commands are `~/.local/share/recce/server-app/recon-server <command>`.
 | `status` | The service, address, TLS and pin, schema, members, render nodes (paired and live), jobs running and queued, the blobs' size and the free space |
 | `update --from <source> [--pin P]` | Installs the source's build and restarts the service |
 | `pair-code [--studio]` | A code for a render node, or with `--studio` for a Studio |
+| `logins` | Every Studio's and node's login: id, name, created, last used |
+| `logins revoke <login_id>` | Ends a Studio's login at once |
 | `uninstall` | Removes the service and the program; the data folder stays, and its path and size are printed |
 
 The log is `server.log` in the data folder.
+
+## Who is logged in
+
+Each pairing of a Studio or a node is a login on the server. The owner's Studios see them under
+Render nodes → Members → "Studios with the owner's login", and remove any but their own. On the
+server's machine:
+
+```sh
+~/.local/share/recce/server-app/recon-server logins
+~/.local/share/recce/server-app/recon-server logins revoke <login_id>
+```
+
+A server run from a checkout takes `uv run recon server logins --dir <data folder>`, with `--port`
+when it is not 8711.
+
+Linking a Studio again to an address it already has ends the login it replaces. Retire the others
+by hand, those above all that travelled over plain HTTP before TLS was turned on. A node's login
+ends by unpairing the node, and a member's by removing the member. The owner's last Studio login
+stays.
 
 ## Upgrades and going back
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { NodesView, RenderNode, ServerNodes } from '../src/lib/api.ts';
-import { actionsFor, chosenServer, connectionWords, deletedWords, groups, nodesOf, parseInvitation, tasksWords } from '../src/lib/servers.ts';
+import type { Login, NodesView, RenderNode, ServerNodes } from '../src/lib/api.ts';
+import { actionsFor, chosenServer, connectionWords, deletedWords, groups, nodesOf, ownerStudios, parseInvitation, tasksWords, unusedWords } from '../src/lib/servers.ts';
 import { targetsOf, waitReason } from '../src/lib/workflows.ts';
 
 const node = (name: string, state: RenderNode['state'] = 'idle', stages = ['mesh/tsdf']): RenderNode => ({
@@ -87,4 +87,29 @@ test('the connection and what a removal deleted, in words', () => {
   assert.equal(connectionWords({ encrypted: true, pin: 'sha256/x' }), 'encrypted · pin sha256/x');
   assert.equal(connectionWords({ encrypted: false, pin: '' }), 'not encrypted by Recce');
   assert.equal(deletedWords({ jobs: 1, shares: 0, blobs: 2, bytes: 1500 }), '1 job, 0 shares and 2 stored files (1.5 kB)');
+});
+
+const login = (over: Partial<Login> = {}): Login => ({
+  login_id: 'a',
+  client_name: 'desk',
+  role: 'studio',
+  member_id: 'owner',
+  created_at: '2026-10-01T00:00:00Z',
+  last_used: null,
+  current: false,
+  ...over
+});
+
+test('a login unused for over a month says so, from its last use or else its making', () => {
+  const now = Date.parse('2026-12-25T00:00:00Z');
+  assert.equal(unusedWords(login({ last_used: '2026-11-10T00:00:00Z' }), now), 'not used for 45 days');
+  assert.equal(unusedWords(login({ last_used: '2026-11-25T00:00:00Z' }), now), null);
+  assert.equal(unusedWords(login(), now), 'not used for 85 days');
+  assert.equal(unusedWords(login({ created_at: null }), now), null);
+  assert.equal(unusedWords(login({ current: true }), now), null);
+});
+
+test("only the owner's Studio logins are listed with the owner's login", () => {
+  const all = [login(), login({ login_id: 'n', role: 'node', member_id: null }), login({ login_id: 'old', role: 'node' })];
+  assert.deepEqual(ownerStudios(all).map((l) => l.login_id), ['a']);
 });

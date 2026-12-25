@@ -1,6 +1,6 @@
 // What the pages decide about linked Recce servers (RFC-0021), apart from their markup.
 import { formatBytes } from './catalogs.ts';
-import type { Deleted, LinkedServer, NodesView, RenderNode, ServerNodes, ServerRole } from './api.ts';
+import type { Login, Deleted, LinkedServer, NodesView, RenderNode, ServerNodes, ServerRole } from './api.ts';
 
 export const INVITATION_PREFIX = 'recce-invite:v1:';
 
@@ -68,5 +68,18 @@ export function nodeCounts(nodes: RenderNode[]) {
 export const roleWords: Record<ServerRole, string> = { owner: 'Yours', member: 'Member' };
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+const UNUSED_DAYS = 30;
+
+/** The logins that hold the owner's rights; a node's is steered on its own card. */
+export const ownerStudios = (all: Login[]) => all.filter((l) => l.role === 'studio' && l.member_id === 'owner');
+
+/** A quiet hint for a login nobody has used in a month; null for any other. */
+export function unusedWords(l: Pick<Login, 'created_at' | 'last_used' | 'current'>, now = Date.now()): string | null {
+  const since = l.last_used ?? l.created_at;
+  if (l.current || !since) return null;
+  const days = Math.floor((now - Date.parse(since)) / 86_400_000);
+  return days > UNUSED_DAYS ? `not used for ${days} days` : null;
+}
 
 export const deletedWords = (d: Deleted) => `${count(d.jobs, 'job')}, ${count(d.shares, 'share')} and ${count(d.blobs, 'stored file')} (${formatBytes(d.bytes)})`;

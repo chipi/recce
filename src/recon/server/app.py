@@ -42,6 +42,7 @@ from .coordinator import (
     ForbiddenError,
     JobError,
     LeaseError,
+    LoginError,
     OutputError,
     recipe_stages,
 )
@@ -66,9 +67,13 @@ class PairingStartBody(BaseModel):
 class PairBody(BaseModel):
     code: str
     client_name: str = "client"
-    # A node pairing again (its installer run twice) sends its old token, which this pairing
-    # replaces: one entry per node, its pause kept.
+    # A node or a Studio pairing again sends its old token, which this pairing replaces: one
+    # login each, a node's pause kept.
     replaces: str | None = None
+
+
+class ReplaceBody(BaseModel):
+    replaces: str
 
 
 class JobBody(BaseModel):
@@ -471,8 +476,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         found = coord.token(sha)
         if found is None:
             return None
-        if found["member_id"]:
-            coord.note_use(found["member_id"])
+        coord.note_use(sha, found["member_id"])
         return sha, found
 
     caps = {"json": cfg.max_json_bytes, "job": cfg.max_job_bytes}
@@ -495,7 +499,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
-            "features": ["members"],
+            "features": ["members", "logins"],
             "scheme": scheme,
             "fingerprint": pin,
         }
@@ -529,11 +533,16 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 pairing["code"] = None
             raise HTTPException(403, "wrong pairing code")
         client_name = _display_name(body.client_name, "client_name")
+        old = _hash_token(body.replaces) if body.replaces else None
+        # Refused before the code is spent: the Studio pairs again without `replaces`.
+        if old and pairing["role"] == "studio" and not coord.is_studio_login(old, OWNER):
+            raise HTTPException(409, "this code cannot replace that login: it is left as it is")
         pairing["code"] = None  # single use
         token = secrets.token_urlsafe(32)
         coord.add_token(_hash_token(token), client_name, pairing["role"])
-        if body.replaces:
-            coord.replace_token(_hash_token(body.replaces), _hash_token(token))
+        # A node's code takes no Studio's login with it.
+        if old and (pairing["role"] == "studio" or not coord.is_studio_login(old, OWNER)):
+            coord.replace_token(old, _hash_token(token))
         return {
             "token": token,
             "server_name": cfg.server_name,
@@ -995,7 +1004,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @app.get(f"{base}/members")
     @caller("admin")
     def list_members() -> list[dict]:
-        return [shown(m) for m in coord.members()]
+        counts = coord.login_counts()
+        return [shown(m) | {"logins": counts.get(m["member_id"], 0)} for m in coord.members()]
 
     @app.get(f"{base}/members/me")
     @caller("studio")
@@ -1021,6 +1031,57 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if member_id == OWNER:
             raise HTTPException(409, "the server's owner cannot be removed")
         return end_member(member_id, confirm)
+
+    # Logins: the tokens of the owner's Studios and of the nodes, named by an id that is no part of
+    # them. The `local` pair is for `recon server logins` on the server's own machine.
+
+    def listed(current: str | None) -> list[dict]:
+        times = ("created_at", "last_used")
+        return [login | {k: _iso(login[k]) for k in times} for login in coord.logins(current)]
+
+    def remove(login_id: str, current: str | None) -> dict:
+        try:
+            found = coord.remove_login(login_id, current)
+        except LoginError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not found:
+            raise HTTPException(404, "no such login")
+        return {"removed": True}
+
+    @app.get(f"{base}/logins")
+    @caller("admin")
+    def list_logins(request: Request) -> list[dict]:
+        return listed(request.state.token_sha)
+
+    @app.delete(f"{base}/logins/{{login_id}}")
+    @caller("admin")
+    def remove_login(login_id: str, request: Request) -> dict:
+        return remove(login_id, request.state.token_sha)
+
+    @app.post(f"{base}/logins/replace")
+    @caller("studio")
+    def replace_login(body: ReplaceBody, request: Request) -> dict:
+        """For a Studio linked again by a token: holding the old one is what entitles it."""
+        if not coord.retire_replaced(_hash_token(body.replaces), request.state.token_sha):
+            raise HTTPException(409, "this login cannot replace that one: it is left as it is")
+        return {"removed": True}
+
+    @app.get(f"{base}/local/logins")
+    @caller("owner")
+    def list_logins_here() -> dict:
+        counts = coord.login_counts()
+        members = [
+            {"member_id": m["member_id"], "name": m["name"], "logins": counts[m["member_id"]]}
+            for m in coord.members()
+            if m["member_id"] != OWNER and m["member_id"] in counts
+        ]
+        # The folder tells the command that this is the server of the data it means.
+        return {"folder": str(cfg.root.resolve()), "logins": listed(None), "members": members}
+
+    @app.delete(f"{base}/local/logins/{{login_id}}")
+    @caller("owner")
+    def remove_login_here(login_id: str) -> dict:
+        return remove(login_id, None)
 
     # The agent build, for a node that reaches this server but not the Studio (RFC-0020, step 6).
     # Over plain HTTP the script carries no pin: that is for a private network (a tailnet).

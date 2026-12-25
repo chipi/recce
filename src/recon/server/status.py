@@ -9,12 +9,12 @@ from contextlib import closing
 from pathlib import Path
 
 from . import service
-from .coordinator import Coordinator
+from .coordinator import STUDIO_LOGIN, Coordinator
 from .upgrade import db_schema
 
 
 def _counts(db: Path, now: float) -> dict:
-    out = {"members": 0, "nodes": 0, "nodes_live": 0, "running": 0, "queued": 0}
+    out = {"owner_logins": 0, "members": 0, "nodes": 0, "nodes_live": 0, "running": 0, "queued": 0}
     with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as con:
 
         def one(sql: str, *args: object) -> int:
@@ -23,6 +23,9 @@ def _counts(db: Path, now: float) -> dict:
             except sqlite3.OperationalError:
                 return 0  # a table or column an older database does not have yet
 
+        out["owner_logins"] = one(
+            f"SELECT COUNT(*) FROM tokens t WHERE t.member_id='owner' AND {STUDIO_LOGIN}"  # noqa: S608
+        )
         out["members"] = one("SELECT COUNT(*) FROM members WHERE removed_at IS NULL")
         out["nodes"] = one("SELECT COUNT(*) FROM tokens WHERE role='node'")
         out["nodes_live"] = one(
@@ -54,6 +57,7 @@ def report(root: Path, installed: service.Installed | None, now: float | None = 
     lines += [
         f"schema: {schema}",
         f"members: {c['members']}",
+        f"owner's Studio logins: {c['owner_logins']}",
         f"render nodes: {c['nodes']} paired, {c['nodes_live']} live",
         f"jobs: {c['running']} running, {c['queued']} queued",
         f"blobs: {blobs / 1e9:.2f} GB; free on this disk: {shutil.disk_usage(root).free / 1e9:.1f}"

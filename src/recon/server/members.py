@@ -29,6 +29,11 @@ _ID_CHARS = 16
 _CHUNK = 500  # below SQLite's limit of bound parameters
 
 
+def new_login_id() -> str:
+    """What a login is named by: random, so that it says nothing of the token or its hash."""
+    return secrets.token_hex(8)
+
+
 class RemovedError(Exception):
     """The member was removed while its request was under way."""
 
@@ -154,14 +159,18 @@ class Ownership:
             "admin": studio and row["member_id"] == OWNER,
         }
 
-    def note_use(self, member_id: str) -> None:
+    def note_use(self, token_sha256: str, member_id: str | None) -> None:
         now = self._clock()
         with self._lock, self._db:
-            self._db.execute(
-                "UPDATE members SET last_used=? WHERE member_id=?"
-                " AND (last_used IS NULL OR last_used<=?)",
-                (now, member_id, now - _USE_NOTED_EVERY_S),
-            )
+            for table, key, value in (
+                ("tokens", "token_sha256", token_sha256),
+                ("members", "member_id", member_id),
+            ):
+                self._db.execute(
+                    f"UPDATE {table} SET last_used=? WHERE {key}=?"  # noqa: S608
+                    " AND (last_used IS NULL OR last_used<=?)",
+                    (now, value, now - _USE_NOTED_EVERY_S),
+                )
 
     # blobs
 
@@ -420,9 +429,9 @@ class Ownership:
                 (member_id, given, now),
             )
             self._db.execute(
-                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id)"
-                " VALUES (?,?,?,'studio',?)",
-                (token_sha256, given, now, member_id),
+                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id,"
+                " login_id) VALUES (?,?,?,'studio',?,?)",
+                (token_sha256, given, now, member_id, new_login_id()),
             )
         return member_id
 

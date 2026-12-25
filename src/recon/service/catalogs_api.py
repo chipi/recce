@@ -15,8 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from recon.project import layout
-from recon.service import home
+from recon.service import home, storage_api
 from recon.service.home import Catalog, Catalogs
+from recon.service.moving import CATALOG, Moves
 
 log = logging.getLogger("recon.service")
 
@@ -151,16 +152,14 @@ class NewCatalog(BaseModel):
     path: str | None = None
 
 
-class CatalogName(BaseModel):
-    name: str
-
-
-def add_routes(
+def add_routes(  # noqa: C901 - a route table
     router: APIRouter,
     catalogs: Catalogs,
     open_catalog: Callable[[str], None],
     remove_catalog: Callable[[str, bool, str], dict],
     owner_only: Callable[..., None],
+    moves: Moves,
+    studio: storage_api.Staging,
 ) -> None:
     sizes = FolderSizes()
     owner = [Depends(owner_only)]
@@ -177,6 +176,7 @@ def add_routes(
             "projects": _projects(catalog.path) if exists else None,
             "bytes": None if parts is None else sum(parts.values()),
             "disk": _disk(catalog.path) if exists else None,
+            "move": moves.open_of(catalog.id),
         }
 
     def listing() -> dict:
@@ -193,6 +193,11 @@ def add_routes(
     @router.post("/catalogs", dependencies=owner)
     def catalog_create(body: NewCatalog) -> dict:
         with _catalog_errors():
+            if body.path and any(
+                home.same_folder(Path(body.path).expanduser(), held)
+                for held in moves.open_folders()
+            ):
+                raise HTTPException(409, "a move uses that folder")
             catalogs.create(body.name, body.path)
             return listing()
 
@@ -203,9 +208,14 @@ def add_routes(
             return listing()
 
     @router.patch("/catalogs/{catalog_id}", dependencies=owner)
-    def catalog_rename(catalog_id: str, body: CatalogName) -> dict:
+    def catalog_change(catalog_id: str, body: storage_api.CatalogPatch):
+        if body.name is None and body.to is None:
+            raise HTTPException(422, "give a name or a place")
         with _catalog_errors():
-            catalogs.rename(catalog_id, body.name)
+            if body.name is not None and not body.check:
+                catalogs.rename(catalog_id, body.name)
+            if body.to is not None:
+                return storage_api.start_move(moves, catalog_id, CATALOG, body.to, body.check)
             return listing()
 
     @router.delete("/catalogs/{catalog_id}", dependencies=owner)
@@ -216,10 +226,10 @@ def add_routes(
             return listing() | {k: v for k, v in gone.items() if v}
 
     @router.get("/storage")
-    def storage() -> dict:
+    def storage(catalog: str | None = None) -> dict:
         deadline = time.monotonic() + SIZE_WAIT_S
         with _catalog_errors():
-            catalog = catalogs.open
+            catalog = catalogs.get(catalog or catalogs.open_id)
         exists = catalog.path.is_dir()
         own = sizes.get(catalogs.home, deadline)
         parts = sizes.get(catalog.path, deadline) if exists else None
@@ -236,5 +246,8 @@ def add_routes(
                 "bytes": None if parts is None else sum(parts.values()),
                 "disk": _disk(catalog.path) if exists else None,
                 "parts": parts,
+                "locations": storage_api.location_rows(catalog, parts),
+                "staging": storage_api.staging_view(catalog.path, studio),
             },
+            "move": moves.open_of(catalog.id),
         }

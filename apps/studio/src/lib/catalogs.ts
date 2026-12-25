@@ -29,15 +29,6 @@ export const PARTS = [
   { id: 'catalog', label: 'Catalog data' }
 ] as const;
 
-/** The stacked bar: each part's bytes and its share of the parts measured so far. */
-export function partShares(parts: CatalogParts | null) {
-  const total = PARTS.reduce((sum, p) => sum + (parts?.[p.id] ?? 0), 0);
-  return PARTS.map((p) => {
-    const bytes = parts?.[p.id] ?? null;
-    return { ...p, bytes, share: total > 0 && bytes !== null ? bytes / total : 0 };
-  });
-}
-
 /** Where a new catalog goes when no folder is given: beside the first, the default one. */
 export function defaultPath(view: CatalogsView | null, name: string): string {
   const first = view?.catalogs[0]?.path.replace(/[/\\]+$/, '');

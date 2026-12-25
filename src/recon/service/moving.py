@@ -1,0 +1,887 @@
+"""Moving a catalog, or one of its locations, while the Studio runs (ADR-0004, ADR-0006).
+
+`recon.project.moves` copies, reads back, switches and removes; this module says what a move
+takes, what refuses it, keeps the catalog still meanwhile and finds interrupted moves at start.
+The journal lists the folders there were when the move began. After an interrupted move the old
+place is used again, so a resumed move is followed by one for whatever was made there since.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from recon.project import Project, inventory, layout, mounts, moves
+from recon.project.moves import Move, MoveRefused, Pair, durable_write
+from recon.safe import UnsafeNameError, safe_name
+from recon.service import home
+from recon.service.browse import NotAPlaceError, Places
+from recon.service.home import Catalog, Catalogs
+
+log = logging.getLogger("recon.service")
+
+CATALOG = "catalog"
+# Waited for before a move is refused because a request is still being answered.
+DRAIN_WAIT_S = 20.0
+# What a disk or a system puts in an empty folder.
+_JUNK = frozenset({"lost+found", "System Volume Information", "$RECYCLE.BIN"})
+_SIDECARS = ("-wal", "-shm", "-journal")
+_DATABASES = (".sqlite3", ".db")
+_PER_PROJECT = {
+    "originals": [f"runs/*/{n}" for n in ("images", "depth", "confidence", "video")]
+    + [f".trash/photos/*/*/{n}" for n in ("images", "depth", "confidence", "video")],
+    "results": ["recce/reconstructions"],
+    "caches": ["recce/renditions", "recce/thumbs"]
+    + [f".trash/photos/*/*/{n}" for n in ("renditions", "thumbs")],
+}
+_AFTER = ("switched", "removing")
+# Hidden entries a disk or a system puts in a folder nobody has used.
+_SYSTEM_HIDDEN = frozenset(
+    {".DS_Store", ".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems",
+     ".DocumentRevisions-V100"}
+)  # fmt: skip
+
+
+class MoveError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class Quiet:
+    """Which catalogs must not be touched, and the requests still being answered in each."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._blocked: dict[str, tuple[str, str]] = {}  # folder -> (move id, why)
+        self._inside: dict[str, list[str]] = {}
+
+    def block(self, folder: Path, move_id: str, why: str = "the catalog is moving") -> None:
+        with self._cond:
+            self._blocked[str(folder)] = (move_id, why)
+
+    def release(self, folder: Path) -> None:
+        with self._cond:
+            self._blocked.pop(str(folder), None)
+
+    def blocked(self, folder: Path) -> tuple[str, str] | None:
+        with self._cond:
+            return self._blocked.get(str(folder))
+
+    def enter(self, folder: Path, template: str) -> tuple[str, str] | None:
+        """None and counted in, or what refuses the request."""
+        with self._cond:
+            held = self._blocked.get(str(folder))
+            if held is None:
+                self._inside.setdefault(str(folder), []).append(template)
+            return held
+
+    def leave(self, folder: Path, template: str) -> None:
+        with self._cond:
+            found = self._inside.get(str(folder), [])
+            if template in found:
+                found.remove(template)
+            self._cond.notify_all()
+
+    def answering(self, folder: Path) -> list[str]:
+        with self._cond:
+            return list(self._inside.get(str(folder), []))
+
+    def wait_idle(self, folder: Path, seconds: float) -> bool:
+        with self._cond:
+            return self._cond.wait_for(lambda: not self._inside.get(str(folder)), seconds)
+
+
+@dataclass(frozen=True)
+class Spec:
+    """One move: `old` and `new` are the location's folders (None: inside the projects), or for
+    a catalog move its folder before and after."""
+
+    catalog: Catalog
+    kind: str
+    old: Path | None
+    new: Path | None
+
+
+@dataclass
+class Host:
+    """What the running Studio knows and does for a move."""
+
+    busy: Callable[[Path], str | None]
+    stop: Callable[[Path, str], None]  # closes the catalog's projects
+    reopen: Callable[[str], None]
+
+
+def _nearest(path: Path) -> Path:
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _inside(child: Path, parent: Path) -> bool:
+    child, parent = Path(os.path.realpath(child)), Path(os.path.realpath(parent))
+    return any(home.same_folder(p, parent) for p in (child, *child.parents))
+
+
+def _own_entries(folder: Path) -> tuple[list[Path], list[Path]]:
+    """(what is Recce's in a catalog folder, what is not)."""
+    own, foreign = [], []
+    for entry in sorted(folder.iterdir()):
+        if entry.name == ".DS_Store":
+            continue
+        ours = home._deletable(entry) or entry.name in home._KEPT
+        (own if ours else foreign).append(entry)
+    return own, foreign
+
+
+def project_folders(catalog: Path) -> list[Path]:
+    """The catalog's projects, those in its trash included."""
+    out = []
+    for parent in (catalog, catalog / ".trash"):
+        if parent.is_dir():
+            out += [
+                p
+                for p in sorted(parent.iterdir())
+                if not p.name.startswith(".") and home.is_project(p)
+            ]
+    return out
+
+
+def _project_id(folder: Path, catalog: Path, seen: set[str], renumber: bool) -> str | None:
+    """The id the project's files are kept under in a location. A trashed project that shares
+    a live one's id gets its own, so that their files cannot meet there."""
+    path = folder / "recce" / "project.json"
+    meta = json.loads(path.read_bytes())
+    found = safe_name(meta["id"], what="the project's id")
+    if found in seen:
+        if folder.parent == catalog:
+            raise MoveError(409, f"two projects have the same id: {folder.name} is one of them")
+        found = f"prj-{secrets.token_hex(6)}"
+        if renumber:
+            durable_write(path, json.dumps(meta | {"id": found}, indent=2).encode())
+    seen.add(found)
+    return found
+
+
+def _free(source: Path, target: Path, relative: str) -> list[str]:
+    """`relative`, or what is in it where the target already has that folder: an empty folder
+    left there must not refuse the move, and a file must."""
+    here, there = source / relative, target / relative
+    if here.is_dir() and there.is_dir() and not here.is_symlink() and not there.is_symlink():
+        return [
+            found
+            for entry in sorted(os.listdir(here))
+            for found in _free(source, target, f"{relative}/{entry}")
+        ]
+    return [relative]
+
+
+def _location_roots(spec: Spec, uid: str, renumber: bool) -> list[tuple[Path, Path, list[str]]]:
+    """(source folder, target folder, what of the source is the kind's) for a location move."""
+    catalog, kind = spec.catalog.path, spec.kind
+    out = []
+
+    def add(source: Path, target: Path, found: list[str]) -> None:
+        free = [f for r in found for f in _free(source, target, r)]
+        if free and source != target:
+            out.append((source, target, free))
+
+    seen: set[str] = set()
+    for folder in project_folders(catalog):
+        pid = _project_id(folder, catalog, seen, renumber)
+        source = spec.old / uid / pid if spec.old else folder
+        target = spec.new / uid / pid if spec.new else folder
+        found = [
+            p.relative_to(source).as_posix()
+            for pattern in _PER_PROJECT[kind]
+            for p in sorted(source.glob(pattern))
+        ]
+        add(source, target, found)
+    if kind == "caches":
+        source = spec.old / uid if spec.old else catalog
+        target = spec.new / uid if spec.new else catalog
+        for shared in (".uploads", ".exports"):
+            if (source / shared).is_dir():
+                names = sorted(
+                    n for n in os.listdir(source / shared) if n not in ("finished", "tmp")
+                )
+                add(source / shared, target / shared, names)
+    return out
+
+
+def pairs_of(spec: Spec, uid: str, renumber: bool = False) -> list[Pair]:
+    if spec.kind == CATALOG:
+        own, _ = _own_entries(spec.old)
+        return [Pair(spec.old, spec.new, tuple(e.name for e in own))]
+    found = [Pair(s, t, tuple(r)) for s, t, r in _location_roots(spec, uid, renumber)]
+    if found:
+        return found
+    # Nothing to copy: the pointer still switches, through the same journal.
+    source = spec.old / uid if spec.old else spec.catalog.path
+    target = spec.new / uid if spec.new else spec.catalog.path
+    return [Pair(source, target, ())]
+
+
+def _stays(spec: Spec, uid: str) -> list[dict]:
+    """What a move leaves in the old place, known before it starts."""
+    if spec.kind == CATALOG:
+        _, foreign = _own_entries(spec.old)
+        return [{"path": str(p), "why": "not Recce's: it stays"} for p in foreign]
+    if spec.old is None or not (spec.old / uid).is_dir():
+        return []
+    ids = set()
+    for folder in project_folders(spec.catalog.path):
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            ids.add(json.loads((folder / "recce" / "project.json").read_bytes())["id"])
+    return [
+        {"path": str(p), "why": "no project of this catalog has these files"}
+        for p in sorted((spec.old / uid).iterdir())
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ids
+    ]
+
+
+def _late(spec: Spec, listed: set[tuple[str, str]]) -> list[Pair]:
+    """What of the kind is in the old place and in none of the move's listed paths."""
+
+    def covered(source: Path, relative: str) -> bool:
+        parts = relative.split("/")
+        return any((str(source), "/".join(parts[: i + 1])) in listed for i in range(len(parts)))
+
+    if spec.kind == CATALOG:
+        own, _ = _own_entries(spec.old)
+        late = tuple(e.name for e in own if not covered(spec.old, e.name))
+        return [Pair(spec.old, spec.new, late)] if late else []
+    uid = layout.read_config(spec.catalog.path).uid
+    pairs = []
+    for source, target, found in _location_roots(spec, uid, renumber=True):
+        tops = [source / relative for relative in found]
+        files = [p for t in tops for p in ([t] if t.is_file() else sorted(t.rglob("*")))]
+        names = [p.relative_to(source).as_posix() for p in files if p.is_file()]
+        if late := tuple(n for n in names if not covered(source, n)):
+            pairs.append(Pair(source, target, late))
+    return pairs
+
+
+def _expected_hashes(catalog: Path) -> dict[str, str]:
+    """The inventory's recorded hash of each stored original, by where the file is."""
+    out: dict[str, str] = {}
+    for folder in project_folders(catalog):
+        try:
+            project = Project(folder)
+            rows = [
+                (p["run"], relative, sha)
+                for p in project.photos()
+                for _, relative, sha in inventory.photo_files(p)
+            ]
+            rows += [(v["run"], v["file"], v["sha256"]) for v in inventory.video_files(project)]
+            for run, relative, sha in rows:
+                if sha:
+                    out[str(project.layout.where(f"runs/{run}/{relative}"))] = sha
+        except (OSError, ValueError, KeyError, sqlite3.Error):
+            log.warning("no recorded hashes of %s for the move", folder, exc_info=True)
+    return out
+
+
+def _checkpoint_databases(catalog: Path, roots: list[Path]) -> None:
+    """Every write-ahead log into its database before the files are listed."""
+    found = {folder / "recce" / "catalog.sqlite3" for folder in project_folders(catalog)}
+    for root in roots:
+        for where, _, names in os.walk(root):
+            found.update(Path(where) / n for n in names if n.endswith(_DATABASES))
+    for path in sorted(found):
+        if not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path, timeout=5)) as conn:
+                busy = conn.execute("pragma wal_checkpoint(truncate)").fetchone()
+        except sqlite3.DatabaseError as exc:
+            if "not a database" in str(exc):
+                continue
+            raise MoveError(409, f"{path} cannot be closed for the move: {exc}") from exc
+        if busy and busy[0]:
+            raise MoveError(409, f"{path} is still in use")
+
+
+def _drop_stale_sidecars(journal: dict) -> None:
+    """A log copied before an interruption must not be replayed into a newer database."""
+    for pair in journal["pairs"]:
+        source, target = Path(pair["source"]), Path(pair["target"])
+        if not target.is_dir() or not source.is_dir():
+            continue
+        for where, _, names in os.walk(target):
+            for name in names:
+                suffix = next((s for s in _SIDECARS if name.endswith(s)), None)
+                if suffix is None:
+                    continue
+                relative = (Path(where) / name).relative_to(target)
+                database = relative.with_name(name.removesuffix(suffix))
+                if (
+                    database.name.endswith(_DATABASES)
+                    and (source / database).is_file()
+                    and not (source / relative).exists()
+                ):
+                    (target / relative).unlink()
+
+
+def _markers_point_at(catalog: Path) -> bool:
+    config = layout.read_config(catalog)
+    return all(
+        layout._owner(config.uid, location) == catalog.resolve()
+        for location in set(config.locations.values())
+    )
+
+
+def _write_markers(at: Path, catalog: Path) -> None:
+    """A confirmed move gives the catalog's locations its new path (ADR-0006). `layout.adopt`
+    cannot: the old folder still holds catalog.json until the removal."""
+    config = layout.read_config(at)
+    for location in set(config.locations.values()):
+        durable_write(
+            location / config.uid / layout.MARKER, layout._marker_bytes(config.uid, catalog)
+        )
+
+
+def _remove_if_empty(folder: Path) -> None:
+    with contextlib.suppress(OSError):
+        if [e.name for e in folder.iterdir()] == [".DS_Store"]:
+            (folder / ".DS_Store").unlink()
+        folder.rmdir()
+
+
+class Moves:
+    def __init__(
+        self,
+        catalogs: Catalogs,
+        places: Places,
+        quiet: Quiet,
+        projects_dir: Path | None = None,
+        checkpoint: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self.catalogs, self.places, self.quiet = catalogs, places, quiet
+        self.journals = catalogs.home / "moves"
+        self.projects_dir = projects_dir.expanduser().absolute() if projects_dir else None
+        self.checkpoint = checkpoint
+        self.host: Host | None = None
+        # Held while a move is prepared: one starts at a time.
+        self._lock = threading.Lock()
+        self._running: dict[str, Move] = {}
+        self._threads: dict[str, threading.Thread] = {}
+        self._of: dict[str, str] = {}  # running move id -> catalog id
+
+    # What a person asks
+
+    def target(self, root: str, rel: str, new_folder: str | None) -> Path:
+        try:
+            folder = self.places.resolve(root, rel)[1]
+        except NotAPlaceError as exc:
+            raise MoveError(422, str(exc)) from exc
+        if not folder.is_dir():
+            raise MoveError(422, f"that folder is not there: {folder}")
+        if new_folder is None:
+            return folder
+        name = new_folder.strip()
+        try:
+            safe_name(name, what="the folder's name")
+        except UnsafeNameError as exc:
+            raise MoveError(422, str(exc)) from exc
+        if name.startswith("."):
+            raise MoveError(422, "a folder's name cannot begin with a dot")
+        folder = folder / name
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise MoveError(422, f"{folder} is not a folder")
+        return folder
+
+    def spec(self, catalog_id: str, kind: str, to: Path | None) -> Spec:
+        catalog = self.catalogs.get(catalog_id)
+        if kind == CATALOG:
+            return Spec(catalog, kind, catalog.path, to)
+        if kind not in layout.KINDS:
+            raise MoveError(422, "a location is originals, results or caches")
+        return Spec(catalog, kind, layout.read_config(catalog.path).locations.get(kind), to)
+
+    def _refusal(self, spec: Spec) -> str | None:
+        """Why the two ends of a move will not do."""
+        catalog, kind = spec.catalog.path, spec.kind
+        if not catalog.is_dir():
+            return f"the catalog's folder is not there: {catalog}"
+        config = layout.read_config(catalog)
+        if spec.new == spec.old:
+            return "it is there already"
+        for tree in layout.trees(catalog):
+            moved = kind == CATALOG or kind in tree.kinds
+            if moved and tree.state != "ok":
+                why = {
+                    "missing": f"its disk is not connected: {tree.path.parent}",
+                    "copy": "this catalog is a copy, and only reads that folder",
+                    "moved": f"confirm first that this is the catalog that was at {tree.owner}",
+                }
+                return why[tree.state]
+        return None if spec.new is None else self._overlap(spec, config)
+
+    def _overlap(self, spec: Spec, config: layout.Config) -> str | None:
+        catalog, new = spec.catalog.path, spec.new
+        if _inside(new, catalog):
+            return f"{new} is inside the catalog's folder"
+        if _inside(catalog, new):
+            return f"{new} holds the catalog's folder"
+        trees = [t.path for t in layout.trees(catalog)]
+        if any(_inside(new, t) for t in trees):
+            return f"{new} is inside one of the catalog's own locations"
+        if _inside(new, self.catalogs.home) or _inside(self.catalogs.home, new):
+            return f"{new} is, holds or is inside the Studio's home"
+        for other in self.catalogs.all():
+            if other.id == spec.catalog.id:
+                continue
+            if _inside(new, other.path) or _inside(other.path, new):
+                return f"{new} holds or is inside the catalog {other.name}"
+            try:
+                theirs = layout.read_config(other.path).locations.values()
+            except layout.LocationError:
+                continue
+            if any(_inside(new, at) or _inside(at, new) for at in theirs):
+                return f"{new} holds or is inside a folder of the catalog {other.name}"
+        return self._unfit(spec, config.uid)
+
+    def _unfit(self, spec: Spec, uid: str | None) -> str | None:
+        new = spec.new
+        if new.is_dir():
+            found = [e for e in os.listdir(new) if e not in _JUNK | _SYSTEM_HIDDEN]
+            names = [e for e in found if not e.startswith(".")]
+            # A catalog's own hidden folders (its trash, its uploads) are not an empty folder.
+            if spec.kind == CATALOG and found:
+                return f"{new} is not empty"
+            if spec.kind != CATALOG and any(n != uid for n in names):
+                return f"{new} is not empty: choose an empty folder, or make a new one"
+            if uid and (new / uid).exists():
+                owner = layout._owner(uid, new)
+                if owner is not None and not home.same_folder(owner, spec.catalog.path):
+                    return f"{new} belongs to a catalog at {owner}"
+        here = _nearest(new)
+        if not os.access(here, os.W_OK | os.X_OK):
+            return f"the Studio may not write in {here}"
+        if layout.local_required(spec.kind) and mounts.mount_of(here)["local"] is False:
+            return (
+                f"{new} is on a network share: the "
+                + ("catalog's databases" if spec.kind == CATALOG else "results")
+                + " must stay on a local disk"
+            )
+        return None
+
+    def _busy(self, spec: Spec) -> str | None:
+        if any(t.is_alive() for t in self._threads.values()):
+            return "another move is running"
+        if self.open_of(spec.catalog.id):
+            return "a move of this catalog was interrupted: resume or discard it first"
+        return self.host.busy(spec.catalog.path)
+
+    def check(self, spec: Spec) -> dict:
+        answer = {
+            "mode": None,
+            "bytes": 0,
+            "files": 0,
+            "free_bytes": None,
+            "refused": self._refusal(spec),
+            "note": None,
+        }
+        if answer["refused"] is None:
+            config = layout.read_config(spec.catalog.path)
+            found = moves.plan(pairs_of(spec, config.uid or "new"), self.journals)
+            answer |= {k: found[k] for k in ("mode", "bytes", "files", "free_bytes")}
+            answer["refused"] = found["refusal"] or self._busy(spec)
+            if spec.new is not None and layout.local_required(spec.kind):
+                if mounts.mount_of(_nearest(spec.new))["local"] is None:
+                    answer["note"] = (
+                        "The Studio cannot tell whether that disk is in this computer."
+                        " Databases on a network share get damaged."
+                    )
+        return answer
+
+    def start(self, spec: Spec) -> dict:
+        with self._lock:
+            if why := self._refusal(spec):
+                raise MoveError(422, why)
+            if why := self._busy(spec):
+                raise MoveError(409, why)
+            folder = spec.catalog.path
+            self._still([folder], "starting", folder)
+            try:
+                move = self._create(spec)
+            except BaseException:
+                self.quiet.release(folder)
+                raise
+            for held in self._folders(move.status()["subject"]):
+                self.quiet.block(held, move.id)
+            self._go(move, move.run)
+        return self.get(move.id)
+
+    def _live(self, subject: dict) -> Path:
+        if subject["kind"] == CATALOG:
+            return self.catalogs.get(subject["catalog"]).path
+        return Path(subject["catalog_path"])
+
+    @staticmethod
+    def _folders(subject: dict) -> list[Path]:
+        """The catalog's folders a move holds still: a moved catalog has two."""
+        folders = [Path(subject["catalog_path"])]
+        if subject["kind"] == CATALOG:
+            folders.append(Path(subject["new"]))
+        return folders
+
+    def _still(self, folders: list[Path], move_id: str, live: Path) -> None:
+        """No request in the catalog, nothing running, its projects closed. Only `live`, the
+        folder in use, is looked into: opening a half-copied project would write to it."""
+        for folder in folders:
+            self.quiet.block(folder, move_id)
+        try:
+            for folder in folders:
+                if not self.quiet.wait_idle(folder, DRAIN_WAIT_S):
+                    why = "a request is still being answered in this catalog: try again"
+                    raise MoveError(409, why)
+                if folder == live and folder.is_dir() and (why := self.host.busy(folder)):
+                    raise MoveError(409, why)
+            for folder in folders:
+                self.host.stop(folder, move_id)
+        except BaseException:
+            for folder in folders:
+                self.quiet.release(folder)
+            raise
+
+    def _create(self, spec: Spec) -> Move:
+        catalog = spec.catalog.path
+        uid = layout.configure(catalog, {}).uid
+        roots = [p.source for p in pairs_of(spec, uid)] if spec.kind != CATALOG else [catalog]
+        _checkpoint_databases(catalog, roots)
+        pairs = pairs_of(spec, uid, renumber=True)
+        where = "inside each project"
+        subject = {
+            "catalog": spec.catalog.id,
+            "kind": spec.kind,
+            "catalog_path": str(catalog),
+            "old": None if spec.old is None else str(spec.old),
+            "new": None if spec.new is None else str(spec.new),
+            "source": str(spec.old or where),
+            "target": str(spec.new or where),
+            "stays": _stays(spec, uid),
+            "note": self._flag_note(spec),
+        }
+        try:
+            return Move.create(
+                pairs, self.journals, kind=spec.kind, subject=subject, **self._callbacks(subject)
+            )
+        except MoveRefused as exc:
+            raise MoveError(507 if "not enough room" in str(exc) else 409, str(exc)) from exc
+
+    def _flag_note(self, spec: Spec) -> str | None:
+        if spec.kind != CATALOG or self.projects_dir is None:
+            return None
+        if not home.same_folder(self.projects_dir, spec.old):
+            return None
+        return (
+            "The service's start command still names the old folder: change it to"
+            f" --projects-dir {spec.new}"
+        )
+
+    def _callbacks(self, subject: dict, hashed: bool = True) -> dict:
+        catalog = Path(subject["catalog_path"])
+        kind, catalog_id = subject["kind"], subject["catalog"]
+        old = None if subject["old"] is None else Path(subject["old"])
+        new = None if subject["new"] is None else Path(subject["new"])
+
+        def switch_catalog() -> None:
+            _write_markers(new, new)
+            self.catalogs.relocate(catalog_id, old, new)
+
+        def catalog_switched() -> bool:
+            found = self.catalogs.get(catalog_id).path
+            return found == new and _markers_point_at(new)
+
+        def switch_location() -> None:
+            layout.configure(catalog, {kind: new})
+
+        def location_switched() -> bool:
+            config = layout.read_config(catalog)
+            if config.locations.get(kind) != new:
+                return False
+            return new is None or layout._owner(config.uid, new) == catalog.resolve()
+
+        # Read before the files are listed: opening a project's database can write to it.
+        hashes = _expected_hashes(catalog) if hashed and catalog.is_dir() else {}
+        whole = kind == CATALOG
+        return {
+            "switch": switch_catalog if whole else switch_location,
+            "is_switched": catalog_switched if whole else location_switched,
+            "expected_sha256": lambda source, relative: hashes.get(str(source / relative)),
+            "checkpoint": self.checkpoint,
+        }
+
+    def _go(self, move: Move, work: Callable[[], dict]) -> None:
+        subject = move.status()["subject"]
+        first = move.id
+        self._running[first] = move
+        self._of[first] = subject["catalog"]
+        thread = threading.Thread(
+            target=self._work, args=(move, work), name=f"move-{first[:8]}", daemon=True
+        )
+        self._threads[first] = thread
+        thread.start()
+
+    def _work(self, move: Move, work: Callable[[], dict]) -> None:
+        subject = move.status()["subject"]
+        try:
+            self._run_through(move, work)
+        except Exception:
+            log.exception("the move %s failed", move.id)
+        finally:
+            # The move itself, or the one that followed it.
+            last = self._running.get(move.id, move)
+            half = self._half(last.status())
+            for folder in self._folders(subject):
+                if half:
+                    why = "a move was interrupted: resume or discard it"
+                    self.quiet.block(folder, last.id, why)
+                else:
+                    self.quiet.release(folder)
+            self._running.pop(move.id, None)
+            self.host.reopen(subject["catalog"])
+
+    @staticmethod
+    def _half(status: dict) -> bool:
+        """Files renamed away and the pointer not switched: the old place is not whole."""
+        return status["mode"] == "rename" and status["phase"] in ("renaming", "switching")
+
+    def _run_through(self, move: Move, work: Callable[[], dict]) -> None:
+        status = work()
+        if status["phase"] != "done":
+            return
+        subject = status["subject"]
+        self._follow(move, subject)
+        self._tidy(subject)
+
+    def _follow(self, move: Move, subject: dict) -> None:
+        """What was made in the old place while the move stood interrupted."""
+        spec = self._spec_of(subject)
+        if spec.old is not None and not spec.old.is_dir():
+            return
+        listed = {(str(p.source), r) for p in move.pairs for r in p.relpaths or ()}
+        pairs = _late(spec, listed)
+        if not pairs:
+            return
+        more = subject | {"follows": move.id, "stays": []}
+        follow = Move.create(
+            pairs, self.journals, kind=spec.kind, subject=more, **self._callbacks(more)
+        )
+        self._running[move.id] = follow
+        follow.run()
+
+    def _spec_of(self, subject: dict) -> Spec:
+        catalog = self.catalogs.get(subject["catalog"])
+        old = None if subject["old"] is None else Path(subject["old"])
+        new = None if subject["new"] is None else Path(subject["new"])
+        if subject["kind"] != CATALOG:
+            catalog = Catalog(catalog.id, catalog.name, Path(subject["catalog_path"]))
+        return Spec(catalog, subject["kind"], old, new)
+
+    def _tidy(self, subject: dict) -> None:
+        """The empty folders a finished move leaves; nothing with a file in it goes."""
+        if subject["old"] is None:
+            return
+        old = Path(subject["old"])
+        if subject["kind"] == CATALOG:
+            _remove_if_empty(old)
+            return
+        catalog = Path(subject["catalog_path"])
+        config = layout.read_config(catalog)
+        if old in config.locations.values():
+            return
+        tree = old / config.uid
+        if layout._owner(config.uid, old) != catalog.resolve():
+            return
+        for where, _, _ in sorted(os.walk(tree), key=lambda w: len(w[0]), reverse=True):
+            if Path(where) != tree:
+                _remove_if_empty(Path(where))
+        with contextlib.suppress(OSError):
+            if set(os.listdir(tree)) <= {layout.MARKER, ".DS_Store"}:
+                for name in os.listdir(tree):
+                    (tree / name).unlink()
+                tree.rmdir()
+
+    # Journals
+
+    def _journal(self, move_id: str) -> dict:
+        try:
+            safe_name(move_id, what="the move's id")
+            return json.loads((self.journals / f"{move_id}.json").read_bytes())
+        except (OSError, ValueError) as exc:
+            raise MoveError(404, "no such move") from exc
+
+    def get(self, move_id: str) -> dict:
+        move = self._running.get(move_id)
+        status = move.status() if move else self._journal(move_id)
+        return self._said(move_id, status, running=move is not None)
+
+    @staticmethod
+    def _said(move_id: str, status: dict, running: bool) -> dict:
+        subject = status["subject"]
+        left = status.get("seconds_left")
+        message = status["message"]
+        if message and subject.get("note"):
+            message = f"{message}. {subject['note']}"
+        keys = ("mode", "phase", "bytes_done", "bytes_total", "files_done", "files_total")
+        return {
+            "id": move_id,
+            "catalog": subject["catalog"],
+            "kind": status["kind"],
+            "source": subject["source"],
+            "target": subject["target"],
+            **{k: status[k] for k in keys},
+            "current": status.get("current"),
+            "seconds_left": None if left is None else round(left),
+            "error": status["error"],
+            "message": message,
+            "damaged": status["damaged"],
+            "kept": [*status["kept"], *subject.get("stays", [])],
+            "running": running,
+            "rolled_back": status["rolled_back"],
+        }
+
+    def open_of(self, catalog_id: str) -> dict | None:
+        """The catalog's running or unfinished move."""
+        for move_id, move in list(self._running.items()):
+            if self._of.get(move_id) == catalog_id:
+                return self._said(move_id, move.status(), running=True)
+        for journal in moves.open_moves(self.journals):
+            if journal.get("subject", {}).get("catalog") == catalog_id:
+                return self._said(journal["id"], journal, running=False)
+        return None
+
+    def open_folders(self) -> list[Path]:
+        return [
+            Path(pair[end])
+            for journal in moves.open_moves(self.journals)
+            for pair in journal["pairs"]
+            for end in ("source", "target")
+        ]
+
+    def running(self, *catalog_ids: str) -> bool:
+        return any(self._of.get(move_id) in catalog_ids for move_id in list(self._running))
+
+    def _unfinished(self, move_id: str) -> dict:
+        journal = self._journal(move_id)
+        if move_id not in {j["id"] for j in moves.open_moves(self.journals)}:
+            raise MoveError(409, "this move is over")
+        return journal
+
+    def cancel(self, move_id: str) -> dict:
+        move = self._running.get(move_id)
+        if move is None:
+            self._journal(move_id)
+            raise MoveError(409, "this move is not running: discard it instead")
+        if not move.cancel():
+            raise MoveError(409, "too late to cancel: the new place is being switched to")
+        return self.get(move_id)
+
+    def resume(self, move_id: str) -> dict:
+        with self._lock:
+            if any(t.is_alive() for t in self._threads.values()):
+                raise MoveError(409, "a move is running")
+            journal = self._unfinished(move_id)
+            subject = journal["subject"]
+            folder = Path(subject["catalog_path"])
+            was = self.quiet.blocked(folder)
+            folders = self._folders(subject)
+            try:
+                self._still(folders, move_id, self._live(subject))
+                # The journal can lag the pointer: once it has switched, the target is live
+                # and nothing in it is stale.
+                unswitched = journal["phase"] not in (*_AFTER, "renaming") and not (
+                    self._callbacks(subject, hashed=False)["is_switched"]()
+                )
+                if unswitched:
+                    if folder.is_dir():
+                        roots = [Path(p["source"]) for p in journal["pairs"]]
+                        _checkpoint_databases(folder, roots)
+                    _drop_stale_sidecars(journal)
+                move = Move.open(self.journals, move_id, **self._callbacks(subject))
+            except BaseException:
+                if was:
+                    self.quiet.block(folder, *was)
+                raise
+            self._go(move, move.resume)
+        return self.get(move_id)
+
+    def discard(self, move_id: str) -> dict:
+        with self._lock:
+            if move_id in self._running:
+                raise MoveError(409, "this move is running: cancel it")
+            journal = self._unfinished(move_id)
+            subject = journal["subject"]
+            folder = Path(subject["catalog_path"])
+            was = self.quiet.blocked(folder)
+            folders = self._folders(subject)
+            self._still(folders, move_id, self._live(subject))
+            done = False
+            try:
+                hashed = journal["phase"] != "renaming"
+                move = Move.open(self.journals, move_id, **self._callbacks(subject, hashed))
+                done = move.discard()
+                if done and subject["kind"] == CATALOG and folder.is_dir():
+                    with contextlib.suppress(OSError):
+                        _write_markers(folder, folder)
+            finally:
+                for held in folders:
+                    self.quiet.release(held)
+                if was and not done:
+                    self.quiet.block(folder, *was)
+                self.host.reopen(subject["catalog"])
+            if not done:
+                why = move.status()["error"] or "the new place is already in use: resume it"
+                raise MoveError(409, why)
+        return self.get(move_id)
+
+    def recover(self) -> None:
+        """Before any catalog is opened: a move caught between its renames is finished or put
+        back, since neither place is whole. The others wait for the person."""
+        for journal in moves.open_moves(self.journals):
+            if not self._half(journal):
+                continue
+            subject = journal["subject"]
+            try:
+                callbacks = self._callbacks(subject, hashed=False)
+                move = Move.open(self.journals, journal["id"], **callbacks)
+                self._run_through(move, move.resume)
+                status = self._running.pop(move.id, move).status()
+            except Exception:
+                log.exception("the interrupted move %s cannot be taken up", journal["id"])
+                status = journal
+            if self._half(status):
+                why = "a move was interrupted: resume or discard it"
+                for folder in self._folders(subject):
+                    self.quiet.block(folder, status["id"], why)
+
+    def wait(self, seconds: float = 60) -> None:
+        deadline = time.monotonic() + seconds
+        for thread in list(self._threads.values()):
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+
+__all__ = [
+    "CATALOG",
+    "DRAIN_WAIT_S",
+    "Host",
+    "MoveError",
+    "Moves",
+    "Quiet",
+    "Spec",
+    "pairs_of",
+    "project_folders",
+]

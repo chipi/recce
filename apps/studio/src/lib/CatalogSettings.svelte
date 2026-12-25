@@ -1,8 +1,11 @@
 <script lang="ts">
   // Settings, "Catalogs and storage" (ADR-0004): the catalogs on the Studio and where it keeps things.
-  import { onMount } from 'svelte';
-  import { api, ApiError, type Catalog, type Disk, type StorageView } from './api.ts';
-  import { defaultPath, diskText, formatBytes, partShares, reason, stillMeasuring, usedShare } from './catalogs.ts';
+  import { onMount, untrack } from 'svelte';
+  import { api, ApiError, type Catalog, type DeletePreview, type Disk, type Location, type LocationKind, type Move, type StorageView } from './api.ts';
+  import { defaultPath, diskText, formatBytes, reason, stillMeasuring, usedShare } from './catalogs.ts';
+  import MoveDialog from './MoveDialog.svelte';
+  import StorageRows from './StorageRows.svelte';
+  import { moveMark } from './storage.ts';
   import { catalogs, loadCatalogs, openCatalog } from './catalogs.svelte.ts';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -12,12 +15,16 @@
   import House from 'phosphor-svelte/lib/HouseIcon';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
   import HardDrive from 'phosphor-svelte/lib/HardDriveIcon';
+  import Warning from 'phosphor-svelte/lib/WarningIcon';
   import Pencil from 'phosphor-svelte/lib/PencilSimpleIcon';
   import MinusCircle from 'phosphor-svelte/lib/MinusCircleIcon';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
 
   let storage = $state<StorageView | null>(null);
+  let each = $state<Record<string, StorageView>>({});
+  let moving = $state<{ c: Catalog; kind: LocationKind; current: string; backInside: boolean; existing: Move | null } | null>(null);
+  let preview = $state<DeletePreview | null>(null);
   let storageError = $state('');
   let round = $state(0);
   let name = $state('');
@@ -29,7 +36,6 @@
   const list = $derived(catalogs.view?.catalogs ?? []);
   // Figures of the catalog that was open before are not shown under the new one.
   const current = $derived(storage && storage.catalog.id === catalogs.view?.open ? storage : null);
-  const parts = $derived(partShares(current?.catalog.parts ?? null));
 
   async function loadStorage() {
     try {
@@ -40,9 +46,28 @@
       else storageError = reason(e);
     }
   }
+  async function loadEach() {
+    const found = await Promise.all(
+      list.filter((c) => c.exists).map((c) => api.storageOf(c.id).then((s) => [c.id, s] as const, () => null))
+    );
+    each = Object.fromEntries(found.filter((f) => f !== null));
+  }
   async function refresh() {
-    await Promise.all([loadCatalogs(), loadStorage()]);
+    await loadCatalogs();
+    await Promise.all([loadStorage(), loadEach()]);
     round += 1;
+  }
+  // Which catalogs there are, and which are moving: their rows are asked for again with them.
+  const shown = $derived(list.map((c) => `${c.id}:${c.path}:${c.exists}:${moveMark(c.move)}`).join('|'));
+  $effect(() => {
+    void shown;
+    void untrack(loadEach);
+  });
+  function change(c: Catalog, kind: LocationKind, row: Location) {
+    moving = { c, kind, current: row.path, backInside: kind !== 'catalog' && !row.default, existing: null };
+  }
+  function openMove(c: Catalog, move: Move) {
+    moving = { c, kind: move.kind, current: move.source, backInside: false, existing: move };
   }
   onMount(() => void loadCatalogs());
   $effect(() => {
@@ -51,7 +76,8 @@
   });
   $effect(() => {
     void round;
-    if (!stillMeasuring(catalogs.view, current)) return;
+    const counting = Object.values(each).some((s) => Object.values(s.catalog.locations ?? {}).some((r) => r.bytes === null && r.state !== 'missing'));
+    if (!counting && !stillMeasuring(catalogs.view, current)) return;
     const t = setTimeout(refresh, 3000);
     return () => clearTimeout(t);
   });
@@ -73,6 +99,13 @@
   }
   function ask(kind: 'rename' | 'remove' | 'delete', c: Catalog) {
     dialog = { kind, c, value: kind === 'rename' ? c.name : '', error: '', busy: false };
+    preview = null;
+    if (kind === 'delete') {
+      api.deletePreview(c.id).then(
+        (p) => (preview = p),
+        (e) => dialog && (dialog.error = reason(e))
+      );
+    }
   }
   async function submit(e: Event) {
     e.preventDefault();
@@ -91,7 +124,7 @@
     }
   }
   const blocked = $derived(
-    !dialog || dialog.busy || (dialog.kind === 'rename' && !dialog.value.trim()) || (dialog.kind === 'delete' && dialog.value !== dialog.c.name)
+    !dialog || dialog.busy || (dialog.kind === 'rename' && !dialog.value.trim()) || (dialog.kind === 'delete' && (!preview || dialog.value !== dialog.c.name))
   );
 </script>
 
@@ -125,6 +158,15 @@
           {:else}
             <p class="gone">Its folder is not there: connect the disk or remove it from the list.</p>
           {/if}
+          {#if c.move}
+            <p class="interrupted" role="status">
+              <Icon of={Warning} />{moveMark(c.move) === 'moving' ? 'This catalog is moving.' : 'A move of this catalog was interrupted.'}
+              <button class="btn" onclick={() => openMove(c, c.move!)}>{c.move.running ? 'Show the move' : 'Resume or discard…'}</button>
+            </p>
+          {/if}
+          {#if each[c.id]}
+            <StorageRows storage={each[c.id]} onchange={(kind, row) => change(c, kind, row)} onrefresh={refresh} />
+          {/if}
           <div class="acts">
             {#if !c.open && c.exists}<button class="btn primary" disabled={catalogs.switching} onclick={() => openCatalog(c.id)}><Icon of={FolderOpen} />Open</button>{/if}
             <button class="btn" onclick={() => ask('rename', c)}><Icon of={Pencil} />Rename</button>
@@ -153,30 +195,30 @@
     </Banner>
   {/if}
   {#if current}
-    <div class="box">
-      <h3>Storage</h3>
-      {#snippet location(icon: typeof Archive, label: string, at: { path: string; bytes: number | null; disk: Disk | null })}
-        <span class="glyph"><Icon of={icon} size={20} /></span>
-        <div class="body">
-          <p class="head"><b>{label}</b>{@render size(at.bytes)}</p>
-          <p class="mono path">{at.path}</p>
-          {#if at.disk}<p class="facts">{@render disk(at.disk)}</p>{/if}
-        </div>
-      {/snippet}
-      <div class="location">{@render location(Archive, `Catalog “${current.catalog.name}”`, current.catalog)}</div>
-      <div class="parts">
-        <div class="stack" aria-hidden="true">
-          {#each parts as p (p.id)}{#if p.share > 0}<i class={p.id} style:flex-grow={p.share}></i>{/if}{/each}
-        </div>
-        <ul aria-label="What the catalog holds">
-          {#each parts as p (p.id)}<li><i class={p.id} aria-hidden="true"></i>{p.label} {@render size(p.bytes)}</li>{/each}
-        </ul>
+    <div class="box home">
+      <span class="glyph"><Icon of={House} size={20} /></span>
+      <div class="body">
+        <p class="head"><b>Studio home</b>{@render size(current.home.bytes)}</p>
+        <p class="mono path">{current.home.path}</p>
+        {#if current.home.disk}<p class="facts">{@render disk(current.home.disk)}</p>{/if}
       </div>
-      <div class="location">{@render location(House, 'Studio home', current.home)}</div>
-      <p class="note">A catalog's databases must stay on a local disk.</p>
     </div>
   {/if}
 </section>
+
+{#if moving}
+  <MoveDialog
+    catalog={moving.c}
+    kind={moving.kind}
+    current={moving.current}
+    backInside={moving.backInside}
+    existing={moving.existing}
+    onclose={() => {
+      moving = null;
+      void refresh();
+    }}
+  />
+{/if}
 
 {#if dialog}
   <dialog {@attach (d: HTMLDialogElement) => d.showModal()} onclose={() => (dialog = null)} aria-labelledby="catalog-dialog">
@@ -187,8 +229,22 @@
       {:else if dialog.kind === 'remove'}
         <p>Remove <b>{dialog.c.name}</b> from the list? Its folder and everything in it stays where it is.</p>
       {:else}
-        <p>Delete the folder of <b>{dialog.c.name}</b> with every project in it? This cannot be undone.</p>
-        <p class="mono path">{dialog.c.path}</p>
+        <p>Delete <b>{dialog.c.name}</b> with every project in it? This cannot be undone.</p>
+        {#if preview}
+          <ul class="going" aria-label="Folders that are deleted">
+            {#each preview.folders as f (f.path)}
+              <li><span class="mono path">{f.path}</span><span class="mono">{f.state === 'missing' ? 'not there' : f.bytes === null ? '' : formatBytes(f.bytes)}</span></li>
+            {/each}
+          </ul>
+          {#if preview.left_behind.length}
+            <p>Left where they are:</p>
+            <ul class="going">
+              {#each preview.left_behind as f (f.path)}<li><span class="mono path">{f.path}</span><span class="faint">{f.why}</span></li>{/each}
+            </ul>
+          {/if}
+        {:else if !dialog.error}
+          <p class="note" role="status">Listing its folders…</p>
+        {/if}
         <label class="field">Type “{dialog.c.name}” to confirm<input class="input" required autocomplete="off" bind:value={dialog.value} /></label>
       {/if}
       {#if dialog.error}<p class="err" role="alert">{dialog.error}</p>{/if}
@@ -211,7 +267,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
   .card, .box { padding: var(--sp-4); background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); min-width: 0; }
-  .card, .location { display: flex; gap: var(--sp-3); align-items: flex-start; }
+  .card { display: flex; gap: var(--sp-3); align-items: flex-start; }
   .card.open { border-color: var(--accent); }
   .card.missing { border-style: dashed; background: transparent; }
   .card.missing h3, .card.missing .glyph { color: var(--text-dim); }
@@ -225,21 +281,14 @@
   .meter i { display: block; height: 100%; background: var(--accent-ink); }
   .meter.low i { background: var(--warn-ink); }
   .gone { color: var(--warn-ink); }
+  .interrupted { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--warn-ink); }
+  .going { display: grid; gap: var(--sp-2); max-height: 12rem; overflow: auto; }
+  .going li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); overflow-wrap: anywhere; }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .acts.end { justify-content: flex-end; }
   .new { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--sp-2); align-items: end; }
   .new h3, .wide { grid-column: 1 / -1; }
-  .box:not(.new) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
-  .parts { display: grid; gap: var(--sp-2); }
-  .stack { display: flex; gap: 2px; height: 14px; border-radius: var(--r-1); background: var(--bg-field); overflow: hidden; }
-  .stack i { flex-basis: 0; min-width: 2px; }
-  .parts ul { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
-  .parts li { display: inline-flex; align-items: center; gap: var(--sp-2); }
-  .parts li i { width: 10px; height: 10px; border-radius: 2px; }
-  .originals { background: var(--run-1); }
-  .results { background: var(--run-2); }
-  .caches { background: var(--run-3); }
-  .catalog { background: var(--run-4); }
+  .home { display: flex; gap: var(--sp-3); align-items: flex-start; }
   dialog { width: min(440px, calc(100vw - 32px)); padding: var(--sp-4); background: var(--bg-panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); }
   dialog::backdrop { background: var(--scrim); }
   dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }

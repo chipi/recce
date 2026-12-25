@@ -23,14 +23,22 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
    go on without one; then nodes: make this machine a node, add another machine, or use the
    server's; with the macOS permissions step in the same flow. Each step can be skipped and found
    again in Settings.
-5. Storage in Settings: paths, free space, moving, clearing abandoned uploads.
+5. Storage in Settings: paths, free space, moving, clearing abandoned uploads. *(built and tested
+   on one Mac, the second disk faked; open: a real second disk and a network share, Discard and
+   Confirm seen in a browser, `recon studio` card copies after a catalog move)*
 6. What the photographs alone can give: a matcher for low texture, filling blank areas, a reason
    per photograph left out.
 7. Usage records and fair shares between members; privacy on shared nodes.
 8. AI pathways: the RFC, then MCP and the endpoint features.
 9. Stereo depth cameras.
 10. The first closing review.
-11. Large sets (1,000 to 20,000 photographs), after the review.
+11. The Studio as a desktop app (owner, 2026-12-25): an Electron shell that carries the Studio's
+   service with its own Python, starts it and shows it in a window; install by double-click, the
+   system's permissions asked in the app's name, a folder picker, a mark in the menu bar while a
+   pass runs, a notice when it ends, updates; the first-run setup lives in it and can switch on a
+   server and a node on this machine. Signed and notarised on macOS; a first pass of the whole
+   Studio on Windows.
+12. Large sets (1,000 to 20,000 photographs), after the review.
 
 Set aside: a camera attached by cable.
 
@@ -55,6 +63,7 @@ Set aside: a camera attached by cable.
 | The datasheet says 0 of 89 photographs registered when COLMAP registered 88 | done |
 | The full pass button stayed disabled for imported photographs | done |
 | One dropped connection failed a Studio job while its server job ran on | done: retries |
+| A server's Studio logins could not be listed or retired, so the plain-HTTP ones outlived the switch to TLS | done: listed and ended in the Studio and by `recon server logins`; open: the old ones on the real server, after it runs this build |
 | The preview holds imported photographs that have no focal length in EXIF | open |
 
 ## Render nodes and install

@@ -118,6 +118,15 @@ export type Member = {
   removed_at: string | null;
   allows_owner_access: boolean;
 };
+export type Login = {
+  login_id: string;
+  client_name: string;
+  role: 'studio' | 'node';
+  member_id: string | null;
+  created_at: string | null;
+  last_used: string | null;
+  current: boolean;
+};
 export type Deleted = { jobs: number; shares: number; blobs: number; bytes: number };
 
 /** Workflows (recon.workflows): the catalogue of steps is the engine's; a workflow says which run. */
@@ -192,13 +201,67 @@ export type Advice = { kind: CaptureKind; summary: string; items: AdviceItem[]; 
 
 /** A catalog of projects (ADR-0004); the figures are null while measured or when the folder is missing. */
 export type Disk = { free_bytes: number; total_bytes: number };
-export type Catalog = { id: string; name: string; path: string; exists: boolean; open: boolean; projects: number | null; bytes: number | null; disk: Disk | null };
+export type Catalog = { id: string; name: string; path: string; exists: boolean; open: boolean; projects: number | null; bytes: number | null; disk: Disk | null; move?: Move | null };
 export type CatalogsView = { open: string; catalogs: Catalog[] };
 export type CatalogParts = { originals: number | null; results: number | null; caches: number | null; catalog: number | null };
+export type LocationKind = 'catalog' | 'originals' | 'results' | 'caches';
+export type Location = {
+  path: string;
+  default: boolean;
+  state: 'ok' | 'missing' | 'copy' | 'moved' | 'read_only';
+  local: boolean | null;
+  disk_name: string;
+  disk: Disk | null;
+  bytes: number | null;
+  /** The path a "moved" folder's marker still names. */
+  owner?: string;
+};
+export type StagingItem = { id: string; kind: 'upload' | 'unimported' | 'video' | 'export' | 'leftover'; name: string; bytes: number; at: string };
+export type Move = {
+  id: string;
+  catalog: string;
+  kind: LocationKind;
+  source: string;
+  target: string;
+  mode: 'rename' | 'copy';
+  phase: 'planned' | 'copying' | 'verifying' | 'renaming' | 'switching' | 'switched' | 'removing' | 'done' | 'cancelled' | 'failed';
+  running: boolean;
+  rolled_back?: boolean;
+  bytes_done: number;
+  bytes_total: number;
+  files_done: number;
+  files_total: number;
+  current: string | null;
+  seconds_left: number | null;
+  error: string | null;
+  message: string | null;
+  damaged: string[];
+  kept: { path: string; why: string }[];
+};
+export type MoveCheck = { mode: 'rename' | 'copy' | null; bytes: number; files: number; free_bytes: number | null; refused: string | null; note: string | null };
+/** A place picked by browsing, never a typed path. */
+export type Target = { root: string; rel: string; new_folder: string | null };
+export type DeletePreview = { folders: { path: string; bytes: number | null; state: string }[]; left_behind: { path: string; why: string }[] };
 export type StorageView = {
   home: { path: string; bytes: number | null; disk: Disk | null };
-  catalog: { id: string; name: string; path: string; bytes: number | null; disk: Disk | null; parts: CatalogParts | null };
+  catalog: {
+    id: string;
+    name: string;
+    path: string;
+    bytes: number | null;
+    disk: Disk | null;
+    parts: CatalogParts | null;
+    locations?: Record<LocationKind, Location>;
+    staging?: { bytes: number; items: StagingItem[] };
+  };
+  move?: Move | null;
 };
+
+const locationUrl = (id: string, kind: LocationKind) => (kind === 'catalog' ? `/catalogs/${enc(id)}` : `/catalogs/${enc(id)}/locations/${kind}`);
+const moveInit = (kind: LocationKind, to: Target | null, check: boolean): RequestInit => ({
+  method: kind === 'catalog' ? 'PATCH' : 'PUT',
+  body: JSON.stringify({ to, check })
+});
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
@@ -605,6 +668,19 @@ export const api = {
   removeCatalog: (id: string, confirm?: string) =>
     send(`/catalogs/${enc(id)}${confirm === undefined ? '' : `?delete_files=true&confirm=${enc(confirm)}`}`, { method: 'DELETE' }),
   storage: (signal?: AbortSignal) => request<StorageView>('/storage', { signal }),
+  storageOf: (id: string) => request<StorageView>(`/storage?catalog=${enc(id)}`),
+  /** `to` null: back inside each project. */
+  checkMove: (id: string, kind: LocationKind, to: Target | null) => request<MoveCheck>(locationUrl(id, kind), moveInit(kind, to, true)),
+  startMove: (id: string, kind: LocationKind, to: Target | null) => request<Move>(locationUrl(id, kind), moveInit(kind, to, false)),
+  adoptLocation: (id: string, kind: LocationKind, confirm: string) =>
+    request<Location>(`${locationUrl(id, kind)}/adopt`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  deletePreview: (id: string) => request<DeletePreview>(`/catalogs/${enc(id)}/delete-preview`),
+  move: (id: string) => request<Move>(`/moves/${enc(id)}`),
+  cancelMove: (id: string) => request<Move>(`/moves/${enc(id)}/cancel`, { method: 'POST' }),
+  resumeMove: (id: string) => request<Move>(`/moves/${enc(id)}/resume`, { method: 'POST' }),
+  discardMove: (id: string) => request<Move>(`/moves/${enc(id)}/discard`, { method: 'POST' }),
+  clearStaging: (id: string, ids: string[]) =>
+    request<{ removed: number; bytes: number }>(`/storage/staging/clear?catalog=${enc(id)}`, { method: 'POST', body: JSON.stringify({ ids }) }),
   health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),
   pairingStart: () => request<PairingStart>('/pairing/start', { method: 'POST' }),
   // The QR needs the bearer token, which an <img src> cannot send: fetch it and show a blob URL.
@@ -724,6 +800,9 @@ export const api = {
   withdrawInvitation: (id: string, invitation: string) =>
     request<unknown>(`/servers/${enc(id)}/invitations/${enc(invitation)}`, { method: 'DELETE' }),
   members: (id: string) => request<Member[]>(`/servers/${enc(id)}/members`),
+  logins: (id: string) => request<Login[]>(`/servers/${enc(id)}/logins`),
+  removeLogin: (id: string, login: string) =>
+    request<{ removed: boolean }>(`/servers/${enc(id)}/logins/${enc(login)}`, { method: 'DELETE' }),
   removeMember: (id: string, member: string, name: string) =>
     request<Deleted>(`/servers/${enc(id)}/members/${enc(member)}?confirm=${enc(name)}`, { method: 'DELETE' }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),

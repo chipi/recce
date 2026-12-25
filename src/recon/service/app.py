@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import gc
 import hashlib
 import io
 import itertools
@@ -76,6 +77,7 @@ from recon.service import (
     renditions,
     servers,
     servers_api,
+    storage_api,
     thumbnails,
     videos,
 )
@@ -111,6 +113,7 @@ from recon.service.importing import (
     too_broad,
     walk_photographs,
 )
+from recon.service.moving import Host, Moves, Quiet
 from recon.service.network import plan_addresses
 from recon.service.notices import Notices, watch_nodes
 from recon.service.pairing import build_pair_url, qr_svg
@@ -709,8 +712,8 @@ class SpoolOnCatalog:
     """Python's temporary folder for this process, kept on the open catalog's disk: a multipart
     body is spooled there before its handler runs, and the system's may be a RAM disk."""
 
-    def __init__(self, root: Callable[[], Path]) -> None:
-        self._root = root
+    def __init__(self, root: Callable[[], Path], held: Callable[[Path], bool]) -> None:
+        self._root, self._held = root, held
         self._lock = threading.Lock()
         self._cleaned: set[Path] = set()
         self._users = 0  # each listener serving the app starts and stops it
@@ -734,6 +737,9 @@ class SpoolOnCatalog:
             if not self._users:
                 return
             root = self._root()
+            if self._held(root):  # it is being moved: nothing may be written in it
+                tempfile.tempdir = self._before
+                return
             try:
                 shared = layout.of_catalog(root)
                 folder = shared.where(".uploads/tmp")
@@ -791,6 +797,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     hosts: Callable[[], list[str]] | None = None,
     agent_dist: Path | None = None,
     home: Path | None = None,
+    move_checkpoint: Callable[[str, str], None] | None = None,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
@@ -803,6 +810,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return [catalogs.home, *found]
 
     places = Places(roots, import_from or [], recce_folders)
+    quiet = Quiet()
+    moves = Moves(catalogs, places, quiet, projects_dir, move_checkpoint)
+    moves.recover()  # before any catalog is opened
     store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
     presets = develop_api.PresetStore(catalogs.home)
     workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
@@ -833,7 +843,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     studio_bus = EventBus()
     # The catalog folders an archive is being imported into.
     archiving: list[Path] = []
-    spool = SpoolOnCatalog(lambda: store.root)
+    spool = SpoolOnCatalog(lambda: store.root, lambda root: quiet.blocked(root) is not None)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -847,7 +857,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
     # Added last, so it is first: nothing is read of a request it refuses.
-    app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root)
+    app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root, quiet=quiet)
 
     @app.exception_handler(RequestValidationError)
     async def unreadable(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -870,6 +880,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.state.auth = auth
     app.state.store = store
     app.state.catalogs = catalogs
+    app.state.moves = moves
 
     def runtime(project: Project) -> ProjectRuntime:
         key = str(project.path)
@@ -2269,7 +2280,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def used_by() -> dict[str, dict[str, list[dict]]]:
         """The open catalog's projects by workflow and version: ids are unique only within one."""
         out: dict[str, dict[str, list[dict]]] = {}
-        for p in store.list():
+        for p in [] if quiet.blocked(store.root) else store.list():
             versions = out.setdefault(p.workflow["id"], {})
             versions.setdefault(str(p.workflow["version"]), []).append({"id": p.id, "name": p.name})
         return out
@@ -2357,6 +2368,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         using, unchecked = [], []
         for catalog in catalogs.all():
             try:
+                if quiet.blocked(catalog.path):
+                    unchecked.append(f"cannot check {catalog.name}: it is being moved")
+                    continue
                 found = home_mod.recorded_workflows(catalog.path)
             except OSError:
                 why = "cannot be read" if catalog.path.is_dir() else "is not there"
@@ -2939,11 +2953,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             target = catalogs.get(catalog_id)
             if target.id == catalogs.open_id:
                 return
+            if moves.running(target.id, catalogs.open_id):
+                raise CatalogError("a move is running: open another catalog when it ends")
             if not target.path.is_dir():
                 raise CatalogError(f"{target.path} is not there: is its disk connected?")
             if store.root in archiving:
                 raise CatalogError("an import is running: open another catalog when it ends")
-            projects = store.list()
+            # A catalog a move left half is not read: its projects are in two places.
+            projects = [] if quiet.blocked(store.root) else store.list()
             for project in projects:
                 rt = runtimes.get(str(project.path))
                 work = "a full pass" if project.running_job() else None
@@ -2969,6 +2986,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> dict:
         with switch_lock:
             folder = catalogs.get(catalog_id).path
+            if moves.open_of(catalog_id):
+                raise CatalogError("a move of this catalog is not over: resume or discard it first")
             with runtimes_lock:
                 inside = {k: rt for k, rt in runtimes.items() if rt.project.path.parent == folder}
             if delete_files and any(rt.import_lock.locked() for rt in inside.values()):
@@ -3013,7 +3032,96 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         tls=tls,
         agent_dist=agent_dist,
     )
-    catalogs_api.add_routes(protected, catalogs, open_catalog, remove_catalog, require_owner)
+
+    def inside(catalog: Path, project: Path) -> bool:
+        return catalog in (project.parent, project.parent.parent)
+
+    def loaded(catalog: Path) -> list[ProjectRuntime]:
+        with runtimes_lock:
+            return [rt for rt in runtimes.values() if inside(catalog, rt.project.path)]
+
+    def live_uploads() -> set[str]:
+        since = time.monotonic() - limits.UPLOAD_IDLE_S
+        with uploads_lock:
+            return {i for i, u in uploads.items() if u["touched"] > since}
+
+    def move_busy(folder: Path) -> str | None:
+        """What runs in a catalog that a move must wait for, or None."""
+        if any(same_folder(root, folder) for root in archiving):
+            return "an archive is being imported"
+        if any(t.endswith("export") for t in quiet.answering(folder)):
+            return "an export is running"
+        for project in ProjectStore(folder, create=False).list():
+            rt = runtimes.get(str(project.path))
+            if str(project.path) in verifying:
+                return f"the stored files of {project.name} are being checked"
+            if rt is not None and rt.import_lock.locked():
+                return f"an import is running for {project.name}"
+            if project.running_job() or any(
+                c.project.path == project.path for c in list(running.values())
+            ):
+                return f"a full pass is running for {project.name}"
+            if still_open := project.open_runs():
+                return f"the run {still_open[0]} of {project.name} has not ended"
+        with uploads_lock:
+            since = time.monotonic() - limits.UPLOAD_IDLE_S
+            for held in uploads.values():
+                if inside(folder, held["path"]) and held["touched"] > since:
+                    return "an upload into this catalog is not finished"
+        return None
+
+    def move_stop(folder: Path, move_id: str) -> None:
+        """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        for rt in loaded(folder):
+            rt.drain()  # outside the lock: a preview worker may want it
+            with library._lock(rt.project):  # also the trash's
+                rt.shutdown()
+                for pool in (rt.placer, rt.executor, rt.surfacer):
+                    pool.shutdown(wait=True)
+            with runtimes_lock:
+                runtimes.pop(str(rt.project.path), None)
+        with uploads_lock:
+            # Idle: their staging stays, listed for the person to clear.
+            for upload_id in [i for i, u in uploads.items() if inside(folder, u["path"])]:
+                uploads.pop(upload_id)
+        shared = layout.of_catalog(folder)
+        if shared.available("caches", write=True):
+            shutil.rmtree(shared.where(".uploads/tmp"), ignore_errors=True)
+        spool.point()
+        gc.collect()  # the preview's databases close with their objects
+        if folder == store.root:  # other pages learn that it is moving
+            studio_bus.publish("studio", "catalog_opened", open_catalog_id())
+
+    def move_reopen(catalog_id: str) -> None:
+        with switch_lock:
+            if catalog_id == catalogs.open_id:
+                store.current = ProjectStore(catalogs.open.path, create=False)
+                spool.point()
+                studio_bus.publish("studio", "catalog_opened", open_catalog_id())
+
+    def claim_upload(upload_id: str) -> bool:
+        with uploads_lock:
+            held = uploads.get(upload_id)
+            if held is None:
+                return True
+            idle = held["touched"] <= time.monotonic() - limits.UPLOAD_IDLE_S
+            if not idle or held["finishing"].locked():
+                return False
+            uploads.pop(upload_id)
+            return True
+
+    moves.host = Host(busy=move_busy, stop=move_stop, reopen=move_reopen)
+    staging = storage_api.Staging(
+        live_uploads=live_uploads,
+        importing=lambda folder: any(rt.import_lock.locked() for rt in loaded(folder)),
+        archiving=lambda folder: any(same_folder(root, folder) for root in archiving),
+        claim=claim_upload,
+        lock=switch_lock,
+    )
+    catalogs_api.add_routes(
+        protected, catalogs, open_catalog, remove_catalog, require_owner, moves, staging
+    )
+    storage_api.add_routes(protected, catalogs, moves, staging, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
     import_api.add_routes(protected, places, catalogs.home, owner)
@@ -3042,6 +3150,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # A Studio that restarts mid-pass follows its unfinished jobs again through the server they
     # were sent to; one it cannot follow fails with the reason instead of showing "running".
     def resume_jobs() -> None:
+        if quiet.blocked(store.root):  # a move left it half: followed after the resume
+            return
         for project in store.list():
             for job in project.unfinished_jobs():
                 if job["kind"] != "full_pass" or job["job_id"] in running:

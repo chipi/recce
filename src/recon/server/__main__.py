@@ -8,7 +8,8 @@ With `--host` other than loopback the server listens on that address and on 127.
 pairing code can still be started only from the server's own machine (RFC-0020):
 `recon server pair-code --port 8711` asks for one over loopback and prints it. The code pairs a
 render node; `pair-code --studio` makes one for a Studio. `recon server cache --clear` makes the
-server render again instead of reusing stored results. `recon server scrub` names the stored
+server render again instead of reusing stored results. `recon server logins` lists the Studios' and
+nodes' logins, and `logins revoke <id>` ends a Studio's. `recon server scrub` names the stored
 blobs that no longer hash to their name; with `--delete` they are removed, and the next job that
 needs one uploads it again.
 
@@ -20,10 +21,12 @@ On a machine of its own (scripts/install-server.sh): `recon server install` writ
 from __future__ import annotations
 
 import argparse
+import re
 import socket
 import sqlite3
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -35,7 +38,8 @@ from ..tlspin import TlsIdentity, cert_file_pin, load_or_create, server_client
 from . import service, status, update, upgrade
 from .app import create_app
 from .config import ServerConfig
-from .coordinator import SCHEMA_VERSION, Coordinator, SchemaError
+from .coordinator import SCHEMA_VERSION, Coordinator, LoginError, SchemaError
+from .members import OWNER
 from .store import BlobStore
 
 LOOPBACK = "127.0.0.1"
@@ -200,6 +204,135 @@ def _where(p: argparse.ArgumentParser) -> None:
     p.add_argument("--dir", type=Path, help="the data folder")
 
 
+class _NotThisServerError(Exception):
+    pass
+
+
+def _local(port: int, root: Path, method: str, path: str) -> httpx.Response | None:
+    """A request to the running server over loopback; None when none answers on the port."""
+    cert = root / "tls" / "cert.pem"
+    pins = [("https", cert_file_pin(cert))] if cert.is_file() else []
+    for scheme, pin in [*pins, ("http", "")]:
+        url = f"{scheme}://{LOOPBACK}:{port}/server/v1/local/{path}"
+        try:
+            with server_client(url, pin, timeout=10) as client:
+                return client.request(method, url)
+        except httpx.HTTPError:
+            continue
+    return None
+
+
+def _running(port: int, root: Path) -> dict | None:
+    """The logins as the server of `root` lists them; None when it is not the one running."""
+    r = _local(port, root, "GET", "logins")
+    if r is None:
+        return None
+    if r.status_code != 200:
+        raise _NotThisServerError(
+            f"the server on port {port} does not list logins (HTTP {r.status_code}): it is an older"
+            " build (restart it on this one) or another program (--port)"
+        )
+    said = r.json()
+    return said if said["folder"] == str(root.resolve()) else None
+
+
+def _when(t: str | float | None) -> str:
+    if t is None:
+        return "-"
+    at = datetime.fromisoformat(t) if isinstance(t, str) else datetime.fromtimestamp(t)
+    return at.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _table(logins_: list[dict], members: list[dict]) -> str:
+    rows = [("ID", "NAME", "ROLE", "MEMBER", "CREATED", "LAST USED")]
+    rows += [
+        (
+            x["login_id"],
+            x["client_name"],
+            x["role"],
+            x["member_id"] or "-",
+            _when(x["created_at"]),
+            _when(x["last_used"]),
+        )
+        for x in logins_
+    ]
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    lines = ["  ".join(v.ljust(w) for v, w in zip(row, widths, strict=True)) for row in rows]
+    lines += [f"member {m['name']}: {m['logins']} login(s)" for m in members]
+    return "\n".join(line.rstrip() for line in lines)
+
+
+def _stored(db: Path) -> Coordinator | None:
+    """The database itself, for a server that is stopped."""
+    if not db.is_file():
+        print(f"no server database at {db}", file=sys.stderr)
+        return None
+    _backup(db.parent)
+    return Coordinator(db, time.time)
+
+
+def _listing(coord: Coordinator) -> dict:
+    counts = coord.login_counts()
+    members = [
+        {"name": m["name"], "logins": counts[m["member_id"]]}
+        for m in coord.members()
+        if m["member_id"] != OWNER and m["member_id"] in counts
+    ]
+    return {"logins": coord.logins(), "members": members}
+
+
+def _revoke_stored(coord: Coordinator, login_id: str) -> str | None:
+    """Why the login stays; None when it is removed."""
+    try:
+        return None if coord.remove_login(login_id) else "no such login"
+    except LoginError as exc:
+        return str(exc)
+
+
+def _revoke_running(port: int, root: Path, login_id: str) -> str | None:
+    if not re.fullmatch("[0-9a-f]+", login_id):  # it goes into the request's path
+        return "no such login"
+    r = _local(port, root, "DELETE", f"logins/{login_id}")
+    if r is None:
+        return "the server stopped answering: run the command again"
+    return None if r.status_code == 200 else r.json().get("detail", r.text)
+
+
+def logins(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="recon server logins")
+    p.add_argument("action", nargs="?", choices=["revoke"])
+    p.add_argument("login_id", nargs="?")
+    p.add_argument("--port", type=int, help="default: the installed server's, else 8711")
+    p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
+    args = p.parse_args(argv)
+    if bool(args.action) != bool(args.login_id):
+        p.error("revoke takes a login id, as `recon server logins` shows it")
+    root = service.data_dir(args.dir)
+    installed = service.load()
+    port = args.port or (installed.port if installed else 8711)
+    try:
+        said = _running(port, root)
+    except _NotThisServerError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    coord = None
+    if said is None and (coord := _stored(root / "server.sqlite")) is None:
+        return 1
+    if not args.action:
+        said = said or _listing(coord)
+        print(_table(said["logins"], said["members"]))
+        return 0
+    if coord:
+        refused = _revoke_stored(coord, args.login_id)
+    else:
+        refused = _revoke_running(port, root, args.login_id)
+    if refused:
+        print(f"not removed: {refused}", file=sys.stderr)
+        return 1
+    print(f"login {args.login_id} is removed")
+    return 0
+
+
 def check(argv: list[str]) -> int:
     """What the installer asks before it swaps the program: may this build run here?"""
     p = argparse.ArgumentParser(prog="recon server check")
@@ -279,6 +412,7 @@ COMMANDS = {
     "pair-code": pair_code,
     "tls": tls,
     "cache": cache,
+    "logins": logins,
     "scrub": scrub,
     "check": check,
     "install": install,

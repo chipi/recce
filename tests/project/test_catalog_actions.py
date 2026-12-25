@@ -72,3 +72,15 @@ def test_a_typed_name_fits_one_line_and_an_older_long_one_is_kept(tmp_path):
     assert old.name == "y" * 120
     old.update_meta(tags=["kept"])
     assert ProjectStore(tmp_path).get(p.id).name == "y" * 120
+
+
+def test_an_export_leaves_out_a_write_in_progress(tmp_path):
+    """`atomic_write`'s temporary file is renamed away while the archive is made, and the export
+    then failed on a file that had gone."""
+    store = ProjectStore(tmp_path)
+    p = store.create("Desk")
+    (p.recce_dir / ".datasheet.json.0a1b2c3d.tmp").write_bytes(b"{")
+    (p.runs_dir / "scan.tmp").write_bytes(b"a file of the person's")
+    names = zipfile.ZipFile(store.export(p.id, tmp_path / "desk.zip")).namelist()
+    assert not any(n.endswith(".datasheet.json.0a1b2c3d.tmp") for n in names)
+    assert any(n.endswith("runs/scan.tmp") for n in names)

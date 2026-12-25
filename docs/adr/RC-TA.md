@@ -111,12 +111,18 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
-| `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}}`; `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again) |
+| `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again) |
 | `POST /catalogs` | `{"name", "path"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters |
-| `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, or when the folder is missing |
-| `PATCH /catalogs/{id}` | `{"name"}` | As `GET /catalogs` |
-| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
-| `GET /storage` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts": {"originals", "results", "caches", "catalog"}}}` for the open catalog; `bytes` and `parts` are null while they are counted or when the folder is missing |
+| `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
+| `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
+| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a catalog with an unfinished move, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
+| `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at"}]}`; `bytes` and `parts` are null while they are counted or when the folder is missing |
+| `PUT /catalogs/{id}/locations/{kind}` | `{"to": Target or null, "check"?}` | Moves `originals`, `results` or `caches`, null back inside the projects. `check`: `200 {"mode": "rename" or "copy", "bytes", "files", "free_bytes", "refused", "note"}`. Else `202` with the Move; `422` for a target that will not do, `409` while something runs, `507` without room |
+| `POST /catalogs/{id}/locations/{kind}/adopt` | `{"confirm": "<the old path>"}` | The location; rewrites the marker of a folder in state `moved`; `409` otherwise |
+| `GET /catalogs/{id}/delete-preview` | | `{"folders": [{"path", "bytes", "state"}], "left_behind": [{"path", "why"}]}`: what a delete with files removes and leaves |
+| `GET /moves/{id}` | | The Move: `{"id", "catalog", "kind", "source", "target", "mode", "phase", "running", "rolled_back", "bytes_done", "bytes_total", "files_done", "files_total", "current", "seconds_left", "error", "message", "damaged", "kept"}` |
+| `POST /moves/{id}/cancel`, `/resume`, `/discard` | | The Move; `cancel` is `409` once the switch has begun or when it does not run, `resume` answers `202`, `discard` is `409` once the new place is in use |
+| `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`), oldest first, `history` (`at`, `who`, `what`), newest first, and [`preview_stale`](#the-library) |
@@ -261,7 +267,7 @@ where they start with `/projects` or a name under it.
 | Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
-| Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove a catalog |
+| Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; clear staging |
 | Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read |
 
 **The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is
@@ -630,7 +636,7 @@ absolute folder or null for inside the projects. A location holds
 `<location>/<uid>/<project id>/<logical path>`, the catalog's shared folders at
 `<location>/<uid>/.uploads` and `.exports`, and the marker `<location>/<uid>/.recce-location.json`
 (`{"uid", "catalog"}`, the catalog's last path). A photograph in the trash stays in its kind's
-location, under `.trash/photos/<batch>/`. No route changes a location.
+location, under `.trash/photos/<batch>/`.
 
 A location without its marker is not connected: nothing is read or written there, and what needs
 it answers `503` with a sentence, for example `the photographs' disk is not connected: <path>`.
@@ -638,8 +644,38 @@ Lists and project pages still answer. A photograph delete, restore or purge and 
 cut-off one wait for the disk; a thumbnail is made in memory while the caches cannot be written.
 A marker that names another path than the catalog's makes the location read-only: a copy of the
 catalog while the named folder still holds the same `uid`, else a catalog that was at that path and
-waits for the person's confirmation (`layout.adopt`, which no route calls yet). Opening a catalog
+waits for the person's confirmation (`layout.adopt`). Opening a catalog
 never rewrites a marker; `layout.adopt` and a confirmed move do.
+
+##### Moving a catalog and its locations
+
+`recon.service.moving` runs `recon.project.moves` for the Studio. A Target is
+`{"root", "rel", "new_folder"}`: a place browsed as for an import, never a typed path. A disk
+outside the [places](#where-the-studio-looks) is named with `--import-from`.
+
+- **Refused:** a target that is, holds or is inside the catalog, one of its locations, the Studio's
+  home, another catalog or its location; a folder that is not empty (a location may hold this
+  catalog's own `<uid>`); a network mount for the catalog or the results (`layout.local_required`);
+  a source that is not connected, a copy's or unconfirmed. A disk of unknown kind passes with a
+  note.
+- **Busy (`409`, naming what runs):** a full pass, an import or video, an archive import or export,
+  a check of the stored files, a run that has not ended, an upload touched within the hour, another
+  move.
+- **Still:** every `/projects` route of the catalog answers `503 {"detail", "move"}`; the Studio
+  waits for the requests in it, drains and closes its previews, forgets its idle uploads and
+  checkpoints every database before the files are listed. A catalog's event stream is refused but
+  not waited for.
+- **What moves:** for a location, the kind's logical paths of every project, the trashed ones
+  included; for caches also `.uploads` (not `finished/`) and `.exports`. A catalog takes its
+  projects, `.trash`, `.uploads`, `.exports`, `.studio`, `catalog.json` and `imports`; anything else
+  stays and is listed.
+- **The switch:** a location is written to `catalog.json` with its marker. A moved catalog rewrites
+  the markers and its path in `catalogs.json`, which records `moved_from`, so that a start command
+  naming the old folder does not add it again.
+- **Interrupted:** journals are in `<home>/moves/`. At start, before any catalog opens, a move
+  caught between its renames is finished or put back. Any other waits for Resume or Discard, the
+  catalog usable meanwhile at the old or the new place. After a resume, what was made in the old
+  place since the move began is moved by a second journalled move.
 
 **The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
 answers for the open catalog. Four routes also answer for a catalog left behind, so that work in
@@ -753,9 +789,9 @@ it is a node's and keeps the owner's own resources, without the say over members
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (5), and an older server refuses a
+line), then the Studios. The database records a schema number (6), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
-has beyond it: `members`.
+has beyond it: `members`, `logins`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -800,13 +836,14 @@ https://<source>/install/server.sh | sh -s -- --host <address>`. How to use it:
 | Command | Does |
 |---|---|
 | `recon server install [--host] [--port] [--dir] [--start]` | Writes `recce-server.service` (systemd user unit) or `net.recce.server` (launchd agent): restart on failure, log to `server.log` in the data folder, no memory cap; `~/.config/recce/server.toml` keeps host, port and folder. Refuses a unit it did not write, a data folder another service runs on, a port in use and a database newer than the build |
-| `recon server status` | Service, address, TLS and pin, schema, members, nodes, jobs, blob and free space |
+| `recon server status` | Service, address, TLS and pin, schema, members, the owner's Studio logins, nodes, jobs, blob and free space |
+| `recon server logins [revoke <login_id>] [--dir] [--port]` | [Lists and ends logins](#logins) |
 | `recon server update --from <source> [--pin]` | Checks every file against the source's manifest, builds beside the program, swaps, restarts; refuses a lower schema than the database's |
 | `recon server uninstall` | Removes the service and the program, never the data folder |
 
 A server whose database has an older schema than its build copies it to
 `server.sqlite.before-schema<N>-<date>` (SQLite's online backup, mode 600) before opening it.
-`pair-code`, `tls`, `cache` and `scrub` take the installed data folder when `--dir` is not given.
+`pair-code`, `tls`, `cache`, `scrub` and `logins` take the installed data folder when `--dir` is not given.
 
 #### Members and isolation
 
@@ -846,6 +883,30 @@ downloaded inputs is not reached.
 **Upgrading.** A database from before members gives all it holds to the owner: jobs, tasks, Studio
 tokens (the two Studios that shared a server are both the owner's), shares, and, once, every blob
 on disk. Tokens with no role keep none.
+
+#### Logins
+
+Every token has a `login_id` (random, no part of the token or its hash), `created_at`, `last_used`
+(noted at most once a minute), its client name, its role and its member. Schema 6 adds `login_id`
+and `last_used`; the logins of an older database get an id and no last use. A login is a Studio's
+when its role is `studio`, or when it is from before roles and has registered no agent; else a
+node's.
+
+| Method and path | Who | Body | Answer |
+|---|---|---|---|
+| `GET /logins` | owner's Studio | | `[{"login_id", "client_name", "role", "member_id", "created_at", "last_used", "current"}]`: the owner's Studios and the nodes; `current` marks the caller's own. A member's are not listed: `logins` of `GET /members` counts them |
+| `DELETE /logins/{login_id}` | owner's Studio | | `{"removed": true}`, and the token answers `401` from then on; `409` for the caller's own, for the owner's last Studio login and for a node's (unpair the node); `404` for an unknown id and for a member's (remove the member) |
+| `POST /logins/replace` | any Studio | `{"replaces": "<old token>"}` | `{"removed": true}`: ends another Studio login of the caller's member, proved by its token; `409` for any other token, with nothing removed |
+| `GET /local/logins`, `DELETE /local/logins/{login_id}` | the server's own machine | | The same list as `{"folder", "logins", "members": [{"member_id", "name", "logins"}]}` with no `current`, and the same removal |
+
+`POST /pair` takes `replaces` too. A Studio's code replaces only a Studio login of the owner, and
+answers any other token with `409` without spending the code. A node's code replaces the node's
+earlier login, and never a Studio's. A Studio linking an address it is linked to already sends its
+old token in either way, unless the new link is plain where the old was encrypted, or pins another
+key than the old one.
+
+`recon server logins` asks the running server over loopback, and takes its answer only when it
+serves the data folder the command means; with no such server it works on the database itself.
 
 #### Server limits and checks
 
@@ -1150,7 +1211,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md) | The confirmation limit is an angle, and skipped photographs are matched later | Accepted |
 | [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home, several catalogs and the layout of storage locations built; no route changes a location and nothing moves |
 | [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
-| [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; the layout and the move engine built, the routes and Settings not |
+| [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; built |
 
 ### Decisions awaiting an ADR
 

@@ -129,6 +129,9 @@ def projects_root() -> Path:
     return Path(os.environ.get("RECCE_PROJECTS_DIR", "~/Recce")).expanduser()
 
 
+_TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
+
+
 def atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
@@ -972,6 +975,8 @@ class ProjectStore:
                     continue
                 if path.name.endswith(("-wal", "-shm")):
                     continue  # the catalog is copied whole below, checkpointed
+                if _TEMPORARY.fullmatch(path.name):
+                    continue  # a write in progress: it is renamed away meanwhile
                 home = project.layout.root(layout.kind_of(relative)).resolve()
                 if home not in path.resolve().parents:
                     log.warning("not exported, it links out of the project: %s", path)

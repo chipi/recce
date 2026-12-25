@@ -24,7 +24,8 @@
   import Notifications from '#lib/Notifications.svelte';
   import FirstRun from '#lib/FirstRun.svelte';
   import CatalogMenu from '#lib/CatalogMenu.svelte';
-  import { catalogs, followCatalogs } from '#lib/catalogs.svelte.ts';
+  import { catalogs, followCatalogs, loadCatalogs } from '#lib/catalogs.svelte.ts';
+  import MovingNotice from '#lib/MovingNotice.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import { untrack } from 'svelte';
   import { fitted } from '#lib/fit.ts';
@@ -91,6 +92,16 @@
 
   $effect(() => {
     if (auth.prompt) draft = auth.token;
+  });
+
+  // The open catalog's move: its pages answer 503 until it ends, and say so instead.
+  const move = $derived(catalogs.view?.catalogs.find((c) => c.id === catalogs.view?.open)?.move);
+  const closed = $derived(!!move?.running && (path === '/' || path.startsWith('/projects/')));
+  const anyMoving = $derived(!!catalogs.view?.catalogs.some((c) => c.move?.running));
+  $effect(() => {
+    if (!anyMoving) return;
+    const timer = setInterval(() => void loadCatalogs(), 2000);
+    return () => clearInterval(timer);
   });
 
   // Once for the whole app; again with another token.
@@ -223,7 +234,7 @@
       </div>
     </div>
   </header>
-  <main>{@render children()}</main>
+  <main>{#if closed && move}<MovingNotice {move} />{:else}{@render children()}{/if}</main>
   <FirstRun />
   {#if catalogs.refused}
     <Banner floating ondismiss={() => (catalogs.refused = '')}>{catalogs.refused}</Banner>

@@ -18,6 +18,7 @@ from recon import tlspin
 from recon.project import Project
 from recon.server import ServerConfig, create_app
 from recon.service import servers
+from recon.service.servers_api import replaced_by
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures" / "server"))
 from tls_server import serve
@@ -536,3 +537,78 @@ def test_the_server_link_file_is_never_served(tmp_path):
             assert other.get(f"{API}/{path}").status_code == 401
         assert c.get(f"{API}/servers", headers={"Authorization": f"Bearer {TOKEN}"}).is_success
         assert OWNERS not in c.get(f"{API}/servers").text
+
+
+# The server's logins
+
+
+def _logins_on(app) -> list[str]:
+    return [x["client_name"] for x in app.state.coordinator.logins() if x["role"] == "studio"]
+
+
+def test_logins_are_listed_and_removed_through_the_studio(tmp_path):
+    ident, app = recce_server(tmp_path, "shed")
+    app.state.coordinator.add_token("0" * 64, "old-laptop")
+    with serve(app, ident) as server, Studio(tmp_path) as c:
+        sid = link(c, server.url, ident.pin)["id"]
+        got = c.get(f"{API}/servers/{sid}/logins").json()
+        by_name = {x["client_name"]: x for x in got}
+        assert by_name["studio"]["current"] and not by_name["old-laptop"]["current"]
+        mine = c.delete(f"{API}/servers/{sid}/logins/{by_name['studio']['login_id']}")
+        assert mine.status_code == 409 and "you are using" in mine.json()["detail"]
+        gone = c.delete(f"{API}/servers/{sid}/logins/{by_name['old-laptop']['login_id']}")
+        assert gone.json() == {"removed": True} and _logins_on(app) == ["studio"]
+
+
+def test_pairing_the_same_address_again_leaves_one_login(tmp_path):
+    ident, app = recce_server(tmp_path, "shed")
+    with serve(app, ident) as server, Studio(tmp_path) as c:
+
+        def pair():
+            body = {"server": server.url, "pin": ident.pin}
+            code = pairing_code(server.url, ident.pin)
+            got = c.post(f"{API}/servers/pair", json=body | {"code": code})
+            assert got.status_code == 200, got.text
+
+        pair()
+        pair()
+        assert _logins_on(app) == ["studio", "studio"]  # the fixture's and this Studio's
+        # The login it holds was ended on the server meanwhile: the code still pairs.
+        held = app.state.coordinator.logins()[-1]["login_id"]
+        assert app.state.coordinator.remove_login(held)
+        pair()
+        assert _logins_on(app) == ["studio", "studio"]
+
+
+def test_linking_the_same_address_by_token_retires_the_old_login(tmp_path):
+    ident, app = recce_server(tmp_path, "shed")
+    for name in ("first", "second"):
+        app.state.coordinator.add_token(hashlib.sha256(name.encode()).hexdigest(), name, "studio")
+    with serve(app, ident) as server, Studio(tmp_path) as c:
+        link(c, server.url, ident.pin, "first")
+        link(c, server.url, ident.pin, "first")
+        assert _logins_on(app) == ["studio", "first", "second"]
+        link(c, server.url, ident.pin, "second")
+        assert _logins_on(app) == ["studio", "second"]
+
+
+def test_a_switch_to_tls_retires_the_plain_links_login(tmp_path):
+    ident, app = recce_server(tmp_path, "shed")
+    for name in ("first", "second"):
+        app.state.coordinator.add_token(hashlib.sha256(name.encode()).hexdigest(), name, "studio")
+    with Studio(tmp_path) as c:
+        with serve(app) as plain:
+            port = int(plain.url.rsplit(":", 1)[1])
+            link(c, plain.url, token="first")  # noqa: S106
+        with serve(app, ident, port) as server:
+            link(c, server.url, ident.pin, "second")
+    assert _logins_on(app) == ["studio", "second"]
+
+
+def test_a_token_is_not_sent_in_the_clear_or_to_another_key():
+    old = {"server": "https://a:1", "pin": "sha256/a", "token": "t"}
+    assert replaced_by(old, "https://a:1", "sha256/a") == "t"
+    assert replaced_by(old, "http://a:1", "") is None
+    assert replaced_by(old, "https://a:1", "sha256/b") is None
+    assert replaced_by(old | {"server": "http://a:1", "pin": ""}, "https://a:1", "sha256/b") == "t"
+    assert replaced_by(None, "https://a:1", "sha256/a") is None

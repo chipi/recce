@@ -134,6 +134,26 @@ owner or member, and a surface offers only what the role may do.
 | Workflows | "Renders on" above the flow: the default or a server, a segmented bar up to three servers and a menu beyond. A step's nodes are that server's |
 | Jobs | Each job names its server's label. No surface has a field for a server's address |
 
+## Settings: storage
+
+Each catalog's card in Settings has four rows: Catalog, Photographs, Results, Caches. A row has
+the path, the disk's name and kind in words (`local disk`, `network`, `not connected`, `belongs to
+a catalog that was at ...`), the free space as a bar with the numbers and, past 90%, `nearly full`,
+the size held, and one action: **Change...**, **Confirm it is this catalog...** or none.
+
+**Change...** opens one dialog: the folder picker (the places of "Add photographs", a new folder
+when wanted), the check in a sentence or the refusal, **Move**, then the phase in words, files,
+bytes, the current file and the time left, with **Cancel** until the switch. After an interruption
+it offers **Resume** and, while the old place is in use, **Discard**. Done, it names what was kept
+or damaged.
+
+While the open catalog moves, Projects and project pages say so. The catalog's menu marks it
+`moving` or `move interrupted`, with an icon.
+
+Under the rows, **Left over** lists abandoned staging with what each is, its size and date, and
+**Clear**; nothing is cleared by itself. Deleting a catalog's files lists every folder with its
+size before the name is typed.
+
 ## Topbar patterns
 
 The top bar is contextual, not a global menu of surfaces (RC-05 §5).

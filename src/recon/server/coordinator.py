@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..stages import RESTARTED, STAGES, Stage
-from .members import OWNER, Ownership
+from .members import OWNER, Ownership, new_login_id
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -62,7 +62,14 @@ CREATE INDEX IF NOT EXISTS node_uploads_sha ON node_uploads (sha256);
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+
+# A Studio's login, over the row `t` of tokens. One from before roles is a Studio's until it
+# registers an agent.
+STUDIO_LOGIN = (
+    "(t.role='studio' OR (t.role IS NULL AND NOT EXISTS"
+    "(SELECT 1 FROM agents a WHERE a.token_sha256=t.token_sha256)))"
+)
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
@@ -132,12 +139,28 @@ class OutputError(ValueError):
     """A task completed with other outputs than its stage declares."""
 
 
+class LoginError(Exception):
+    """A login that is not to be removed this way; the message says why."""
+
+
 class SchemaError(RuntimeError):
     """The database was written by a newer server than this one."""
 
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(6)}"
+
+
+def _login(row: sqlite3.Row, current_sha256: str | None) -> dict[str, Any]:
+    return {
+        "login_id": row["login_id"],
+        "client_name": row["client_name"],
+        "role": "studio" if row["studio"] else "node",
+        "member_id": row["member_id"],
+        "created_at": row["created_at"],
+        "last_used": row["last_used"],
+        "current": row["token_sha256"] == current_sha256,
+    }
 
 
 class Coordinator(Ownership):
@@ -169,10 +192,17 @@ class Coordinator(Ownership):
         for work; the pairing it runs under and what the machine reported; a pairing's pause and
         role (NULL: from before roles, it keeps every right); every agent given a task and who
         made its result; the size of each output and a job's declared inputs (RFC-0022); whose a
-        pairing, a job and a task are (RFC-0021)."""
+        pairing, a job and a task are (RFC-0021); an id a login is named by that says nothing of
+        its token, and when it was last used."""
         added = {
             "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT"),
-            "tokens": ("paused INTEGER DEFAULT 0", "role TEXT", "member_id TEXT"),
+            "tokens": (
+                "paused INTEGER DEFAULT 0",
+                "role TEXT",
+                "member_id TEXT",
+                "login_id TEXT",
+                "last_used REAL",
+            ),
             "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT", "member_id TEXT"),
             "jobs": ("inventory TEXT", "member_id TEXT"),
         }
@@ -183,6 +213,11 @@ class Coordinator(Ownership):
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         with self._db:
             self._migrate_members()
+            unnamed = self._db.execute("SELECT token_sha256 FROM tokens WHERE login_id IS NULL")
+            self._db.executemany(
+                "UPDATE tokens SET login_id=? WHERE token_sha256=?",
+                [(new_login_id(), r["token_sha256"]) for r in unnamed.fetchall()],
+            )
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
             )
@@ -203,10 +238,82 @@ class Coordinator(Ownership):
         """A pairing made on the server's own machine: a Studio's is the owner's."""
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id)"
-                " VALUES (?,?,?,?,?)",
-                (token_sha256, client_name, self._clock(), role, None if role == "node" else OWNER),
+                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id,"
+                " login_id) VALUES (?,?,?,?,?,?)",
+                (
+                    token_sha256,
+                    client_name,
+                    self._clock(),
+                    role,
+                    None if role == "node" else OWNER,
+                    new_login_id(),
+                ),
             )
+
+    def is_studio_login(self, token_sha256: str, member_id: str) -> bool:
+        with self._lock:
+            return bool(
+                self._db.execute(
+                    "SELECT 1 FROM tokens t WHERE t.token_sha256=? AND t.member_id=?"  # noqa: S608
+                    f" AND {STUDIO_LOGIN}",
+                    (token_sha256, member_id),
+                ).fetchone()
+            )
+
+    def retire_replaced(self, old_sha256: str, new_sha256: str) -> bool:
+        """End the Studio login that another of the same member stands in for."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT member_id FROM tokens WHERE token_sha256=?", (new_sha256,)
+            ).fetchone()
+            if row is None or old_sha256 == new_sha256:
+                return False
+            member = row["member_id"]
+            if not self.is_studio_login(new_sha256, member):
+                return False
+            if not self.is_studio_login(old_sha256, member):
+                return False
+            self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (old_sha256,))
+            return True
+
+    def logins(self, current_sha256: str | None = None) -> list[dict[str, Any]]:
+        """The owner's Studios' logins and the nodes'. A member's are only counted."""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT t.*, {STUDIO_LOGIN} AS studio FROM tokens t"  # noqa: S608
+                " WHERE t.member_id IS NULL OR t.member_id=? ORDER BY t.created_at, t.rowid",
+                (OWNER,),
+            ).fetchall()
+        return [_login(r, current_sha256) for r in rows]
+
+    def login_counts(self) -> dict[str, int]:
+        """How many Studio logins each member holds."""
+        with self._lock:
+            return dict(
+                self._db.execute(
+                    "SELECT t.member_id, COUNT(*) FROM tokens t"  # noqa: S608
+                    f" WHERE t.member_id IS NOT NULL AND {STUDIO_LOGIN} GROUP BY t.member_id"
+                ).fetchall()
+            )
+
+    def remove_login(self, login_id: str, current_sha256: str | None = None) -> bool:
+        """End one of the owner's Studio logins; False for an id the owner is not shown."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                f"SELECT t.token_sha256, t.member_id, {STUDIO_LOGIN} AS studio"  # noqa: S608
+                " FROM tokens t WHERE t.login_id=?",
+                (login_id,),
+            ).fetchone()
+            if row is None or row["member_id"] not in (None, OWNER):
+                return False
+            if row["token_sha256"] == current_sha256:
+                raise LoginError("this is the login you are using")
+            if not row["studio"]:
+                raise LoginError("a render node's login: unpair the node on the Render nodes page")
+            if self.login_counts().get(OWNER, 0) <= 1:
+                raise LoginError("the owner's last Studio login stays")
+            self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (row["token_sha256"],))
+            return True
 
     # agents
 

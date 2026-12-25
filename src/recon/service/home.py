@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import IO
 
 from recon.project import layout
+from recon.project.moves import durable_write
 from recon.project.store import atomic_write, projects_root, workflow_ref
 
 MAX_NAME_CHARS = 200
@@ -254,6 +255,13 @@ class Catalogs:
             )
         if any(same_folder(Path(e["path"]), folder) for e in entries):
             return
+        # The start command still names a folder a catalog was moved from: it is not a new one.
+        if str(folder) in data.get("moved_from", {}):
+            now = data["moved_from"][str(folder)]
+            self.warnings.append(
+                f"the catalog in {folder} was moved to {now}: start with --projects-dir {now}"
+            )
+            return
         self._check_home(folder)
         if not folder.is_dir():
             self.warnings.append(f"{folder} is not there: it is not added to the catalogs")
@@ -289,6 +297,19 @@ class Catalogs:
             self._save(data)
             return self._catalog(entry)
 
+    def relocate(self, catalog_id: str, old: Path, new: Path) -> None:
+        """A moved catalog's folder, recorded durably: the move removes the old one next."""
+        with self._lock:
+            data = self._load()
+            self._find(data, catalog_id)["path"] = str(new)
+            moved = data.setdefault("moved_from", {})
+            moved.pop(str(new), None)
+            moved.update({was: str(new) for was, now in moved.items() if now == str(old)})
+            moved[str(old)] = str(new)
+            if data.get("migrated_from") == str(old):
+                data["migrated_from"] = str(new)
+            durable_write(self.file, json.dumps(data, indent=2).encode())
+
     def create(self, name: str, path: str | None = None) -> Catalog:
         """A new, empty catalog, or a catalog folder taken into the list."""
         name = _name(name)
@@ -307,6 +328,7 @@ class Catalogs:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise CatalogError(f"{folder} cannot be used: {exc.strerror}") from exc
+            data.get("moved_from", {}).pop(str(folder), None)
             entry = self._entry(data, name, folder)
             self._save(data)
             return self._catalog(entry)
@@ -360,6 +382,31 @@ class Catalogs:
             self._save(data)
         return gone
 
+    def delete_preview(self, catalog_id: str) -> dict:
+        """What deleting the catalog with its files would delete, and what it would leave."""
+        with self._lock:
+            data = self._load()
+            entry = self._find(data, catalog_id)
+            folder = Path(entry["path"])
+            gone: dict[str, list[dict]] = {"deleted": [], "left_behind": []}
+            folders = []
+            if folder.is_dir():
+                size = 0
+                for found in sorted(folder.iterdir()):
+                    if _deletable(found):
+                        size += _size(found)
+                    else:
+                        gone["left_behind"].append(
+                            {"path": str(found), "why": "not Recce's: it stays"}
+                        )
+                folders.append({"path": str(folder), "bytes": size, "state": "ok"})
+                for tree in self._trees(data, entry, folder, gone):
+                    size = next(d["bytes"] for d in gone["deleted"] if d["path"] == str(tree))
+                    folders.append({"path": str(tree), "bytes": size, "state": "ok"})
+            else:
+                folders.append({"path": str(folder), "bytes": None, "state": "missing"})
+            return {"folders": folders, "left_behind": gone["left_behind"]}
+
     def _trees(self, data: dict, entry: dict, folder: Path, gone: dict) -> list[Path]:
         """The catalog's own folders in other locations, listed with their sizes before any
         goes. One that is another catalog's, or whose disk is away, is left and said so."""
@@ -403,6 +450,15 @@ def _bytes(folder: Path) -> int:
             with contextlib.suppress(OSError):
                 total += os.lstat(os.path.join(where, name)).st_size
     return total
+
+
+def _size(entry: Path) -> int:
+    if entry.is_dir() and not entry.is_symlink():
+        return _bytes(entry)
+    try:
+        return entry.lstat().st_size
+    except OSError:
+        return 0
 
 
 def _delete(folder: Path) -> None:

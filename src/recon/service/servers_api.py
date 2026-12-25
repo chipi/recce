@@ -7,6 +7,7 @@ token, and a server's refusal is passed on in its own words.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,8 @@ from recon.service import nodes as nodes_mod
 from recon.service.network import is_loopback_host
 from recon.service.tls import TlsIdentity
 from recon.tlspin import forget_turned, server_client
+
+log = logging.getLogger("recon.service")
 
 INVITATION_PREFIX = "recce-invite:v1:"
 # A dead server must not hold a page that lists several: (connect, read, write, pool) seconds.
@@ -100,6 +103,18 @@ def parse_invitation(line: str) -> tuple[str, str, str]:
         )
     at, pin = servers.address(at, pin)
     return at, code, pin
+
+
+def replaced_by(old: dict | None, server: str, pin: str) -> str | None:
+    """The token a new link at the same place retires, when it may be sent there: never in the
+    clear where it went encrypted, never to another key than the one it is pinned to."""
+    if old is None:
+        return None
+    if old["server"].startswith("https://") and not server.startswith("https://"):
+        return None
+    if old["pin"] and old["pin"] != pin:
+        return None
+    return old["token"]
 
 
 def view(home: Path, entry: dict) -> dict:
@@ -273,14 +288,24 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
         except servers.LinkError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    def retire(entry: dict, token: str) -> None:
+        """The link stands whatever the answer: a login left behind is in the server's list."""
+        try:
+            links.relay(entry, "POST", "logins/replace", json={"replaces": token})
+        except HTTPException as exc:
+            log.warning("%s keeps the login this link replaced: %s", entry["label"], exc.detail)
+
     def link_by_token(body: LinkBody, make_default: bool) -> dict:
         server, pin = address_of(body.server, body.pin)
         linkable(server)
-        new = servers.at_place(home, server) is None
+        old = servers.at_place(home, server)
         entry = servers.add(home, server, body.token.strip(), pin, label=body.label.strip(),
                             make_default=make_default)  # fmt: skip
         said = links.probe(entry)
-        if new and not body.label.strip() and said["name"]:
+        was = replaced_by(old, server, pin)
+        if was and was != entry["token"] and said["reachable"] and not said["warning"]:
+            retire(entry, was)
+        if old is None and not body.label.strip() and said["name"]:
             entry = servers.name(home, entry["id"], said["name"]) or entry
         return view(home, entry) | said
 
@@ -290,6 +315,11 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
         try:
             with server_client(server, pin, timeout=10) as client:
                 r = client.post(f"{server}/server/v1/{path}", json=body)
+                # The old login is not one this code replaces (removed already, most often): the
+                # code is unspent.
+                if r.status_code == 409 and "replaces" in body:
+                    body = {k: v for k, v in body.items() if k != "replaces"}
+                    r = client.post(f"{server}/server/v1/{path}", json=body)
             if r.status_code != 200:
                 raise HTTPException(422, f"the server refused the code: {_sentence(r)}")
             answer = r.json()
@@ -321,15 +351,17 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
                 " prints it beside the code",
             )
         linkable(server)
-        answer = redeem(server, pin, "pair",
-                        {"code": body.code.strip(), "client_name": studio_name[:128]})  # fmt: skip
+        known = servers.at_place(home, server)
+        sent = {"code": body.code.strip(), "client_name": studio_name[:128]}
+        if was := replaced_by(known, server, pin):
+            sent["replaces"] = was
+        answer = redeem(server, pin, "pair", sent)
         if answer.get("role") != "studio":
             raise HTTPException(
                 422,
                 "this code pairs a render node, not a Studio: make one with "
                 "`recon server pair-code --studio`",
             )
-        known = servers.at_place(home, server)
         entry = servers.add(home, server, answer["token"], pin, label=body.label.strip())
         if not known and not body.label.strip() and answer.get("server_name"):
             entry = servers.name(home, entry["id"], _text(answer["server_name"])) or entry
@@ -448,6 +480,14 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     def member_remove(server_id: str, member_id: str, confirm: str = "") -> dict:
         path = f"members/{segment(member_id)}"
         return links.relay(as_owner(server_id), "DELETE", path, params={"confirm": confirm})
+
+    @api.get("/servers/{server_id}/logins", dependencies=owner)
+    def logins(server_id: str) -> list:
+        return links.relay(as_owner(server_id), "GET", "logins")
+
+    @api.delete("/servers/{server_id}/logins/{login_id}", dependencies=owner)
+    def login_remove(server_id: str, login_id: str) -> dict:
+        return links.relay(as_owner(server_id), "DELETE", f"logins/{segment(login_id)}")
 
     @api.get("/servers/{server_id}/me", dependencies=owner)
     def me(server_id: str) -> dict:

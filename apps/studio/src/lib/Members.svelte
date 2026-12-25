@@ -1,10 +1,12 @@
 <script lang="ts">
-  // The server's owner sees its members and removes one, by typing their name.
+  // The server's owner sees its members and removes one, by typing their name, and the Studios
+  // that hold the owner's own login.
   import { onMount } from 'svelte';
   import { api, type Deleted, type Member } from './api.ts';
   import { when } from './stats.ts';
   import { deletedWords } from './servers.ts';
   import Dialog from './ui/Dialog.svelte';
+  import Logins from './Logins.svelte';
   import Icon from './Icon.svelte';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
 
@@ -61,6 +63,7 @@
       {/each}
     </ul>
   {/if}
+  <Logins {server} />
 </section>
 
 {#if asking}

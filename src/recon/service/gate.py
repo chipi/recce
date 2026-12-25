@@ -17,8 +17,10 @@ from starlette.routing import compile_path
 from recon import limits
 from recon.project import layout
 from recon.service.auth import ROUTES, Auth
+from recon.service.moving import Quiet
 
 _API = "/api/"
+_PROJECTS = "/api/v1/projects"
 _CATCH_ALL = "/{path:path}"
 _PHOTOGRAPHS = {
     "/api/v1/projects/{project_id}/runs/{run_id}/photos",
@@ -39,8 +41,11 @@ class _TooLarge(HTTPException):
 
 
 class Gate:
-    def __init__(self, app, api: FastAPI, auth: Auth, catalog_root: Callable[[], Path]) -> None:
+    def __init__(
+        self, app, api: FastAPI, auth: Auth, catalog_root: Callable[[], Path], quiet: Quiet
+    ) -> None:
         self.app, self.api, self.auth, self.catalog_root = app, api, auth, catalog_root
+        self.quiet = quiet
 
     def _route(self, method: str, path: str) -> str | None:
         """The template of the route that will answer, as Starlette matches them: in order."""
@@ -129,4 +134,22 @@ class Gate:
                     raise _TooLarge
             return message
 
-        await self.app(scope, counted, send)
+        # A move waits for the requests in its catalog and refuses new ones; an event stream
+        # reads no file and never ends, so it is not waited for.
+        if template is None or not template.startswith(_PROJECTS):
+            return await self.app(scope, counted, send)
+        await self._in_catalog(template, scope, counted, send)
+
+    async def _in_catalog(self, template: str, scope, receive, send) -> None:
+        root = self.catalog_root()
+        counts = not template.endswith("/events")
+        held = self.quiet.enter(root, template) if counts else self.quiet.blocked(root)
+        if held:
+            move_id, why = held
+            answer = JSONResponse({"detail": why, "move": move_id}, 503, {"Connection": "close"})
+            return await answer(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if counts:
+                self.quiet.leave(root, template)
