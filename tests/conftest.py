@@ -29,3 +29,26 @@ def studio_home_under_tmp(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
     monkeypatch.setenv("RECCE_PROJECTS_DIR", str(tmp_path / "env-projects"))
     return home
+
+
+# The long sweeps (every step of a move, seeded sequences): `make test` runs them with the rest;
+# CI runs `-m "not deep"` and `-m deep` side by side, so each test is in exactly one job.
+DEEP = frozenset(
+    {
+        "tests/project/test_moves.py",
+        "tests/project/test_moves_away.py",
+        "tests/service/test_intake_model.py",
+        "tests/service/test_storage.py",
+        "tests/service/test_storage_away.py",
+        "tests/service/test_storage_model.py",
+        "tests/service/test_storage_recovery.py",
+        "tests/service/test_storage_stuck.py",
+    }
+)
+
+
+def pytest_collection_modifyitems(config, items):
+    root = Path(str(config.rootpath))
+    for item in items:
+        if Path(str(item.path)).relative_to(root).as_posix() in DEEP:
+            item.add_marker(pytest.mark.deep)

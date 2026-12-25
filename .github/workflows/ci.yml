@@ -35,8 +35,9 @@ jobs:
       - name: Lint
         run: make lint
 
+      # The long sweeps run beside this job, in `deep`: every test is in exactly one of the two.
       - name: Test
-        run: make test
+        run: make test-fast
 
       - name: Studio UI
         run: make ui
@@ -46,3 +47,25 @@ jobs:
 
       - name: Docs checks
         run: make docs-check
+
+  deep:
+    name: deep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libgomp1
+
+      - name: Python environment
+        run: uv sync --all-groups
+
+      # The long sweeps of storage moves and intake recovery.
+      - name: Test (deep)
+        run: make test-deep
+

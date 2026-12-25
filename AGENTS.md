@@ -83,7 +83,8 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make setup` | `uv sync --all-groups`, and `npm ci` for the Studio UI |
 | `make lint` | `ruff check` and `ruff format --check` |
 | `make format` | Applies ruff formatting and safe fixes |
-| `make test` | `pytest` |
+| `make test` | `pytest`, every test |
+| `make test-fast`, `make test-deep` | The two halves CI runs side by side: all but the long sweeps of storage moves and intake recovery, and those sweeps (the `deep` marker, set in `tests/conftest.py`) |
 | `make ui` | The Studio UI: `svelte-check`, then `node --test` on `apps/studio/tests` |
 | `make docs` | `mkdocs build --strict` into `site/` |
 | `make docs-serve` | Live-reload docs at `http://127.0.0.1:8000` |
@@ -92,7 +93,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
 | `make clean` | Removes caches and build output |
 
-Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`, job `ci`) runs the same steps. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
+Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`) runs the same steps in two jobs: `ci` (with `make test-fast`) and `deep` (`make test-deep`). A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 
 ## Secrets
 

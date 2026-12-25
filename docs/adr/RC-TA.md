@@ -1574,7 +1574,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
-| §stack/gate | The gate | `make check`: ruff, pytest, `make ui` (svelte-check and `node --test`), strict mkdocs build, `scripts/check_docs.sh` | AGENTS.md | Built |
+| §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check and `node --test`), strict mkdocs build, `scripts/check_docs.sh` | AGENTS.md | Built |
 
 ## Map
 

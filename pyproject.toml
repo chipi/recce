@@ -85,6 +85,7 @@ markers = [
     "unit: pure-logic tests, no I/O (fast)",
     "integration: tests touching the filesystem or external processes",
     "slow: tests that need datasets or GPUs; skipped unless selected",
+    "deep: the long sweeps of storage moves and intake recovery; CI runs them in a job of their own",
 ]
 
 [tool.coverage.run]
