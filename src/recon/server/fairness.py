@@ -39,14 +39,15 @@ class Queueing:
             self._db.execute("INSERT OR REPLACE INTO meta VALUES ('queue', ?)", (said,))
 
     def set_member_limits(self, member_id: str, changes: dict[str, Any]) -> bool:
-        """`weight` and `max_running_jobs` (None: no cap), those given; False for no member."""
+        """`weight`, `max_running_jobs` (None: no cap), `max_stored_gb` and `max_open_jobs` (None:
+        the server's default), those given; False for no member."""
         with self._lock, self._db:
             found = self._db.execute(
                 "SELECT 1 FROM members WHERE member_id=? AND removed_at IS NULL", (member_id,)
             ).fetchone()
             if found is None:
                 return False
-            for column in ("weight", "max_running_jobs"):
+            for column in ("weight", "max_running_jobs", "max_stored_gb", "max_open_jobs"):
                 if column in changes:
                     self._db.execute(
                         f"UPDATE members SET {column}=? WHERE member_id=?",  # noqa: S608

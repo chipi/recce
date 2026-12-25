@@ -53,10 +53,18 @@ deleted. The sending screen shows one tile per video with its length and the byt
 
 The body is the phone's copy of the video. It is kept, apart from the send (`send/videos/`, listed in
 `send/videos.json`), until the Studio has answered with the phone's own SHA-256 and every run that takes its
-frames says `done`. The line reads "2 videos sent · the Studio is taking frames" until then, and
-"2 videos · 312 frames kept" after. A lost upload (404), a stopped send or a failed run keeps the copy; Cancel
+frames says `done` or `done_short`. The line reads "2 videos sent · the Studio is taking frames" until then, and
+"2 videos · 312 frames kept" after; a video that breaks off reads "1 video · 212 frames kept · the video ends
+early at 0:41 of 1:10". A run that is `cancelled` or `failed` leaves the video at the Studio, which can take its
+frames again; the phone says "The Studio has the video; its frames were not taken", with the reason, and sends
+nothing by itself. A lost upload (404), a stopped send, a video the Studio rejects or a failed run keeps the copy; Cancel
 removes the copies of videos not yet sent. Settings, "On this phone", counts the copies the Studio has not
 confirmed and deletes them on request. The app asks for them again when it comes to the front.
+
+The app deletes no original. It reads a library item without Photos permission, so it cannot delete one, and it
+opens a file in Files or on a card for reading only. What it removes is its own: the scratch copy of a library
+item once the body is written, and the body, a photograph's when the file's answer settles it and a video's
+under the rule above.
 
 **What goes on in the background, and what does not.** The background uploader sends only bodies that are
 already on disk, and writing one needs the app running. So the app prepares ahead: as many bodies as fit in 2 GB
@@ -95,6 +103,12 @@ and why the RAW original could not be read.
 - A file the Studio answers 422 `hash_mismatch` or `size_mismatch` to is sent three more times, then counted as
   "damaged in transit".
 - A file over 200 MB (413) or one the Studio refuses is left out, and the rest go.
+- A file the Studio finds it cannot read when it finishes the upload is `rejected` in the answer's `items`. The
+  result says so with the Studio's reason and that the Studio keeps it.
+- A file that arrives while the upload is being finished (409) is not a refused file: nothing more is sent, and
+  the finish's answer says what the Studio holds.
+- An upload belongs to the token that opened it. A phone paired again mid-send ends the send, says why, and the
+  person sends again.
 - A lost connection, a full disk (507), an unavailable Studio (503) or a lost pairing (401) stops the send.
 - Cancel calls off the system's tasks and finishes with what arrived.
 - When a file did not go, for any of these reasons or because the phone cannot read it, the app finishes with
@@ -107,7 +121,7 @@ The result is a headline and one line, and claims no more than the Studio confir
 `items`, they are the account of what was not sent. The headline counts what the
 Studio imported (what it received, until the import is counted); the line says what was not sent, grouped by
 reason, and what the Studio did not store (already in the project, unreadable, failed). The counts come from the
-import's runs (`GET /projects/{id}`), read once a second for up to a minute after the finish
+import's runs (`GET /projects/{id}`), read once a second for a minute after the finish (a Studio that does not answer, as while it restarts, is waited for and uses up none of that), and again each time the app comes to the front until they are counted
 (`Sources/UploadReport.swift`). The screen stays on only while the app is preparing files in front.
 
 **The coverage veil** draws ARKit's LiDAR mesh (`sceneReconstruction = .mesh`) over the camera: shaded where no

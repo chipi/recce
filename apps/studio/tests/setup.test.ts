@@ -63,3 +63,9 @@ test('an address that only its own machine reaches is told apart', () => {
   assert.ok(onlyHere('http://localhost:8710'));
   assert.ok(!onlyHere('https://studio.example.net:8710'));
 });
+
+test('the summary says where the catalog is', () => {
+  const chosen = view(null, { catalog: 'done' });
+  chosen.steps[0].detail = '/disk/mine';
+  assert.equal(summaryLines(chosen)[0].detail, 'Your catalog is at /disk/mine');
+});

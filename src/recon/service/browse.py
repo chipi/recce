@@ -20,9 +20,14 @@ from pathlib import Path
 
 from PIL import ExifTags, Image, ImageOps
 
-from recon import develop, limits, video
+from recon import decode, develop, limits, video
 from recon.safe import UnsafeNameError, resolve_within
-from recon.service.importing import IMPORT_SUFFIXES, SYSTEM_FOLDERS, embedded_preview
+from recon.service.importing import (
+    IMPORT_SUFFIXES,
+    SYSTEM_FOLDERS,
+    embedded_preview,
+    left_out,
+)
 
 # What macOS asks a person about before an app reads it; counting them unasked would raise the
 # question behind a page that only lists places.
@@ -45,6 +50,11 @@ _SYSTEM_VOLUMES = frozenset(
 CARD_TTL_S = 30.0
 THUMB_PX = 192
 THUMB_CACHE = 300
+
+
+def _others(count: int) -> dict:
+    """The count of what is not supported, said only when there is some."""
+    return {"not_supported": count} if count else {}
 
 
 class NotAPlaceError(ValueError):
@@ -341,14 +351,18 @@ class Places:
 
     def _entries(
         self, folder: Path, skip: Callable[[Path], bool]
-    ) -> Iterator[tuple[str, Path, bool]]:
-        """(name, path, is a folder) of what may be shown: folders, photographs and videos."""
+    ) -> Iterator[tuple[str, Path, bool | None]]:
+        """(name, path, is a folder) of what may be shown: folders, photographs and videos; with
+        None what looks like one of those and is not taken, to be counted."""
         with os.scandir(folder) as found:
             for entry in found:
-                if entry.name.startswith(".") or entry.is_symlink():
-                    continue
                 path = Path(entry.path)
-                if entry.is_dir(follow_symlinks=False):
+                folder_like = entry.is_dir(follow_symlinks=False)
+                if not folder_like and left_out(path, entry.is_symlink()):
+                    yield entry.name, path, None
+                elif entry.name.startswith(".") or entry.is_symlink():
+                    continue
+                elif folder_like:
                     if not skip(path):
                         yield entry.name, path, True
                 elif entry.is_file(follow_symlinks=False):
@@ -358,7 +372,7 @@ class Places:
     def count(self, folder: Path, skip: Callable[[Path], bool], budget: _Budget) -> dict:
         """The photographs and videos in a folder and every folder under it, as far as the
         budget goes."""
-        photographs = raw = videos = 0
+        photographs = raw = videos = others = 0
         complete = True
         todo = [folder]
         while todo and complete:
@@ -371,7 +385,9 @@ class Places:
                     if not budget.spend():
                         complete = False
                         break
-                    if is_folder:
+                    if is_folder is None:
+                        others += 1
+                    elif is_folder:
                         todo.append(path)
                     elif video.is_video(path):
                         videos += 1
@@ -384,13 +400,21 @@ class Places:
             "photographs": photographs,
             "raw": raw,
             "videos": videos,
+            **_others(others),
             "complete": complete and not todo,
         }
 
     def _listing(self, root: Root, path: Path) -> dict:
         skip = self.skipper(root)
         folders, files = [], []
-        for name, found, is_folder in self._entries(path, skip):
+        others, cut = 0, False
+        for seen, (name, found, is_folder) in enumerate(self._entries(path, skip)):
+            if seen >= limits.LISTED_ENTRIES:
+                cut = True
+                break
+            if is_folder is None:
+                others += 1
+                continue
             (folders if is_folder else files).append((name, found))
         folders.sort(key=lambda f: (f[0].casefold(), f[0]))
         files.sort(key=lambda f: (f[0].casefold(), f[0]))
@@ -405,14 +429,16 @@ class Places:
             "photographs": len(files),
             "raw": sum(develop.is_raw(f) for _, f in files),
             "videos": len(moving),
+            **_others(others),
         }
-        truncated = len(folders) > MAX_FOLDERS
+        truncated = cut or len(folders) > MAX_FOLDERS
         return {
             "here": here,
             "under": {
                 "photographs": here["photographs"] + sum(r["photographs"] for r in rows),
                 "raw": here["raw"] + sum(r["raw"] for r in rows),
                 "videos": here["videos"] + sum(r["videos"] for r in rows),
+                **_others(others + sum(r.get("not_supported", 0) for r in rows)),
                 "complete": not truncated and all(r["complete"] for r in rows),
             },
             "folders": rows,
@@ -474,7 +500,9 @@ class Places:
             except OSError:
                 continue
             files = [
-                path for _, path, is_folder in entries if not is_folder and not video.is_video(path)
+                path
+                for _, path, is_folder in entries
+                if is_folder is False and not video.is_video(path)
             ]
             if files:
                 return min(files, key=develop.is_raw)
@@ -547,9 +575,22 @@ class Places:
 
 def camera_of(path: Path) -> str | None:
     """The camera's make and model from a photograph's EXIF."""
+    try:
+        return decode.call(read_camera, path)
+    except (decode.DecodeError, OSError):
+        return None
+
+
+def read_camera(path: str) -> str | None:
+    """`camera_of` in the decode worker."""
+    path = Path(path)
 
     def read(source) -> str | None:
+        held = source.getvalue() if isinstance(source, io.BytesIO) else source
+        if limits.png_without_exif(held):
+            return None
         try:
+            limits.check_pixels(held)
             with Image.open(source) as im:
                 exif = im.getexif()
         except Exception:  # any decoder error means there is no EXIF to read
@@ -601,21 +642,30 @@ class Thumbnails:
     @staticmethod
     def _make(path: Path) -> bytes | None:
         try:
-            source: Path | io.BytesIO = path
-            if develop.is_raw(path):
-                preview = embedded_preview(path)
-                if preview is None:
-                    return None
-                limits.check_pixels(preview, what="the preview")
-                source = io.BytesIO(preview)
-            else:
-                limits.check_pixels(path, what="the photograph")
-            with Image.open(source) as im:
-                im.draft("RGB", (THUMB_PX, THUMB_PX))
-                small = ImageOps.exif_transpose(im).convert("RGB")
-            small.thumbnail((THUMB_PX, THUMB_PX))
-            out = io.BytesIO()
-            small.save(out, "JPEG", quality=80)
-        except Exception:  # decoders and LibRaw share no base class
+            return decode.call(make_thumbnail, path, limits.IMAGE_PIXELS)
+        except (decode.DecodeError, OSError):
             return None
-        return out.getvalue()
+
+
+def make_thumbnail(path: str, most_pixels: int) -> bytes | None:
+    """A browsed file's small JPEG, in the decode worker: the file is in no project yet."""
+    path = Path(path)
+    try:
+        source: Path | io.BytesIO = path
+        if develop.is_raw(path):
+            preview = embedded_preview(path)
+            if preview is None:
+                return None
+            limits.check_pixels(preview, what="the preview", most=most_pixels)
+            source = io.BytesIO(preview)
+        else:
+            limits.check_pixels(path, what="the photograph", most=most_pixels)
+        with Image.open(source) as im:
+            im.draft("RGB", (THUMB_PX, THUMB_PX))
+            small = ImageOps.exif_transpose(im).convert("RGB")
+        small.thumbnail((THUMB_PX, THUMB_PX))
+        out = io.BytesIO()
+        small.save(out, "JPEG", quality=80)
+    except Exception:  # decoders and LibRaw share no base class
+        return None
+    return out.getvalue()

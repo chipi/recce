@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import re
+import secrets
 import socket
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -43,6 +45,7 @@ from .members import OWNER
 from .store import BlobStore
 
 LOOPBACK = "127.0.0.1"
+_UPGRADE_CODE_S = 30 * 60  # for the code `tls --enable` leaves for after the restart
 
 
 def _socket(host: str, port: int) -> socket.socket:
@@ -90,6 +93,49 @@ def tls_identity(root: Path, host: str, no_tls: bool) -> TlsIdentity | None:
     return _identity(root, host)
 
 
+def _keep_private(root: Path) -> None:
+    """The data folder holds the key, the pairings' hashes and members' photographs."""
+    if not root.exists():
+        root.mkdir(parents=True, mode=0o700)
+        root.chmod(0o700)
+    elif root.stat().st_mode & 0o077:
+        try:
+            root.chmod(0o700)
+        except OSError as exc:
+            print(f"recce-server: warning: {root} is readable by others: {exc}", file=sys.stderr)
+        else:
+            print(f"recce-server: {root} was readable by others: its mode is now 0700", flush=True)
+
+
+def _served(root: Path) -> str:
+    """What the server of this folder last served. A folder from before that was recorded is taken
+    by its certificate, so that updating a server already on TLS ends nobody's login."""
+    db = root / "server.sqlite"
+    if db.is_file():
+        with closing(sqlite3.connect(db)) as con:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
+                if row := con.execute("SELECT value FROM meta WHERE key='served'").fetchone():
+                    return row[0]
+    return "https" if (root / "tls" / "cert.pem").is_file() else "http"
+
+
+def _retire_plain_logins(coord: Coordinator) -> None:
+    """Every token there is was sent in the clear at least once, or may have been: all end, and
+    the owner's Studio pairs again with the code printed here."""
+    if not (retired := coord.retire_all_logins()):
+        return
+    code = f"{secrets.randbelow(10**6):06d}"
+    coord.keep_pairing_code(code, "studio", _UPGRADE_CODE_S)
+    print(
+        f"retired {retired} logins: every node, Studio and member's Studio has to pair or join"
+        " again (members: Members → New invitation for this member…)"
+    )
+    print(
+        f"for your own Studio, once it serves TLS: pairing code {code} (once, within"
+        f" {_UPGRADE_CODE_S // 60} min; later: `recon server pair-code --studio`)"
+    )
+
+
 def tls(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="recon server tls")
     p.add_argument("--enable", action="store_true", help="make the certificate; restart to use")
@@ -101,7 +147,17 @@ def tls(argv: list[str]) -> int:
         if not root.is_dir():
             print(f"no server data folder at {root}", file=sys.stderr)
             return 1
+        was = _served(root)
         print(f"certificate pin: {_identity(root, args.host).pin}")
+        if was == "https":
+            print("it served TLS already: no login is touched")
+            return 0
+        if (root / "server.sqlite").is_file():
+            _backup(root)
+            coord = Coordinator(root / "server.sqlite", time.time)
+            _retire_plain_logins(coord)
+            # Still `http`: what pairs before the restart is in the clear too, and ends at it.
+            coord.note_served(was)
         print("restart the server to serve TLS, then pair each node and link each Studio again")
         return 0
     cert = root / "tls" / "cert.pem"
@@ -403,8 +459,11 @@ def do_update(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="recon server update")
     p.add_argument("--from", dest="source", required=True, help="a Studio or Recce server's URL")
     p.add_argument("--pin", default="", help="that source's certificate pin, sha256/...")
+    p.add_argument(
+        "--insecure", action="store_true", help="take the build over plain HTTP, unprotected"
+    )
     args = p.parse_args(argv)
-    print(update.update(args.source, args.pin))
+    print(update.update(args.source, args.pin, args.insecure))
     return 0
 
 
@@ -445,8 +504,14 @@ def main(argv: list[str] | None = None) -> int:
     # A photograph's size is read from its header to place a task; HEIC needs its plug-in.
     limits.register_heif()
     try:
+        _keep_private(root)
         _backup(root)
+        was = _served(root)
         identity = tls_identity(root, args.host, args.no_tls)
+        coord = Coordinator(root / "server.sqlite", time.time)
+        if was == "http" and identity:
+            _retire_plain_logins(coord)
+        coord.note_served("https" if identity else "http")
         if identity:
             kwargs |= {"tls_cert": identity.cert_path, "tls_key": identity.key_path}
             ssl_files = {

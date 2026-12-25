@@ -216,6 +216,8 @@ struct SendRecord: Codable, Equatable {
     var imported = UploadReport.Import.pending
     /// When the latest files were answered for, with the app in front; for the rate.
     var recent: [Date] = []
+    /// The SHA-256 of the token that opened the upload: the Studio takes nothing for it under another.
+    var owner: String?
 
     var isDone: Bool { outcome != nil }
     /// A send holds photographs or videos, never both.
@@ -297,6 +299,13 @@ struct SendRecord: Codable, Equatable {
                             now: Date) -> Bool {
         guard task.sendID == id, !isDone, let item = item(task.index), !item.state.isFinal,
               item.state != .waiting else { return false }
+        // The upload is being finished and takes nothing more: no file is at fault, and the finish's answer
+        // says what it holds.
+        if case .answer(409, _) = result {
+            guard task.serial == item.serial else { return false }
+            drop(.missing)
+            return true
+        }
         var outcome = ItemOutcome.of(result, name: item.name, attempts: item.attempts, policy: policy)
         if item.video == true {
             if case .answer(404, let data) = result, StudioClient.isMissingRoute(data) {

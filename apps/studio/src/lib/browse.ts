@@ -2,7 +2,7 @@
 import type { ImportPlace } from './api.ts';
 
 export type At = { root: string; rel: string };
-type Counted = { photographs: number; raw: number; videos?: number; complete?: boolean };
+type Counted = { photographs: number; raw: number; videos?: number; not_supported?: number; complete?: boolean };
 
 export const LAST_KEY = 'recce.studio.import.last';
 
@@ -51,12 +51,13 @@ export function crumbs(rootLabel: string, rel: string): { label: string; rel: st
 export const join = (rel: string, name: string) => (rel ? `${rel}/${name}` : name);
 
 /** A folder's photographs and videos in words. "+" where the count stopped short. */
-export function countText({ photographs, raw, videos = 0, complete = true }: Counted): string {
-  if (!photographs && !videos) return complete ? 'no photographs' : 'not counted';
+export function countText({ photographs, raw, videos = 0, not_supported = 0, complete = true }: Counted): string {
+  const others = not_supported ? `${not_supported}${complete ? '' : '+'} not supported` : '';
+  if (!photographs && !videos) return [complete ? 'no photographs' : 'not counted', others].filter(Boolean).join(', ');
   const more = complete ? '' : '+';
   const other = photographs - raw;
   const clips = videos ? `${videos}${more} ${videos === 1 && complete ? 'video' : 'videos'}` : '';
-  return [other ? `${other}${more} JPEG` : '', raw ? `${raw}${more} RAW` : '', clips].filter(Boolean).join(', ');
+  return [other ? `${other}${more} JPEG` : '', raw ? `${raw}${more} RAW` : '', clips, others].filter(Boolean).join(', ');
 }
 
 export function addText(n: number, complete = true, videos = 0): string {

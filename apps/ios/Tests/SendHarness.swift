@@ -59,7 +59,7 @@ final class SendHarness {
     private(set) var transport: FakeTransport
     private(set) var coordinator: SendCoordinator!
     var inFront = true
-    private let client: StudioClient
+    var client: StudioClient
     private let window: PreparationWindow
     var free: Int64 = 1_000_000_000_000
 
@@ -76,9 +76,9 @@ final class SendHarness {
 
     private func make() -> SendCoordinator {
         let host = SendHost(isInFront: { [weak self] in self?.inFront ?? true }, freeBytes: { [weak self] in self?.free ?? 0 })
-        return SendCoordinator(store: store, transport: transport, client: { [client] in client }, host: host,
+        return SendCoordinator(store: store, transport: transport, client: { [weak self] in self?.client }, host: host,
                                policy: RetryPolicy(delays: [0, 0, 0]), window: window, delays: [0, 0, 0],
-                               checks: [0, 0], frameChecks: [0, 0])
+                               checks: [0, 0], frameChecks: [0, 0], outages: [0, 0, 0, 0, 0])
     }
 
     /// `surviving` is what the system still has of the tasks handed over before.

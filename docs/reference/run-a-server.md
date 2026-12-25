@@ -53,13 +53,23 @@ All commands are `~/.local/share/recce/server-app/recon-server <command>`.
 | Command | Does |
 |---|---|
 | `status` | The service, address, TLS and pin, schema, members, render nodes (paired and live), jobs running and queued, the blobs' size and the free space |
-| `update --from <source> [--pin P]` | Installs the source's build and restarts the service |
+| `update --from <source> [--pin P]` | Installs the source's build and restarts the service. A source on plain HTTP is taken only with `--insecure`: the download is a program this machine runs, and nothing protects it |
+| `tls --enable [--dir D]` | Turns TLS on for a server that serves plain HTTP. It ends every login and prints a pairing code for your own Studio (so does the first start with TLS after one with `--no-tls`); restart the service, then pair each node again and invite each member again |
 | `pair-code [--studio]` | A code for a render node, or with `--studio` for a Studio |
 | `logins` | Every Studio's and node's login: id, name, created, last used |
 | `logins revoke <login_id>` | Ends a Studio's login at once |
 | `uninstall` | Removes the service and the program; the data folder stays, and its path and size are printed |
 
 The log is `server.log` in the data folder.
+
+## What members may take
+
+A member stores at most 100 GB and has at most 20 unfinished jobs, unless you set other values in
+Render nodes → Members. Nothing that arrives fills the disk below 2 GiB free: uploads, shares and
+jobs are refused with a sentence until there is room.
+
+A member who lost a machine gets "New invitation for this member…" there: joining with it ends the
+old login and keeps the member's data.
 
 ## Who is logged in
 

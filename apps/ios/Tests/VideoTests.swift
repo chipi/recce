@@ -123,17 +123,39 @@ final class VideoWordsTests: XCTestCase {
     }
 
     func testOnceTheRunsAreDone() {
-        let done = report(.frames(kept: 312, videos: 2, failed: []))
+        let done = report(.frames(kept: 312, videos: 2, notes: []))
         XCTAssertEqual(done.headline(project: "Kitchen"), "2 videos · 312 frames kept")
         XCTAssertNil(done.detail)
         XCTAssertFalse(done.troubled)
     }
 
     func testAVideoTheStudioTookNothingFromIsNamed() {
-        let one = report(.frames(kept: 1, videos: 1, failed: ["b.mov: not a video that can be read"]))
+        let note = UploadReport.VideoNote(name: "b.mov", state: "refused", reason: "not a video that can be read")
+        let one = report(.frames(kept: 1, videos: 1, notes: [note]))
         XCTAssertEqual(one.headline(project: "Kitchen"), "1 video · 1 frame kept")
         XCTAssertEqual(one.detail, "No frames from b.mov: not a video that can be read.")
         XCTAssertTrue(one.troubled)
+    }
+
+    func testAVideoThatEndsEarlySaysSoOnTheEndLine() {
+        let note = UploadReport.VideoNote(name: "a.mov", state: "done_short",
+                                          reason: "the video ends early at 00:41 of 01:10")
+        let one = report(.frames(kept: 212, videos: 1, notes: [note]), received: 1, total: 1)
+        XCTAssertEqual(one.headline(project: "Kitchen"), "1 video · 212 frames kept · the video ends early at 0:41 of 1:10")
+        XCTAssertNil(one.detail)
+        XCTAssertFalse(one.troubled)
+        let two = report(.frames(kept: 500, videos: 2, notes: [note]))
+        XCTAssertEqual(two.headline(project: "Kitchen"), "2 videos · 500 frames kept")
+        XCTAssertEqual(two.detail, "a.mov: the video ends early at 0:41 of 1:10.")
+    }
+
+    func testACancelledOrFailedVideoIsSaidToBeAtTheStudio() {
+        let failed = UploadReport.VideoNote(name: "a.mov", state: "failed", reason: "the disk is too full")
+        let one = report(.frames(kept: 0, videos: 0, notes: [failed]), received: 1, total: 1)
+        XCTAssertEqual(one.detail, "The Studio has the video; its frames were not taken: the disk is too full.")
+        let cancelled = UploadReport.VideoNote(name: "b.mov", state: "cancelled")
+        let two = report(.frames(kept: 9, videos: 1, notes: [cancelled]))
+        XCTAssertEqual(two.detail, "The Studio has b.mov; its frames were not taken: cancelled on the Studio.")
     }
 
     func testALength() {
@@ -213,6 +235,128 @@ final class VideoSendTests: XCTestCase {
             default: return (500, "")
             }
         }
+    }
+
+    private func answers(finish: String, detail: @escaping () -> (Int, String)? = { (500, "") }) {
+        let sha = FrameEncoder.sha256(content)
+        VideoStub.script { path in
+            switch path {
+            case "/uploads": return (200, #"{"run_id": "r1"}"#)
+            case "/uploads/r1/videos":
+                return (200, #"{"photo_id": "a.mov", "sha256": "\#(sha)", "bytes": 1, "status": "verified"}"#)
+            case "/uploads/r1/finish": return (200, finish)
+            default: return detail()
+            }
+        }
+    }
+
+    private let oneRun = #"{"photos": 0, "runs": [{"run_id": "run-1", "video": "a.mov"}], "items": [{"index": 1, "name": "a.mov", "status": "verified"}]}"#
+
+    private func run(_ state: String, reason: String = "") -> (Int, String) {
+        (200, #"{"runs": [{"run_id": "run-1", "import": {"video": {"name": "a.mov", "state": "\#(state)", "kept": 212, "reason": "\#(reason)"}}}]}"#)
+    }
+
+    func testADoneShortRunRemovesTheCopyAndSaysWhereItEnds() async throws {
+        let short = run("done_short", reason: "the video ends early at 00:41 of 01:10")
+        answers(finish: oneRun) { short }
+        let sending = sending()
+        await sending.send([try video()])
+        XCTAssertFalse(copyExists(sending))
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"),
+                       "1 video · 212 frames kept · the video ends early at 0:41 of 1:10")
+    }
+
+    func testACancelledRunKeepsTheCopyAndNothingIsSentAgain() async throws {
+        let cancelled = run("cancelled", reason: "stopped by the owner")
+        answers(finish: oneRun) { cancelled }
+        let sending = sending()
+        await sending.send([try video()])
+        XCTAssertTrue(copyExists(sending))
+        XCTAssertEqual(sending.report.detail, "The Studio has the video; its frames were not taken: stopped by the owner.")
+        sending.coordinator.resume()
+        await sending.run()
+        XCTAssertEqual(sending.transport.handed.count, 1)
+    }
+
+    func testAVideoTheStudioCannotReadKeepsItsCopyAndTheOriginal() async throws {
+        answers(finish: #"{"photos": 0, "runs": [], "items": [{"index": 1, "name": "a.mov", "status": "rejected", "reason": "not a video that can be read"}]}"#)
+        let sending = sending()
+        let source = try video()
+        await sending.send([source])
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "No videos were taken")
+        XCTAssertEqual(sending.report.detail,
+                       "The Studio could not read 1 and keeps it: 1 (not a video that can be read) (a.mov).")
+        XCTAssertTrue(copyExists(sending))
+        XCTAssertFalse(sending.record?.awaitingFrames ?? true)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("a.mov")), content)
+    }
+
+    func testARejectedVideoDoesNotBorrowTheRunOfAnotherOfItsName() async throws {
+        let done = run("done")
+        let items = #"[{"index": 1, "name": "a.mov", "status": "rejected", "reason": "x"}, {"index": 2, "name": "a.mov", "status": "verified"}]"#
+        answers(finish: #"{"photos": 0, "runs": [{"run_id": "run-1", "video": "a.mov"}], "items": \#(items)}"#) { done }
+        let sending = sending()
+        let source = try video()
+        await sending.send([source, source])
+        XCTAssertEqual(sending.store.copies().map(\.index), [1])
+    }
+
+    func testTheWaitOutlastsAStudioRestart() async throws {
+        var asked = 0
+        let reading = run("reading"), done = run("done")
+        answers(finish: oneRun) {
+            asked += 1
+            // Still reading, then away for longer than there are looks, then back.
+            return asked == 1 ? reading : asked < 6 ? nil : done
+        }
+        let sending = sending()
+        await sending.send([try video()])
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "1 video · 212 frames kept")
+        XCTAssertFalse(copyExists(sending))
+    }
+
+    func testAStudioAwayForLongLeavesTheVideoWaitingAndItIsAskedAgain() async throws {
+        answers(finish: oneRun) { nil }
+        let sending = sending()
+        await sending.send([try video()])
+        XCTAssertEqual(sending.report.headline(project: "Kitchen"), "1 video sent · the Studio is taking frames")
+        XCTAssertTrue(copyExists(sending))
+        let done = run("done")
+        answers(finish: oneRun) { done }
+        sending.coordinator.resume()
+        await sending.coordinator.settle()
+        XCTAssertFalse(copyExists(sending))
+    }
+
+    func testPairedAgainMidSendEndsItWithALine() async throws {
+        studio("reading")
+        let sending = sending()
+        await sending.start([try video()])
+        sending.client.token = "another"
+        sending.coordinator.resume()
+        await sending.coordinator.settle()
+        XCTAssertEqual(sending.record?.isDone, true)
+        XCTAssertEqual(sending.report.detail?.hasPrefix("This phone was paired again during this send"), true)
+        XCTAssertTrue(sending.transport.pending.isEmpty)
+        XCTAssertEqual(VideoStub.requests, ["/uploads"])
+        XCTAssertTrue(copyExists(sending))
+    }
+
+    func testAFileArrivingWhileTheFinishRunsIsNotARejection() async throws {
+        VideoStub.script { path in
+            switch path {
+            case "/uploads": return (200, #"{"run_id": "r1"}"#)
+            case "/uploads/r1/videos": return (409, #"{"detail": "the upload is being finished: send this in a new one"}"#)
+            case "/uploads/r1/finish?": return (500, "")
+            default: return (200, #"{"photos": 0, "runs": [], "items": [{"index": 1, "name": "a.mov", "status": "missing"}]}"#)
+            }
+        }
+        let sending = sending()
+        await sending.send([try video()])
+        XCTAssertEqual(sending.record?.items.first?.state, .failed(.missing))
+        XCTAssertNil(sending.record?.problem)
+        XCTAssertEqual(sending.report.detail, "Not sent: 1 did not arrive (a.mov).")
+        XCTAssertTrue(copyExists(sending))
     }
 
     private func copyExists(_ sending: SendHarness) -> Bool {

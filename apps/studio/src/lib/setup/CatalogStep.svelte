@@ -1,7 +1,8 @@
 <script lang="ts">
   // Where the projects live: the open catalog's folder and disk. Another folder is offered only
   // while the catalog is empty, so that choosing it creates a catalog there and moves nothing.
-  import { api, type StorageView, type Target } from '../api.ts';
+  import { api, request, type SetupView, type StorageView, type Target } from '../api.ts';
+  import { setup } from '../setup.svelte.ts';
   import { reason } from '../catalogs.ts';
   import { catalogs, loadCatalogs, openCatalog } from '../catalogs.svelte.ts';
   import { roomText, whereText } from '../storage.ts';
@@ -43,10 +44,16 @@
     error = '';
     try {
       const had = new Set(catalogs.view?.catalogs.map((c) => c.id));
+      const replaces = catalogs.view?.open;
       const name = folder.split(/[/\\]/).filter(Boolean).pop() ?? 'Catalog';
       const made = (await api.createCatalog(name.slice(0, 200), folder)).catalogs.find((c) => !had.has(c.id));
       await loadCatalogs();
       if (made) await openCatalog(made.id);
+      if (made && catalogs.view?.open === made.id) {
+        // An empty "Default" left behind goes off the list (the Studio decides what is empty).
+        setup.view = await request<SetupView>('/setup/catalog', { method: 'POST', body: JSON.stringify({ state: 'done', replaces }) });
+        await loadCatalogs();
+      }
       choosing = false;
       storage = await api.storage();
     } catch (e) {

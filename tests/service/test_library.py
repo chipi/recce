@@ -113,6 +113,7 @@ def test_the_list_says_what_each_photograph_is(client, filled):
         "attention": None,
         "thumb": f"{API}/projects/{pid}/thumbs/{run}/000001.png",
         "thumb_large": f"{API}/projects/{pid}/thumbs/{run}/000001.png?size=512",
+        "turn": 180,  # the fixture's identity pose, in an OpenCV z-up world
     }
     assert client.get(first["thumb"]).headers["content-type"] == "image/jpeg"
 

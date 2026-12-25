@@ -51,13 +51,13 @@ class Farm:
             headers={"Authorization": f"Bearer {token}"},
         )
 
-    def node(self, name, stages):
+    def node(self, name, stages, memory_gb=64):
         body = {
             "name": name,
             "stages": list(stages),
             "versions": {s: STAGES[s].version for s in stages},
             "backends": ["cpu", "cuda", "mps"],
-            "memory_gb": 64,
+            "memory_gb": memory_gb,
         }
         # A node is one pairing: each has a token of its own.
         self.coord.add_token(hashlib.sha256(name.encode()).hexdigest(), name)

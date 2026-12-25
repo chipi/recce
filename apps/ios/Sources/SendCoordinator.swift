@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -78,6 +79,8 @@ final class SendCoordinator: ObservableObject {
     private let checks: [TimeInterval]
     /// The waits between looks at a run that is taking frames; past them it is looked at again in front.
     private let frameChecks: [TimeInterval]
+    /// The waits while the Studio does not answer, as across its restart; they use up none of the looks.
+    private let outages: [TimeInterval]
     private var checking: Task<Void, Never>?
     /// What was picked, for as long as this process lives.
     private var sources: [Int: PhotoSource] = [:]
@@ -91,7 +94,8 @@ final class SendCoordinator: ObservableObject {
          host: SendHost? = nil, policy: RetryPolicy = RetryPolicy(),
          window: PreparationWindow = PreparationWindow(), delays: [TimeInterval] = [1, 3, 9],
          checks: [TimeInterval] = Array(repeating: 1, count: 60),
-         frameChecks: [TimeInterval] = Array(repeating: 3, count: 2400), now: Date = Date()) {
+         frameChecks: [TimeInterval] = Array(repeating: 3, count: 2400),
+         outages: [TimeInterval] = Array(repeating: 5, count: 1440), now: Date = Date()) {
         self.store = store
         self.transport = transport
         self.client = client
@@ -101,6 +105,7 @@ final class SendCoordinator: ObservableObject {
         self.delays = delays
         self.checks = checks
         self.frameChecks = frameChecks
+        self.outages = outages
         record = store.load()
         if record?.isStale(at: now) == true { record = nil; store.retire() }
         try? FileManager.default.removeItem(at: PickScratch.folder)
@@ -180,7 +185,7 @@ final class SendCoordinator: ObservableObject {
         discard()
         sources = Dictionary(uniqueKeysWithValues: picked.enumerated().map { ($0 + 1, $1) })
         let now = Date()
-        record = SendRecord(
+        var made = SendRecord(
             id: UUID().uuidString, projectID: projectID, projectName: projectName, uploadID: uploadID,
             createdAt: now, updatedAt: now,
             items: picked.enumerated().map { offset, source in
@@ -188,6 +193,8 @@ final class SendCoordinator: ObservableObject {
                          bookmark: looked[offset].bookmark, libraryID: source.libraryID, offered: source.offered,
                          video: source.video ? true : nil)
             })
+        made.owner = client.token.map(Self.hash)
+        record = made
         if let record { store.keepBookmarks(of: record) }
         save()
         kick()
@@ -314,7 +321,7 @@ final class SendCoordinator: ObservableObject {
                 store.save(copies: copies)
             }
         }
-        if current.stopped != nil || current.isDone {
+        if current.stopped != nil || current.closing != .wait {
             transport.cancel(sendID: current.id)
             store.sweep(keeping: current)
         } else if item.state.isFinal {
@@ -331,6 +338,7 @@ final class SendCoordinator: ObservableObject {
 
     private func handOver(soon: Bool = false) {
         guard recovered, var current = record, !current.isDone, let client = client() else { return }
+        if disown(current, client) { return }
         let url = client.base.appendingPathComponent(
             "projects/\(current.projectID)/uploads/\(current.uploadID)/\(current.isVideo ? "videos" : "files")")
         var handed = false
@@ -346,6 +354,25 @@ final class SendCoordinator: ObservableObject {
         guard handed else { return }
         record = current
         save(soon: soon)
+    }
+
+    nonisolated private static func hash(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Paired again since the upload was opened: the Studio answers the new token 404 for it, so the send
+    /// ends here and says why.
+    private func disown(_ current: SendRecord, _ client: StudioClient) -> Bool {
+        guard let owner = current.owner, let token = client.token, owner != Self.hash(token) else { return false }
+        transport.cancel(sendID: current.id)
+        update {
+            $0.stop("This phone was paired again during this send, and the upload belongs to the old pairing. "
+                + "Send again.")
+            $0.outcome = .closeFailed("")
+        }
+        sources = [:]
+        store.sweep(keeping: nil)
+        return true
     }
 
     private func step() async {
@@ -469,9 +496,8 @@ final class SendCoordinator: ObservableObject {
 
     /// Finishes the upload when every file is accounted for. True when the Studio asks for files again.
     private func close() async -> Bool {
-        guard let current = record, case .finish(let partial) = current.closing, let client = client() else {
-            return false
-        }
+        guard let current = record, case .finish(let partial) = current.closing, let client = client(),
+              !disown(current, client) else { return false }
         let giveBack = host.borrowTime()
         defer { giveBack() }
         let outcome: SendOutcome
@@ -482,7 +508,7 @@ final class SendCoordinator: ObservableObject {
             guard record?.id == current.id, record?.isDone == false else { return false }
             switch reply {
             case .finished(let finished):
-                if current.isVideo { note(finished.runs ?? [], of: current.id) }
+                if current.isVideo { note(finished, of: current.id) }
                 outcome = .finished(finished)
             case .missing(let indices):
                 let inMemory = Set(sources.keys)
@@ -530,7 +556,9 @@ final class SendCoordinator: ObservableObject {
     // MARK: The import
 
     private func countIfDue() {
-        guard counting == nil, let current = record, current.imported == .pending, host.isInFront(),
+        // Unconfirmed is asked again: the Studio may only have been away.
+        guard counting == nil, let current = record,
+              current.imported == .pending || current.imported == .unconfirmed, host.isInFront(),
               case .finished(let finished) = current.outcome, let client = client() else { return }
         let wanted = Set((finished.runs ?? []).map(\.runId))
         guard !wanted.isEmpty else { return }
@@ -544,20 +572,71 @@ final class SendCoordinator: ObservableObject {
         }
     }
 
+    /// Looks at the project's runs until `read` makes something of them. Nil when the looks, or the waits for
+    /// a Studio that does not answer, run out.
+    private func watch(_ projectID: String, with client: StudioClient, every looks: [TimeInterval],
+                       while wanted: () -> Bool = { true },
+                       read: ([ImportRun]) -> UploadReport.Import?) async -> UploadReport.Import? {
+        var looks = looks[...], outages = outages[...]
+        var wait = looks.popFirst()
+        while let now = wait {
+            try? await Task.sleep(nanoseconds: UInt64(now * 1e9))
+            if Task.isCancelled || !wanted() { break }
+            do {
+                if let found = read(try await client.importRuns(projectID: projectID)) { return found }
+                wait = looks.popFirst()
+            } catch StudioError.http(404, _) {
+                return .unconfirmed
+            } catch let error as StudioError where error.isAuth {
+                break
+            } catch {
+                wait = outages.popFirst()
+            }
+        }
+        return nil
+    }
+
+    /// Waits for the import's runs to end and reports their counts.
+    private func count(_ wanted: Set<String>, of projectID: String, with client: StudioClient) async
+        -> UploadReport.Import {
+        await watch(projectID, with: client, every: checks) { runs in
+            let ours = runs.filter { wanted.contains($0.runId) }
+            guard ours.count == wanted.count,
+                  ours.allSatisfy({ $0.endedAt != nil && $0.import?.stored != nil }) else { return nil }
+            var total = UploadReport.Imported()
+            for counts in ours.compactMap(\.import) {
+                total.stored += counts.stored ?? 0
+                total.duplicates += counts.duplicates ?? 0
+                total.unreadable += counts.unreadable ?? 0
+                total.failed += counts.failed ?? 0
+                total.unreadableNames += counts.unreadableNames ?? []
+                total.failedNames += counts.failedNames ?? []
+            }
+            return .counted(total)
+        } ?? .unconfirmed
+    }
+
     // MARK: Videos
 
     /// Two videos of one name both wait for both runs: the finish does not say which is which.
-    private func note(_ runs: [UploadFinished.Run], of sendID: String) {
+    private func note(_ finished: UploadFinished, of sendID: String) {
+        // One the finish did not take gets no run, even where another video of its name has one.
+        let refused = Set((finished.items ?? []).filter { !["verified", "duplicate"].contains($0.status) }
+            .compactMap(\.index))
         var copies = store.copies()
         for at in copies.indices where copies[at].sendID == sendID {
-            copies[at].runIDs = runs.filter { $0.video == copies[at].name }.map(\.runId)
+            copies[at].runIDs = refused.contains(copies[at].index)
+                ? [] : (finished.runs ?? []).filter { $0.video == copies[at].name }.map(\.runId)
         }
         store.save(copies: copies)
     }
 
+    /// The states of a run that has its frames, `done_short` for a file that breaks off before its end.
+    private static let taken: Set<String> = ["done", "done_short"]
+
     /// Removes the copies whose frames the Studio has stored.
     private func drop(confirmedBy runs: [ImportRun], of projectID: String) {
-        let done = Set(runs.filter { $0.import?.video?.state == "done" }.map(\.runId))
+        let done = Set(runs.filter { Self.taken.contains($0.import?.video?.state ?? "") }.map(\.runId))
         store.removeCopies { copy in
             copy.projectID == projectID && copy.verified && !copy.runIDs.isEmpty && copy.runIDs.allSatisfy(done.contains)
         }
@@ -581,56 +660,15 @@ final class SendCoordinator: ObservableObject {
     /// Follows the videos' runs until the Studio is through with each; `pending` when it still is not.
     private func frames(_ wanted: Set<String>, of projectID: String, with client: StudioClient) async
         -> UploadReport.Import {
-        for wait in frameChecks {
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
-            if Task.isCancelled || !host.isInFront() { break }
-            let runs: [ImportRun]
-            do {
-                runs = try await client.importRuns(projectID: projectID)
-            } catch StudioError.http(404, _) {
-                return .unconfirmed
-            } catch {
-                continue
-            }
+        await watch(projectID, with: client, every: frameChecks, while: host.isInFront) { runs in
             drop(confirmedBy: runs, of: projectID)
             let videos = runs.filter { wanted.contains($0.runId) }.compactMap(\.import?.video)
-            guard videos.count == wanted.count,
-                  videos.allSatisfy({ ["done", "refused", "failed", "cancelled"].contains($0.state) }) else { continue }
-            let done = videos.filter { $0.state == "done" }
-            return .frames(kept: done.reduce(0) { $0 + ($1.kept ?? 0) }, videos: done.count,
-                           failed: videos.filter { $0.state != "done" }.map { "\($0.name ?? "a video"): \($0.reason ?? $0.state)" })
-        }
-        return .pending
-    }
-
-    /// Waits for the import's runs to end and reports their counts.
-    private func count(_ wanted: Set<String>, of projectID: String, with client: StudioClient) async
-        -> UploadReport.Import {
-        for wait in checks {
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
-            if Task.isCancelled { break }
-            let runs: [ImportRun]
-            do {
-                runs = try await client.importRuns(projectID: projectID)
-            } catch StudioError.http(404, _) {
-                break
-            } catch {
-                continue
-            }
-            let ours = runs.filter { wanted.contains($0.runId) }
-            guard ours.count == wanted.count,
-                  ours.allSatisfy({ $0.endedAt != nil && $0.import?.stored != nil }) else { continue }
-            var total = UploadReport.Imported()
-            for counts in ours.compactMap(\.import) {
-                total.stored += counts.stored ?? 0
-                total.duplicates += counts.duplicates ?? 0
-                total.unreadable += counts.unreadable ?? 0
-                total.failed += counts.failed ?? 0
-                total.unreadableNames += counts.unreadableNames ?? []
-                total.failedNames += counts.failedNames ?? []
-            }
-            return .counted(total)
-        }
-        return .unconfirmed
+            let ended = Self.taken.union(["refused", "failed", "cancelled"])
+            guard videos.count == wanted.count, videos.allSatisfy({ ended.contains($0.state) }) else { return nil }
+            let taken = videos.filter { Self.taken.contains($0.state) }
+            return .frames(kept: taken.reduce(0) { $0 + ($1.kept ?? 0) }, videos: taken.count,
+                           notes: videos.filter { $0.state != "done" }
+                               .map { .init(name: $0.name, state: $0.state, reason: $0.reason) })
+        } ?? .pending
     }
 }

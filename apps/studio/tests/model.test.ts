@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fullMeshProduct, uprightTurn } from '../src/lib/model.ts';
 
 const mesh = { kind: 'mesh', file: 'products/mesh.glb', path: 'recce/r/products/mesh.glb' };
@@ -42,4 +43,10 @@ test('a photograph that is already upright is never turned, whatever its pose sa
   const sideways = { orientation: { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 } };
   assert.notEqual(uprightTurn(sideways), 0);
   assert.equal(uprightTurn({ ...sideways, upright: true }), 0);
+});
+
+test('the turn is the one the Studio computes for Library rows (the shared vectors)', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../tests/fixtures/upright_turn.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 8);
+  for (const c of cases) assert.equal(uprightTurn(c), c.turn, c.case);
 });

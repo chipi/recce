@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import ExifTags, Image
 
-from recon import develop
+from recon import decode, develop, limits
 from recon.video import VIDEO_SUFFIXES
 
 # A new run starts when two photographs, taken in order, are more than this far apart. Half an
@@ -23,23 +23,56 @@ from recon.video import VIDEO_SUFFIXES
 # slow walk with long pauses in one run. One constant, so a change is one edit.
 RUN_GAP_S = 30 * 60
 
-IMPORT_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic", *develop.RAW_SUFFIXES}
+IMPORT_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic", ".hif", *develop.RAW_SUFFIXES}
+# Photographs and videos a camera or a phone writes that are not taken: they are counted and
+# named, so that nobody formats a card believing all of it is here.
+NOT_SUPPORTED_SUFFIXES = {
+    ".tif", ".tiff", ".webp", ".avif", ".bmp", ".gif", ".x3f", ".iiq", ".fff", ".dcr", ".kdc",
+    ".mrw", ".mef", ".mos", ".erf", ".braw", ".r3d", ".insv", ".insp", ".mts", ".m2ts",
+    ".webm", ".wmv", ".mpg", ".mpeg", ".3gp",
+}  # fmt: skip
+NOT_SUPPORTED = "not a format Recce reads"
+_HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
 NO_CALIBRATION = "no_camera_calibration"
 
 _EXIF_TIME = "%Y:%m:%d %H:%M:%S"
 
 
+def sniff_format(data: bytes) -> str | None:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[4:8] == b"ftyp" and data[8:12] in _HEIC_BRANDS:
+        return "heic"
+    return None
+
+
+def read_header(path: str) -> dict | None:
+    """Run in the decode worker: the format, size and declared pixels of a file that is not RAW,
+    from its header alone. None for what cannot be read; OSError when it cannot be opened."""
+    source = Path(path)
+    with source.open("rb") as f:
+        fmt = sniff_format(f.read(16))
+    pixels = limits.image_pixels(source)
+    if not fmt:
+        return {"format": None, "size": None, "pixels": pixels}
+    try:
+        with Image.open(source) as im:
+            return {"format": fmt, "size": list(im.size), "pixels": pixels}
+    except Image.DecompressionBombError:
+        return {"format": fmt, "size": None, "pixels": pixels}
+    except Exception:  # an unreadable image is reported by the caller
+        return None
+
+
 def embedded_preview(path: Path) -> bytes | None:
     """The JPEG a RAW file carries; some formats keep their EXIF where only this shows it."""
-    import rawpy
-
     try:
-        with rawpy.imread(str(path)) as raw:
-            thumb = raw.extract_thumb()
-    except (rawpy.LibRawError, OSError):
+        return decode.call(decode.raw_thumbnail, path)
+    except (decode.DecodeError, OSError):
         return None
-    return thumb.data if thumb.format == rawpy.ThumbFormat.JPEG else None
 
 
 def capture_time(path: Path) -> float | None:
@@ -64,7 +97,11 @@ def capture_time(path: Path) -> float | None:
 
 
 def _exif_time(source: Path | io.BytesIO) -> float | None:
+    held = source.getvalue() if isinstance(source, io.BytesIO) else source
+    if limits.png_without_exif(held):
+        return None
     try:
+        limits.check_pixels(held)
         with Image.open(source) as im:
             exif = im.getexif()
             tags = {**exif, **exif.get_ifd(ExifTags.IFD.Exif)}
@@ -141,13 +178,37 @@ def too_broad(folder: Path) -> bool:
     return folder == Path(folder.anchor) or folder == home or folder in home.parents
 
 
+class TooManyFilesError(ValueError):
+    pass
+
+
+def left_out(path: Path, link: bool) -> str | None:
+    """Why a file that is not hidden in a system folder is not taken although it looks like a
+    photograph or a video; None for one that is taken, and for a file that is neither."""
+    name, suffix = path.name, path.suffix.lower()
+    # "._name" is what macOS leaves beside a file on a card: its metadata, not a photograph.
+    if name.startswith("._"):
+        return None
+    taken = suffix in IMPORT_SUFFIXES | VIDEO_SUFFIXES
+    if not taken and suffix not in NOT_SUPPORTED_SUFFIXES:
+        return None
+    if link:
+        return "a link: links are not followed"
+    if name.startswith("."):
+        return "a hidden file"
+    return None if taken else NOT_SUPPORTED
+
+
 def walk_photographs(
-    folder: Path, skip: Callable[[Path], bool] | None = None
+    folder: Path,
+    skip: Callable[[Path], bool] | None = None,
+    not_supported: list[tuple[Path, str]] | None = None,
 ) -> tuple[list[Path], int]:
     """The photographs and videos in a folder and every folder under it, in path order, and how
     many of those folders could not be read. Hidden and system folders and files are passed
-    over, and links are not followed; `skip` says which other folders are passed over. Raises
-    OSError when the folder itself cannot be read."""
+    over, and links are not followed; `skip` says which other folders are passed over. What
+    looks like a photograph or a video and is not taken goes into `not_supported` with why.
+    Raises OSError when the folder itself cannot be read and TooManyFilesError past the limit."""
     found: list[Path] = []
     refused: list[OSError] = []
     for where, folders, files in os.walk(folder, onerror=refused.append):
@@ -159,12 +220,18 @@ def walk_photographs(
             and not (skip and skip(Path(where) / d))
         ]
         for name in files:
-            # "._name" is what macOS leaves beside a file on a card.
-            suffix = Path(name).suffix.lower()
-            if not name.startswith(".") and suffix in IMPORT_SUFFIXES | VIDEO_SUFFIXES:
-                path = Path(where) / name
-                if not path.is_symlink() and path.is_file():
+            path = Path(where) / name
+            suffix = path.suffix.lower()
+            if why := left_out(path, path.is_symlink()):
+                if not_supported is not None:
+                    not_supported.append((path, why))
+            elif not name.startswith(".") and suffix in IMPORT_SUFFIXES | VIDEO_SUFFIXES:
+                if path.is_file():
                     found.append(path)
+        if len(found) > limits.FOLDER_FILES:
+            raise TooManyFilesError(
+                f"more than {limits.FOLDER_FILES} photographs and videos: choose a smaller folder"
+            )
     if refused and Path(refused[0].filename) == folder:
         raise refused[0]
     return sorted(found, key=str), len(refused)

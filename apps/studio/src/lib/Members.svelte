@@ -5,11 +5,12 @@
   import { api, type Deleted, type Member } from './api.ts';
   import { when } from './stats.ts';
   import { deletedWords } from './servers.ts';
-  import { memberName, sumsWords, type CountedMember } from './usage.ts';
+  import { memberName, sumsWords, takenWords, type CountedMember, type MemberChanges } from './usage.ts';
   import { usageApi } from './usageApi.ts';
   import Usage from './Usage.svelte';
   import Dialog from './ui/Dialog.svelte';
   import Logins from './Logins.svelte';
+  import InviteStudio from './InviteStudio.svelte';
   import Icon from './Icon.svelte';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
   import ChartBar from 'phosphor-svelte/lib/ChartBarIcon';
@@ -20,6 +21,7 @@
   let table = $state(false);
   let failed = $state('');
   let asking = $state<Member | null>(null);
+  let again = $state<Member | null>(null);
   let typed = $state('');
   let busy = $state(false);
   let removed = $state<{ name: string; deleted: Deleted } | null>(null);
@@ -33,7 +35,7 @@
   }
   onMount(() => void load());
 
-  async function limit(m: CountedMember, changes: { weight?: number; max_running_jobs?: number | null }) {
+  async function limit(m: CountedMember, changes: MemberChanges) {
     failed = '';
     try {
       await usageApi.limits(server, m.member_id, changes);
@@ -80,6 +82,7 @@
             {#if m.role === 'member'}
               <span class="note">joined {m.created_at ? when(m.created_at) : 'unknown'} · {m.last_used ? `last used ${when(m.last_used)}` : 'not used yet'}</span>
               <span class="note" title="Set by the member">results open to you: {m.allows_owner_access ? 'ON' : 'OFF'}</span>
+              {#if m.limits}<button class="btn small again" onclick={() => (again = m)}>New invitation for this member…</button>{/if}
               <button class="btn small danger" onclick={() => ((asking = m), (typed = ''), (failed = ''))}><Icon of={Trash} />Remove…</button>
             {/if}
           </div>
@@ -92,6 +95,15 @@
               <label>Jobs at once
                 <input class="input" type="number" min="1" max="1000" step="1" placeholder="any" value={m.max_running_jobs ?? ''} onchange={(e) => limit(m, { max_running_jobs: e.currentTarget.value ? Number(e.currentTarget.value) : null })} />
               </label>
+              {#if m.limits}
+                <span class="used">{takenWords({ stored_bytes: m.stored_bytes ?? 0, open_jobs: m.open_jobs ?? 0 })}</span>
+                <label title="Photographs, results and shares the server keeps for them. Empty: the server's default">Store at most, GB
+                  <input class="input" type="number" min="0" step="1" placeholder={String(m.limits.max_stored_gb ?? 'any')} value={m.max_stored_gb ?? ''} onchange={(e) => limit(m, { max_stored_gb: e.currentTarget.value ? Number(e.currentTarget.value) : null })} />
+                </label>
+                <label title="Jobs waiting or running. Empty: the server's default">Unfinished jobs at most
+                  <input class="input" type="number" min="0" step="1" placeholder={String(m.limits.max_open_jobs ?? 'any')} value={m.max_open_jobs ?? ''} onchange={(e) => limit(m, { max_open_jobs: e.currentTarget.value ? Number(e.currentTarget.value) : null })} />
+                </label>
+              {/if}
             </div>
           {/if}
         </li>
@@ -104,6 +116,13 @@
   {/if}
   <Logins {server} />
 </section>
+
+{#if again}
+  <Dialog title={`New invitation for ${again.name}`} onclose={() => (again = null)}>
+    <p class="note">For a lost or new machine: the line below gives {again.name} a new login in place of the old one.</p>
+    <InviteStudio {server} member={again} />
+  </Dialog>
+{/if}
 
 {#if asking}
   <Dialog title={`Remove ${asking.name}?`} onclose={() => (asking = null)}>
@@ -125,7 +144,9 @@
   li { display: grid; gap: var(--sp-2); overflow-wrap: anywhere; }
   li + li { border-top: 1px solid var(--border); padding-top: var(--sp-2); }
   .who, .limits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
-  .who .btn { margin-left: auto; }
+  .who .again { margin-left: auto; }
+  .who .again + .danger { margin-left: 0; }
+  .who .danger:first-of-type { margin-left: auto; }
   .used { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; flex: 1 1 16rem; }
   label { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-dim); font-size: var(--fs-sm); }
   label .input { width: 5rem; height: 32px; }

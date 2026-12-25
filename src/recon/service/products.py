@@ -3,18 +3,22 @@ which a pass goes without, which are added to a project that has a pass already,
 beside them.
 
 The mesh is what a pass is for and the point cloud comes with it; a splat, and a dense mesh beside
-the phone's fused one, are extras that no pass waits for."""
+the phone's fused one, are extras that no pass waits for. A stage can be run only by a node that has
+it and holds what it needs for this set (`Stage.memory_gb`); a `size` is the photographs sent, their
+long side and the pixels of the largest at it."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 from pathlib import Path
 
 from recon import pointcloud
 from recon.project import Project, library
+from recon.service import renditions
 from recon.stages import STAGES
 
 # The catalogue's product steps: the stage that makes each, and the product names it yields.
@@ -31,36 +35,95 @@ _REFUSED = {
     "fused": "No render node here can fuse a mesh from depth",
 }
 _MESHES = ("mesh", "mesh_textured", "mesh_dense")
+_FUSED = ("mesh", "mesh_textured")
+_PRODUCT_OF_STEP = {"dense": "mesh_dense", "splat": "splat"}
+_NAMED_AS = {"splat": "splat", "dense": "point cloud"}
+_WHAT = {
+    "mesh/tsdf": "The mesh",
+    "mesh/textured": "The textured mesh",
+    "sfm/colmap": "The camera model",
+    "mesh/openmvs": "The mesh",
+    "splat/brush": "The splat",
+}
+# The job's settings that change what the fusion and the camera model make.
+_SETTINGS = ("min_confidence", "working_size", "camera_model")
+NO_SIZE = (0, 0, 0)
 # The step a pass's product came from, by the datasheet's kind.
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
+MADE_WITH = "made_with.json"
 
 
-def offered(view: dict, stage: str, named: list[str] | None = None) -> bool:
-    """Whether a live node, of those named if any are, has the stage at the server's version.
-    `view` is the server's answer to `GET nodes`."""
+def set_size(photos: list[dict], long_side: int) -> tuple[int, int, int]:
+    """`(count, long side, pixels of the largest)` of working copies of `photos` at `long_side`."""
+    side = pixels = 0
+    for p in photos:
+        w, h = p.get("width") or 0, p.get("height") or 0
+        if not max(w, h):
+            continue
+        scale = min(1.0, long_side / max(w, h))
+        side = max(side, round(max(w, h) * scale))
+        pixels = max(pixels, round(w * h * scale * scale))
+    return len(photos), side or long_side, pixels
+
+
+def need_gb(stage: str, size: tuple[int, int, int], params: dict) -> float:
+    photos, long_side, pixels = size
+    own = {k: v for k, v in params.items() if k in STAGES[stage].params}
+    if pixels and stage == "sfm/colmap":
+        own["image_pixels"] = pixels
+    return STAGES[stage].memory_gb(photos, long_side, own)
+
+
+def _holds(node: dict, need: float) -> bool:
+    memory = node.get("memory_gb")
+    return memory is None or need <= memory
+
+
+def offered(view: dict, stage: str, named: list[str] | None = None, need: float = 0.0) -> bool:
+    """Whether a live node, of those named if any are, has the stage at the server's version and
+    holds `need` GB. `view` is the server's answer to `GET nodes`."""
     return any(
         n.get("state") in ("idle", "busy")
         and stage in n.get("stages", ())
         and stage not in (n.get("behind") or ())
         and (not named or n.get("name") in named)
+        and _holds(n, need)
         for n in view.get("nodes", ())
     )
 
 
-def leave_out(wanted: list[str], params: dict, view: dict) -> tuple[list[str], dict, list[str]]:
+def leave_out(
+    wanted: list[str], params: dict, view: dict, size: tuple[int, int, int] = NO_SIZE
+) -> tuple[list[str], dict, list[str]]:
     """The products and job params without the extras nothing can make now, and what to tell the
     person. A product stays when the pass would have no mesh without it."""
     targets = dict(params.get("targets") or {})
     kept, said = list(wanted), []
+    sfm = need_gb("sfm/colmap", size, params)
+    named_sfm = targets.get("sfm/colmap")
+    no_model = offered(view, "sfm/colmap", named_sfm) and not offered(
+        view, "sfm/colmap", named_sfm, sfm
+    )
     for product, stage in _STAGE_OF_PRODUCT.items():
-        if product not in kept or offered(view, stage, targets.get(stage)):
+        if product not in kept:
             continue
         rest = [p for p in kept if p != product]
         if not any(p in _MESHES for p in rest):
             continue
+        need = need_gb(stage, size, params)
+        if not offered(view, stage, targets.get(stage)):
+            why = _SKIPPED[product]
+        elif not offered(view, stage, targets.get(stage), need):
+            short = _SKIPPED[product].split(":")[0]
+            why = f"{short}: no render node here has the {need:.3g} GB it needs"
+        elif no_model and any(p in _FUSED for p in rest):
+            short = _SKIPPED[product].split(":")[0]
+            why = f"{short}: the camera model needs {sfm:.3g} GB and no render node here has it"
+        else:
+            continue
         kept = rest
-        said.append(_SKIPPED[product])
+        said.append(why)
         targets.pop(stage, None)
         params = {k: v for k, v in params.items() if k not in STAGES[stage].params}
     if "targets" in params:
@@ -70,15 +133,68 @@ def leave_out(wanted: list[str], params: dict, view: dict) -> tuple[list[str], d
     return kept, params, said
 
 
-def refusal(add: list[str], resolved: dict, view: dict) -> str | None:
-    """Why a product asked for by name cannot be made now; None when all of them can."""
-    for step in add:
-        if not offered(view, STAGE_OF[step], resolved[step]["nodes"]):
-            return _REFUSED[step]
+def extras(wanted: list[str]) -> list[str]:
+    """The stages of a job whose failure does not fail the pass: a splat beside a mesh, and the
+    dense mesh beside the fused one."""
+    made = []
+    if "mesh_dense" in wanted and any(p in _FUSED for p in wanted):
+        made.append("mesh/openmvs")
+    if "splat" in wanted and any(p in _MESHES for p in wanted):
+        made.append("splat/brush")
+    return made
+
+
+def _required(wanted: list[str], has_depth: bool) -> list[str]:
+    """The stages without which the pass has no mesh."""
+    if has_depth and "mesh_textured" in wanted:
+        return ["mesh/tsdf", "mesh/textured"]
+    if has_depth and "mesh" in wanted:
+        return ["mesh/tsdf"]
+    return ["sfm/colmap", "mesh/openmvs" if "mesh_dense" in wanted else "splat/brush"]
+
+
+def too_large(
+    wanted: list[str], has_depth: bool, params: dict, view: dict, size: tuple[int, int, int]
+) -> str | None:
+    """Why no linked node can ever run a required stage for this set; None when one can, or when
+    none has the stage at all (the server says that)."""
+    targets = params.get("targets") or {}
+    for stage in _required(wanted, has_depth):
+        named = targets.get(stage)
+        nodes = [
+            n
+            for n in view.get("nodes", ())
+            if stage in n.get("stages", ()) and (not named or n.get("name") in named)
+        ]
+        need = need_gb(stage, size, params)
+        if nodes and not any(_holds(n, need) for n in nodes):
+            largest = max(n["memory_gb"] for n in nodes)
+            return (
+                f"{_WHAT[stage]} needs about {math.ceil(need)} GB for {size[0]} photographs;"
+                f" the largest node here has {largest:g} GB"
+            )
     return None
 
 
-def _document(path: Path) -> dict:
+def refusal(
+    add: list[str],
+    resolved: dict,
+    view: dict,
+    size: tuple[int, int, int] = NO_SIZE,
+    params: dict | None = None,
+) -> str | None:
+    """Why a product asked for by name cannot be made now; None when all of them can."""
+    for step in add:
+        stage, named = STAGE_OF[step], resolved[step]["nodes"]
+        if not offered(view, stage, named):
+            return _REFUSED[step]
+        need = need_gb(stage, size, params or {})
+        if not offered(view, stage, named, need):
+            return f"No render node here has the {need:.3g} GB a {_NAMED_AS[step]} needs"
+    return None
+
+
+def document(path: Path) -> dict:
     try:
         found = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -88,7 +204,7 @@ def _document(path: Path) -> dict:
 
 def latest_sheet(project: Project) -> tuple[Path | None, dict]:
     folder = project.latest_reconstruction("full", status="done")
-    return folder, _document(folder / "datasheet.json") if folder else {}
+    return folder, document(folder / "datasheet.json") if folder else {}
 
 
 def held_steps(sheet: dict) -> list[str]:
@@ -97,24 +213,64 @@ def held_steps(sheet: dict) -> list[str]:
     return sorted({_STEP_OF_KIND[k] for k in kinds if k in _STEP_OF_KIND})
 
 
-def stale(project: Project, sheet: dict) -> bool:
-    """Whether photographs were added, deleted or rejected since the pass, by its own list of
-    what went in (as `recon.project.placement.standing` counts them)."""
+def _versions() -> dict[str, str]:
+    return {name: STAGES[name].version for name in ("mesh/tsdf", "sfm/colmap")}
+
+
+def made_with(project: Project, params: dict) -> dict:
+    """What feeds the cache keys besides the photographs: kept beside a pass."""
+    recipes = {}
+    for run in sorted({p["run"] for p in project.photos()}):
+        _, matching, look = renditions.group(project, run)
+        recipes[run] = [matching.key(), None if look is None else look.key()]
+    settings = {k: params[k] for k in _SETTINGS if params.get(k) is not None}
+    return {"recipes": recipes, "settings": settings, "versions": _versions()}
+
+
+def why_stale(project: Project, sheet: dict, folder: Path, params: dict) -> str | None:
+    """Why the pass in `folder` would not be made the same way again; None when it would."""
     listed = sheet.get("inputs")
-    if not isinstance(listed, dict):
-        return False
-    sent = {
-        (p.get("run_id"), p.get("photo_id"))
-        for p in listed.get("photos") or []
-        if isinstance(p, dict)
-    }
-    failed = {
-        o.get("id")
-        for o in listed.get("omitted") or []
-        if isinstance(o, dict) and o.get("reason") != library.REJECTED_REASON
-    }
-    now = {(p["run"], p["id"]) for p in project.photos() if p["flag"] != library.REJECTED}
-    return bool(sent - now) or any(f"{run}/{pid}" not in failed for run, pid in now - sent)
+    if isinstance(listed, dict):
+        sent = {
+            (p.get("run_id"), p.get("photo_id"))
+            for p in listed.get("photos") or []
+            if isinstance(p, dict)
+        }
+        failed = {
+            o.get("id")
+            for o in listed.get("omitted") or []
+            if isinstance(o, dict) and o.get("reason") != library.REJECTED_REASON
+        }
+        now = {(p["run"], p["id"]) for p in project.photos() if p["flag"] != library.REJECTED}
+        if sent - now or any(f"{run}/{pid}" not in failed for run, pid in now - sent):
+            return "photographs were added or removed"
+    was = document(folder / MADE_WITH)
+    if not was:  # a pass from before this was kept
+        return None
+    new = made_with(project, params)
+    if any(new["recipes"].get(run, held) != held for run, held in was.get("recipes", {}).items()):
+        return "the photographs are developed differently now"
+    if was.get("settings") != new["settings"]:
+        return "the workflow's settings changed"
+    if was.get("versions") != new["versions"]:
+        return "the engine's stages were updated"
+    return None
+
+
+def not_kept(
+    sheet: dict, steps: list[str], why: str, resolved: dict, view: dict, **of
+) -> list[str]:
+    """What to tell of the last pass's extras that a pass made again does not ask for."""
+    said = []
+    for step in held_steps(sheet):
+        if step in steps:
+            continue
+        cannot = refusal([step], resolved, view, **of) or "it was not asked for"
+        said.append(
+            f"The {_NAMED_AS[step]} of the last pass is not kept: {why}, so the pass is made"
+            f" again, and {cannot[0].lower()}{cannot[1:]}"
+        )
+    return said
 
 
 # What a job was started with, kept on disk: a Studio that restarts still stores it as asked.
@@ -131,7 +287,7 @@ def remember(project: Project, job_id: str, **said: object) -> None:
 
 
 def recall(project: Project, job_id: str | None) -> dict:
-    return _document(_job_file(project, job_id)) if job_id else {}
+    return document(_job_file(project, job_id)) if job_id else {}
 
 
 def keep_snapshot(folder: Path, snapshot: dict) -> None:
@@ -139,8 +295,16 @@ def keep_snapshot(folder: Path, snapshot: dict) -> None:
     (folder / "snapshot.json").write_text(json.dumps(snapshot))
 
 
+def keep_asked(folder: Path, asked: dict) -> None:
+    """What a pass was made with, beside it: what adding to it sends again and compares."""
+    if "snapshot" in asked:
+        keep_snapshot(folder, asked["snapshot"])
+    if "made_with" in asked:
+        (folder / MADE_WITH).write_text(json.dumps(asked["made_with"]))
+
+
 def kept_snapshot(folder: Path) -> dict | None:
-    return _document(folder / "snapshot.json") or None
+    return document(folder / "snapshot.json") or None
 
 
 def add_points(folder: Path, sheet: dict) -> None:
@@ -155,8 +319,17 @@ def add_points(folder: Path, sheet: dict) -> None:
     if pointcloud.view_copy(full, view):
         product["view_file"] = f"products/{VIEW_FILE}"
         said["view_count"] = pointcloud.header(view).count
-    unit = (sheet.get("mesh") or {}).get("unit", "model units")
-    sheet["points"] = said | {"unit": unit, "frame": "the mesh's"}
+    # The cloud is the dense mesh's own: it has that product's frame, not the fused mesh's.
+    dense = next(
+        (p for p in sheet.get("products") or [] if p.get("kind") == "mesh_dense"), {}
+    )  # fmt: skip
+    mesh = sheet.get("mesh") or {}
+    built = {k: dense[k] for k in ("scale", "unit", "frame") if k in dense}
+    unit = built.get("unit", mesh.get("unit", "model units"))
+    fused = next((p for p in sheet.get("products") or [] if p.get("kind") == "mesh"), dense)
+    same = fused.get("frame") == dense.get("frame")
+    sheet["points"] = said | {"unit": unit, "frame": "the mesh's" if same else built.get("frame")}
+    product |= built
     sheet["products"] = [*(sheet.get("products") or []), product]
 
 
@@ -167,16 +340,20 @@ def _link(src: Path, dst: Path) -> None:
         shutil.copyfile(src, dst)
 
 
-def carry_over(previous: Path, folder: Path, sheet: dict) -> dict[str, str]:
-    """The extras of `previous` that the new pass did not make, linked beside its own; returns
-    them as result keys. Only when both solved the same cameras, or else they would not lie on
+def moved(previous: Path, folder: Path) -> bool:
+    """Whether the two passes solved different cameras: what the last one made would not lie on
     the new mesh."""
     cameras = previous / "cameras.json"
-    if cameras.is_file():
-        new = folder / "cameras.json"
-        if not new.is_file() or new.read_bytes() != cameras.read_bytes():
-            return {}
-    old = _document(previous / "datasheet.json")
+    new = folder / "cameras.json"
+    return cameras.is_file() and (not new.is_file() or new.read_bytes() != cameras.read_bytes())
+
+
+def carry_over(previous: Path, folder: Path, sheet: dict) -> dict[str, str]:
+    """The extras of `previous` that the new pass did not make, linked beside its own; returns
+    them as result keys. Only when both solved the same cameras (`moved`)."""
+    if moved(previous, folder):
+        return {}
+    old = document(previous / "datasheet.json")
     have = {p.get("kind") for p in sheet.get("products") or []}
     carried = {}
     for product in old.get("products") or []:

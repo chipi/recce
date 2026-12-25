@@ -77,7 +77,7 @@
     <span class="mono faint">{count(position + 1)} of {count(total)}</span>
     <button type="button" class="iconbtn" aria-label="Next photograph" title="Next (right arrow)" disabled={position >= total - 1} onclick={() => onstep(1)}><Icon of={Right} /></button>
   </div>
-  <div class={['photo', row.flag === 'rejected' && 'rejected']}>
+  <div class={['photo', row.flag === 'rejected' && 'rejected', !!row.turn && 'turned']} style:--turn="{row.turn ?? 0}deg">
     {#if image}<img src={image} alt={row.name} />{:else}<span class="faint">Loading…</span>{/if}
   </div>
   <h3>{row.name}</h3>
@@ -117,6 +117,9 @@
   .nav button:disabled { opacity: .4; cursor: default; }
   .photo { display: grid; place-items: center; min-height: 160px; background: var(--bg-field); border-radius: var(--r-2); overflow: hidden; }
   .photo img { display: block; width: 100%; max-height: 46dvh; object-fit: contain; }
+  /* A square box, so that a quarter turn stays inside it. */
+  .photo.turned { position: relative; width: min(100%, 46dvh); aspect-ratio: 1; align-self: center; margin-inline: auto; }
+  .photo.turned img { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; transform: rotate(var(--turn)); }
   .photo.rejected img { opacity: .4; filter: grayscale(1); }
   h3 { font-size: var(--fs-md); overflow-wrap: anywhere; }
   .why { display: flex; gap: var(--sp-2); align-items: center; }

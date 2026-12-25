@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from recon import limits
 from recon.project import layout, mounts
-from recon.service import home
+from recon.service import home, pending
 from recon.service.home import Catalog, Catalogs
 from recon.service.moving import CATALOG, MoveError, Moves
 
@@ -35,6 +35,8 @@ class Staging:
     claim: Callable[[str], bool]
     # Held while staging is removed, so that no import starts on it.
     lock: AbstractContextManager
+    # Takes up the import of an upload's staged copies; False when nothing records it.
+    finish: Callable[[Path, str], bool]
 
 
 class Target(BaseModel):
@@ -60,6 +62,24 @@ class AdoptBody(BaseModel):
 
 class ClearBody(BaseModel):
     ids: list[str]
+
+
+class FinishBody(BaseModel):
+    id: str
+
+
+class AbandonBody(BaseModel):
+    confirm: str
+    disk: str
+
+
+class ConfirmBody(BaseModel):
+    confirm: str
+
+
+class LeftoverBody(BaseModel):
+    path: str
+    confirm: str
 
 
 @contextmanager
@@ -147,6 +167,7 @@ def _staged(catalog: Path, studio: Staging) -> Iterator[tuple[str, str, Path]]:
         return
     root = shared.root("caches")
     importing, live = studio.importing(catalog), studio.live_uploads()
+    unfinished = pending.uploads_of(catalog)
     for entry in _children(root / ".uploads"):
         if importing:
             break
@@ -154,6 +175,8 @@ def _staged(catalog: Path, studio: Staging) -> Iterator[tuple[str, str, Path]]:
             # A receipt and files still there: the import of them broke off.
             receipt = catalog / ".uploads" / "finished" / f"{entry.name}.json"
             kind = "unimported" if receipt.is_file() else "upload"
+            if entry.name in unfinished:  # it is finished, never cleared
+                kind = "pending"
             yield f"caches:.uploads/{entry.name}", kind, entry
         elif entry.name.startswith("video-"):
             yield f"caches:.uploads/{entry.name}", "video", entry
@@ -206,7 +229,7 @@ def clear(catalog: Path, studio: Staging, ids: list[str]) -> dict:
     removed = size = 0
     with studio.lock:
         for item in abandoned(catalog, studio):
-            if item["id"] not in ids:
+            if item["id"] not in ids or item["kind"] == "pending":
                 continue
             path: Path = item["path"]
             if item["kind"] in ("upload", "unimported") and not studio.claim(path.name):
@@ -281,6 +304,43 @@ def add_routes(  # noqa: C901 - a route table
     def move_discard(move_id: str) -> dict:
         with move_errors():
             return moves.discard(move_id)
+
+    @router.post("/moves/{move_id}/abandon", dependencies=owner)
+    def move_abandon(move_id: str, body: AbandonBody) -> dict:
+        with move_errors():
+            return moves.abandon(move_id, body.confirm, body.disk)
+
+    @router.get("/catalogs/{catalog_id}/old-copies", dependencies=owner)
+    def old_copies(catalog_id: str) -> dict:
+        with move_errors():
+            return {"items": moves.old_copies(catalog_id)}
+
+    @router.post("/moves/{move_id}/old-copies/remove", dependencies=owner)
+    def old_copies_remove(move_id: str, body: ConfirmBody) -> dict:
+        with move_errors():
+            return moves.remove_old_copies(move_id, body.confirm)
+
+    @router.post("/moves/{move_id}/old-copies/keep", dependencies=owner)
+    def old_copies_keep(move_id: str) -> dict:
+        with move_errors():
+            moves.keep_old_copies(move_id)
+            return {"kept": move_id}
+
+    @router.post("/catalogs/{catalog_id}/leftover", dependencies=owner)
+    def leftover_remove(catalog_id: str, body: LeftoverBody) -> dict:
+        with move_errors():
+            moves.remove_leftover(catalog_id, body.path, body.confirm)
+            return {"removed": body.path}
+
+    @router.post("/storage/staging/finish", dependencies=owner)
+    def staging_finish(body: FinishBody, catalog: str | None = None) -> dict:
+        with move_errors():
+            found = catalogs.get(catalog or catalogs.open_id)
+            still(found.id)
+            listed = {i["id"]: i for i in abandoned(found.path, studio) if i["kind"] == "pending"}
+            if body.id not in listed or not studio.finish(found.path, listed[body.id]["name"]):
+                raise HTTPException(404, "there is no unfinished import of that")
+            return {"finishing": body.id}
 
     @router.post("/storage/staging/clear", dependencies=owner)
     def staging_clear(body: ClearBody, catalog: str | None = None) -> dict:

@@ -11,7 +11,7 @@ from PIL import Image
 
 from recon import sfm
 from recon.preview import compute
-from recon.stages import STAGES, sfm_colmap
+from recon.stages import STAGES, memory, sfm_colmap
 
 B = "/server/v1"
 
@@ -64,7 +64,7 @@ def test_sfm_keeps_the_configured_threads_where_they_fit(tmp_path, monkeypatch, 
 
 
 def test_sfm_fails_at_once_when_one_thread_does_not_fit(tmp_path, monkeypatch, configured):
-    with pytest.raises(ValueError, match=r"working size of \d+ px or less"):
+    with pytest.raises(memory.StageMemoryError, match=r"working size of \d+ px or less"):
         _run_sfm(tmp_path, monkeypatch, (3200, 2400), 4)
 
 

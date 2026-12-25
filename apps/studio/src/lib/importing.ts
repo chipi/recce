@@ -36,6 +36,8 @@ export function sumImports(all: ImportCounts[]): ImportCounts {
     unreadable_folders: add('unreadable_folders'),
     unreadable_names: all.flatMap((c) => c.unreadable_names ?? []),
     failed_names: all.flatMap((c) => c.failed_names ?? []),
+    not_imported_files: all.flatMap((c) => c.not_imported_files ?? []),
+    broken_off: all.find((c) => c.broken_off)?.broken_off,
     kept_in: all.find((c) => c.kept_in)?.kept_in
   };
   if (done.length) Object.assign(out, { stored: add('stored'), duplicates: add('duplicates'), unreadable: add('unreadable'), failed: add('failed') });
@@ -55,6 +57,7 @@ const VIDEO_STATE: Record<VideoRead['state'], string> = {
   reading: 'taking frames',
   storing: 'storing frames',
   done: 'done',
+  done_short: 'done, but it ends early',
   cancelled: 'stopped',
   refused: 'not imported',
   failed: 'failed'

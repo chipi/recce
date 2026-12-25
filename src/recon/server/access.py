@@ -6,6 +6,8 @@ before anything is read or parsed. A route that declares nothing is refused.
 
 from __future__ import annotations
 
+import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -25,6 +27,12 @@ CALLERS = (
     "node",  # a node's token, or one from before roles
 )
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+# What the server's own machine calls itself. A page rebound to 127.0.0.1 names its own host.
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+_HOST = re.compile(rb"(\[[^\]]*\]|[^:\[\]]+)(?::[0-9]{1,5})?")
+UNAUTHENTICATED_BODY_S = 30.0  # for the whole body of a caller without a token
+BODY_IDLE_S = 60.0  # between two pieces of anyone else's
+UNAUTHENTICATED_BODIES = 16  # read at once, each up to the JSON cap
 
 
 @dataclass(frozen=True)
@@ -61,14 +69,14 @@ class _TooBigError(Exception):
     pass
 
 
-async def _read(scope, receive, cap: int) -> bytes | None:
+async def _read(scope, receive, cap: int, idle_s: float | None = None) -> bytes | None:
     """The whole body, never holding more than the cap and one piece."""
     said = dict(scope["headers"]).get(b"content-length", b"")
     if said.isdigit() and int(said) > cap:
         raise _TooBigError
     body, more = bytearray(), True
     while more:
-        message = await receive()
+        message = await asyncio.wait_for(receive(), idle_s)
         if message["type"] != "http.request":
             return None
         body += message.get("body", b"")
@@ -98,6 +106,21 @@ class Guard:
 
     def __init__(self, app, routes: list, pairing_of: Callable, caps: dict[str, int]) -> None:
         self.app, self.routes, self.pairing_of, self.caps = app, routes, pairing_of, caps
+        self._unauthenticated = 0
+
+    @staticmethod
+    def _not_the_owner(scope) -> str | None:
+        client, headers = scope.get("client"), scope["headers"]
+        names = [name for name, _ in headers]
+        if not client or client[0] not in LOOPBACK or any(n in FORWARDED for n in names):
+            return "pairing can only be started from the server's own machine"
+        if b"origin" in names:  # a browser says where its page is from; the command line does not
+            return "a web page may not do this: use `recon server` on the server's machine"
+        found = _HOST.fullmatch(dict(headers).get(b"host", b""))
+        host = found[1].decode("latin-1").lower() if found else ""
+        if host in LOOPBACK_HOSTS or (client[0] == "testclient" and host == "testserver"):
+            return None
+        return "ask the server as 127.0.0.1 or localhost"
 
     def _refusal(self, rule: Rule | None, scope) -> tuple[int, str] | None:
         if rule is None:
@@ -105,11 +128,8 @@ class Guard:
         if rule.caller == "public":
             return None
         if rule.caller == "owner":
-            client = scope.get("client")
-            forwarded = any(name in FORWARDED for name, _ in scope["headers"])
-            if client and client[0] in LOOPBACK and not forwarded:
-                return None
-            return 403, "pairing can only be started from the server's own machine"
+            why = self._not_the_owner(scope)
+            return (403, why) if why else None
         header = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
         scheme, _, token = header.partition(" ")
         found = self.pairing_of(token) if scheme.lower() == "bearer" else None
@@ -148,11 +168,32 @@ class Guard:
         if rule.body == "stream":
             await self.app(scope, receive, send)
             return
+        body = await self._body(rule, scope, receive, refuse)
+        if body is not None:  # else refused, or the client went away
+            await self.app(scope, _replay(body, receive), send)
+
+    async def _body(self, rule: Rule, scope, receive, refuse) -> bytes | None:
+        """The request's body within its cap and its time; None when it is not to go on."""
         cap = self.caps[rule.body]
+        headers = dict(scope["headers"])
+        bodiless = (
+            scope["method"] in ("GET", "HEAD")
+            and b"content-length" not in headers
+            and b"transfer-encoding" not in headers
+        )
+        anyone = rule.caller in ("public", "owner") and not bodiless
+        if anyone and self._unauthenticated >= UNAUTHENTICATED_BODIES:
+            await refuse(503, "too many requests at once: try again")
+            return None
+        self._unauthenticated += anyone
         try:
-            body = await _read(scope, receive, cap)
+            if anyone:
+                return await asyncio.wait_for(_read(scope, receive, cap), UNAUTHENTICATED_BODY_S)
+            return await _read(scope, receive, cap, BODY_IDLE_S)
         except _TooBigError:
             await refuse(413, f"the request body is over the limit of {cap} bytes")
-            return
-        if body is not None:  # else the client went away
-            await self.app(scope, _replay(body, receive), send)
+        except TimeoutError:
+            await refuse(408, "the request body did not arrive in time")
+        finally:
+            self._unauthenticated -= anyone
+        return None

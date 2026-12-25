@@ -147,7 +147,12 @@ when wanted), the check in a sentence or the refusal, **Move**, then the phase i
 bytes, the current file and the time left, with **Cancel** until the switch. After an interruption
 it offers **Resume** and, while the old place is in use, **Discard**; until
 one of the two, deleting, importing and capturing in that catalog are refused with a sentence that
-names the move. Done, it names what was kept
+names the move.
+
+When a disk the move stands on is not connected, the dialog says so. After the switch it offers
+**Give up on** that disk, with the catalog's name typed, and states that nothing is deleted and what
+is only there is lost unless the disk returns. Old copies on a disk seen again are listed under the
+rows with **Remove...** (typed) and **Keep**. Done, it names what was kept
 or damaged.
 
 While the open catalog moves, Projects and project pages say so. The catalog's menu marks it

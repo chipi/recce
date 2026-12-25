@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import develop, limits
+from recon import decode, develop, limits
 from recon.develop import Recipe
 from recon.project import Project
 from recon.project.store import atomic_write
@@ -38,12 +38,9 @@ def lock_for(key: object) -> threading.Lock:
 
 def upright_size(path: Path) -> tuple[int, int]:
     """A RAW file's width and height as developed."""
-    import rawpy
-
-    with rawpy.imread(str(path)) as raw:
-        sizes = raw.sizes
-    turned = sizes.flip in (5, 6)
-    return (sizes.height, sizes.width) if turned else (sizes.width, sizes.height)
+    sizes = decode.call(decode.raw_sizes, path)
+    width, height = sizes["width"], sizes["height"]
+    return (height, width) if sizes["flip"] in (5, 6) else (width, height)
 
 
 # The clockwise turn EXIF orientation asks for. The mirrored ones are no camera's.

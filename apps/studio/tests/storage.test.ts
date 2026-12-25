@@ -1,22 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, configureAuth, type Location, type Move } from '../src/lib/api.ts';
-import {
-  actionFor,
-  canCancel,
-  canDiscard,
-  checkText,
-  isOver,
-  moveMark,
-  newFolderError,
-  phaseText,
-  progressShare,
-  progressText,
-  roomText,
-  timeLeft,
-  totalText,
-  whereText
-} from '../src/lib/storage.ts';
+import { actionFor, canCancel, canDiscard, checkText, isOver, moveMark, newFolderError, phaseText, progressShare, progressText, roomText, timeLeft, totalText, whereText, clearable, stagingText } from '../src/lib/storage.ts';
 
 const row: Location = { path: '/d', default: false, state: 'ok', local: true, disk_name: 'd', disk: null, bytes: 1 };
 const move: Move = {
@@ -93,4 +78,13 @@ test('the catalog moves by PATCH and a location by PUT, checked before started',
     'PATCH /api/v1/catalogs/c {"to":{"root":"r","rel":"a","new_folder":null},"check":true}',
     'PUT /api/v1/catalogs/c/locations/originals {"to":null,"check":false}'
   ]);
+});
+
+test('an unfinished import is offered to finish, never to clear', () => {
+  const items = [
+    { id: 'a', kind: 'pending' as const, name: 'upl-1', bytes: 1, at: '' },
+    { id: 'b', kind: 'export' as const, name: 'x.zip', bytes: 1, at: '' }
+  ];
+  assert.deepEqual(clearable(items).map((i) => i.id), ['b']);
+  assert.equal(stagingText(items[0]), 'An import that did not finish');
 });

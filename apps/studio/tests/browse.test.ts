@@ -70,3 +70,8 @@ test('videos are counted beside photographs, and named in the button', () => {
   assert.equal(addText(1, false, 1), 'Add 1+ photographs and 1+ videos');
   assert.deepEqual([durationText(6.2), durationText(65), durationText(3725)], ['0:06', '1:05', '1:02:05']);
 });
+
+test('what is not supported is counted beside the photographs', () => {
+  assert.equal(countText({ photographs: 2, raw: 0, not_supported: 3 }), '2 JPEG, 3 not supported');
+  assert.equal(countText({ photographs: 0, raw: 0, not_supported: 1 }), 'no photographs, 1 not supported');
+});

@@ -6,10 +6,12 @@ import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
+from .. import limits
 from ..limits import LimitError
 from ..safe import is_sha256
 
@@ -23,6 +25,18 @@ _SNIFF = 12
 
 class HashMismatchError(ValueError):
     """The bytes offered under a hash do not hash to it."""
+
+
+class StorageFullError(Exception):
+    """Taking the bytes would fill the disk, or a member's share of it (507)."""
+
+
+def check_disk(folder: Path, incoming: int = 0) -> None:
+    """A full disk stops the database for everyone: nothing that arrives goes into the reserve."""
+    if shutil.disk_usage(folder).free - incoming < limits.FREE_RESERVE_BYTES:
+        raise StorageFullError(
+            "the server's disk is too full to take this: its owner has to make room"
+        )
 
 
 def _is_image(head: bytes) -> bool:
@@ -114,6 +128,7 @@ class BlobStore:
                             cap = min(cap or max_image_bytes, max_image_bytes)
                     if cap is not None and total > cap:
                         raise LimitError(f"the upload is over the limit of {cap} bytes")
+                    check_disk(target.parent, len(chunk))
                     h.update(chunk)
                     fh.write(chunk)
             if h.hexdigest() != sha256:

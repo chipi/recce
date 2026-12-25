@@ -28,6 +28,8 @@ STILL_SIZE = (64, 36)
 # Mean difference of two thumbnails, of 255, under which the camera stood still.
 STILL_DIFFERENCE = 2.0
 JPEG_QUALITY = 95
+SHORT_S = 1.0
+SHORT_SHARE = 0.02
 
 _BMFF = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot")
 _MAX_BOXES = 4000
@@ -334,16 +336,25 @@ def extract(path: Path, out: Path, params: dict, progress: Path) -> dict:
     if not keeper.frames:
         raise VideoError("no frame of it can be read")
     _progress(progress, looked, len(keeper.frames), of)
-    return {
+    out = {
         "frames": keeper.frames,
         "looked": looked,
         "duration_s": round(duration or seen, 2),
         "created": said["created"].isoformat() if said.get("created") else None,
     }
+    # Short of the stated length by more than rounding, without the frame limit having stopped
+    # it: the file is cut off or damaged.
+    enough = len(keeper.frames) >= params["max_frames"]
+    if duration and not enough and seen < duration - max(SHORT_S, SHORT_SHARE * duration):
+        out["ends_early_s"] = round(max(seen, 0.0), 2)
+    return out
 
 
 def stage(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     """`extract` as recon.stages.child runs it: frames in `workdir/frames`."""
+    # FFmpeg guesses a format from the content: a crafted container must not have it open an
+    # address. OpenCV reads this as `key;value` pairs when it opens a file.
+    os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "protocol_whitelist;file"
     out = workdir / "frames"
     out.mkdir(exist_ok=True)
     made = extract(inputs["video"], out, params, workdir / "progress.json")

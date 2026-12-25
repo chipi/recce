@@ -96,6 +96,16 @@ def run(s: settings_mod.Settings) -> None:
     agent.loop()
 
 
+def _another_key(old: str, new: str) -> bool:
+    """Whether a token sent under the pin `old` would now go to another key, or to none."""
+    if not old:
+        return False
+    try:
+        return not new or normal_pin(old) != normal_pin(new)
+    except ValueError:
+        return True
+
+
 def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
     name = s.name or platform.node() or socket.gethostname()
     body = {"code": code, "client_name": name}
@@ -183,6 +193,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "run":
         run(_apply(stored, args))
     elif args.command == "pair":
+        # The old token goes to the key it was sent to, or to the first one: never to another.
+        if _another_key(stored.pin, args.pin):
+            stored.token = ""
         stored.pin = args.pin  # the pin belongs to this pairing, never to the one before
         print(f"paired; settings in {pair(args.server, args.code, _apply(stored, args))}")
     elif args.command == "install":

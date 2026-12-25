@@ -138,6 +138,9 @@
       unreadable={started.runs.length ? 0 : started.unreadable}
       files={started.not_imported_files}
       unverified={started.unverified}
+      repaired={started.repaired}
+      others={started.not_supported}
+      othersCount={started.not_supported_count}
       onbringback={bringBack}
     />
   {/if}

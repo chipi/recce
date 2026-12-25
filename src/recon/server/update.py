@@ -139,7 +139,7 @@ def installed_build(program: Path) -> str | None:
         return None
 
 
-def update(url: str, pin: str = "") -> str:
+def update(url: str, pin: str = "", insecure: bool = False) -> str:
     program = service.app_dir()
     if Path(sys.prefix).resolve() != (program / "python").resolve():
         raise InstallError(
@@ -148,17 +148,23 @@ def update(url: str, pin: str = "") -> str:
     installed = service.load()
     if installed is None:
         raise InstallError("no installed server here: run the server's installer")
+    if not url.startswith("https:"):
+        if pin:
+            raise InstallError("a pin protects only https://: drop --pin, or use https")
+        if not insecure:
+            raise InstallError(
+                "plain HTTP: the download is not protected, and it is a program this machine will"
+                " run; `--insecure` goes on anyway"
+            )
+        print("plain HTTP: the download is not protected", flush=True)
     source = Source(url, pin)
-    said = []
-    if not source.url.startswith("https:"):
-        said.append("plain HTTP: the download is not protected")
     stage, old = program.with_name(program.name + ".new"), program.with_name(program.name + ".old")
     with source.client, tempfile.TemporaryDirectory(dir=program.parent) as tmp:
         work = Path(tmp)
         m = manifest_of(source, work)
         refuse_older_build(Path(installed.dir), m["schema"])
         if m["build"] == installed_build(program):
-            return "\n".join([*said, f"already on build {m['build']}"])
+            return f"already on build {m['build']}"
         listed = download(source, m, this_platform(), work)
         shutil.rmtree(stage, ignore_errors=True)
         try:
@@ -179,4 +185,4 @@ def update(url: str, pin: str = "") -> str:
             f" {Path(installed.dir) / 'server.log'}. The build before it is in {old}"
         )
     shutil.rmtree(old, ignore_errors=True)
-    return "\n".join([*said, f"updated to build {m['build']}; the server answers"])
+    return f"updated to build {m['build']}; the server answers"

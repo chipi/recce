@@ -559,8 +559,20 @@ def test_a_dropped_connection_is_retried_not_fatal(tmp_path, monkeypatch):
         ),
         base_url="http://s/",
     )
-    with pytest.raises(fp.ServerError):
-        fp.follow_job(project, always, "sj-1", lambda *a: None, poll_interval_s=0)
+    # A server that stays away is not a failed job: the job says it is not followed, and the
+    # asking goes on until a person ends it.
+    said: list = []
+
+    def enough():
+        if said:
+            raise fp.JobCancelledError("enough")
+
+    with pytest.raises(fp.JobCancelledError):
+        fp.follow_job(
+            project, always, "sj-1", lambda *a: None, silent_s=0, sleep=lambda s: None,
+            check=enough, on_silent=said.append,
+        )  # fmt: skip
+    assert said == [fp.NOT_FOLLOWED]
 
 
 def test_the_model_export_is_a_zip_of_the_asked_formats(fclient, filled, fake):

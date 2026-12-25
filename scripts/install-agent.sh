@@ -46,6 +46,7 @@ sha() {
 json() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$2"; }
 env_value() { sed -n "s/^$1=//p" "$2"; }
 checked() {  # fetch a file and refuse it unless its sha256 is the expected one
+  case $1 in "" | */* | .*) fail "the Studio names a file this cannot take: $1" ;; esac
   fetch "$1" "$WORK/$1"
   [ "$(sha "$WORK/$1")" = "$2" ] || fail "$1 does not match the Studio's build"
 }
@@ -61,6 +62,12 @@ DIR="$HOME/.local/share/recce-agent"
 STAGE="$DIR.new"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK" "$STAGE"' EXIT
+
+case $STUDIO in
+  http://*)
+    [ -z "$PIN" ] || fail "a pin protects only https://: take the line from the Studio again"
+    say "plain HTTP: the download is not protected" ;;
+esac
 
 say "1/4 the build for $PLATFORM from $STUDIO"
 fetch manifest.json "$WORK/manifest.json"

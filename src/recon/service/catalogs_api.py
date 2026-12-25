@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from recon.project import layout
@@ -225,8 +225,15 @@ def add_routes(  # noqa: C901 - a route table
             # What was deleted outside the catalog's folder, and what could not be.
             return listing() | {k: v for k, v in gone.items() if v}
 
+    def is_studio(request: Request) -> bool:
+        try:
+            owner_only(request)
+        except HTTPException:
+            return False
+        return True
+
     @router.get("/storage")
-    def storage(catalog: str | None = None) -> dict:
+    def storage(request: Request, catalog: str | None = None) -> dict:
         deadline = time.monotonic() + SIZE_WAIT_S
         with _catalog_errors():
             catalog = catalogs.get(catalog or catalogs.open_id)
@@ -247,7 +254,10 @@ def add_routes(  # noqa: C901 - a route table
                 "disk": _disk(catalog.path) if exists else None,
                 "parts": parts,
                 "locations": storage_api.location_rows(catalog, parts),
-                "staging": storage_api.staging_view(catalog.path, studio),
+                # Names uploads, which are their sender's: not for a phone.
+                "staging": storage_api.staging_view(catalog.path, studio)
+                if is_studio(request)
+                else {"bytes": 0, "items": []},
             },
             "move": moves.open_of(catalog.id),
         }

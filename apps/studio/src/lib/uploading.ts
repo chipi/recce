@@ -1,7 +1,7 @@
 // Sending photographs from the browser's own computer (RC-05): what is taken, a few files at a
 // time, and what happens when the Studio is busy, full or gone.
 
-export const SUFFIXES = ['.jpg', '.jpeg', '.png', '.heic', '.nef', '.arw', '.raf', '.cr2', '.cr3', '.dng', '.orf', '.rw2'];
+export const SUFFIXES = ['.jpg', '.jpeg', '.png', '.heic', '.hif', '.nef', '.arw', '.raf', '.cr2', '.cr3', '.dng', '.orf', '.rw2', '.pef', '.rwl', '.srw', '.3fr', '.gpr'];
 export const MAX_BYTES = 200 * 1024 * 1024;
 export const VIDEO_SUFFIXES = ['.mp4', '.mov', '.m4v', '.mkv', '.avi'];
 export const VIDEO_MAX_BYTES = 8 * 1024 ** 3;

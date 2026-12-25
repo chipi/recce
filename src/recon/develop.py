@@ -34,7 +34,21 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-RAW_SUFFIXES = (".nef", ".arw", ".raf", ".cr2", ".cr3", ".dng", ".orf", ".rw2")
+RAW_SUFFIXES = (
+    ".nef",
+    ".arw",
+    ".raf",
+    ".cr2",
+    ".cr3",
+    ".dng",
+    ".orf",
+    ".rw2",
+    ".pef",
+    ".rwl",
+    ".srw",
+    ".3fr",
+    ".gpr",
+)
 # The middle grey a set's median luminance is brought to (linear light).
 MIDDLE_GREY = 0.18
 # Auto exposure brightens no further than the 99th percentile reaching this, and stays within
@@ -223,12 +237,17 @@ def is_raw(path: Path) -> bool:
     return path.suffix.lower() in RAW_SUFFIXES
 
 
+def _postprocess(path: Path, options: dict) -> np.ndarray:
+    from recon import decode, limits
+
+    return decode.call(decode.raw_develop, path, options, time_s=limits.DEVELOP_DECODE_S)
+
+
 def as_shot_wb(path: Path) -> tuple[float, float, float]:
     """The camera's own white balance for a RAW file, as R, G, B multipliers with green 1."""
-    import rawpy
+    from recon import decode
 
-    with rawpy.imread(str(path)) as raw:
-        r, g, b, _ = raw.camera_whitebalance
+    r, g, b, _ = decode.call(decode.raw_white_balance, path)
     return (r / g, 1.0, b / g)
 
 
@@ -242,12 +261,12 @@ def group_wb(paths: list[Path]) -> tuple[float, float, float]:
 
 @lru_cache(maxsize=1024)
 def _camera_color(path: str, mtime_ns: int) -> tuple[np.ndarray, tuple[float, float, float]]:
-    import rawpy
+    from recon import decode
 
-    with rawpy.imread(path) as raw:
-        # LibRaw: one row per camera channel (R, G, B, second G), columns X, Y, Z.
-        matrix = np.array(raw.rgb_xyz_matrix[:3], dtype=np.float64)
-        r, g, b, _ = raw.camera_whitebalance
+    found = decode.call(decode.raw_colour, path)
+    # LibRaw: one row per camera channel (R, G, B, second G), columns X, Y, Z.
+    matrix = np.array(found["matrix"], dtype=np.float64)
+    r, g, b, _ = found["wb"]
     if abs(np.linalg.det(matrix)) < 1e-6:
         raise ValueError(f"LibRaw has no colour matrix for {Path(path).name}")
     matrix.setflags(write=False)
@@ -336,18 +355,16 @@ def representable(cam_from_xyz: np.ndarray, wb: tuple[float, float, float]) -> b
 def camera_linear(path: Path, half: bool = False) -> np.ndarray:
     """A RAW file in the camera's own channels: linear uint16, no white balance and no colour
     matrix, upright. What `neutral_wb` reads."""
-    import rawpy
-
-    with rawpy.imread(str(path)) as raw:
-        return raw.postprocess(
-            user_wb=[1.0, 1.0, 1.0, 1.0],
-            output_color=rawpy.ColorSpace.raw,
-            no_auto_bright=True,
-            output_bps=16,
-            gamma=(1, 1),
-            half_size=half,
-            adjust_maximum_thr=0.0,
-        )
+    options = dict(
+        user_wb=[1.0, 1.0, 1.0, 1.0],
+        output_color="raw",
+        no_auto_bright=True,
+        output_bps=16,
+        gamma=(1, 1),
+        half_size=half,
+        adjust_maximum_thr=0.0,
+    )
+    return _postprocess(path, options)
 
 
 def neutral_wb(linear_rgb16: np.ndarray, x: int, y: int, radius: int) -> tuple[float, float, float]:
@@ -387,22 +404,19 @@ def linear(
     `upright=False` keeps a JPEG's pixels as stored (a RAW file is always turned upright). `red`
     restores a RAW file's red with the white balance, ahead of the colour matrix."""
     if is_raw(path):
-        import rawpy
-
         if red:
             r, g, b = wb or as_shot_wb(path)
             wb = (r * (1 + red), g, b)
-        with rawpy.imread(str(path)) as raw:
-            # LibRaw would otherwise rescale a frame whose maximum is near white, each on its own.
-            params = dict(
-                no_auto_bright=True, output_bps=16, gamma=(1, 1), half_size=half,
-                adjust_maximum_thr=0.0,
-            )  # fmt: skip
-            if wb is None:
-                rgb = raw.postprocess(use_camera_wb=True, **params)
-            else:
-                rgb = raw.postprocess(user_wb=[wb[0], wb[1], wb[2], wb[1]], **params)
-        return rgb
+        # LibRaw would otherwise rescale a frame whose maximum is near white, each on its own.
+        options = dict(
+            no_auto_bright=True, output_bps=16, gamma=(1, 1), half_size=half,
+            adjust_maximum_thr=0.0,
+        )  # fmt: skip
+        if wb is None:
+            options["use_camera_wb"] = True
+        else:
+            options["user_wb"] = [float(v) for v in (wb[0], wb[1], wb[2], wb[1])]
+        return _postprocess(path, options)
     with Image.open(path) as im:
         srgb = np.asarray((ImageOps.exif_transpose(im) if upright else im).convert("RGB"))
     return _SRGB_TO_LINEAR16[srgb]
@@ -566,12 +580,12 @@ def render(path: Path, recipe: Recipe, half: bool = False, upright: bool = True)
 def develop(path: Path, recipe: Recipe, long_side: int | None = None) -> Image.Image:
     """A photograph developed by a recipe, reduced to `long_side` when given. A RAW file reduced
     to half its size or less is demosaiced at half size, four times faster."""
+    from recon import decode
+
     half = False
     if long_side and is_raw(path):
-        import rawpy
-
-        with rawpy.imread(str(path)) as raw:
-            half = max(raw.sizes.width, raw.sizes.height) >= 2 * long_side
+        sizes = decode.call(decode.raw_sizes, path)
+        half = max(sizes["width"], sizes["height"]) >= 2 * long_side
     image = Image.fromarray(render(path, recipe, half))
     if long_side and max(image.size) > long_side:
         image.thumbnail((long_side, long_side), Image.LANCZOS)
@@ -588,17 +602,13 @@ def levels(path: Path, wb: tuple[float, float, float] | None = None) -> tuple[fl
 def small_luminance(path: Path) -> float:
     """A photograph's median luminance (linear light) from the smallest read there is, to rank
     photographs by: a RAW file's embedded preview, a JPEG decoded at a fraction of its size."""
-    if is_raw(path):
-        import rawpy
+    from recon import decode
 
-        try:
-            with rawpy.imread(str(path)) as raw:
-                thumb = raw.extract_thumb()
-        except rawpy.LibRawError:
-            thumb = None
-        if thumb is None or thumb.format != rawpy.ThumbFormat.JPEG:
+    if is_raw(path):
+        thumb = decode.call(decode.raw_thumbnail, path)
+        if thumb is None:
             return levels(path)[0]
-        source = io.BytesIO(thumb.data)
+        source = io.BytesIO(thumb)
     else:
         source = path
     with Image.open(source) as im:

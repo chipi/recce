@@ -66,8 +66,10 @@ class LabelBody(BaseModel):
 
 
 class InviteBody(BaseModel):
-    name: str
+    name: str = ""
     address: str
+    # A member to give a new login to (a lost machine): the name is then the server's.
+    member_id: str | None = None
 
 
 class MeBody(BaseModel):
@@ -77,6 +79,8 @@ class MeBody(BaseModel):
 class LimitsBody(BaseModel):
     weight: float | None = None
     max_running_jobs: int | None = None
+    max_stored_gb: float | None = None
+    max_open_jobs: int | None = None
 
 
 class QueueBody(BaseModel):
@@ -474,7 +478,10 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
 
     @api.post("/servers/{server_id}/invitations", dependencies=owner)
     def invite(server_id: str, body: InviteBody) -> dict:
-        sent = {"name": body.name.strip(), "address": body.address.strip()}
+        # No name beside a member id: a server from before this then refuses, instead of
+        # inviting a stranger.
+        who = {"member_id": body.member_id} if body.member_id else {"name": body.name.strip()}
+        sent = who | {"address": body.address.strip()}
         return links.relay(as_owner(server_id), "POST", "invitations", json=sent)
 
     @api.delete("/servers/{server_id}/invitations/{invitation_id}", dependencies=owner)

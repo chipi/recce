@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import io
 import json
 import re
 import secrets
 import shutil
 import time
+import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -47,17 +50,25 @@ from .coordinator import (
     OutputError,
     recipe_stages,
 )
-from .members import OWNER, FailureLimit, RemovedError, address_problem, invitation_line
-from .store import BlobStore, HashMismatchError, is_sha256
+from .members import (
+    OWNER,
+    FailureLimit,
+    PairingGuard,
+    RemovedError,
+    TooManyJobsError,
+    address_problem,
+    invitation_line,
+)
+from .store import BlobStore, HashMismatchError, StorageFullError, check_disk, is_sha256
 
 _MAX_LISTED = 64  # stages, backends, outputs, node names: far above what there is
 _MAX_TEXT = 500  # a reason
 _MAX_ERROR = 4000
-_MAX_PAIR_FAILURES = 5
 _SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
 MIN_SHARE_PASSWORD_CHARS = 8
 MAX_SHARE_LIFETIME_S = 365 * 86400
 _MAX_BYTES = 2**60
+_MEMBER_LIMITS = ("weight", "max_running_jobs", "max_stored_gb", "max_open_jobs")
 _CLOCK_TIME = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
 
@@ -135,7 +146,9 @@ class ShareBody(BaseModel):
 
 
 class InviteBody(BaseModel):
-    name: str
+    name: str = ""
+    # A member to give a new login to in place of the ones it has (a lost machine); no `name`.
+    member_id: str | None = Field(default=None, max_length=64)
     # Where the friend's Studio is to reach this server: the owner's Studio knows, we do not.
     address: str = Field(max_length=_MAX_TEXT)
 
@@ -152,6 +165,14 @@ class MemberSettingsBody(BaseModel):
 class MemberLimitsBody(BaseModel):
     weight: float | None = Field(default=None, ge=0.1, le=100, allow_inf_nan=False)
     max_running_jobs: int | None = Field(default=None, ge=1, le=1000)
+    # None: the server's default (`settings/limits`).
+    max_stored_gb: float | None = Field(default=None, ge=0, le=1e6, allow_inf_nan=False)
+    max_open_jobs: int | None = Field(default=None, ge=0, le=100_000)
+
+
+class LimitSettingsBody(BaseModel):
+    max_stored_gb: float = Field(ge=0, le=1e6, allow_inf_nan=False)
+    max_open_jobs: int = Field(ge=0, le=100_000)
 
 
 class OwnerHoursBody(BaseModel):
@@ -407,16 +428,18 @@ def _share_settings(body: ShareBody, member_id: str, now: float) -> dict[str, An
     return settings
 
 
-def _long_side(inputs: dict[str, str], store: BlobStore) -> int:
-    """The working photographs' long side, from their headers; 0 when none can be read."""
-    found = 0
+def _image_size(inputs: dict[str, str], store: BlobStore) -> tuple[int, int]:
+    """The working photographs' long side and most pixels, from their headers; 0 when none can
+    be read."""
+    side = pixels = 0
     for sha in {v for k, v in inputs.items() if k.startswith("image/")}:
         try:
             with Image.open(store.path(sha)) as im:
-                found = max(found, *im.size)
+                side = max(side, *im.size)
+                pixels = max(pixels, im.width * im.height)
         except (OSError, ValueError, Image.DecompressionBombError):
             continue
-    return found
+    return side, pixels
 
 
 def _check_targets(targets: object) -> None:
@@ -449,6 +472,36 @@ def _job_settings(params: dict) -> dict:
         safe_name(ref["id"], what="params.workflow.id")
         found["workflow"] = {"id": ref["id"], "version": ref["version"]}
     return found
+
+
+def _mark_extras(spec: dict, wanted: object) -> list[str]:
+    """Put on the job the stages no pass waits for; what to say of those that cannot be."""
+    dense = list(DENSE_PRODUCTS.values())
+    if not isinstance(wanted, list) or not all(s in dense for s in wanted):
+        raise HTTPException(422, f"params.extras is a list of {' and '.join(dense)}")
+    stages = recipe_stages(spec)
+    found = [s for s in stages if s in wanted]
+    if not found:
+        return []
+    if all(s in found for s in stages if s in dense):
+        if "mesh/tsdf" not in stages:
+            only = ", ".join(found)
+            return [f"params.extras: {only} is the job's only product, so it is required"]
+        found.append("sfm/colmap")  # nothing else needs the camera model
+    spec["extras"] = found
+    return []
+
+
+def _unpacked_bytes(bundle: bytes) -> int:
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle)) as zf:
+            return sum(i.file_size for i in zf.infolist())
+    except zipfile.BadZipFile:
+        return 0  # unpack_bundle says what is wrong
+
+
+def _folder_bytes(folder) -> int:
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
 
 
 def _products(params: dict, has_depth: bool) -> list[str]:
@@ -501,14 +554,15 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         "pin": pin.removeprefix("sha256/")[:12] if pin else None,
     }
     coord.grant_stored_once(store.hashes)
+    coord.size_shares(lambda share_id: _folder_bytes(bundles_dir / share_id))
     wrong_codes = FailureLimit(clock)
-    pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
+    codes = PairingGuard(coord, clock)
 
     app = FastAPI(title="Recce server", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.coordinator = coord
     app.state.store = store
     app.state.config = cfg
-    app.state.pairing = pairing
+    app.state.pairing = codes.current
 
     def pairing_of(token: str) -> tuple[str, dict] | None:
         sha = _hash_token(token)
@@ -526,6 +580,14 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def unreadable(request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse({"detail": errors_without_input(exc.errors())}, 422)
 
+    @app.exception_handler(StorageFullError)
+    def full(request: Request, exc: StorageFullError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, 507)
+
+    @app.exception_handler(TooManyJobsError)
+    def too_many(request: Request, exc: TooManyJobsError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, 429)
+
     @app.exception_handler(RemovedError)
     def removed_midway(request: Request, exc: RemovedError) -> JSONResponse:
         return JSONResponse({"detail": "missing or unknown bearer token"}, 401)
@@ -538,7 +600,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
-            "features": ["members", "logins", "usage"],
+            "features": ["members", "logins", "usage", "extras"],
             "scheme": scheme,
             "fingerprint": pin,
         }
@@ -550,7 +612,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def pairing_start(body: PairingStartBody | None = None) -> dict:
         code = f"{secrets.randbelow(10**6):06d}"
         role = (body or PairingStartBody()).role
-        pairing.update(code=code, role=role, expires=clock() + cfg.pairing_ttl_s, failures=0)
+        codes.start(code, role, cfg.pairing_ttl_s)
         print(f"recce-server pairing code: {code} (valid {cfg.pairing_ttl_s} s)", flush=True)
         return {
             "code": code,
@@ -562,32 +624,29 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     @app.post(f"{base}/pair")
     @caller("public")
-    def pair(body: PairBody) -> dict:
-        code = pairing["code"]
-        if code is None or clock() > pairing["expires"]:
-            raise HTTPException(403, "no valid pairing code")
-        if not secrets.compare_digest(code, body.code):
-            pairing["failures"] += 1
-            if pairing["failures"] >= _MAX_PAIR_FAILURES:
-                pairing["code"] = None
-            raise HTTPException(403, "wrong pairing code")
-        client_name = _display_name(body.client_name, "client_name")
-        old = _hash_token(body.replaces) if body.replaces else None
-        # Refused before the code is spent: the Studio pairs again without `replaces`.
-        if old and pairing["role"] == "studio" and not coord.is_studio_login(old, OWNER):
-            raise HTTPException(409, "this code cannot replace that login: it is left as it is")
-        pairing["code"] = None  # single use
-        token = secrets.token_urlsafe(32)
-        coord.add_token(_hash_token(token), client_name, pairing["role"])
-        # A node's code takes no Studio's login with it.
-        if old and (pairing["role"] == "studio" or not coord.is_studio_login(old, OWNER)):
-            coord.replace_token(old, _hash_token(token))
+    def pair(body: PairBody, request: Request) -> dict:
+        source = request.client.host if request.client else ""
+        with codes.lock:  # one code is spent once, and guesses do not run side by side
+            role, problem = codes.check(body.code, source)
+            if role is None:
+                raise HTTPException(*problem)
+            client_name = _display_name(body.client_name, "client_name")
+            old = _hash_token(body.replaces) if body.replaces else None
+            # Refused before the code is spent: the Studio pairs again without `replaces`.
+            if old and role == "studio" and not coord.is_studio_login(old, OWNER):
+                raise HTTPException(409, "this code cannot replace that login: it is left as it is")
+            codes.spend(body.code)
+            token = secrets.token_urlsafe(32)
+            coord.add_token(_hash_token(token), client_name, role)
+            # A node's code takes no Studio's login with it, a member's no more than the owner's.
+            if old and (role == "studio" or not coord.is_any_studio_login(old)):
+                coord.replace_token(old, _hash_token(token))
         return {
             "token": token,
             "server_name": cfg.server_name,
             "fingerprint": pin,
             "scheme": scheme,
-            "role": pairing["role"],
+            "role": role,
             "protocol": SERVER_PROTOCOL,
         }
 
@@ -613,17 +672,24 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @app.put(f"{base}/blobs/{{sha256}}", status_code=201)
     @caller("paired", body="stream")
     async def put_blob(sha256: str, request: Request) -> Response:
-        if request.state.role == "node" and not coord.holds_a_task(request.state.token_sha):
+        # Every call that takes the coordinator's lock is made off the event loop.
+        who = request.state
+        if who.role == "node" and not await asyncio.to_thread(coord.holds_a_task, who.token_sha):
             raise HTTPException(403, "a node uploads only while it holds a task")
         if not is_sha256(sha256):
             raise HTTPException(400, "not a lower-case hex sha256")
         # A token from before roles may be a node's.
-        cap = cfg.max_studio_blob_bytes if request.state.role == "studio" else cfg.max_output_bytes
+        cap = cfg.max_studio_blob_bytes if who.role == "studio" else cfg.max_output_bytes
         said = request.headers.get("content-length", "")
-        if said.isdigit() and int(said) > cap:
+        size = int(said) if said.isdigit() else 0
+        if size > cap:
             raise HTTPException(413, f"the upload is over the limit of {cap} bytes")
-        member = request.state.member_id
-        known = bool(member and coord.granted(member, [sha256]))
+        check_disk(store.root, size)
+        member = who.member_id
+        known = bool(member and await asyncio.to_thread(coord.granted, member, [sha256]))
+        grants = await asyncio.to_thread(grants_uploads, request)
+        if grants and not known:
+            await asyncio.to_thread(coord.check_room, member, size)
         try:
             await store.put_stream(sha256, request.stream(), cap, cfg.max_image_bytes, known)
         except HashMismatchError as exc:
@@ -631,7 +697,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         except LimitError as exc:
             raise HTTPException(413, str(exc)) from exc
         # Sending the bytes proves the sender has them.
-        kept = coord.accept_upload(sha256, member, request.state.token_sha, grants_uploads(request))
+        kept = await asyncio.to_thread(coord.accept_upload, sha256, member, who.token_sha, grants)
         if not kept:
             raise HTTPException(403, "this token's uploads are taken only while it holds a task")
         return Response(status_code=201)
@@ -679,8 +745,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         try:
             settings = _job_settings(params)
             products = _products(params, bool(body.inputs.get("depth")))
+            extras_asked = params.pop("extras", [])
             check_job_params(params)
             member = request.state.member_id
+            check_disk(cfg.root)
 
             keep, held = _member_blobs(coord, store, member)
             mesh_inputs, counts = _task_inputs(body.inputs, cfg.max_photos, keep, held)
@@ -714,12 +782,15 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         }
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         spec |= settings
-        if side := _long_side(mesh_inputs, store):
-            spec["long_side"] = side
+        warnings += _mark_extras(spec, extras_asked)
+        side, pixels = _image_size(mesh_inputs, store)
+        if side:
+            spec |= {"long_side": side, "image_pixels": pixels}
         stages = recipe_stages(spec)
         taken = _taken_params(stages)
         warnings += [f"params.{n} is not used by this job" for n in params if n not in taken]
         try:
+            coord.check_targets(spec)
             job_id = coord.create_job(spec, mesh_inputs, params, inventory, member)
         except JobError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -802,7 +873,9 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @caller("node")
     def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
-            task = coord.lease(body.agent_id, owner_of(request))
+            task = coord.lease(
+                body.agent_id, owner_of(request), members=request.state.role == "node"
+            )
         except KeyError:
             raise HTTPException(404, "unknown agent") from None
         except ForbiddenError as exc:
@@ -844,8 +917,11 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if bad := sorted(n for n, h in outputs.items() if not is_sha256(h)):
             raise HTTPException(422, f"not sha256 hashes for outputs {bad}")
         owner = owner_of(request)
-        _lease_op(lambda: coord.refuse_cancelled(task_id, body.agent_id, owner))
-        absent = sorted(h for h in outputs.values() if not store.has(h))
+        uploader = request.state.token_sha if request.state.role == "node" else None
+        foreign = _lease_op(
+            lambda: coord.check_result(task_id, outputs, body.agent_id, owner, uploader)
+        )
+        absent = foreign or sorted(h for h in outputs.values() if not store.has(h))
         if absent:
             raise HTTPException(400, f"output blobs not uploaded: {absent}")
         if wrong := sorted(n for n, size in sizes.items() if size != store.size(outputs[n])):
@@ -910,15 +986,17 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(400, "bundle blob not uploaded")
         if size > cfg.max_bundle_bytes:  # before it is read into memory
             raise HTTPException(413, f"a bundle is at most {cfg.max_bundle_bytes} bytes")
+        bundle = store.get(body.bundle)
+        unpacked = _unpacked_bytes(bundle)
+        check_disk(bundles_dir if bundles_dir.is_dir() else cfg.root, unpacked)
+        coord.check_room(member, unpacked)
         try:
-            share_id = unpack_bundle(
-                store.get(body.bundle), bundles_dir, cfg.max_bundle_bytes, settings
-            )
+            share_id = unpack_bundle(bundle, bundles_dir, cfg.max_bundle_bytes, settings)
         except BundleError as exc:
             raise HTTPException(400, str(exc)) from exc
         try:
-            coord.record_share(share_id, member)
-        except RemovedError:
+            coord.record_share(share_id, member, _folder_bytes(bundles_dir / share_id))
+        except (RemovedError, StorageFullError):
             take_down(share_id)
             raise
         return {
@@ -1014,14 +1092,20 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @app.post(f"{base}/invitations")
     @caller("admin")
     def invite(body: InviteBody) -> dict:
-        name = _display_name(body.name, "name")
+        if body.member_id is None:
+            name = _display_name(body.name, "name")
+        else:
+            member = coord.member(body.member_id)
+            if body.member_id == OWNER or member is None or member["removed_at"] is not None:
+                raise HTTPException(404, "no such member")
+            name = member["name"]
         if pin is None:
             raise HTTPException(
                 409, "this server has no certificate: start it with TLS to invite a Studio"
             )
         if problem := address_problem(body.address):
             raise HTTPException(422, problem)
-        code, expires = coord.invite(name)
+        code, expires = coord.invite(name, body.member_id)
         return {"line": invitation_line(body.address, code, pin), "expires_at": _iso(expires)}
 
     @app.get(f"{base}/invitations")
@@ -1063,8 +1147,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 shown(m)
                 | {
                     "logins": counts.get(m["member_id"], 0),
-                    "weight": m["weight"],
-                    "max_running_jobs": m["max_running_jobs"],
+                    **{k: m[k] for k in _MEMBER_LIMITS},
+                    "limits": coord.limits_of(m["member_id"]),
+                    "stored_bytes": coord.stored_bytes(m["member_id"]),
+                    "open_jobs": coord.open_jobs(m["member_id"]),
                     "usage_month": {k: v for k, v in mine.items() if k != "member"},
                 }
             )
@@ -1104,7 +1190,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if not coord.set_member_limits(member_id, changes):
             raise HTTPException(404, "no such member")
         member = coord.member(member_id)
-        return shown(member) | {k: member[k] for k in ("weight", "max_running_jobs")}
+        return shown(member) | {k: member[k] for k in _MEMBER_LIMITS}
 
     # Usage and the queue (RFC-0021 sections 3 and 5)
 
@@ -1138,6 +1224,17 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             body.window_hours, {"from": hours.start, "to": hours.to} if hours else None
         )
         return coord.queue_settings()
+
+    @app.get(f"{base}/settings/limits")
+    @caller("admin")
+    def limit_settings() -> dict:
+        return coord.limit_defaults()
+
+    @app.put(f"{base}/settings/limits")
+    @caller("admin")
+    def set_limit_settings(body: LimitSettingsBody) -> dict:
+        coord.set_limit_defaults(body.max_stored_gb, body.max_open_jobs)
+        return coord.limit_defaults()
 
     # Logins: the tokens of the owner's Studios and of the nodes, named by an id that is no part of
     # them. The `local` pair is for `recon server logins` on the server's own machine.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, passStanding, fitPhoto, textureCorners, type PassView } from '../src/lib/pass.ts';
-import type { Camera, Gap } from '../src/lib/api.ts';
+import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, passStanding, fitPhoto, textureCorners, waitingFor, type PassView } from '../src/lib/pass.ts';
+import type { Camera, Gap, JobStage } from '../src/lib/api.ts';
 
 // Looking along +y from (1, 2, 3), the image's top to +z: camera-to-world, columns right, down, forward.
 const camera = {
@@ -116,4 +116,14 @@ test('the photograph panel says why the pass left one out, or how surely it plac
   assert.deepEqual(passStanding(got, 'r/u'), { missed: true, said: 'Blurred', relaxed: false });
   assert.deepEqual(passStanding(got, 'r/v'), { missed: false, said: '', relaxed: true });
   assert.deepEqual(passStanding(null, 'r/u'), { missed: false, said: '', relaxed: false });
+});
+
+test('a job that waits for a node that does not exist says what it waits for', () => {
+  const stages = [
+    { stage: 'sfm/colmap', state: 'done', attempts: 1 },
+    { stage: 'mesh/openmvs', state: 'waiting for a node', attempts: 0, blocked: true, reason: 'waiting: mesh/openmvs needs 44 GB for 500 photographs; x3 allows 24 GB' },
+    { stage: 'datasheet/full', state: 'waiting', attempts: 0 }
+  ] as JobStage[];
+  assert.deepEqual(waitingFor(stages), ['Waiting: the mesh needs 44 GB for 500 photographs; x3 allows 24 GB']);
+  assert.deepEqual(waitingFor([stages[0]]), []);
 });

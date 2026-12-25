@@ -4,6 +4,7 @@ leaves to the routes every page uses."""
 import json
 import sys
 
+import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, make_app
 from test_servers import Studio, invitation, link, pairing_code, recce_server, serve
@@ -200,3 +201,67 @@ def test_joining_and_pairing_in_the_setup_are_the_pages_own_routes(tmp_path):
             assert c.post(f"{API}/servers/pair", json=body).status_code == 200
             got = c.get(f"{API}/setup").json()
             assert got["role"] == "owner" and steps(got)["nodes"] == "todo"
+
+
+def choose_another(c: TestClient, tmp_path) -> tuple[str, str]:
+    """What the setup's first step does: a new catalog, opened, then recorded."""
+    (old,) = c.get(f"{API}/catalogs").json()["catalogs"]
+    made = c.post(f"{API}/catalogs", json={"name": "mine", "path": str(tmp_path / "mine")})
+    new = next(x["id"] for x in made.json()["catalogs"] if x["id"] != old["id"])
+    c.post(f"{API}/catalogs/{new}/open").raise_for_status()
+    body = {"state": "done", "replaces": old["id"]}
+    c.post(f"{API}/setup/catalog", json=body).raise_for_status()
+    return old["id"], new
+
+
+def listed(c: TestClient) -> list[str]:
+    return [x["id"] for x in c.get(f"{API}/catalogs").json()["catalogs"]]
+
+
+def test_an_unused_default_leaves_the_list_and_its_empty_folder_goes(tmp_path):
+    with local(make_app(tmp_path)) as c:
+        _, new = choose_another(c, tmp_path)
+        assert listed(c) == [new]
+        assert not (tmp_path / "projects").exists()
+        assert steps(c.get(f"{API}/setup").json())["catalog"] == "done"
+
+
+def test_a_default_that_holds_others_files_leaves_the_list_and_keeps_its_folder(tmp_path):
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "projects" / "notes.txt").write_text("mine")
+    with local(make_app(tmp_path)) as c:
+        _, new = choose_another(c, tmp_path)
+        assert listed(c) == [new]
+        assert (tmp_path / "projects" / "notes.txt").read_text() == "mine"
+
+
+@pytest.mark.parametrize(
+    "held",
+    ["imports/card/a.jpg", ".trash/p/recce/project.json", ".uploads/u/a.jpg", "catalog.json"],
+)
+def test_a_default_that_was_worked_in_stays_listed(tmp_path, held):
+    with local(make_app(tmp_path)) as c:
+        path = tmp_path / "projects" / held
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+        old, new = choose_another(c, tmp_path)
+        assert listed(c) == [old, new]
+        assert path.is_file()
+
+
+def test_a_default_with_a_project_is_never_removed(tmp_path):
+    with local(make_app(tmp_path)) as c:
+        c.post(f"{API}/projects", json={"name": "Reef"}).raise_for_status()
+        old, new = choose_another(c, tmp_path)
+        assert listed(c) == [old, new]
+
+
+def test_keeping_the_catalog_removes_nothing(tmp_path):
+    with local(make_app(tmp_path)) as c:
+        (old,) = listed(c)
+        made = c.post(f"{API}/catalogs", json={"name": "mine", "path": str(tmp_path / "mine")})
+        new = next(x for x in listed(c) if x != old)
+        assert made.status_code == 200
+        c.post(f"{API}/catalogs/{new}/open").raise_for_status()
+        c.post(f"{API}/setup/catalog", json={"state": "done"}).raise_for_status()
+        assert listed(c) == [old, new]

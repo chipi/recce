@@ -171,6 +171,8 @@ class Agent:
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
         until the server has been told."""
+        # A container outlives the agent that was killed with it; its name is in the folder.
+        external.remove_noted(folder / stage_child.CONTAINERS)
         marker = folder / TASK_ID_FILE
         try:
             task_id = safe_name(marker.read_text(), what="a task id")

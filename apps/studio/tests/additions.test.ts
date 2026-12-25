@@ -30,3 +30,13 @@ test('a pass without solved cameras says they are solved first; points need the 
   assert.match(additions(['points'], [mbp], {}, false)[0].confirm, /^Solve the cameras/);
   assert.match(additions(['splat'], [x3], {}, true)[0].confirm, /dense mesh step runs again/);
 });
+
+test('a product that failed in the last pass is offered again with its error', () => {
+  const [a] = additions(['mesh_textured', 'points'], [x3, mbp], {}, true, [{ step: 'splat', error: 'Brush failed (1)' }]);
+  assert.equal(a.step, 'splat');
+  assert.equal(a.label, 'Try again: splat');
+  assert.equal(a.failed, 'Splat failed: Brush failed (1)');
+  const [dense] = additions(['mesh_textured', 'splat'], [x3], {}, true, [{ step: 'dense', error: 'no memory' }]);
+  assert.equal(dense.failed, 'Points failed: no memory');
+  assert.equal(additions(['points'], [mbp], {}, true)[0].failed, undefined);
+});

@@ -45,7 +45,14 @@ const WHERE: Record<SetupStepId, { href: string | null; label: string }> = {
 };
 
 export function summaryLines(view: SetupView) {
-  return shownSteps(view).map((s) => ({ id: s.id, title: TITLES[s.id], state: s.state, word: stateWord(s), detail: s.detail, where: WHERE[s.id] }));
+  return shownSteps(view).map((s) => ({
+    id: s.id,
+    title: TITLES[s.id],
+    state: s.state,
+    word: stateWord(s),
+    detail: s.id === 'catalog' && s.detail ? `Your catalog is at ${s.detail}` : s.detail,
+    where: WHERE[s.id]
+  }));
 }
 
 /** An address only its own machine reaches. */

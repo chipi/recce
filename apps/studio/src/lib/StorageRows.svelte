@@ -2,8 +2,9 @@
   // A catalog's four locations and the staging nothing came of (ADR-0006).
   import { api, type Location, type LocationKind, type StorageView } from './api.ts';
   import { formatBytes, reason, usedShare } from './catalogs.ts';
-  import { actionFor, KINDS, roomText, stagingText, totalText, whereText } from './storage.ts';
+  import { actionFor, clearable, KINDS, roomText, stagingText, totalText, whereText } from './storage.ts';
   import Icon from './Icon.svelte';
+  import OldCopies from './OldCopies.svelte';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import Broom from 'phosphor-svelte/lib/BroomIcon';
   import Cube from 'phosphor-svelte/lib/CubeIcon';
@@ -29,6 +30,19 @@
   let confirming = $state<{ kind: 'adopt'; row: Location; of: LocationKind } | { kind: 'clear'; ids: string[] } | null>(null);
   let error = $state('');
   let busy = $state(false);
+
+  async function finish(id: string) {
+    busy = true;
+    error = '';
+    try {
+      await api.finishStaging(catalog.id, id);
+      await onrefresh();
+    } catch (e) {
+      error = reason(e);
+    } finally {
+      busy = false;
+    }
+  }
 
   async function confirm() {
     const c = confirming;
@@ -81,6 +95,7 @@
     {/each}
   </ul>
   <p class="note">The catalog's databases, and the results, stay on a local disk.</p>
+  <OldCopies {catalog} at={storage} />
 {/if}
 
 {#if items.length}
@@ -88,7 +103,9 @@
     <div class="head">
       <b>Left over</b>
       <span>{totalText(items)}</span>
-      <button class="btn" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: items.map((i) => i.id) }))}><Icon of={Broom} />Clear all…</button>
+      {#if clearable(items).length}
+        <button class="btn" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: clearable(items).map((i) => i.id) }))}><Icon of={Broom} />Clear all…</button>
+      {/if}
     </div>
     <ul>
       {#each items as i (i.id)}
@@ -96,10 +113,15 @@
           <span class="what"><span>{stagingText(i)}</span><span class="mono faint">{i.name}</span></span>
           <span class="mono">{formatBytes(i.bytes)}</span>
           <span class="mono faint">{new Date(i.at).toLocaleDateString()}</span>
-          <button class="btn" aria-label="Clear {i.name}" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: [i.id] }))}>Clear…</button>
+          {#if i.kind === 'pending'}
+            <button class="btn" aria-label="Finish importing {i.name}" disabled={busy} onclick={() => finish(i.id)}>Finish importing</button>
+          {:else}
+            <button class="btn" aria-label="Clear {i.name}" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: [i.id] }))}>Clear…</button>
+          {/if}
         </li>
       {/each}
     </ul>
+    {#if error && !confirming}<p class="err" role="alert">{error}</p>{/if}
   </div>
 {/if}
 

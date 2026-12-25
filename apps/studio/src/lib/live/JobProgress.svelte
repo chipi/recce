@@ -3,6 +3,7 @@
   import type { JobStage, JobState } from '../api.ts';
   import { saysAttempt } from '../workflows.ts';
   import { saysWaiting } from '../usage.ts';
+  import { waitingFor } from '../pass.ts';
   import Icon from '../Icon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
@@ -50,11 +51,15 @@
           <span class={['ic', st.state === 'running' && 'spin']}><Icon of={held ? Hourglass : icon(st.state)} on={st.state === 'done' || st.state === 'failed'} /></span>
           <span>{STAGE_NAMES[st.stage] ?? st.stage}</span>
           <span class="mono faint">{st.state}{st.attempts > 1 && !saysAttempt(st.reason) ? `, try ${st.attempts}` : ''}</span>
-          {#if st.reason}<span class="why">{st.reason}</span>{/if}
+          {#if st.reason && !st.blocked}<span class="why">{st.reason}</span>{/if}
+          {#if st.error && jobState === 'done'}<span class="why warned">{st.error}</span>{/if}
           {#if st.warning}<span class="why warned">{st.warning}</span>{/if}
         </li>
       {/each}
     </ol>
+  {/if}
+  {#if jobState === 'queued' || jobState === 'running'}
+    {#each waitingFor(stages) as w (w)}<p class="note warned">{w}</p>{/each}
   {/if}
   {#each rest as w, i (i)}<p class="note warned">{w}</p>{/each}
   {#if error}<p class={['note', jobState !== 'cancelled' && 'err']}>{error}</p>{/if}

@@ -160,8 +160,15 @@ def build(
     max_angle: float = 60.0,
     threads: int | None = None,
     max_image_size: int | None = None,
+    loose: list[tuple[str, Path, Path | None]] = (),
+    match_minutes: float = sfm_pairs.MATCH_MINUTES,
+    camera_model: str | None = None,
+    allowed_gb: float | None = None,
 ) -> dict:
-    """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats."""
+    """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats.
+
+    `loose` are photographs without poses, as (file name to write, image, look): they are
+    registered into the model of the posed ones, which stays where the poses put it."""
     hw = compute.current()
     threads = threads or hw.threads
     images = out / "images"
@@ -237,6 +244,13 @@ def build(
     sim = found["tgt_from_src"] if found else None
     if sim is not None:
         rec.transform(sim)
+    said = {}
+    if loose:
+        rec, said = _register_loose(
+            rec, out, [s.name for s in shots], loose, features=features, threads=threads,
+            max_image_size=max_image_size, match_minutes=match_minutes,
+            camera_model=camera_model, allowed_gb=allowed_gb,
+        )  # fmt: skip
     sparse = out / "sparse" / "0"
     sparse.mkdir(parents=True, exist_ok=True)
     rec.write(sparse)
@@ -246,13 +260,92 @@ def build(
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
-    looks = _undistort_look(out, sparse, {s.name: s.look for s in shots}, threads)
+    every = {s.name: s.look for s in shots} | {name: look for name, _, look in loose}
+    looks = _undistort_look(out, sparse, every, threads)
     return {
         **({"look_images": looks} if looks else {}),
         **stats(rec),
         "at_given_poses": first,
         "pairs": len(pair_list),
         "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
+        **said,
+    }
+
+
+def _register_loose(
+    rec: pycolmap.Reconstruction,
+    out: Path,
+    posed: list[str],
+    loose: list[tuple[str, Path, Path | None]],
+    *,
+    features: int,
+    threads: int,
+    max_image_size: int | None,
+    match_minutes: float,
+    camera_model: str | None,
+    allowed_gb: float | None,
+) -> tuple[pycolmap.Reconstruction, dict]:
+    """`rec` with the pose-less photographs that match it registered, the posed frames held fixed;
+    and what to say of them. Their focal lengths and poses are COLMAP's to find."""
+    hw = compute.current()
+    db_path, images = out / "database.db", out / "images"
+    names = [name for name, _, _ in loose]
+    groups = _camera_groups([path for _, path, _ in loose], images, names)
+    extraction = _extraction(features, threads, max_image_size)
+    extraction.use_gpu = hw.gpu
+    for group in groups:
+        reader = pycolmap.ImageReaderOptions()
+        reader.camera_model = camera_model or camera_meta.colmap_model(
+            group["meta"], len(group["names"])
+        )
+        reader.camera_params = _camera_params(reader.camera_model, group["meta"], group["size"])
+        pycolmap.extract_features(
+            db_path, images, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
+            reader_options=reader, extraction_options=extraction, device=hw.device,
+        )  # fmt: skip
+    every = [*posed, *names]
+    matching, threads, said = _matching_options(db_path, len(every), threads, hw, allowed_gb)
+    pairs = {(a, b) for i, a in enumerate(names) for b in [*posed, *names[i + 1 :]]}
+    seconds = sfm_pairs.matching_seconds(len(pairs), threads, features)
+    if seconds > match_minutes * 60 or len(pairs) > sfm_pairs.MAX_EXHAUSTIVE_PAIRS:
+        tree = out / "vocabulary.bin"
+        if sfm_pairs.build_vocabulary(db_path, tree, threads):
+            found = sfm_pairs.retrieval_pairs(db_path, tree, threads=threads)
+            loose_ones = set(names)
+            pairs = {(names[i], names[j]) for i, j in sfm_pairs.sequential_pairs(len(names))}
+            pairs |= {(a, b) for a, b in found if a in loose_ones or b in loose_ones}
+            said["strategy"] = "retrieval"
+    (out / "pairs.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(pairs)))
+    pairing = pycolmap.ImportedPairingOptions()
+    pairing.match_list_path = str(out / "pairs.txt")
+    pycolmap.match_image_pairs(
+        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
+    )
+
+    given, made = out / "posed", out / "registered"
+    for path in (given, made):
+        shutil.rmtree(path, ignore_errors=True)
+        path.mkdir()
+    rec.write(given)
+    options = _pipeline(threads)
+    options.multiple_models = False
+    options.fix_existing_frames = True
+    options.mapper.fix_existing_frames = True
+    options.mapper.constant_cameras = set(rec.cameras)
+    models = pycolmap.incremental_mapping(db_path, images, made, options=options, input_path=given)
+    best = max(models.values(), key=lambda r: r.num_reg_images(), default=rec)
+    if best.num_reg_images() > rec.num_reg_images():
+        rec = best
+    main = _registered(rec)
+    unplaced = placement(every, main, [], *_inliers(db_path))
+    return rec, {
+        "photos": len(every),
+        "registered": len(main),
+        "unregistered": len(unplaced),
+        "unplaced": unplaced,
+        "without_poses": len(names),
+        "without_poses_placed": sum(n in main for n in names),
+        "matching": {"pairs": len(pairs)} | said,
     }
 
 
@@ -458,6 +551,25 @@ FEW_FEATURES = 100
 PLACEABLE_INLIERS = 30
 
 
+def _matching_options(db_path: Path, count: int, threads: int, hw, allowed_gb: float | None):
+    """The options to match with, the threads they run on, and what to report of both."""
+    matching = pycolmap.FeatureMatchingOptions()
+    # A second search along each pair's geometry: on a kitchen's plain fronts and speckled stone it
+    # placed 134 of 149 photographs in one piece where the first search placed 108 in two. Its
+    # memory goes with keypoints squared (recon.stages.memory), so it gets threads of its own.
+    guided = threads
+    if allowed_gb:
+        db = pycolmap.Database.open(db_path)
+        counts = [db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()]
+        db.close()
+        guided = memory.guided_threads(allowed_gb, count, counts, threads)
+    matching.guided_matching = guided > 0
+    matching.num_threads = threads = guided or threads
+    matching.use_gpu = hw.gpu
+    said = {"guided": matching.guided_matching, "threads": threads}
+    return matching, threads, said
+
+
 def _match(
     db_path: Path,
     names: list[str],
@@ -471,19 +583,7 @@ def _match(
 ) -> dict:
     """Match the photographs `names` (in capture order) as `kind` says, or as `recon.sfm_pairs`
     decides for them."""
-    matching = pycolmap.FeatureMatchingOptions()
-    # A second search along each pair's geometry: on a kitchen's plain fronts and speckled stone it
-    # placed 134 of 149 photographs in one piece where the first search placed 108 in two. Its
-    # memory goes with keypoints squared (recon.stages.memory), so it gets threads of its own.
-    guided = threads
-    if allowed_gb:
-        db = pycolmap.Database.open(db_path)
-        counts = [db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()]
-        db.close()
-        guided = memory.guided_threads(allowed_gb, len(names), counts, threads)
-    matching.guided_matching = guided > 0
-    matching.num_threads = threads = guided or threads
-    said = {"guided": matching.guided_matching, "threads": threads}
+    matching, threads, said = _matching_options(db_path, len(names), threads, hw, allowed_gb)
     kind = kind or sfm_pairs.strategy(len(names), threads, features, minutes)
     if kind == "exhaustive":
         pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
@@ -622,7 +722,7 @@ def placement(
     return found
 
 
-def _camera_groups(images: list[Path], folder: Path) -> list[dict]:
+def _camera_groups(images: list[Path], folder: Path, names: list[str] | None = None) -> list[dict]:
     """The photographs written upright into `folder` (000000.jpg onwards, in the order given,
     which sequential matching pairs by), grouped by camera: make, model, lens, focal length and
     size as taken. A photograph that says none of these is grouped by size."""
@@ -630,7 +730,7 @@ def _camera_groups(images: list[Path], folder: Path) -> list[dict]:
     groups: dict[tuple, dict] = {}
     for i, src in enumerate(images):
         meta = camera_meta.read(src)
-        name = f"{i:06d}.jpg"
+        name = names[i] if names else f"{i:06d}.jpg"
         with Image.open(src) as im:
             # Upright in pixels as the camera was held, so a portrait photograph's up is up.
             rgb = ImageOps.exif_transpose(im).convert("RGB")

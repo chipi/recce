@@ -220,7 +220,7 @@ export type Location = {
   /** The path a "moved" folder's marker still names. */
   owner?: string;
 };
-export type StagingItem = { id: string; kind: 'upload' | 'unimported' | 'video' | 'export' | 'leftover'; name: string; bytes: number; at: string };
+export type StagingItem = { id: string; kind: 'upload' | 'unimported' | 'pending' | 'video' | 'export' | 'leftover'; name: string; bytes: number; at: string };
 export type Move = {
   id: string;
   catalog: string;
@@ -450,6 +450,10 @@ export interface JobStage {
   reason?: string;
   /** What a finished stage says is short of its purpose. */
   warning?: string;
+  /** Why it failed; a job that is done all the same went without an extra. */
+  error?: string;
+  /** No node of the server could ever run it. */
+  blocked?: boolean;
 }
 
 export interface Job {
@@ -515,13 +519,17 @@ export interface ImportCounts {
   /** Left out by the limit of one import. */
   not_imported?: number;
   unreadable_folders?: number;
+  /** At most 100 of the unreadable, each with why. */
+  not_imported_files?: NotImported[];
+  /** The Studio stopped during this import; what to do about it. */
+  broken_off?: string;
   /** Only on the run of a video's frames. */
   video?: VideoRead;
 }
 
 export interface VideoRead {
   name: string;
-  state: 'waiting' | 'copying' | 'reading' | 'storing' | 'done' | 'cancelled' | 'refused' | 'failed';
+  state: 'waiting' | 'copying' | 'reading' | 'storing' | 'done' | 'done_short' | 'cancelled' | 'refused' | 'failed';
   looked: number;
   kept: number;
   settings: { frames_per_second: number; max_frames: number };
@@ -531,11 +539,12 @@ export interface VideoRead {
 }
 
 /** `run_id` is absent when nothing was new: `found` is then 0 and `runs` empty. */
-export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number };
+export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number; repaired?: number; not_supported?: NotSupported[]; not_supported_count?: number };
 
 export type NotImported = { name: string; reason: string };
+export type NotSupported = { name: string; why: string };
 
-export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; items: { index: number | null; status: string }[] };
+export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[] };
 
 /** A paired phone; times are epoch seconds, null when never recorded. */
 export type PairedPhone = { id: string; client_name: string; paired_at: number | null; last_used_at: number | null };
@@ -570,9 +579,9 @@ export interface BrowseAnswer {
   path: string;
   parent: string | null;
   state: 'ok' | 'waiting_permission' | 'unreadable';
-  here: { photographs: number; raw: number; videos?: number };
-  under: { photographs: number; raw: number; videos?: number; complete: boolean };
-  folders: { name: string; rel: string; photographs: number; raw: number; videos?: number; complete: boolean }[];
+  here: { photographs: number; raw: number; videos?: number; not_supported?: number };
+  under: { photographs: number; raw: number; videos?: number; not_supported?: number; complete: boolean };
+  folders: { name: string; rel: string; photographs: number; raw: number; videos?: number; not_supported?: number; complete: boolean }[];
   samples: string[];
   /** The videos in this folder itself; the duration where the container says it. */
   videos?: { name: string; duration_s?: number }[];
@@ -618,6 +627,8 @@ export interface Datasheet {
   products?: { kind: string; file?: string; path?: string; view_path?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
   mesh?: { poses?: string | null };
+  /** The extras the pass tried to make and lost. */
+  failed?: { step: string; error: string }[];
   [key: string]: unknown;
 }
 
@@ -685,6 +696,8 @@ export const api = {
   discardMove: (id: string) => request<Move>(`/moves/${enc(id)}/discard`, { method: 'POST' }),
   clearStaging: (id: string, ids: string[]) =>
     request<{ removed: number; bytes: number }>(`/storage/staging/clear?catalog=${enc(id)}`, { method: 'POST', body: JSON.stringify({ ids }) }),
+  finishStaging: (catalog: string, id: string) =>
+    request<{ finishing: string }>(`/storage/staging/finish?catalog=${enc(catalog)}`, { method: 'POST', body: JSON.stringify({ id }) }),
   health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),
   pairingStart: () => request<PairingStart>('/pairing/start', { method: 'POST' }),
   // The QR needs the bearer token, which an <img src> cannot send: fetch it and show a blob URL.

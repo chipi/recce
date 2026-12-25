@@ -203,6 +203,8 @@ project, and the whole pipeline runs with a workflow behind it.
 | Item | Status |
 |---|---|
 | Retrieval matching for 2,000 to 20,000 photographs; partitioning (RFC-0003); the memory model past 529 photographs | open |
+| Measure the memory estimates on real nodes before any coefficient changes (`stages/memory.py`; unmeasured, they rule large sets out: dense at 3200 px asks 44 GB for 500 photographs and 84 GB for 1,000, `sfm/colmap` about 122 GB for 10,000). Per stage, the peak resident memory (the OpenMVS container's too) against the count, at 100, 500, 1,000 and 2,000 photographs: `mesh/openmvs` without depth at 3200 px (level 1) and with depth at 1600 px; `sfm/colmap` mapping, bundle adjustment and undistortion, apart from extraction (the 1.4 + 0.01 a photograph); `splat/brush` at 1920 px; `mesh/textured` at 1600 and 3200 px; square photographs beside 4:3 | open |
+| The server's lease for `sfm/colmap` takes the photographs to be 4:3: `memory.sfm_colmap` reads `image_pixels`, which the Studio passes and the server does not yet (`coordinator._need_gb`); a square set is refused on the node and goes to a roomier one | open |
 | Test sets S2 (1,000), S3 (2,000 to 5,000 over sessions), S4 (10,000), S5 (several cameras) | blocked: the owner shoots them |
 | U1: the friend's dive set and Metashape result | blocked: the friend |
 | The living room's three-product pass brought into the Studio; the product switch and splat screenshot | open |
@@ -229,19 +231,17 @@ until someone does this: its data folder has pairings and no `tls/`. Each comman
 server's machine unless it says otherwise; `<dir>` is the server's data folder (`--dir` or
 `RECCE_SERVER_DIR` in its launchd plist, else `~/.cache/recce/server`).
 
-1. Let running jobs finish. In each node's `agent.toml` and each Studio's `server.json`, note the
-   token: steps 5 and 6 retire or reuse it.
+1. Let running jobs finish.
 2. Run `make dist` beside each Studio that hands out install lines: an older build's agent does not
    know `--pin`.
 3. Stop the nodes' services, so that none sends its token in the clear to the TLS server.
-4. `recon server tls --enable --dir <dir> --host <the address it listens on>`, note the pin it
-   prints, and restart the server's service. Its flags stay as they are. The start prints the same
-   pin.
-5. Studios. Each token has travelled over plain HTTP, so take a new one that retires the old:
-   `recon server pair-code --studio --port 8791 --dir <dir>`, then
-   `curl --insecure --pinnedpubkey 'sha256//<base64>' https://127.0.0.1:8791/server/v1/pair -H 'content-type: application/json' --data '{"code": "<code>", "client_name": "<Studio>", "replaces": "<old token>"}'`
-   (the pin with two slashes is curl's form). In that Studio, Settings, "Link another server":
-   `https://100.107.61.94:8791`, the new token and the pin.
+4. `recon server tls --enable --dir <dir> --host <the address it listens on>`. It ends every
+   login and prints the pin and one pairing code for a Studio (30 minutes, once). Restart the
+   server's service; its flags stay as they are.
+5. Studios. In each, Settings, "Link another server": `https://100.107.61.94:8791`, the pairing
+   code and the pin. The first takes the printed code, each further one a new code from
+   `recon server pair-code --studio --port 8791 --dir <dir>`. Members are invited again from
+   Members.
 6. Nodes. In a Studio, Render nodes, "Get a pairing code", and run the line on each node: it
    installs the current build, pairs with `--pin`, retires the old token and starts the service.
    By hand: `recon agent pair https://100.107.61.94:8791 <code> --pin <pin>`, then
@@ -302,6 +302,16 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | The phone picks a photographs-only workflow when photographs come from the library: Kitchen2 ran as `iPhone with LiDAR` | open |
 | The Live page shows the full pass's numbers once there is one: it showed the preview's 115 placed beside the pass's 139 | open |
 
+## Intake review (2026-12-25)
+
+| Item | Status |
+|---|---|
+| A half import after a quit; unreadable files called verified and deleted; no repair of a damaged original; formats passed over unsaid; a video deleted on cancel or failure; still decoders in the Studio's process; eight smaller ones | built, with tests in `tests/service/test_intake.py`; see [RC-TA](../adr/RC-TA.md#an-import-that-breaks-off) |
+| The phone treats `done_short` as still running: it keeps its copy and says the frames are pending (`SendCoordinator.swift`, `frames` and `drop`) | open: an iOS change |
+| A file that fails at every "Finish importing" stays listed with no way to clear it | open |
+| Abandoned uploads do not expire; they count against their sender's free space until cleared | open |
+| Decoder worker on Linux and Windows | open: run on macOS only |
+
 ## AI pathways (owner, 2026-12-25; after the items above)
 
 | Item | Status |
@@ -322,4 +332,18 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | A server per workflow step (cameras here, the splat on a friend's machine) | not started |
 | Credits, billing and a hosted rendering service (RFC-0021 section 8, the right column) | set aside |
 | A camera attached by cable | set aside |
+
+## Found by the reviews of 2026-12-25 and still open (version 1)
+
+| Item | Status |
+|---|---|
+| SIFT with domain-size pooling places 138 of 149 kitchen photographs against 133, and on ETH3D kicker places one photograph 22.7 degrees wrong on as few as 2 points: a minimum of points for a photograph of the first round too, then measured again on the sets with true poses, then the memory formula | open |
+| A location whose disk is gone for good: an action that stops using that folder (the move is closed by "give up"; the catalog still points there) | open |
+| The memory estimates for large sets, measured on real nodes (500 photographs without depth ask 44 GB for the mesh today; 10,000 ask about 122 GB for the cameras) | open: with the large-sets item |
+| A second review of the storage moves as changed | open |
+| The Library's thumbnails of phone captures, turned upright: seen in a browser | open (built; a shell rule refused the browser to the implementer) |
+| Abandoned uploads expire; a file that fails at every "Finish importing" can be put aside | open |
+| A photograph's body is kept on the phone until the finish answer, as a video's is | open |
+| Two tests that fail under a loaded machine and pass alone (the Library listing in 2 s; the hungry stage's memory stop on macOS) | open: find the cause |
+| The new build on the server, both Studios and the nodes; a pass on each | open |
 

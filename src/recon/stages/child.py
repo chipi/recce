@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import STAGES, external
+from .memory import StageMemoryError
 
 log = logging.getLogger("recon.stages.child")
 
@@ -29,17 +30,13 @@ _POLL_S = 0.5
 _GRACE_S = 20.0
 _SPEC = "recce-child-spec.json"
 _RESULT = "recce-child-result.json"
-_CONTAINERS = "recce-child-containers"
+CONTAINERS = "recce-child-containers"
 _MAX_RESULT_BYTES = 1 << 20
 _MAX_ERROR_CHARS = 4000
 
 
 class StageError(Exception):
     """The stage failed; the text is "<Type>: <message>" of what it raised."""
-
-
-class StageMemoryError(Exception):
-    """The stage outgrew the memory it may use here."""
 
 
 class StageTimeoutError(Exception):
@@ -136,6 +133,8 @@ def _environment(allowed_gb: float | None, noted: Path) -> dict[str, str]:
         if not (k.startswith("RECCE_") and ("TOKEN" in k or k == "RECCE_AGENT_CONFIG"))
     }
     env[external.NOTED_IN] = str(noted)
+    if allowed_gb is not None:
+        env["RECCE_STAGE_ALLOWED_GB"] = f"{allowed_gb:.3f}"
     if allowed_gb is not None and "RECCE_MAX_MEMORY_GB" in env:
         env["RECCE_MAX_MEMORY_GB"] = f"{allowed_gb:.3f}"
     return env
@@ -161,7 +160,7 @@ def run(
     spec = workdir / _SPEC
     result = workdir / _RESULT
     result.unlink(missing_ok=True)
-    noted = workdir / _CONTAINERS
+    noted = workdir / CONTAINERS
     noted.unlink(missing_ok=True)
     spec.write_text(
         json.dumps(
@@ -257,6 +256,9 @@ def _outcome(code: int, result: Path) -> dict[str, Path]:
     try:
         said = _said(result)
         if isinstance(error := said.get("error"), str):
+            kind = said.get("kind")
+            if kind in (StageMemoryError.__name__, MemoryError.__name__):
+                raise StageMemoryError(error.removeprefix(f"{kind}: ")[:_MAX_ERROR_CHARS])
             raise StageError(error[:_MAX_ERROR_CHARS])
         outputs = said.get("outputs")
         if not isinstance(outputs, dict) or not all(isinstance(v, str) for v in outputs.values()):

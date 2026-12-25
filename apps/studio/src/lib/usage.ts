@@ -7,7 +7,12 @@ export type Sums = { attempts: number; jobs: number; wall_s: number; input_bytes
 export type UsageRow = Sums & { member_id: string; member: string; month?: string; stage?: string };
 export type Usage = { totals: Sums; rows: UsageRow[] };
 /** A member as a server with usage records lists it; an older one sends none of these. */
-export type CountedMember = Member & { weight?: number; max_running_jobs?: number | null; usage_month?: Sums };
+export type CountedMember = Member & { weight?: number; max_running_jobs?: number | null; usage_month?: Sums } & Partial<Caps>;
+/** What a member may take of the server; an older one sends none of these. Null: the server's default. */
+export type Caps = { max_stored_gb: number | null; max_open_jobs: number | null; limits: { max_stored_gb: number | null; max_open_jobs: number | null }; stored_bytes: number; open_jobs: number };
+export type MemberChanges = { weight?: number; max_running_jobs?: number | null; max_stored_gb?: number | null; max_open_jobs?: number | null };
+
+export const takenWords = (m: { stored_bytes: number; open_jobs: number }) => `${formatBytes(m.stored_bytes)} stored · ${count(m.open_jobs, 'unfinished job')}`;
 export type QueueSettings = { window_hours: number; owner_hours: { from: string; to: string } | null };
 export type StandingTask = QueuedTask & { standing?: string };
 export type WarnedNode = RenderNode & { warning?: string };

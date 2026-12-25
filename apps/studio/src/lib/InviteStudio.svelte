@@ -1,12 +1,14 @@
 <script lang="ts">
   // The server's owner invites a Studio: a name, the address the friend will use, then the line.
+  // With `member`, the line is a new login for that member, whose data stays.
   import { onMount } from 'svelte';
   import { api, type Invitation } from './api.ts';
+  import { usageApi } from './usageApi.ts';
   import Icon from './Icon.svelte';
   import Copy from 'phosphor-svelte/lib/CopyIcon';
   import X from 'phosphor-svelte/lib/XIcon';
 
-  let { server }: { server: string } = $props();
+  let { server, member }: { server: string; member?: { member_id: string; name: string } } = $props();
 
   const OTHER = '';
   let addresses = $state<string[]>([]);
@@ -44,7 +46,7 @@
   function invite(e: SubmitEvent) {
     e.preventDefault();
     void guarded(async () => {
-      made = await api.invite(server, name.trim(), address);
+      made = member ? await usageApi.reinvite(server, member.member_id, address) : await api.invite(server, name.trim(), address);
       name = '';
       copied = false;
       await loadOpen();
@@ -58,7 +60,7 @@
 
 <section aria-label="Invite a Studio">
   <form onsubmit={invite}>
-    <label class="field">Name<input class="input" required maxlength="128" placeholder="who it is for" bind:value={name} /></label>
+    {#if !member}<label class="field">Name<input class="input" required maxlength="128" placeholder="who it is for" bind:value={name} /></label>{/if}
     {#if addresses.length}
       <label class="field">Address they will use
         <select class="input" bind:value={chosen}>
@@ -68,7 +70,7 @@
       </label>
     {/if}
     {#if chosen === OTHER}<label class="field">{addresses.length ? 'Other address' : 'Address they will use'}<input class="input mono" required placeholder="https://host:port" bind:value={typed} /></label>{/if}
-    <button class="btn primary" type="submit" disabled={busy || !name.trim() || !address}>Make the invitation</button>
+    <button class="btn primary" type="submit" disabled={busy || (!member && !name.trim()) || !address}>Make the invitation</button>
   </form>
   {#if failed}<p class="err" role="alert">{failed}</p>{/if}
   {#if made}
@@ -76,9 +78,9 @@
       <pre class="mono">{made.line}</pre>
       <button class="btn small" onclick={copy}><Icon of={Copy} />{copied ? 'Copied' : 'Copy'}</button>
     </div>
-    <p class="note">Works once, until {until(made.expires_at)}.</p>
+    <p class="note">Works once, until {until(made.expires_at)}.{member ? ` Joining with it ends ${member.name}'s present login; their jobs and files stay.` : ''}</p>
   {/if}
-  {#if open.length}
+  {#if open.length && !member}
     <h4>Open invitations</h4>
     <ul>
       {#each open as i (i.id)}

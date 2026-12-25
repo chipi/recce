@@ -489,7 +489,7 @@ def test_a_database_from_before_the_schema_number_is_migrated(tmp_path):
     create_app(cfg)
     stored = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
     assert stored == str(SCHEMA_VERSION)
-    assert db.execute("SELECT role FROM tokens").fetchone()[0] is None
+    assert db.execute("SELECT role FROM tokens").fetchone()[0] == "studio"
 
 
 # A second set of working copies, developed for colour: `look_images`

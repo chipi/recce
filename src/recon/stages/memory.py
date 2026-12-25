@@ -38,6 +38,10 @@ SPLAT_RESOLUTION = 1920
 SPLAT_STEPS = 15_000
 
 
+class StageMemoryError(Exception):
+    """The stage outgrew the memory it may use here: a roomier node may finish it."""
+
+
 def _sfm_fixed_gb(photos: int) -> float:
     return SFM_BASE_GB + SFM_PER_PHOTO_GB * max(photos, 0)
 
@@ -87,8 +91,13 @@ def _area(side: float, measured_at: float) -> float:
 
 
 def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
+    """`params["image_pixels"]`: the pixels of the largest photograph at `long_side`; without it
+    the photographs are taken to be 4:3."""
     side = min(long_side or SIFT_MAX_SIDE, SIFT_MAX_SIDE)
-    return sfm_gb(photos, ASPECT * side * side, 1)
+    pixels = params.get("image_pixels")
+    if pixels:
+        pixels *= min(1.0, side / long_side) ** 2 if long_side else 1.0
+    return sfm_gb(photos, pixels or ASPECT * side * side, 1)
 
 
 def mesh_textured(photos: int, long_side: int, params: Mapping) -> float:

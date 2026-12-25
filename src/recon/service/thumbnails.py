@@ -24,6 +24,15 @@ def name_of(stem: str, size: int, recipe: str | None) -> str:
     return f"{name}-{recipe}.jpg" if recipe else f"{name}.jpg"
 
 
+def stored_turned(source: Path) -> bool:
+    """Whether the file's EXIF orientation asks for its pixels to be turned or mirrored."""
+    try:
+        with Image.open(source) as im:
+            return im.getexif().get(0x0112) in range(2, 9)
+    except (OSError, Image.DecompressionBombError):
+        return False
+
+
 def render(source: Path, size: int, upright: bool = False) -> bytes:
     """`upright` turns the pixels as the file's EXIF orientation says."""
     limits.check_pixels(source, what="the photograph")

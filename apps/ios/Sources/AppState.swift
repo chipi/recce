@@ -190,6 +190,8 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(result.studioName, forKey: Prefs.studioNameKey)
         if let client { queue.updateClient(client) }
         stage = run == nil ? .start : .capture
+        // A send opened under the old pairing ends now, with a line that says why.
+        Sends.coordinator.resume()
         followCatalog()
     }
 

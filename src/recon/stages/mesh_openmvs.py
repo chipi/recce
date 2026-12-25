@@ -22,7 +22,7 @@ from pathlib import Path
 import trimesh
 
 from recon import pointcloud
-from recon.agent.capabilities import OPENMVS_IMAGE, tool_path
+from recon.agent.capabilities import OPENMVS_IMAGE, tool_path, total_memory_gb
 
 from . import external
 from .sfm_colmap import sizes, unpack, use_look
@@ -32,6 +32,8 @@ log = logging.getLogger("recon.stages")
 # In the image, the programs and the libraries they load (OpenMVS's and vcpkg's).
 _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
 _IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
+# What a container leaves the rest of the machine: this much, or this share if it is more.
+_SPARE_GB, _SPARE_SHARE = 2.0, 0.1
 
 
 def _own_peak_bytes() -> float:
@@ -44,6 +46,17 @@ def _own_peak_bytes() -> float:
     return float(peak if sys.platform == "darwin" else peak * 1024)
 
 
+def _container_gb() -> float:
+    """What the container may use: what the agent allows the stage (the owner's cap), and never
+    the whole machine; 0 when neither can be told."""
+    said = os.environ.get("RECCE_STAGE_ALLOWED_GB") or os.environ.get("RECCE_MAX_MEMORY_GB")
+    allowed = float(said or 0)
+    if total := total_memory_gb():
+        most = total - max(_SPARE_GB, total * _SPARE_SHARE)
+        allowed = min(allowed, most) if allowed else most
+    return allowed
+
+
 def _runner(model: Path) -> tuple[list[str], str]:
     """The command prefix that runs an OpenMVS program, and the model's path as it sees it."""
     if shutil.which("DensifyPointCloud"):
@@ -54,9 +67,9 @@ def _runner(model: Path) -> tuple[list[str], str]:
     # A container runs in Docker's own cgroup, outside the agent service's systemd caps, so the
     # owner's limits are passed to Docker itself (RFC-0020).
     limits = []
-    if os.environ.get("RECCE_MAX_MEMORY_GB"):
-        # The agent's own peak memory counts against the same cap; the container gets the rest.
-        rest = max(1e9, float(os.environ["RECCE_MAX_MEMORY_GB"]) * 1e9 - _own_peak_bytes())
+    if allowed := _container_gb():
+        # This process's peak memory counts against the same cap; the container gets the rest.
+        rest = max(1e9, allowed * 1e9 - _own_peak_bytes())
         cap = f"{int(rest)}b"
         limits += ["--memory", cap, "--memory-swap", cap]
     if os.environ.get("RECCE_THREADS"):

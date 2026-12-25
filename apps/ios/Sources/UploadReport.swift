@@ -18,6 +18,8 @@ struct UploadReport: Equatable {
         case chooseAgain
         /// A video there is no room to prepare.
         case noRoom
+        /// Sent whole, and the Studio found at the finish that it cannot read it; it keeps the bytes.
+        case unreadableThere(String)
         /// Not tried, or not finished, once the send stopped; the message says why it stopped.
         case stopped
 
@@ -34,6 +36,7 @@ struct UploadReport: Equatable {
             case .chooseAgain: return "because Recce was closed first: open Add photographs and choose them again"
             case .stopped: return "after that"
             case .noRoom: return "for want of free space on this phone"
+            case .unreadableThere(let reason): return "(\(reason))"
             }
         }
     }
@@ -55,10 +58,23 @@ struct UploadReport: Equatable {
         var failedNames: [String] = []
     }
 
+    /// A video whose run did not end plainly `done`.
+    struct VideoNote: Codable, Equatable {
+        var name: String?
+        let state: String
+        var reason: String?
+
+        var words: String {
+            guard let reason else { return state == "cancelled" ? "cancelled on the Studio" : "it failed there" }
+            // The Studio writes a time as 00:41; here it reads 0:41.
+            return reason.replacingOccurrences(of: #"\b0(\d:)"#, with: "$1", options: .regularExpression)
+        }
+    }
+
     enum Import: Codable, Equatable {
         case pending, counted(Imported), unconfirmed
-        /// What the Studio made of the videos; `failed` names each it took nothing from, with the reason.
-        case frames(kept: Int, videos: Int, failed: [String])
+        /// What the Studio made of the videos; `videos` counts those it took frames from.
+        case frames(kept: Int, videos: Int, notes: [VideoNote])
     }
 
     struct Downgrade: Equatable {
@@ -92,6 +108,8 @@ struct UploadReport: Equatable {
             case "missing": why = .missing
             case "mismatch": why = .damaged
             case "dropped": why = .cancelled
+            // One the phone heard refused is listed already, so this one it believed sent.
+            case "rejected" where item.index != nil: why = .unreadableThere(item.reason ?? "no reason given")
             default: why = .refused(item.reason ?? "by the Studio")
             }
             notSent.append(NotSent(why: why, name: item.name, index: item.index))
@@ -111,6 +129,10 @@ struct UploadReport: Equatable {
     /// Takes the Studio's word over the phone's own tally.
     mutating func account(for finished: UploadFinished) {
         received = video ? (finished.runs ?? []).filter { $0.video != nil }.count : finished.photos
+        // No run was made, so there is nothing to wait for.
+        if finished.runs?.isEmpty == true && imported == .pending {
+            imported = video ? .frames(kept: 0, videos: 0, notes: []) : .counted(Imported())
+        }
         if let items = finished.items { return take(items) }
         let known = Set(notSent.compactMap(\.name))
         let unheard = (finished.refused ?? []).filter { !known.contains($0) }
@@ -131,11 +153,13 @@ struct UploadReport: Equatable {
         guard !gone, let received else {
             return closeFailed && !gone ? "The Studio confirmed no videos" : "No videos were sent"
         }
-        if case .frames(let kept, let videos, _) = imported {
+        if received == 0 { return keptUnreadable ? "No videos were taken" : "No videos were sent" }
+        if case .frames(let kept, let videos, let notes) = imported {
             if videos == 0 { return "No frames were taken" }
-            return Self.counted(videos, "video") + " · " + Self.counted(kept, "frame") + " kept"
+            let line = Self.counted(videos, "video") + " · " + Self.counted(kept, "frame") + " kept"
+            guard total == 1, let short = notes.first(where: { $0.state == "done_short" }) else { return line }
+            return line + " · " + short.words
         }
-        if received == 0 { return "No videos were sent" }
         let number = received == total ? "\(received)" : "\(received) of \(total)"
         let sent = "\(number) video\(total == 1 ? "" : "s") sent"
         return imported == .pending ? sent + " · the Studio is taking frames" : sent
@@ -151,7 +175,7 @@ struct UploadReport: Equatable {
             count = counts.stored
             if count == 0 && counts.duplicates > 0 { return "No new photographs for \(project)" }
         }
-        if count == 0 { return "No photographs were sent" }
+        if count == 0 { return keptUnreadable ? "No photographs were taken" : "No photographs were sent" }
         let number = count == total ? "\(count)" : "\(count) of \(total)"
         return "\(number) photograph\(total == 1 ? "" : "s") sent to \(project)"
     }
@@ -160,22 +184,26 @@ struct UploadReport: Equatable {
     var troubled: Bool {
         if gone || message != nil || !notSent.isEmpty || !downgraded.isEmpty { return true }
         if case .counted(let counts) = imported { return counts.unreadable > 0 || counts.failed > 0 }
-        if case .frames(_, _, let failed) = imported { return !failed.isEmpty }
+        if case .frames(_, _, let notes) = imported { return notes.contains { $0.state != "done_short" } }
         return false
     }
 
     var detail: String? {
         if gone { return Self.goneMessage }
         var lines = message.map { [$0] } ?? []
-        if !notSent.isEmpty {
-            let grouped = Self.grouped(notSent)
+        let unread = notSent.filter { if case .unreadableThere = $0.why { return true }; return false }
+        let others = notSent.filter { !unread.contains($0) }
+        if !unread.isEmpty {
+            lines.append("The Studio could not read \(unread.count) and keeps \(unread.count == 1 ? "it" : "them"): "
+                + Self.grouped(unread) + ".")
+        }
+        if !others.isEmpty {
+            let grouped = Self.grouped(others)
             lines.append("Not sent: " + (video ? grouped.replacingOccurrences(of: "open Add photographs",
                                                                              with: "open Add video") : grouped) + ".")
         }
         if video {
-            if case .frames(_, _, let failed) = imported, !failed.isEmpty {
-                lines.append("No frames from " + failed.prefix(3).joined(separator: "; ") + ".")
-            }
+            if case .frames(_, _, let notes) = imported { lines += said(notes) }
             if received != nil && imported == .unconfirmed { lines.append("The Studio has not confirmed the frames.") }
         } else if received != nil {
             lines += Self.said(downgraded)
@@ -186,9 +214,12 @@ struct UploadReport: Equatable {
             case .counted(let counts):
                 var parts: [String] = []
                 if counts.duplicates > 0 { parts.append("\(counts.duplicates) already in the project") }
-                if counts.unreadable > 0 {
-                    parts.append("\(counts.unreadable) the Studio could not read"
-                        + Self.listed(counts.unreadableNames, of: counts.unreadable))
+                // Those the finish already named are not said twice.
+                let named = Set(unread.compactMap(\.name))
+                let unreadable = counts.unreadable - unread.count
+                if unreadable > 0 {
+                    parts.append("\(unreadable) the Studio could not read"
+                        + Self.listed(counts.unreadableNames.filter { !named.contains($0) }, of: unreadable))
                 }
                 if counts.failed > 0 {
                     parts.append("\(counts.failed) the Studio could not store"
@@ -198,6 +229,23 @@ struct UploadReport: Equatable {
             }
         }
         return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    private var keptUnreadable: Bool {
+        notSent.contains { if case .unreadableThere = $0.why { return true }; return false }
+    }
+
+    /// One line a video. A run that was cancelled or failed keeps its video at the Studio, to be taken again there.
+    private func said(_ notes: [VideoNote]) -> [String] {
+        notes.compactMap { note in
+            let name = note.name ?? "a video"
+            switch note.state {
+            case "done_short": return total == 1 ? nil : "\(name): \(note.words)."
+            case "cancelled", "failed":
+                return "The Studio has \(total == 1 ? "the video" : name); its frames were not taken: \(note.words)."
+            default: return "No frames from \(name): \(note.words)."
+            }
+        }
     }
 
     /// A sentence for each format that went instead of a RAW original, with the first one's reason.

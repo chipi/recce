@@ -380,6 +380,19 @@ def _remove_if_empty(folder: Path) -> None:
         folder.rmdir()
 
 
+def _moved_off(journal: dict) -> set[Path]:
+    """The ends of a move that are no longer on the disk it started on."""
+    table = mounts.mount_table()
+    out = set()
+    for pair in journal["pairs"]:
+        for end in ("source", "target"):
+            saved = pair[f"{end}_mount"]
+            here = mounts.match_mount(os.path.realpath(_nearest(Path(pair[end]))), table)
+            if saved is not None and here["mount_point"] not in (None, saved):
+                out.add(Path(pair[end]))
+    return out
+
+
 class Moves:
     def __init__(
         self,
@@ -515,6 +528,7 @@ class Moves:
             "free_bytes": None,
             "refused": self._refusal(spec),
             "note": None,
+            "leftover": None,
         }
         if answer["refused"] is None:
             config = layout.read_config(spec.catalog.path)
@@ -524,6 +538,7 @@ class Moves:
                 return answer | {"refused": f"cannot read {exc.filename}: {exc.strerror}"}
             found = moves.plan(pairs, self.journals)
             answer |= {k: found[k] for k in ("mode", "bytes", "files", "free_bytes")}
+            answer["leftover"] = found.get("leftover")
             answer["refused"] = found["refusal"] or self._busy(spec)
             if spec.new is not None and layout.local_required(spec.kind):
                 if mounts.mount_of(_nearest(spec.new))["local"] is None:
@@ -748,7 +763,25 @@ class Moves:
     def get(self, move_id: str) -> dict:
         move = self._running.get(move_id)
         status = move.status() if move else self._journal(move_id)
-        return self._said(move_id, status, running=move is not None)
+        return self._full(move_id, status, running=move is not None)
+
+    def _full(self, move_id: str, status: dict, running: bool) -> dict:
+        """`_said`, with what only a move that stands still has to say."""
+        switched = status["phase"] in _AFTER
+        missing: list[str] = []
+        if not running and status["phase"] not in ("done", "cancelled", "abandoned"):
+            try:
+                switched = self._switched(status["subject"])
+                missing = [str(shown) for shown, _ in self._missing(status)]
+            except (MoveError, home.CatalogError, layout.LocationError, OSError):
+                log.warning("cannot look at what the move %s stands on", move_id, exc_info=True)
+        return self._said(move_id, status, running) | {
+            "switched": switched,
+            "missing": missing,
+            "leftover": status.get("leftover"),
+            "late_files": status.get("late_files", 0),
+            "abandoned": status.get("abandoned"),
+        }
 
     @staticmethod
     def _said(move_id: str, status: dict, running: bool) -> dict:
@@ -779,10 +812,10 @@ class Moves:
         """The catalog's running or unfinished move."""
         for move_id, move in list(self._running.items()):
             if self._of.get(move_id) == catalog_id:
-                return self._said(move_id, move.status(), running=True)
+                return self._full(move_id, move.status(), running=True)
         for journal in moves.open_moves(self.journals):
             if journal.get("subject", {}).get("catalog") == catalog_id:
-                return self._said(journal["id"], journal, running=False)
+                return self._full(journal["id"], journal, running=False)
         return None
 
     def open_folders(self) -> list[Path]:
@@ -897,6 +930,158 @@ class Moves:
         config = layout.read_config(Path(subject["catalog_path"]))
         old = Path(subject["old"])
         return layout._owner(config.uid, old) is not None
+
+    # A disk that is gone for good
+
+    def _switched(self, subject: dict) -> bool:
+        return self._callbacks(subject, hashed=False)["is_switched"]()
+
+    def _missing(self, journal: dict) -> list[tuple[Path, Path]]:
+        """(the folder as a person knows it, the folder the files are in) of each place the move
+        stands on that is not connected."""
+        subject = journal["subject"]
+        catalog = Path(subject["catalog_path"])
+        moved_off = _moved_off(journal)
+
+        def gone(root: Path) -> bool:
+            return not root.is_dir() or any(p.is_relative_to(root) for p in moved_off)
+
+        out: list[tuple[Path, Path]] = []
+        if subject["kind"] == CATALOG:
+            old, new = catalog, Path(subject["new"])
+            out += [(root, root) for root in (old, new) if gone(root)]
+            at = new if new.is_dir() else old
+            if at.is_dir():
+                config = layout.read_config(at)
+                out += [
+                    (location, location / config.uid)
+                    for location in sorted(set(config.locations.values()))
+                    if layout._owner(config.uid, location) is None
+                ]
+            return out
+        uid = layout.read_config(catalog).uid
+        for end in (subject["old"], subject["new"]):
+            if end is None:
+                if gone(catalog):
+                    out.append((catalog, catalog))
+            elif uid is None or layout._owner(uid, Path(end)) is None or gone(Path(end) / uid):
+                out.append((Path(end), Path(end) / (uid or "")))
+        return out
+
+    def abandon(self, move_id: str, confirm: str, disk: str) -> dict:
+        """Close a switched move that a missing disk keeps from finishing. Nothing is deleted."""
+        with self._lock:
+            if move_id in self._running:
+                raise MoveError(409, "this move is running")
+            journal = self._unfinished(move_id)
+            subject = journal["subject"]
+            if confirm != self.catalogs.get(subject["catalog"]).name:
+                raise MoveError(409, "type the catalog's name, as it is shown")
+            if not self._switched(subject):
+                why = "nothing has switched yet: Discard puts things back as before"
+                raise MoveError(409, why)
+            missing = self._missing(journal)
+            if not missing:
+                raise MoveError(409, "no disk is missing: Resume finishes the move")
+            if disk not in [str(shown) for shown, _ in missing]:
+                raise MoveError(409, "that is not the disk that is missing")
+            move = Move.open(self.journals, move_id, **self._callbacks(subject, hashed=False))
+            move.abandon(
+                [root for _, root in missing],
+                disk=disk,
+                unconfirmed=[str(shown) for shown, _ in missing],
+            )
+            for folder in self._folders(subject):
+                self.quiet.release(folder)
+        self.host.reopen(subject["catalog"])
+        return self.get(move_id)
+
+    def _abandoned(self, move_id: str) -> tuple[Move, dict]:
+        journal = self._journal(move_id)
+        if journal["phase"] != "abandoned":
+            raise MoveError(409, "this move was not abandoned")
+        move = Move.open(
+            self.journals, move_id, **self._callbacks(journal["subject"], hashed=False)
+        )
+        return move, journal["subject"]
+
+    def _in_use_again(self, subject: dict) -> bool:
+        """Whether the old place is where the Studio looks once more: nothing in it is old then."""
+        if subject["kind"] == CATALOG:
+            old = Path(subject["catalog_path"])
+            for catalog in self.catalogs.all():
+                if _inside(catalog.path, old) or _inside(old, catalog.path):
+                    return True
+            return False
+        config = layout.read_config(self.catalogs.get(subject["catalog"]).path)
+        old = None if subject["old"] is None else Path(subject["old"])
+        return config.locations.get(subject["kind"]) == old
+
+    def old_copies(self, catalog_id: str) -> list[dict]:
+        self.catalogs.get(catalog_id)
+        out = []
+        for path in sorted(self.journals.glob("*.json")):
+            try:
+                journal = json.loads(path.read_bytes())
+                if journal["phase"] != "abandoned" or journal["subject"]["catalog"] != catalog_id:
+                    continue
+                move, subject = self._abandoned(journal["id"])
+                found = [] if self._in_use_again(subject) else move.old_copies()
+            except (OSError, ValueError, KeyError, layout.LocationError):
+                log.warning("cannot list the old copies of %s", path, exc_info=True)
+                continue
+            if found:
+                out.append(
+                    {
+                        "move": journal["id"],
+                        "kind": journal["kind"],
+                        "disk": subject["old"] or subject["catalog_path"],
+                        "files": len(found),
+                        "bytes": sum(entry["size"] for _, _, entry in found),
+                    }
+                )
+        return out
+
+    def remove_old_copies(self, move_id: str, confirm: str) -> dict:
+        with self._lock:
+            move, subject = self._abandoned(move_id)
+            if confirm != self.catalogs.get(subject["catalog"]).name:
+                raise MoveError(409, "type the catalog's name, as it is shown")
+            if self._in_use_again(subject):
+                raise MoveError(409, "that folder is in use again: nothing in it is an old copy")
+            return move.remove_old_copies()
+
+    def keep_old_copies(self, move_id: str) -> None:
+        with self._lock:
+            self._abandoned(move_id)[0].keep_old_copies()
+
+    # A part file no move wrote
+
+    def remove_leftover(self, catalog_id: str, path: str, confirm: str) -> None:
+        with self._lock:
+            if self.running(catalog_id):
+                raise MoveError(409, "a move is running")
+            catalog = self.catalogs.get(catalog_id).path
+            roots = [catalog] if catalog.is_dir() else []
+            roots += [t.path for t in layout.trees(catalog) if t.state == "ok"]
+            # After a switch the old place is no longer the catalog's: the journal still names it.
+            roots += [
+                Path(pair["source"])
+                for journal in moves.open_moves(self.journals)
+                if journal.get("subject", {}).get("catalog") == catalog_id
+                for pair in journal["pairs"]
+            ]
+            found = Path(path)
+            if (
+                not found.name.endswith(moves.PART)
+                or found.is_symlink()
+                or not found.is_file()
+                or not any(_inside(found, root) for root in roots)
+            ):
+                raise MoveError(422, "that is not a left-over part file of this catalog")
+            if confirm != found.name:
+                raise MoveError(409, "type the file's name, as it is shown")
+            found.unlink()
 
     def recover(self) -> None:
         """Before any catalog is opened: a move caught between its renames is finished or put

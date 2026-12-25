@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from recon.project import Project, ProjectError, library
 from recon.project.layout import LocationError
+from recon.service import turn, videos
 from recon.service.importing import capture_time, iso
 from recon.service.photo_info import photo_info
 from recon.service.runtime import ProjectRuntime
@@ -127,10 +128,15 @@ def add_routes(  # noqa: C901 - a route table in one closure
         rt = runtimes.get(str(project.path))
         return {} if rt is None else rt.held()
 
-    def with_thumb(project: Project, row: dict) -> dict:
+    def with_thumbs(project: Project, rows: list[dict]) -> list[dict]:
+        turns = turn.of_rows(project, rows)
+        return [with_thumb(project, r, t) for r, t in zip(rows, turns, strict=True)]
+
+    def with_thumb(project: Project, row: dict, turned: int) -> dict:
         path = f"{quote(row['run_id'])}/{quote(row['photo_id'])}"
         thumb = f"/api/v1/projects/{project.id}/thumbs/{path}"
-        return row | {"thumb": thumb, "thumb_large": f"{thumb}?size={LARGE_THUMB_PX}"}
+        large = f"{thumb}?size={LARGE_THUMB_PX}"
+        return row | {"thumb": thumb, "thumb_large": large, "turn": turned}
 
     def run_of(project: Project, run_id: str) -> dict:
         try:
@@ -178,7 +184,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         filters = {"run": run, "flag": flag, "status": status, "q": q}
         held = held_by_preview(project)
         found = library.listing(project, filters, offset, limit, sort, held)
-        found["photos"] = [with_thumb(project, r) for r in found["photos"]]
+        found["photos"] = with_thumbs(project, found["photos"])
         return found
 
     @router.get("/projects/{project_id}/photos/{run_id}/{photo_id}")
@@ -188,7 +194,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             found = library.one(project, run_id, photo_id, held_by_preview(project))
         except library.UnknownPhotoError as exc:
             raise HTTPException(404, str(exc)) from exc
-        row = with_thumb(project, found["row"])
+        (row,) = with_thumbs(project, [found["row"]])
         try:
             path = project.stored(run_id, found["file"])
         except LocationError:  # the row is still worth showing
@@ -249,6 +255,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         with nothing_running(project) as rt:
             if run_of(project, run_id)["ended_at"] is None:
                 raise HTTPException(409, "the run is still open: end it first")
+            videos.rehome(project, run_id)
             answer = binned(project, library.delete_run(project, run_id), rt)
         project.log(f"deleted run {run_id} into the trash")
         return answer

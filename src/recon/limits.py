@@ -25,12 +25,19 @@ VIDEO_SECONDS = 2 * 3600  # its duration
 VIDEO_FRAMES = 5000  # the most frames a workflow may ask of one video
 VIDEO_DECODE_S = 2 * 3600  # the time the reading of one video may take
 VIDEO_MEMORY_GB = 4.0  # and the memory
+DECODE_S = 60  # reading a still's header or preview, in the decode worker (recon.decode)
+DEVELOP_DECODE_S = 300  # developing one RAW file there
+DECODE_MEMORY_GB = 6.0  # and the worker's memory
+FOLDER_FILES = 200_000  # photographs and videos one folder import looks at
+LISTED_ENTRIES = 20_000  # entries of one folder the import page lists
 ARCHIVE_MEMBERS = 500_000  # files in a project archive
 ARCHIVE_RATIO = 200  # a project archive's size unpacked, over packed
 SIDECAR_BYTES = 2 * 1024 * 1024  # a preset file, or the XMP packet inside a photograph
 OPEN_UPLOADS = 4  # staged uploads in progress, per token
 UPLOAD_IDLE_S = 3600  # an upload untouched this long no longer counts as in progress
 FREE_RESERVE_BYTES = 2 * 1024**3  # disk space nothing that arrives may take
+MEMBER_STORED_GB = 100.0  # what a server keeps for one member, unless its owner says otherwise
+MEMBER_OPEN_JOBS = 20  # and that member's jobs not yet finished
 
 __all__ = ["LimitError", "check_pixels", "image_pixels"]
 
@@ -55,11 +62,10 @@ def register_heif() -> None:
 
 
 def _raw_pixels(path: Path) -> int:
-    import rawpy
+    from recon import decode  # it takes its limits from this module
 
-    with rawpy.imread(str(path)) as raw:
-        sizes = raw.sizes
-    return sizes.raw_width * sizes.raw_height
+    sizes = decode.call(decode.raw_sizes, path)
+    return sizes["raw_width"] * sizes["raw_height"]
 
 
 def image_pixels(path_or_bytes: str | Path | bytes) -> int:
@@ -81,14 +87,38 @@ def image_pixels(path_or_bytes: str | Path | bytes) -> int:
         return 0
 
 
-def check_pixels(
-    path_or_bytes: str | Path | bytes, *, what: str = "the image", most: int | None = None
-) -> int:
-    """`image_pixels`, raising LimitError over `most` (IMAGE_PIXELS by default)."""
+def refuse_over(found: int, what: str, most: int | None = None) -> None:
     most = IMAGE_PIXELS if most is None else most
-    found = image_pixels(path_or_bytes)
     if found > most:
         raise LimitError(
             f"{what} is {found / 1e6:.0f} megapixels, over the limit of {most / 1e6:g}"
         )
+
+
+def png_without_exif(path_or_bytes: str | Path | bytes) -> bool:
+    """A PNG with no eXIf chunk, found from the chunk headers. Pillow's `getexif` decodes the
+    whole image of such a file to look for one."""
+    data = isinstance(path_or_bytes, bytes | bytearray | memoryview)
+    try:
+        with io.BytesIO(path_or_bytes) if data else open(path_or_bytes, "rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False
+            while len(head := f.read(8)) == 8:
+                size, kind = int.from_bytes(head[:4], "big"), head[4:]
+                if kind == b"eXIf":
+                    return False
+                if kind == b"IEND":
+                    break
+                f.seek(size + 4, 1)
+    except OSError:
+        return False
+    return True
+
+
+def check_pixels(
+    path_or_bytes: str | Path | bytes, *, what: str = "the image", most: int | None = None
+) -> int:
+    """`image_pixels`, raising LimitError over `most` (IMAGE_PIXELS by default)."""
+    found = image_pixels(path_or_bytes)
+    refuse_over(found, what, most)
     return found

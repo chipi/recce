@@ -11,6 +11,8 @@ import math
 
 from PIL import ExifTags, Image
 
+from recon import limits
+
 # The diagonal of a 36 x 24 mm frame: the 35 mm equivalent focal length is defined over it.
 FULL_FRAME_DIAGONAL_MM = 43.27
 # EXIF FocalPlaneResolutionUnit: 2 inch, 3 centimetre, 4 millimetre, 5 micrometre.
@@ -27,7 +29,10 @@ def _number(value: object) -> float | None:
 
 def intrinsics_from_exif(data: bytes, width: int, height: int) -> dict | None:
     """Pinhole intrinsics for a `width` x `height` image; None without a focal length."""
+    if limits.png_without_exif(data):
+        return None
     try:
+        limits.check_pixels(data)
         with Image.open(io.BytesIO(data)) as im:
             exif = im.getexif()
     except Exception:  # any decoder error means there is no EXIF to read

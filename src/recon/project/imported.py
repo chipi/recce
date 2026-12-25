@@ -13,10 +13,12 @@ SCHEMA = """
 create table if not exists imported_files (
   name text not null, size integer not null, mtime_ns integer not null, sha256 text not null,
   edge_sha256 text,
+  edge_version integer,
   primary key (name, size, mtime_ns, sha256)
 );
 create table if not exists deleted_photos (
-  sha256 text primary key, name text, bytes integer, edge_sha256 text, deleted_at text not null
+  sha256 text primary key, name text, bytes integer, edge_sha256 text, deleted_at text not null,
+  edge_version integer
 );
 """
 
@@ -25,20 +27,27 @@ Key = tuple[str, int, int]
 # How much of each end of a file its edge hash reads: a camera's header, with its serial number
 # and clock, and the last of its picture.
 EDGE_BYTES = 64 * 1024
+# What the edge hash reads; a row made by an earlier one is compared by nothing but the whole
+# file. 2 adds a block at each quarter.
+EDGE_VERSION = 2
 
 
 def edge_sha256(path: Path) -> str | None:
-    """A file's size and both its ends, hashed: two cameras' files of one name, size and time
-    differ here. None when the file cannot be read."""
+    """A file's size, both its ends and a block at each quarter, hashed: two cameras' files of one
+    name, size and time differ here. None when the file cannot be read."""
     try:
         size = path.stat().st_size
         with path.open("rb") as f:
             head = f.read(EDGE_BYTES)
+            digest = hashlib.sha256(b"%d:" % size + head)
+            for quarter in (1, 2, 3):
+                f.seek(size * quarter // 4)
+                digest.update(f.read(EDGE_BYTES))
             f.seek(max(len(head), size - EDGE_BYTES))
-            tail = f.read(EDGE_BYTES)
+            digest.update(f.read(EDGE_BYTES))
     except OSError:
         return None
-    return hashlib.sha256(b"%d:" % size + head + tail).hexdigest()
+    return digest.hexdigest()
 
 
 def _now() -> str:
@@ -53,6 +62,8 @@ def migrate(conn: sqlite3.Connection) -> None:
     for table in ("imported_files", "deleted_photos"):
         if "edge_sha256" not in {r[1] for r in conn.execute(f"pragma table_info({table})")}:
             conn.execute(f"alter table {table} add column edge_sha256 text")
+        if "edge_version" not in {r[1] for r in conn.execute(f"pragma table_info({table})")}:
+            conn.execute(f"alter table {table} add column edge_version integer")
     if not had:
         conn.execute(
             "insert or ignore into deleted_photos (sha256, deleted_at)"
@@ -63,9 +74,9 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 def remember(conn: sqlite3.Connection, key: Key, sha256: str, edge: str | None) -> None:
     conn.execute(
-        "insert or replace into imported_files (name, size, mtime_ns, sha256, edge_sha256)"
-        " values (?, ?, ?, ?, ?)",
-        (*key, sha256, edge),
+        "insert or replace into imported_files"
+        " (name, size, mtime_ns, sha256, edge_sha256, edge_version) values (?, ?, ?, ?, ?, ?)",
+        (*key, sha256, edge, EDGE_VERSION),
     )
 
 
@@ -73,8 +84,11 @@ def seen(conn: sqlite3.Connection) -> dict[Key, list[tuple[str, str | None]]]:
     """By name, size and time: the (sha256, edge hash) of each file taken in under them. A row
     with no edge hash says nothing about a file until that file is read in full."""
     out: dict[Key, list[tuple[str, str | None]]] = {}
-    sql = "select name, size, mtime_ns, sha256, edge_sha256 from imported_files"
-    for r in conn.execute(sql):
+    sql = (
+        "select name, size, mtime_ns, sha256,"
+        " case when edge_version = ? then edge_sha256 end from imported_files"
+    )
+    for r in conn.execute(sql, (EDGE_VERSION,)):
         out.setdefault((r[0], r[1], r[2]), []).append((r[3], r[4]))
     return out
 
@@ -82,10 +96,10 @@ def seen(conn: sqlite3.Connection) -> dict[Key, list[tuple[str, str | None]]]:
 def deleted(conn: sqlite3.Connection) -> dict[str, tuple[int | None, str | None]]:
     """The size and edge hash, by hash, of each photograph deleted and not held again."""
     sql = (
-        "select sha256, bytes, edge_sha256 from deleted_photos"
-        " where sha256 not in (select sha256 from photos)"
+        "select sha256, bytes, case when edge_version = ? then edge_sha256 end"
+        " from deleted_photos where sha256 not in (select sha256 from photos)"
     )
-    return {r[0]: (r[1], r[2]) for r in conn.execute(sql)}
+    return {r[0]: (r[1], r[2]) for r in conn.execute(sql, (EDGE_VERSION,))}
 
 
 def forget_deleted(conn: sqlite3.Connection, hashes: Iterable[str]) -> None:
@@ -100,7 +114,7 @@ def note_deleted(
     edge: str | None,
 ) -> None:
     conn.execute(
-        "insert or replace into deleted_photos (sha256, name, bytes, edge_sha256, deleted_at)"
-        " values (?, ?, ?, ?, ?)",
-        (sha256, name, size, edge, _now()),
+        "insert or replace into deleted_photos"
+        " (sha256, name, bytes, edge_sha256, deleted_at, edge_version) values (?, ?, ?, ?, ?, ?)",
+        (sha256, name, size, edge, _now(), EDGE_VERSION),
     )

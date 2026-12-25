@@ -75,13 +75,14 @@ def owner(app):
 
 
 class Node:
-    def __init__(self, app, client=None, name="x3"):
+    def __init__(self, app, client=None, name="x3", drops=True):
         self.client = client or _pair(app, "node")
         body = {
             "name": name,
             "stages": list(NAMES),
             "backends": ["cpu"],
             "versions": {s: STAGES[s].version for s in NAMES},
+            "machine": {"drops_members_files": True} if drops else {},
         }
         self.agent = self.client.post(f"{B}/agents/register", json=body).json()["agent_id"]
 
@@ -323,23 +324,24 @@ def test_using_a_token_is_noted_at_most_once_a_minute(world, clock):
 # A token from before roles
 
 
-def test_a_node_from_before_roles_has_the_owners_things_and_no_say(app, owner):
+def test_a_node_from_before_roles_is_a_node_from_the_next_start_on(app, owner, clock):
     app.state.coordinator.add_token(_sha("old-node"), "old")
     old = _client(app, "old-node")
     assert old.get(f"{B}/members").status_code == 200  # until it registers, it may be a Studio
     node = Node(app, old)
     for path in ("members", "invitations"):
         assert old.get(f"{B}/{path}").status_code == 403
+    create_app(app.state.config, clock)  # the next start gives it its role
 
     alice = _join(app, owner, "alice")
     theirs = _post_job(alice)
-    assert old.get(f"{B}/jobs/{theirs}").status_code == 404
-    assert old.post(f"{B}/jobs/{theirs}/cancel").status_code == 404
+    assert old.get(f"{B}/jobs/{theirs}").status_code == 403
+    assert old.post(f"{B}/jobs/{theirs}/cancel").status_code == 403
     assert node.run() == ["mesh/tsdf", "mesh/textured", "datasheet/full"]
     output = alice.get(f"{B}/jobs/{theirs}").json()["outputs"]["datasheet"]
     # What it uploaded while working for her is not its own.
-    assert old.get(f"{B}/blobs/{output}").status_code == 404
-    assert old.head(f"{B}/blobs/{output}").status_code == 404
+    assert old.get(f"{B}/blobs/{output}").status_code == 403
+    assert old.head(f"{B}/blobs/{output}").status_code == 403
     # Nor is anything it uploads afterwards, a late result included.
     data = b"a late result"
     r = old.put(f"{B}/blobs/{scene.sha(data)}", content=data)
@@ -417,10 +419,15 @@ def test_a_database_from_before_members_is_migrated_once(tmp_path, clock):
     assert dict(db.execute("SELECT client_name, member_id FROM tokens").fetchall()) == {
         "studio": "owner",
         "shared": "owner",
-        "oldnode": "owner",
+        "oldnode": None,
         "node": None,
     }
-    assert db.execute("SELECT COUNT(*) FROM tokens WHERE role IS NULL").fetchone()[0] == 2
+    assert dict(db.execute("SELECT client_name, role FROM tokens").fetchall()) == {
+        "studio": "studio",
+        "shared": "studio",
+        "oldnode": "node",
+        "node": "node",
+    }
 
 
 # A3: invitations

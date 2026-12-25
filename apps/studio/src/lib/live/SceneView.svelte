@@ -270,7 +270,7 @@
     });
   });
   const offered = $derived(
-    hasPass ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm) : []
+    hasPass ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed) : []
   );
   let asking = $state.raw<Addition | null>(null);
   let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
@@ -428,6 +428,9 @@
         </div>
       </div>
     {/if}
+    {#each offered.filter((a) => a.failed) as a (a.step)}
+      <p class="why">{a.failed}</p>
+    {/each}
     {#each offered.filter((a) => a.reason) as a (a.step)}
       <p class="why">{a.label}: {a.reason}</p>
     {/each}

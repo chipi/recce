@@ -7,12 +7,17 @@ be told apart so cheaply, is read in full: a photograph is never passed over on 
 
 from __future__ import annotations
 
+import logging
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from recon import capture_set as cs
-from recon.project import Project, imported
+from recon.project import Project, imported, inventory
+from recon.project.store import flush
+
+log = logging.getLogger("recon.service")
 
 # Why a file is no photograph that can be stored; None for one that is.
 Probe = Callable[[Path], str | None]
@@ -27,6 +32,8 @@ class Sorted:
     already: list[Path] = field(default_factory=list)
     deleted: list[Path] = field(default_factory=list)
     gone: set[str] = field(default_factory=set)
+    # Files not looked at: the import already holds as many as one takes.
+    left: int = 0
 
 
 def file_key(path: Path) -> imported.Key | None:
@@ -142,14 +149,19 @@ def sort_files(
     include_deleted: bool,
     probe: Probe,
     hashes: dict[Path, str] | None = None,
+    limit: int | None = None,
 ) -> Sorted:
     """Sort `files` into what an import would add and what it would not. With `hashes`, the
-    files are a sender's staged copies, whose names and times say nothing."""
+    files are a sender's staged copies, whose names and times say nothing. Past `limit` files to
+    add, the rest are counted in `left` and not read."""
     held = _Held(project)
     out = Sorted(gone=held.gone)
     twins = Twins(hashes)
     learned: list[tuple[imported.Key, str, str | None]] = []
-    for path in files:
+    for number, path in enumerate(files):
+        if limit is not None and len(out.add) >= limit:
+            out.left = len(files) - number
+            break
         if hashes is not None:
             matches = {hashes[path]}
         else:
@@ -167,3 +179,79 @@ def sort_files(
             out.add.append(path)
     remember(project, learned)
     return out
+
+
+# repairing what a check found damaged
+
+
+def _damaged(project: Project) -> dict[str, list[tuple[str, str, str, str, int]]]:
+    """By sha256, the originals and videos on record as missing or changed: (run, path in the
+    run's folder, inventory id, role, bytes; 0 where unsaid)."""
+    with project.db() as conn:
+        marked = {
+            tuple(r)
+            for r in conn.execute(
+                "select scope_id, item_id, role from inventory where scope in ('run', 'import')"
+                " and status in ('missing', 'mismatch')"
+            )
+        }
+    out: dict[str, list[tuple[str, str, str, str, int]]] = {}
+    if not marked:
+        return out
+    for photo in project.photos():
+        if (photo["run"], photo["id"], "image") in marked:
+            place = (photo["run"], photo["record"]["file"], photo["id"], "image")
+            out.setdefault(photo["sha256"], []).append((*place, photo["bytes"] or 0))
+    for video in inventory.video_files(project):
+        if (video["run"], video["id"], "video") in marked:
+            place = (video["run"], video["file"], video["id"], "video", 0)
+            out.setdefault(video["sha256"], []).append(place)
+    return out
+
+
+def _rewrite(source: Path, target: Path, sha: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f".{target.name}.repair")
+    try:
+        shutil.copyfile(source, part)
+        flush(part)
+        if cs.sha256_file(part) != sha:
+            raise OSError("the copy reads back differently")
+        part.replace(target)
+        flush(target.parent)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def repair(project: Project, files: list[Path], hashes: dict[Path, str] | None = None) -> set[Path]:
+    """Writes the files that are a damaged or missing original back in its place; the ones that
+    did. With `hashes`, the files are staged copies whose hashes are known."""
+    damaged = _damaged(project)
+    if not damaged:
+        return set()
+    sizes = {place[4] for places in damaged.values() for place in places}
+    done: set[Path] = set()
+    for path in files:
+        try:
+            if hashes is None and 0 not in sizes and path.stat().st_size not in sizes:
+                continue
+            sha = hashes[path] if hashes is not None else cs.sha256_file(path)
+            places = damaged.get(sha)
+            if not places:
+                continue
+            project.layout.require("originals", write=True)
+            for run, relative, item_id, role, _ in places:
+                _rewrite(path, project.originals_dir(run) / relative, sha)
+                with project.db(durable_commit=True) as conn:
+                    conn.execute(
+                        "update inventory set status = 'verified', reason = ? where scope_id = ?"
+                        " and item_id = ? and role = ?",
+                        (f"repaired from {path.name}", run, item_id, role),
+                    )
+                project.log(f"repaired {relative} of {run} from a copy added again")
+        except OSError:
+            log.exception("repairing from %s failed", path)
+            continue
+        del damaged[sha]
+        done.add(path)
+    return done

@@ -12,6 +12,7 @@
   let { counts, message }: { counts: ImportCounts; message?: string } = $props();
   const icons = { stored: CheckCircle, duplicates: CopySimple, unreadable: FileX, failed: XCircle };
   const parts = $derived(resultParts(counts));
+  const why = $derived(new Map((counts.not_imported_files ?? []).map((f) => [f.name, f.reason])));
   const lost = $derived(
     [
       { label: 'Unreadable', ...listed(counts.unreadable, counts.unreadable_names) },
@@ -32,12 +33,13 @@
       {#each lost as g (g.label)}
         <p class="note">{g.label}</p>
         <ul class="names mono">
-          {#each g.names as n, i (i)}<li>{n}</li>{/each}
+          {#each g.names as n, i (i)}<li>{n}{#if why.has(n)}<span class="why faint">{why.get(n)}</span>{/if}</li>{/each}
           {#if g.more}<li class="faint">and {g.more} more</li>{/if}
         </ul>
       {/each}
     </details>
   {/if}
+  {#if counts.broken_off}<p class="warnline"><Icon of={Warning} />{counts.broken_off}</p>{/if}
   {#if counts.kept_in}<p class="note kept">The files that failed are kept in <span class="mono">{counts.kept_in}</span></p>{/if}
   {#if counts.not_imported}
     <p class="warnline"><Icon of={Warning} />{message ?? `${counts.not_imported} more were not imported: one import holds only so many. Import their folders one by one.`}</p>
@@ -60,6 +62,7 @@
   .err { color: var(--error-ink); }
   summary { cursor: pointer; color: var(--accent-ink); width: fit-content; font-size: var(--fs-sm); }
   .names { overflow-wrap: anywhere; margin-bottom: var(--sp-2); }
+  .why { margin-left: var(--sp-3); }
   .kept { overflow-wrap: anywhere; }
   .warnline { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--warn-ink); font-size: var(--fs-sm); line-height: 1.45; }
 </style>

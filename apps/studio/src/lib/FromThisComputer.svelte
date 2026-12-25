@@ -104,7 +104,8 @@
           deleted: answer.deleted,
           unreadable: answer.unreadable,
           not_imported_files: answer.not_imported_files,
-          unverified: unverified(answer)
+          unverified: unverified(answer),
+          repaired: answer.repaired
         },
         back.size ? () => void begin(sent.filter((_, i) => back.has(i + 1)), false) : undefined
       );

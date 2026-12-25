@@ -8,7 +8,7 @@
   import Restore from 'phosphor-svelte/lib/ArrowCounterClockwiseIcon';
   import Question from 'phosphor-svelte/lib/QuestionIcon';
   import FileX from 'phosphor-svelte/lib/FileXIcon';
-  import type { NotImported } from './api.ts';
+  import type { NotImported, NotSupported } from './api.ts';
 
   let {
     already = 0,
@@ -16,16 +16,20 @@
     unreadable = 0,
     files = [],
     unverified = 0,
+    repaired = 0,
+    others = [],
+    othersCount = 0,
     onbringback
-  }: { already?: number; deleted?: number; unreadable?: number; files?: NotImported[]; unverified?: number; onbringback?: () => void } = $props();
+  }: { already?: number; deleted?: number; unreadable?: number; files?: NotImported[]; unverified?: number; repaired?: number; others?: NotSupported[]; othersCount?: number; onbringback?: () => void } = $props();
   const said = $derived(skippedText({ already, deleted }));
 </script>
 
-{#if already || deleted || unreadable || unverified}
+{#if already || deleted || unreadable || unverified || repaired || othersCount}
   <div class="skipped" role="status">
     {#if said.already}<span><Icon of={CopySimple} />{said.already}</span>{/if}
     {#if said.deleted}<span><Icon of={Trash} />{said.deleted}</span>{/if}
     {#if deleted && onbringback}<button class="btn small" type="button" onclick={onbringback}><Icon of={Restore} />Bring them back</button>{/if}
+    {#if repaired}<span><Icon of={Restore} />{repaired} repaired: a damaged or missing original is whole again</span>{/if}
     {#if unverified}<span><Icon of={Question} />{unverified} unverified: not checked by hash; the Studio reads back each copy it stores</span>{/if}
     {#if unreadable}
       <details>
@@ -33,6 +37,15 @@
         <ul>
           {#each files as f (f.name)}<li><span class="mono">{f.name}</span> {f.reason}</li>{/each}
           {#if unreadable > files.length}<li>and {unreadable - files.length} more</li>{/if}
+        </ul>
+      </details>
+    {/if}
+    {#if othersCount}
+      <details>
+        <summary><Icon of={FileX} />{othersCount} not supported</summary>
+        <ul>
+          {#each others as f (f.name)}<li><span class="mono">{f.name}</span> {f.why}</li>{/each}
+          {#if othersCount > others.length}<li>and {othersCount - others.length} more</li>{/if}
         </ul>
       </details>
     {/if}

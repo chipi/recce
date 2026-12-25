@@ -1,0 +1,86 @@
+<script lang="ts">
+  // What an abandoned move left in the old place, once that can be seen again (ADR-0006).
+  // Nothing goes by itself.
+  import { reason } from './catalogs.ts';
+  import { oldCopiesText, stuck, type OldCopies } from './storage.ts';
+
+  let { catalog, at }: { catalog: { id: string; name: string }; at: unknown } = $props();
+
+  let items = $state<OldCopies[]>([]);
+  let asking = $state<OldCopies | null>(null);
+  let typed = $state('');
+  let error = $state('');
+  let said = $state('');
+  let busy = $state(false);
+
+  async function load() {
+    try {
+      items = (await stuck.oldCopies(catalog.id)).items;
+    } catch {
+      items = [];
+    }
+  }
+  // Asked again with the storage figures.
+  $effect(() => {
+    void at;
+    void load();
+  });
+
+  async function act(work: () => Promise<void>) {
+    busy = true;
+    error = '';
+    try {
+      await work();
+      await load();
+    } catch (e) {
+      error = reason(e);
+    } finally {
+      busy = false;
+    }
+  }
+  const remove = () =>
+    act(async () => {
+      const got = await stuck.removeOld(asking!.move, typed);
+      said = got.kept ? `${got.removed} removed; ${got.kept} kept, because they or their new copies are not as they were copied.` : `${got.removed} removed.`;
+      asking = null;
+    });
+</script>
+
+{#each items as item (item.move)}
+  <div class="old">
+    <p>{oldCopiesText(item)}</p>
+    <span class="acts">
+      <button class="btn" onclick={() => ((typed = ''), (error = ''), (asking = item))}>Remove…</button>
+      <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move)))}>Keep</button>
+    </span>
+  </div>
+{/each}
+{#if said}<p class="note" role="status">{said}</p>{/if}
+{#if error && !asking}<p class="err" role="alert">{error}</p>{/if}
+
+{#if asking}
+  <dialog {@attach (d: HTMLDialogElement) => d.showModal()} onclose={() => (asking = null)} aria-labelledby="old-copies">
+    <div class="ask">
+      <h3 id="old-copies">Remove the old copies</h3>
+      <p>{oldCopiesText(asking)}.</p>
+      <p>A file is removed only while it and its new copy are both as they were copied. This cannot be undone.</p>
+      <label class="field">Type “{catalog.name}” to confirm<input class="input" autocomplete="off" bind:value={typed} /></label>
+      {#if error}<p class="err" role="alert">{error}</p>{/if}
+      <div class="acts">
+        <button class="btn" onclick={() => (asking = null)}>Cancel</button>
+        <button class="btn danger" disabled={busy || typed !== catalog.name} onclick={remove}>Remove</button>
+      </div>
+    </div>
+  </dialog>
+{/if}
+
+<style>
+  .old { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
+  .old p { min-width: 0; overflow-wrap: anywhere; }
+  .acts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+  .btn { height: 36px; }
+  .danger { color: var(--error-ink); }
+  dialog { width: min(440px, calc(100vw - 32px)); padding: var(--sp-4); background: var(--bg-panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); }
+  dialog::backdrop { background: var(--scrim); }
+  .ask { display: grid; gap: var(--sp-3); overflow-wrap: anywhere; }
+</style>

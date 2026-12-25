@@ -46,6 +46,14 @@ class MoveRefused(ValueError):  # noqa: N818
     """A move that may not start, or a step that may not be taken; the message says why."""
 
 
+class LeftoverError(MoveRefused):
+    """A part file no move wrote stands where this one reads; `path` names it."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is a part file of an earlier move; remove it first")
+        self.path = path
+
+
 class _CancelledError(Exception):
     pass
 
@@ -85,6 +93,11 @@ def _flush_drive(path: Path) -> None:
         return
     with contextlib.suppress(OSError), open(path, "rb") as fh:
         fcntl.fcntl(fh.fileno(), full)
+
+
+def flush_to_drive(path: Path) -> None:
+    """A file already fsynced, out of the drive's own cache too."""
+    _flush_drive(path)
 
 
 def durable_write(path: Path, data: bytes) -> None:
@@ -261,7 +274,7 @@ def _walk(root: Path, relative: str, dirs: list[dict], files: list[dict]) -> Non
             _walk(root, f"{relative}/{entry.name}" if relative else entry.name, dirs, files)
     elif stat.S_ISREG(found.st_mode):
         if path.name.endswith(PART):
-            raise MoveRefused(f"{path} is a part file of an earlier move; remove it first")
+            raise LeftoverError(path)
         files.append({"rel": relative, "size": found.st_size, "mtime_ns": found.st_mtime_ns})
     else:
         raise MoveRefused(f"{path} is not a file or a folder; a move cannot take it")
@@ -470,6 +483,8 @@ def plan(pairs: Iterable[Pair | tuple], journal_dir: Path) -> dict:
     found = {"refusal": None, "mode": None, "bytes": 0, "files": 0, "free_bytes": None}
     try:
         _prepare(_resolve(pairs), Path(journal_dir), found)
+    except LeftoverError as exc:
+        found["refusal"], found["leftover"] = str(exc), str(exc.path)
     except MoveRefused as exc:
         found["refusal"] = str(exc)
     except OSError as exc:
@@ -478,7 +493,7 @@ def plan(pairs: Iterable[Pair | tuple], journal_dir: Path) -> dict:
 
 
 def _is_open(journal: dict) -> bool:
-    if journal["phase"] in ("done", "cancelled"):
+    if journal["phase"] in ("done", "cancelled", "abandoned"):
         return False
     return not (journal["phase"] == "failed" and journal["rolled_back"])
 
@@ -760,7 +775,7 @@ class Move:
             phase = self._journal["phase"]
             if not _is_open(self._journal):
                 return self.status()
-            self._set(error=None)
+            self._set(error=None, leftover=None)
             if phase in _AFTER_SWITCH:
                 self._finish()
             elif self._is_switched():
@@ -799,6 +814,102 @@ class Move:
             self._phase("cancelled", rolled_back=True)
         return True
 
+    # Giving up on a disk, after the switch
+
+    def abandon(self, missing: Sequence[Path], **said) -> dict:
+        """Close a switched move that cannot finish, deleting nothing, with a record of what was
+        not removed and of what is only on the disks in `missing`."""
+        with self._working():
+            if not _is_open(self._journal):
+                raise MoveRefused("this move is over")
+            if self._journal["phase"] not in _AFTER_SWITCH and not self._is_switched():
+                raise MoveRefused("nothing has switched: discard it instead")
+            self._phase("abandoned", abandoned=self._left_behind(missing) | said)
+        return self.status()
+
+    def _left_behind(self, missing: Sequence[Path]) -> dict:
+        def away(path: Path) -> bool:
+            return any(path.is_relative_to(folder) for folder in missing)
+
+        kept, gone, only = [0, 0], [0, 0], []
+        for (index, relative), entry in sorted(self._files.items()):
+            source = self.pairs[index].source / relative
+            target = self.pairs[index].target / relative
+            if away(source):
+                # It may still be on the missing disk; it is the only one if the new is not there.
+                gone = [gone[0] + 1, gone[1] + entry["size"]]
+                if not away(target) and _lstat(target) is None:
+                    only.append(str(source))
+            elif _lstat(source) is not None:
+                kept = [kept[0] + 1, kept[1] + entry["size"]]
+            elif away(target):
+                only.append(str(target))
+        late, unlisted = self._not_taken(away)
+        return {
+            "at": _now(),
+            "kept_old": {"files": kept[0], "bytes": kept[1]},
+            "on_missing": {"files": gone[0], "bytes": gone[1]},
+            "only_there": {"count": len(only), "files": only[:_LISTED]},
+            "not_taken": {"count": len(late), "files": late[:_LISTED]},
+            "unlisted": unlisted,
+        }
+
+    def old_copies(self) -> list[tuple[Path, Path, dict]]:
+        """(old, new, record) of each old copy of an abandoned move that can be seen now."""
+        report = self._journal.get("abandoned")
+        if self._journal["phase"] != "abandoned" or not report or report.get("dismissed"):
+            return []
+        out = []
+        for (index, relative), entry in sorted(self._files.items()):
+            source = self.pairs[index].source / relative
+            found = _lstat(source)
+            if _is_file(found) and found.st_size == entry["size"]:
+                out.append((source, self.pairs[index].target / relative, entry))
+        return out
+
+    def remove_old_copies(self) -> dict:
+        """Remove each old copy that is still what was copied and whose new copy still is."""
+        removed = size = kept = 0
+        with self._working():
+            for source, target, entry in self.old_copies():
+                if (
+                    entry["sha256"]
+                    and _reads_back(source, entry["sha256"])
+                    and _reads_back(target, entry["sha256"])
+                    and not os.path.samefile(source, target)
+                ):
+                    source.unlink()
+                    removed, size = removed + 1, size + entry["size"]
+                else:
+                    kept += 1
+            self._remove_empty()
+        return {"removed": removed, "bytes": size, "kept": kept}
+
+    def keep_old_copies(self) -> None:
+        with self._working():
+            if report := self._journal.get("abandoned"):
+                self._set(abandoned=report | {"dismissed": True})
+                self._save()
+
+    def _not_taken(self, away: Callable[[Path], bool]) -> tuple[list[str], bool]:
+        """The late files still in the old place, and whether there may be ones not seen."""
+        listed = {self.pairs[i].source / r for i, r in self._files}
+        late, unlisted = [], any(away(p.source) for p in self.pairs)
+        try:
+            for pair in _resolve(self._late() if self._late else []):
+                files: list[dict] = []
+                for relative in pair.relpaths or ():
+                    if _lstat(pair.source / relative) is not None:
+                        _walk(pair.source, relative, [], files)
+                late += [str(pair.source / f["rel"]) for f in files]
+        except (OSError, MoveRefused):
+            unlisted = True
+        return [p for p in late if Path(p) not in listed], unlisted
+
+    def _note_leftover(self, exc: Exception) -> None:
+        if isinstance(exc, LeftoverError):
+            self._set(leftover=str(exc.path))
+
     def _forward(self, *, again: bool = False) -> None:
         try:
             self._check_disks()
@@ -814,6 +925,7 @@ class Move:
             self._give_up("cancelled", None)
             return
         except Exception as exc:  # whatever it is, the old location stays the one in use
+            self._note_leftover(exc)
             self._give_up("failed", str(exc) or type(exc).__name__)
             return
         self._do_switch()
@@ -1134,6 +1246,9 @@ class Move:
                 found = _lstat(path)
                 if not _is_file(found):
                     continue
+                if path == part and _is_file(source):
+                    path.unlink()
+                    continue
                 # A copy that is no longer what was written may hold work done in it.
                 changed = path == target and not (backed and _reads_back(target, entry["sha256"]))
                 if not backed or changed or os.path.samestat(source, found):
@@ -1212,6 +1327,7 @@ class Move:
             self._list_left()
             self._phase("done", message=self._summary())
         except Exception as exc:  # the new location is in use; removal can be tried again
+            self._note_leftover(exc)
             self._set(error=str(exc) or type(exc).__name__)
             self._save()
 
@@ -1267,25 +1383,61 @@ class Move:
                     self._note("kept", {"path": str(source), "why": why})
             else:
                 taken += members
+        self._count_late(taken)
 
         def last_of_a_project(member: tuple[Path, Path, str]) -> tuple:
             return (member[0].as_posix().endswith(_PROJECT_FILE), str(member[0]))
 
-        for source, target, relative in sorted(taken, key=last_of_a_project):
-            if _lstat(target) is None:
-                self._bring(source, target, relative)
-        logs_first = sorted(
+        # Logs before their database: cut short, the database still says whose they are.
+        ordered = sorted(
             taken,
             key=lambda m: (last_of_a_project(m)[0], _database_of(m[2]) == m[2], str(m[0])),
         )
-        for source, target, relative in logs_first:
-            self._current = relative
-            self._step(f"before remove {relative}")
-            if _same_bytes(source, target):
-                source.unlink()
-                self._step(f"after remove {relative}")
-            else:
-                self._note("kept", {"path": str(source), "why": "it changed after it was copied"})
+        for source, target, relative in ordered:
+            size = os.lstat(source).st_size
+            if _lstat(target) is None:
+                self._bring(source, target, relative)
+            self._count(size)
+        for member in ordered:
+            self._remove_late(*member)
+
+    def _remove_late(self, source: Path, target: Path, relative: str) -> None:
+        if _lstat(source) is None:  # renamed across
+            return
+        self._current = relative
+        self._step(f"before remove {relative}")
+        if _same_bytes(source, target):
+            source.unlink()
+            self._step(f"after remove {relative}")
+        else:
+            self._note("kept", {"path": str(source), "why": "it changed after it was copied"})
+
+    def _count_late(self, taken: list[tuple[Path, Path, str]]) -> None:
+        """The late files into the totals, on top of what the manifest held."""
+        if not taken:
+            return
+        files, size = len(self._files), sum(f["size"] for f in self._files.values())
+        self._set(
+            late_files=len(taken),
+            files_total=files + len(taken),
+            files_done=files,
+            bytes_total=size + sum(os.lstat(source).st_size for source, _, _ in taken),
+            bytes_done=size,
+        )
+
+    def _renamed(self, source: Path, target: Path) -> bool:
+        """Across by rename, where the move itself renamed: no room is needed."""
+        if self._journal["mode"] != "rename" or not mounts.same_device(source, target.parent):
+            return False
+        try:
+            os.rename(source, target)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            return False
+        _sync_dir(target.parent)
+        _sync_dir(source.parent)
+        return True
 
     def _late_files(self) -> list[tuple[str, list[tuple[Path, Path, str]]]]:
         """(database or file, [(source, target, path)]) of what is not in the manifest: a
@@ -1316,6 +1468,9 @@ class Move:
         part = target.with_name(target.name + PART)
         self._make(target.parent)
         part.unlink(missing_ok=True)
+        if self._renamed(source, target):
+            self._step(f"after copy {relative}")
+            return
         try:
             digest = _copy_bytes(source, part, lambda size: None)
             _copy_metadata(source, part)

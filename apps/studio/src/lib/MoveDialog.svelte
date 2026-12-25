@@ -5,7 +5,7 @@
   import { api, type LocationKind, type Move, type MoveCheck, type Target } from './api.ts';
   import { reason } from './catalogs.ts';
   import { loadCatalogs } from './catalogs.svelte.ts';
-  import { canCancel, canDiscard, checkText, isOver, kindLabel, phaseText, progressShare, progressText, timeLeft } from './storage.ts';
+  import { abandonedText, canAbandon, canCancel, canDiscard, checkText, fileName, isOver, kindLabel, missingText, phaseText, progressShare, progressText, stuck, timeLeft, type StuckMove } from './storage.ts';
   import FolderPicker from './FolderPicker.svelte';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -29,13 +29,36 @@
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  let move = $state<Move | null>(existing);
+  let move = $state<StuckMove | null>(existing);
+  let typed = $state('');
+  let typedFile = $state('');
+  let removed = $state('');
   let target = $state<{ to: Target | null; shown: string } | null>(null);
   let check = $state<MoveCheck | null>(null);
   let error = $state('');
   let busy = $state(false);
 
   const over = $derived(!!move && isOver(move));
+  // A part file no move wrote stands in the way, of a move or of its check.
+  const leftover = $derived.by(() => {
+    const found = move ? (over ? null : move.leftover) : (check as (MoveCheck & { leftover?: string | null }) | null)?.leftover;
+    return found && found !== removed && !move?.running ? found : null;
+  });
+
+  const removeLeftover = () =>
+    run(async () => {
+      const path = leftover!;
+      await stuck.removeLeftover(catalog.id, path, typedFile);
+      removed = path;
+      typedFile = '';
+      if (!move && target) check = await api.checkMove(catalog.id, kind, target.to);
+    });
+  const abandon = (disk: string) =>
+    run(async () => {
+      move = await stuck.abandon(move!.id, typed, disk);
+      typed = '';
+      await loadCatalogs();
+    });
 
   async function run(work: () => Promise<void>) {
     busy = true;
@@ -96,7 +119,32 @@
         {#if move.seconds_left !== null}<p class="note">{timeLeft(move.seconds_left)}</p>{/if}
         <p class="note">You can close this: the move goes on.</p>
       {/if}
-      {#if move.error}<Banner>{move.error}</Banner>{/if}
+      {#if move.error && !over}<Banner>{move.error}</Banner>{/if}
+      {#if !over && !move.running && move.missing?.length}
+        {#each move.missing as disk (disk)}
+          <Banner tone="warn">{missingText(move, disk)}</Banner>
+        {/each}
+      {/if}
+      {#if canAbandon(move)}
+        <div class="giveup">
+          <p><b>If that disk is gone for good</b>, give it up. The move is closed, and you can delete, import and capture in this catalog again.</p>
+          <p>Nothing is deleted. Anything that was only on that disk is lost unless the disk returns. Old copies on other disks stay until you remove them.</p>
+          {#if move.missing!.includes(move.target)}<p>The catalog will still look for its {kind === 'catalog' ? 'files' : kindLabel(kind).toLowerCase()} on that disk.</p>{/if}
+          <label class="field">Type “{catalog.name}” to confirm<input class="input" autocomplete="off" bind:value={typed} /></label>
+          {#each move.missing! as disk (disk)}
+            <button class="btn danger" disabled={busy || typed !== catalog.name} onclick={() => abandon(disk)}>Give up on {disk}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if move.abandoned}
+        {#each abandonedText(move.abandoned) as line (line)}<p>{line}</p>{/each}
+        {#if move.abandoned.only_there.count}
+          <ul class="named">{#each move.abandoned.only_there.files as f (f)}<li class="mono">{f}</li>{/each}</ul>
+        {/if}
+        {#if move.abandoned.not_taken.count}
+          <ul class="named">{#each move.abandoned.not_taken.files as f (f)}<li class="mono">{f}</li>{/each}</ul>
+        {/if}
+      {/if}
       {#if move.message}<p>{move.message[0].toUpperCase() + move.message.slice(1)}</p>{/if}
       {#if move.damaged.length}
         <p><b>Damaged, old copies kept</b></p>
@@ -119,6 +167,14 @@
       <p class="mono path">{current}</p>
       <FolderPicker onpick={pick} />
       {#if backInside}<button type="button" class="btn back" onclick={() => pick(null, 'inside each project')}>Put back inside each project</button>{/if}
+    {/if}
+
+    {#if leftover}
+      <div class="giveup">
+        <p>A left-over part file is in the way: <span class="mono path">{leftover}</span></p>
+        <label class="field">Type “{fileName(leftover)}” to confirm<input class="input mono" autocomplete="off" bind:value={typedFile} /></label>
+        <button class="btn danger" disabled={busy || typedFile !== fileName(leftover)} onclick={removeLeftover}>Remove this left-over file</button>
+      </div>
     {/if}
 
     {#if error}<p class="err" role="alert">{error}</p>{/if}
@@ -150,5 +206,8 @@
   .named { margin: 0; padding-left: var(--sp-4); max-height: 10rem; overflow: auto; overflow-wrap: anywhere; }
   .btn { height: 36px; }
   .back { justify-self: start; }
+  .giveup { display: grid; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-2); overflow-wrap: anywhere; }
+  .giveup .btn { justify-self: start; height: auto; min-height: 36px; white-space: normal; }
+  .danger { color: var(--error-ink); }
   .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 </style>

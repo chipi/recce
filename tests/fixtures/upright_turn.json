@@ -1,0 +1,10 @@
+[
+ {"case": "held landscape, upright", "orientation": {"x": -0.707107, "y": 0.0, "z": 0.0, "w": 0.707107}, "turn": 0},
+ {"case": "held portrait", "orientation": {"x": -0.5, "y": 0.5, "z": 0.5, "w": 0.5}, "turn": 90},
+ {"case": "portrait the other way up", "orientation": {"x": -0.5, "y": -0.5, "z": -0.5, "w": 0.5}, "turn": 270},
+ {"case": "landscape upside down", "orientation": {"x": 0.0, "y": 0.707107, "z": 0.707107, "w": 0.0}, "turn": 180},
+ {"case": "rolled a third of the way", "orientation": {"x": -0.683012, "y": 0.183013, "z": 0.183013, "w": 0.683013}, "turn": 0},
+ {"case": "rolled two thirds of the way", "orientation": {"x": -0.612372, "y": 0.353553, "z": 0.353553, "w": 0.612372}, "turn": 90},
+ {"case": "no pose", "orientation": null, "turn": 0},
+ {"case": "pixels already upright", "orientation": {"x": -0.5, "y": 0.5, "z": 0.5, "w": 0.5}, "upright": true, "turn": 0}
+]

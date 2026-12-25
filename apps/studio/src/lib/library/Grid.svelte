@@ -126,7 +126,7 @@
       >
         <div class="frame" style:height="{grid.cell}px">
           {#if p}
-            {#key src}<span class="pic" {@attach thumbs.show(src!)}></span>{/key}
+            {#key src}<span class="pic" style:transform={p.turn ? `rotate(${p.turn}deg)` : null} {@attach thumbs.show(src!)}></span>{/key}
             {#if on}<span class="badge tl sel"><Icon of={CheckCircle} size={18} on /></span>{/if}
             {#if p.flag === 'rejected'}<span class="badge tr err" title="Rejected"><Icon of={Prohibit} size={16} /></span>{/if}
             <span class="row">

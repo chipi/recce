@@ -28,6 +28,8 @@ export type PhotoRow = PhotoKey & {
   attention: string | null;
   thumb: string;
   thumb_large: string;
+  /** How far the thumbnail is turned, clockwise, to stand up: a phone's pixels are as its sensor read them. */
+  turn?: number;
 };
 export type Counts = { all: number; rejected: number; held: number; damaged: number };
 export type LibraryRun = { run_id: string; label: string; photos: number; rejected: number; started_at: string | null };

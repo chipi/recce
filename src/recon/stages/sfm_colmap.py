@@ -151,7 +151,7 @@ def _fitting(images: list[Path]) -> dict:
                 if side >= 640
                 else "it takes a node with more"
             )
-            raise ValueError(
+            raise memory.StageMemoryError(
                 f"sfm/colmap needs {memory.sfm_gb(len(images), pixels, 1):.1f} GB at"
                 f" {long_side} px and this node may use {allowed:.1f} GB: {advice} memory"
             )
@@ -170,27 +170,56 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     for name in sorted(n for n in inputs if n.startswith(("image/", "look/"))):
         limits.check_pixels(inputs[name], what=name)
     fitting = _fitting(images)
-    if len(found) >= 3 and len(found) * 2 >= len(images):
-        result = sfm.build(found, workdir / "model", features=features, **fitting)
-        if left := len(images) - len(found):
-            log.warning("%d photographs without phone poses were not used", left)
-            result["without_poses"] = left
+    # A capture with depth has one frame, the phone's: the mesh is fused in it, so the dense
+    # products are solved in it too, however few of the photographs carry a pose.
+    has_depth = working.get("depth") is True
+    if has_depth and len(found) < 3:
+        raise ValueError(
+            "the dense products of a capture with depth are built in the phone's frame, which"
+            " takes at least 3 photographs with the phone's poses; the photographs sent have"
+            f" {len(found)}"
+        )
+    # The preview document can name one too, and it did not pass the job's parameter check.
+    camera_model = params.get("camera_model") or working.get("camera_model")
+    if camera_model and camera_model not in CAMERA_MODELS:
+        raise ValueError(f"camera_model must be one of {', '.join(CAMERA_MODELS)}")
+    match_minutes = params.get("match_minutes", sfm_pairs.MATCH_MINUTES)
+    if has_depth or (len(found) >= 3 and len(found) * 2 >= len(images)):
+        posed = {shot.image for shot in found}
+        loose = [
+            (f"{i:06d}.jpg", path, inputs.get("look/" + name.removeprefix("image/")))
+            for i, (name, path) in enumerate(zip(names, images, strict=True))
+            if path not in posed
+        ]
+        if has_depth and loose:
+            result = sfm.build(
+                found,
+                workdir / "model",
+                features=features,
+                loose=loose,
+                match_minutes=match_minutes,
+                camera_model=camera_model,
+                allowed_gb=_allowed_gb() or None,
+                **fitting,
+            )
+            _by_photo_id(result, names)
+        else:
+            result = sfm.build(found, workdir / "model", features=features, **fitting)
+            if loose:
+                log.warning("%d photographs without phone poses were not used", len(loose))
+                result["without_poses"] = len(loose)
     elif len(images) >= 3:
         # Photographs without poses (an action camera, a DSLR): from the images alone.
         names = _in_capture_order(inputs, names)
         images = [inputs[n] for n in names]
         looks = [inputs.get("look/" + n.removeprefix("image/")) for n in names]
-        # The preview document can name one too, and it did not pass the job's parameter check.
-        camera_model = params.get("camera_model") or working.get("camera_model")
-        if camera_model and camera_model not in CAMERA_MODELS:
-            raise ValueError(f"camera_model must be one of {', '.join(CAMERA_MODELS)}")
         result = sfm.build_from_images(
             images,
             workdir / "model",
             features=features,
             camera_model=camera_model,
             looks=looks,
-            match_minutes=params.get("match_minutes", sfm_pairs.MATCH_MINUTES),
+            match_minutes=match_minutes,
             allowed_gb=_allowed_gb() or None,
             **fitting,
         )

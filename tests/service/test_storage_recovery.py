@@ -1,6 +1,7 @@
 """What an interrupted move must never cost: the findings of the review of the move code, and every
 step a move can die at, followed by Resume and by Discard (ADR-0004, ADR-0006)."""
 
+import gc
 import hashlib
 import itertools
 import os
@@ -536,6 +537,38 @@ def test_names_that_differ_only_by_normalisation(tmp_path, disk_b, copying):
 
 
 # Every step a move can die at
+#
+# Hundreds of deaths: what a case needs and no assertion looks at is made cheap.
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """(a catalog's folder holding one ended capture, its project, its photographs), made once
+    and copied for each death. Without the preview's reconstructions: fewer files, fewer steps,
+    and each kind of file still among them."""
+    base = tmp_path_factory.mktemp("template")
+    app, client = start(base)
+    with client as c:
+        pid, _ = captured(c, count=1)
+        app.state.drain(pid)
+        photographs = originals(c, pid)
+    shutil.rmtree(base / "projects" / ".exports")
+    shutil.rmtree(base / "projects" / "Room" / "recce" / "reconstructions")
+    return base / "projects", pid, photographs
+
+
+@pytest.fixture
+def cheap(monkeypatch):
+    """No full flush (a dying process loses no cached write; the flush has its own test above,
+    and is counted here so that it cannot drop out unseen), the machine's mounts read once, and
+    no collector pass for databases the fake preview never opens."""
+    flushed: list[Path] = []
+    table = mounts.mount_table()
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
+    monkeypatch.setattr(moves, "_flush_drive", flushed.append)
+    monkeypatch.setattr(mounts, "mount_table", lambda: table)
+    monkeypatch.setattr(gc, "collect", lambda *a: 0)
+    return flushed
 
 
 def contents(root: Path) -> set[str]:
@@ -557,16 +590,17 @@ def pointed(tmp_path: Path, client) -> dict[str, Path]:
 @pytest.mark.parametrize("after", ["resume", "discard"])
 @pytest.mark.parametrize("mode", ["copy", "rename"])
 @pytest.mark.parametrize("kind", ["originals", "catalog"])
-def test_a_move_that_dies_at_any_step_loses_nothing(tmp_path, monkeypatch, kind, mode, after):
+def test_a_move_that_dies_at_any_step_loses_nothing(
+    tmp_path, monkeypatch, template, cheap, kind, mode, after
+):
     if mode == "copy":
         monkeypatch.setattr(mounts, "same_device", lambda a, b: False)
-    # A process that dies loses no cached write: hundreds of full flushes would test nothing.
-    monkeypatch.setattr(os, "fsync", lambda fd: None)
-    monkeypatch.setattr(moves, "_flush_drive", lambda path: None)
+    made_once, pid, photographs = template
     for point in itertools.count():
         base = tmp_path / str(point)
         disk = base / "disk-b"
         disk.mkdir(parents=True)
+        shutil.copytree(made_once, base / "projects")
         seen = itertools.count()
 
         def die(phase, detail, point=point, seen=seen):
@@ -575,12 +609,7 @@ def test_a_move_that_dies_at_any_step_loses_nothing(tmp_path, monkeypatch, kind,
 
         app, client = start(base, die)
         with client as c:
-            pid, _ = captured(c, count=1)
-            app.state.drain(pid)
-            photographs = originals(c, pid)
-            shutil.rmtree(base / "projects" / ".exports")
-            # Fewer files, fewer steps: each kind of file is still among them.
-            shutil.rmtree(base / "projects" / "Room" / "recce" / "reconstructions")
+            app.state.drain(pid)  # a preview for the move to close
             to = place(c, base, disk)
             resp = move_catalog(c, to) if kind == "catalog" else put(c, "originals", to)
             assert resp.status_code == 202, resp.text
@@ -612,27 +641,26 @@ def test_a_move_that_dies_at_any_step_loses_nothing(tmp_path, monkeypatch, kind,
             assert hashlib.sha256(f"late {point}".encode()).hexdigest() in found, where
         if not crashed:
             break
+    assert point > 5 and cheap, "the loop ran its steps and reached the full flush"
 
 
 @pytest.mark.parametrize("kind", ["originals", "catalog"])
 def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
-    tmp_path, monkeypatch, kind
+    tmp_path, monkeypatch, template, cheap, kind
 ):
     """The late files are taken across here, with nothing journalled about them: a death between
     any two steps must leave them to be found again."""
     monkeypatch.setattr(mounts, "same_device", lambda a, b: False)
-    monkeypatch.setattr(os, "fsync", lambda fd: None)
-    monkeypatch.setattr(moves, "_flush_drive", lambda path: None)
+    made_once, pid, _ = template
     for point in itertools.count():
         base = tmp_path / str(point)
         disk = base / "disk-b"
         disk.mkdir(parents=True)
+        shutil.copytree(made_once, base / "projects")
         stops = AnyPhase()
         app, client = start(base, stops)
         with client as c:
-            pid, _ = captured(c, count=1)
-            app.state.drain(pid)
-            shutil.rmtree(base / "projects" / "Room" / "recce" / "reconstructions")
+            app.state.drain(pid)  # a preview for the move to close
             to = place(c, base, disk)
             move = die_at(
                 app,
@@ -669,4 +697,4 @@ def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
             assert not list((base / "projects").rglob("late.jpg")), where
         if not crashed:
             break
-    assert point > 5
+    assert point > 5 and cheap

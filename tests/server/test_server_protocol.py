@@ -678,8 +678,9 @@ def test_a_targeted_stage_is_leased_only_to_the_named_node(server):
     assert server.get(f"{B}/jobs/{job}").json()["state"] == "running"
 
 
-def test_the_queue_respects_targets_and_unknown_nodes_wait(server):
+def test_the_queue_respects_targets_and_a_node_that_is_not_asking_is_waited_for(server):
     other = _named(server, "other")
+    _named(server, "absent", stages=())
     job = _targeted(server, {"mesh/tsdf": ["absent"]})
     assert job.status_code == 200
     assert _lease(server, other).status_code == 204
@@ -699,6 +700,8 @@ def test_a_targeted_dense_stage_nobody_offers_waits_instead_of_being_refused(ser
     body["params"] = {"products": ["splat"]}
     assert server.post(f"{B}/jobs", json=body).status_code == 409
     body["params"]["targets"] = {s: ["gone"] for s in ("sfm/colmap", "splat/brush")}
+    assert server.post(f"{B}/jobs", json=body).status_code == 409  # no node was ever called so
+    _named(server, "gone", stages=())
     assert server.post(f"{B}/jobs", json=body).status_code == 200
 
 

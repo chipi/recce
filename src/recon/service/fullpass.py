@@ -12,6 +12,13 @@ An extra product no render node can make now is left out of the job, not waited 
 (recon.service.products). The dense point cloud is described in the datasheet here, as the Studio
 stores it: the server hands the datasheet stage no cloud.
 
+An extra that fails on a node does not fail the pass: its product comes home named, with its
+error. A server that says it takes `extras` is told which stages those are.
+
+A job is followed while the server says it is queued or running, however long that takes. A server
+that does not answer is asked again; after `SILENT_S` the job says it is not followed, and it is
+followed again when the server answers.
+
 Nothing is sent until every stored file has been checked against its hash (RFC-0022 section 3).
 The job declares its inputs item by item and the photographs it had to leave out, and the
 project keeps the job's inventory. Upload takes the first fifth of the progress bar; the
@@ -64,6 +71,16 @@ OMITTED_SHARE = 0.02
 _NAMED = 10
 _MOST_SAID = 500
 _MOST_WARNINGS = 20
+# How long a server may give no answer before the job says it is not followed, and how often it is
+# asked from then on.
+SILENT_S = 10 * 60
+SILENT_POLL_S = 30
+NOT_FOLLOWED = "not followed: the server does not answer"
+# The stages a pass can do without: the product step each makes, and what is said when it is not.
+_EXTRA_STAGES = {
+    "mesh/openmvs": ("dense", "No dense mesh or point cloud"),
+    "splat/brush": ("splat", "No splat"),
+}
 # An output's name and the datasheet's kinds of product it may be.
 _PRODUCT_KINDS = {
     "mesh": ("mesh", "mesh_ply"),
@@ -79,6 +96,10 @@ ClientFactory = Callable[[str, str], httpx.Client]
 
 class ServerError(Exception):
     """The Recce server refused a request or reported a failed job."""
+
+
+class SilentError(ServerError):
+    """The server did not answer: nothing is known of what it did."""
 
 
 class JobCancelledError(Exception):
@@ -109,7 +130,7 @@ def fetch_blob(client: httpx.Client, sha: str, path: Path) -> None:
                         out.write(piece)
         except httpx.TransportError as exc:
             if delay is None:
-                raise ServerError(f"GET blob {sha[:12]}: {exc}") from exc
+                raise SilentError(f"GET blob {sha[:12]}: {exc}") from exc
             log.warning("GET blob %s: %s; again in %s s", sha[:12], exc, delay)
             time.sleep(delay)
             continue
@@ -140,10 +161,10 @@ def _retried(call: Callable[[], httpx.Response], what: str, safe: bool = True) -
             error: Exception = exc
         except httpx.TransportError as exc:
             if not safe:
-                raise ServerError(f"{what}: {exc}") from exc
+                raise SilentError(f"{what}: {exc}") from exc
             error = exc
         if delay is None:
-            raise ServerError(f"{what}: {error}") from error
+            raise SilentError(f"{what}: {error}") from error
         log.warning("%s: %s; again in %s s", what, error, delay)
         time.sleep(delay)
     raise AssertionError("unreachable")
@@ -162,7 +183,13 @@ def put_blob(client: httpx.Client, data: bytes) -> str:
         raise ServerError(f"HEAD blob {sha[:12]}: HTTP {head.status_code}")
     put = _retried(lambda: client.put(f"blobs/{sha}", content=data), f"PUT blob {sha[:12]}")
     if put.status_code not in (200, 201):
-        raise ServerError(f"PUT blob {sha[:12]}: HTTP {put.status_code}")
+        # A limit of the server (a member's storage, a full disk) is said in its own words.
+        try:
+            why = _said(put.json().get("detail"))
+        except (ValueError, AttributeError):
+            why = ""
+        said = f": {why}" if why else ""
+        raise ServerError(f"PUT blob {sha[:12]}: HTTP {put.status_code}{said}")
     return sha
 
 
@@ -450,7 +477,7 @@ def job_inputs(
         "look_images": len(inputs.get("look_images", [])),
     }
     # The datasheet stage reads the snapshot: what the model is made from travels in it.
-    made_from = {"photos": sent.photos, "omitted": sent.omitted}
+    made_from = {"photos": sent.photos, "omitted": sent.omitted, "posed": len(poses)}
     said = {**snapshot, "working": working, "inputs": made_from}
     inputs["preview"] = put_blob(client, _json_bytes(said))
     return inputs | {"items": sent.items, "omitted": sent.omitted}
@@ -471,13 +498,36 @@ def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
         told(said)
 
 
+def job_products(wanted: list[str] | None, has_depth: bool) -> list[str]:
+    wanted = list(wanted or ["mesh_textured"])
+    if has_depth:
+        return wanted
+    # No depth, no fused surface: the dense mesh stands in for the textured one.
+    return [p for p in wanted if p not in ("mesh_textured", "mesh")] or ["mesh_dense"]
+
+
+def pass_size(project: Project, long_side: object = None) -> tuple[int, int, int]:
+    """What the memory estimates take of a pass over this project (recon.service.products)."""
+    photos = [p for p in project.photos() if p["flag"] != library.REJECTED]
+    side = _working_size(long_side, any(p["depth_file"] for p in photos))
+    return extras_mod.set_size(photos, side)
+
+
+def _takes_extras(client: httpx.Client) -> bool:
+    try:
+        resp = client.get("health")
+        said = resp.json() if resp.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return False
+    return "extras" in (said.get("features") or [])
+
+
 def run_full_pass(
     project: Project,
     client: httpx.Client,
     snapshot: dict,
     publish: Callable[..., None],
     poll_interval_s: float = 1.0,
-    timeout_s: float = 6 * 3600,
     products: list[str] | None = None,
     on_started: Callable[[str], None] | None = None,
     check: Callable[[], None] | None = None,
@@ -485,6 +535,7 @@ def run_full_pass(
     job_id: str | None = None,
     on_omitted: Callable[[str], None] | None = None,
     leave_out: bool = False,
+    on_silent: Callable[[str | None], None] | None = None,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
@@ -501,7 +552,9 @@ def run_full_pass(
     says so."""
     params = dict(params or {})
     if job_id is not None:
-        extras_mod.remember(project, job_id, snapshot=snapshot)
+        extras_mod.remember(
+            project, job_id, snapshot=snapshot, made_with=extras_mod.made_with(project, params)
+        )
     chosen = {
         key: params.pop(name)
         for name, key in (("working_size", "long_side"), ("camera_model", "camera_model"))
@@ -512,15 +565,15 @@ def run_full_pass(
     kept = {} if job_id is None else {"job_id": job_id}
     inputs = job_inputs(project, client, snapshot, publish, **kept)
     _check_omitted(inputs, on_omitted)
-    wanted = list(products or ["mesh_textured"])
-    if not inputs["depth"]:
-        # No depth, no fused surface: the dense mesh stands in for the textured one.
-        wanted = [p for p in wanted if p not in ("mesh_textured", "mesh")] or ["mesh_dense"]
+    wanted = job_products(products, bool(inputs["depth"]))
     if leave_out and (view := nodes_view(client)) is not None:
-        wanted, params, said = extras_mod.leave_out(wanted, params, view)
+        size = pass_size(project, chosen.get("long_side"))
+        wanted, params, said = extras_mod.leave_out(wanted, params, view, size)
         if said and job_id is not None:
             extras_mod.remember(project, job_id, skipped=said)
             _record_warnings(project, job_id, said)
+    if (extra := extras_mod.extras(wanted)) and _takes_extras(client):
+        params = {**params, "extras": extra}
     body = {
         "kind": "full_pass",
         "inputs": inputs,
@@ -542,7 +595,14 @@ def run_full_pass(
     if on_started is not None:
         on_started(server_job)
     return follow_job(
-        project, client, server_job, publish, poll_interval_s, timeout_s, check, job_id
+        project,
+        client,
+        server_job,
+        publish,
+        poll_interval_s,
+        check,
+        job_id,
+        on_silent=on_silent,
     )
 
 
@@ -556,45 +616,116 @@ def nodes_view(client: httpx.Client) -> dict | None:
     return view if isinstance(view, dict) and isinstance(view.get("nodes"), list) else None
 
 
+def _asked(client: httpx.Client, server_job: str) -> dict:
+    """The server's job; SilentError when it, or what stands before it, gives no answer."""
+    try:
+        resp = client.get(f"jobs/{server_job}")
+    except httpx.TransportError as exc:
+        raise SilentError(f"GET job {server_job}: {exc}") from exc
+    if resp.status_code >= 500:
+        raise SilentError(f"GET job: HTTP {resp.status_code}")
+    if resp.status_code != 200:
+        raise ServerError(f"GET job: HTTP {resp.status_code}")
+    return resp.json()
+
+
+class _Silence:
+    """How long the server has given no answer, and whether that has been said."""
+
+    def __init__(
+        self, after_s: float, clock: Callable[[], float], tell: Callable | None, job: str
+    ) -> None:
+        self.after_s, self.clock, self.tell, self.job = after_s, clock, tell, job
+        self.since: float | None = None
+        self.told = False
+
+    def missed(self, why: Exception) -> None:
+        if self.since is None:
+            self.since = self.clock()
+            log.warning("job %s: %s", self.job, why)
+        if not self.told and self.clock() - self.since >= self.after_s:
+            self.told = True
+            log.warning("job %s: %s", self.job, NOT_FOLLOWED)
+            if self.tell is not None:
+                self.tell(NOT_FOLLOWED)
+
+    def answered(self) -> bool:
+        """True when the job had been said not to be followed."""
+        told, self.since, self.told = self.told, None, False
+        if told and self.tell is not None:
+            self.tell(None)
+        return told
+
+
+def _verdict(
+    project: Project, client: httpx.Client, server_job: str, job: dict, job_id: str | None
+) -> None:
+    """What a finished job, done or failed, leaves on the Studio's record of it."""
+    _confirm_inputs(project, client, server_job, job_id)
+    warnings = job.get("warnings")
+    if said := [f"{f['said']}: it failed: {f['error']}" for f in _failed_extras(job)]:
+        warnings = [*(warnings if isinstance(warnings, list) else []), *said]
+    _record_warnings(project, job_id, warnings)
+
+
 def follow_job(
     project: Project,
     client: httpx.Client,
     server_job: str,
     publish: Callable[..., None],
     poll_interval_s: float = 1.0,
-    timeout_s: float = 6 * 3600,
     check: Callable[[], None] | None = None,
     job_id: str | None = None,
+    silent_s: float = SILENT_S,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    on_silent: Callable[[str | None], None] | None = None,
 ) -> dict:
-    """Poll the server's job to the end and store its outputs; returns the job's result."""
-    deadline = time.monotonic() + timeout_s
+    """Poll the server's job to the end and store its outputs; returns the job's result. No time
+    limit: the server has its own for every stage. `on_silent` is told `NOT_FOLLOWED` when the
+    server has given no answer for `silent_s`, and None when it answers again."""
     last: tuple[str | None, float, list | None] = (None, -1.0, None)
+    silence = _Silence(silent_s, clock, on_silent, server_job)
+    recorded = False
     while True:
         if check is not None:
             check()
-        resp = _retried(lambda: client.get(f"jobs/{server_job}"), f"GET job {server_job}")
-        if resp.status_code != 200:
-            raise ServerError(f"GET job: HTTP {resp.status_code}")
-        job = resp.json()
-        state = job.get("state", "running")
-        progress = UPLOAD_SHARE + (1 - UPLOAD_SHARE) * float(job.get("progress") or 0.0)
-        stages = _clean_stages(job.get("stages"))
-        # Told before the verdict, so the last stage states reach the Studio on done and failed.
-        if (state, progress, stages) != last:
-            publish("running", progress, stages)
-            last = (state, progress, stages)
-        if state in ("done", "failed"):
-            _confirm_inputs(project, client, server_job, job_id)
-            _record_warnings(project, job_id, job.get("warnings"))
-        if state == "failed":
-            raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
-        if state == "cancelled":
-            raise JobCancelledError("Cancelled on the Recce server")
-        if state == "done":
-            return _store_outputs(project, client, job, job_id)
-        if time.monotonic() > deadline:
-            raise ServerError("the server's job did not finish in time")
-        time.sleep(poll_interval_s)
+        try:
+            job = _asked(client, server_job)
+            if silence.answered():
+                last = (None, -1.0, None)
+            state = job.get("state", "running")
+            progress = UPLOAD_SHARE + (1 - UPLOAD_SHARE) * float(job.get("progress") or 0.0)
+            stages = _clean_stages(job.get("stages"))
+            # Told before the verdict, so the last stage states reach the Studio on done and failed.
+            if (state, progress, stages) != last:
+                publish("running", progress, stages)
+                last = (state, progress, stages)
+            if state in ("done", "failed") and not recorded:
+                recorded = True
+                _verdict(project, client, server_job, job, job_id)
+            if state == "failed":
+                why = job.get("error") or "no reason given"
+                raise ServerError(f"the server's job failed: {why}")
+            if state == "cancelled":
+                raise JobCancelledError("Cancelled on the Recce server")
+            if state == "done":
+                return _store_outputs(project, client, job, job_id)
+        except SilentError as exc:
+            silence.missed(exc)
+        sleep(SILENT_POLL_S if silence.told else poll_interval_s)
+
+
+def _failed_extras(job: dict) -> list[dict]:
+    """The extras of a job that is done all the same: `{step, said, error}`."""
+    if job.get("state") != "done":
+        return []
+    found = []
+    for stage in _clean_stages(job.get("stages")) or []:
+        if stage.get("state") == "failed" and (made := _EXTRA_STAGES.get(stage.get("stage"))):
+            error = _said(stage.get("error")) or "no reason given"
+            found.append({"step": made[0], "said": made[1], "error": error})
+    return found
 
 
 def _said(text: object) -> str:
@@ -702,6 +833,7 @@ def _describe(
     job_id: str | None,
     asked: dict,
     result: dict,
+    failed: list[dict],
 ) -> bool:
     """The point cloud, what the last pass already had and what this one went without, into
     the pass and its datasheet; True when the datasheet changed."""
@@ -722,9 +854,24 @@ def _describe(
             changed = True
     if previous := asked.get("previous"):
         was = project.layout.where(f"recce/reconstructions/{previous}")
+        if extras_mod.moved(was, folder) and extras_mod.held_steps(
+            extras_mod.document(was / "datasheet.json")
+        ):
+            said = (
+                "Products of the last pass that were not made again are not kept: the cameras"
+                " were solved again and differ"
+            )
+            datasheet["limits"] = [*(datasheet.get("limits") or []), f"{said}."]
+            project.log(f"full pass {job_id}: {said}")
+            changed = True
         for kind, name in extras_mod.carry_over(was, folder, datasheet).items():
             result[kind] = (base / name).as_posix()
             changed = True
+    if failed:
+        datasheet["failed"] = [{"step": f["step"], "error": f["error"]} for f in failed]
+        said = [f"{f['said']}: it failed: {f['error'].rstrip('.')}." for f in failed]
+        datasheet["limits"] = [*(datasheet.get("limits") or []), *said]
+        changed = True
     if skipped := asked.get("skipped"):
         datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
         changed = True
@@ -758,8 +905,7 @@ def _store_outputs(
     products = folder / "products"
     products.mkdir()
     (products / f"mesh.{ext}").write_bytes(mesh)
-    if "snapshot" in asked:
-        extras_mod.keep_snapshot(folder, asked["snapshot"])
+    extras_mod.keep_asked(folder, asked)
     if cameras is not None:
         (folder / "cameras.json").write_bytes(_json_bytes(cameras))
     base = Path("recce") / "reconstructions" / rec_id / "products"
@@ -773,7 +919,17 @@ def _store_outputs(
         if outputs.get(key):
             (products / name).write_bytes(got[key])
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
-    described = _describe(project, client, outputs, folder, datasheet, job_id, asked, result)
+    described = _describe(
+        project,
+        client,
+        outputs,
+        folder,
+        datasheet,
+        job_id,
+        asked,
+        result,
+        _failed_extras(job),
+    )
     (folder / "datasheet.json").write_bytes(
         _json_bytes(datasheet) if described else datasheet_bytes
     )
@@ -783,7 +939,10 @@ def _store_outputs(
             omitted = inventory.counts(inventory.items(conn, ("job",), job_id))["omitted"]
         if omitted:
             result["omitted"] = omitted
-    if left := (datasheet.get("sfm") or {}).get("without_poses"):
-        project.log(f"{left} photographs without phone poses were not used")
+    sfm = datasheet.get("sfm") or {}
+    if left := sfm.get("without_poses"):
+        placed = sfm.get("without_poses_placed")
+        said = "were not used" if placed is None else f"came in: {placed} were placed"
+        project.log(f"{left} photographs without phone poses {said}")
     result["scale_state"] = (datasheet.get("scale") or {}).get("state")
     return result

@@ -232,7 +232,7 @@ def test_a_schema_6_database_is_backed_up_and_migrated(app, owner, clock, tmp_pa
     _join(app, owner, "alice")
     _schema_6(tmp_path / "s")
     copy = backup_before_upgrade(tmp_path / "s")
-    assert copy.name.startswith("server.sqlite.before-schema7-") and SCHEMA_VERSION == 7
+    assert copy.name.startswith("server.sqlite.before-schema8-") and SCHEMA_VERSION == 8
     again = create_app(app.state.config, clock)
     coord = again.state.coordinator
     assert [(m["name"], m["weight"], m["max_running_jobs"]) for m in coord.members()] == [
@@ -422,6 +422,7 @@ def test_a_weight_of_two_is_served_twice_as_much(app, owner, clock):
 def test_a_heavy_queue_does_not_delay_a_light_members_one_task(app, owner, clock):
     heavy, light = _join(app, owner, "heavy"), _join(app, owner, "light")
     node = Node(app)
+    owner.put(f"{B}/settings/limits", json={"max_stored_gb": 100, "max_open_jobs": 1000})
     for n in range(50):
         _scene(heavy, 2 + n)
     task = node.lease()
@@ -449,11 +450,13 @@ def test_the_lease_says_whether_the_node_keeps_the_files(app, owner):
 
 
 def test_a_node_without_the_feature_is_named_to_the_owner_alone(app, owner, clock):
-    node = Node(app)
+    node = Node(app, drops=False)
     assert "warning" not in owner.get(f"{B}/nodes").json()["nodes"][0]  # no member to keep
     alice = _join(app, owner, "alice")
     (listed,) = owner.get(f"{B}/nodes").json()["nodes"]
-    assert listed["warning"] == "this node keeps members' files: update it"
+    assert listed["warning"] == (
+        "this node keeps members' files, so it takes no member's work: update it"
+    )
     assert "warning" not in alice.get(f"{B}/nodes").json()["nodes"][0]
     clock.now += 1
     Agent(node.client, cache_dir=None, name="x3").register()

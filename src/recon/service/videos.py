@@ -43,6 +43,8 @@ class Job:
     # What a folder's file is remembered by; none for a sender's staged copy, which is moved
     # into the project instead of copied.
     key: imported.Key | None = None
+    # What the inventory says of the video once held: `unverified` when its sender gave no hash.
+    status: str = "verified"
 
 
 @dataclass
@@ -169,7 +171,7 @@ def _file_name(name: str) -> str:
         return f"video{Path(name).suffix.lower()}"
 
 
-def _move(source: Path, target: Path) -> None:
+def move_file(source: Path, target: Path) -> None:
     """`os.replace`, or across disks a copy that is read back before the source goes."""
     try:
         os.replace(source, target)
@@ -190,6 +192,11 @@ def _move(source: Path, target: Path) -> None:
         part.unlink(missing_ok=True)
 
 
+def video_path(project: Project, run_id: str, name: str) -> Path:
+    """Where a run keeps the video it reads."""
+    return project.originals_dir(run_id) / "video" / _file_name(name)
+
+
 def _bring_in(job: Job, target: Path, stop: threading.Event) -> str:
     """The video into the project at `target`; its sha256. A staged copy is moved, a folder's
     file is copied and read back."""
@@ -203,7 +210,7 @@ def _bring_in(job: Job, target: Path, stop: threading.Event) -> str:
     if not stays and size > shutil.disk_usage(target.parent).free - limits.FREE_RESERVE_BYTES:
         raise video.VideoError("the disk is too full for this video")
     if moved:
-        _move(job.path, target)
+        move_file(job.path, target)
     digest = hashlib.sha256()
     part = target.with_name(target.name + ".part")
     try:
@@ -290,15 +297,16 @@ def take(
     job: Job,
     stop: threading.Event,
     store: Callable[[list[Path], dict[Path, tuple[str, int]], str], int],
-) -> bool:
-    """Read one video into its run; False when it failed and a staged copy is to be kept.
+) -> str:
+    """Read one video into its run: "done", or "cancelled", "refused" (the file is no video that
+    can be used) or "failed". A staged copy of one that is not done goes back where it was.
 
     `store(frames, sources, sha256)` stores the frames as the run's photographs and returns how
     many could not be stored; `sources` gives each frame the video's sha256 and its index."""
     held = holdings(project)
     run = _Run(project, run_id, job, job.settings)
     work = project.catalog_layout.where(f".uploads/video-{run_id}")
-    target = project.originals_dir(run_id) / "video" / _file_name(job.name)
+    target = video_path(project, run_id, job.name)
     try:
         if stop.is_set():
             raise external.StoppedError
@@ -328,14 +336,15 @@ def take(
 
         said = {"name": job.name, "sha256": sha, "bytes": size, "settings": settings}
         kept = None
-        elsewhere = before and before.file and project.stored(before.run, before.file)
+        elsewhere = before and before.run != run_id and before.file
+        elsewhere = elsewhere and project.stored(before.run, before.file)
         if elsewhere and elsewhere.is_file():
             target.unlink()
             said["stored_in"] = before.run
         else:
             relative = f"video/{target.name}"
             said["file"] = relative
-            kept = inventory.row(relative, "video", "verified", sha, bytes=size)
+            kept = inventory.row(relative, "video", job.status, sha, bytes=size)
         _record(project, run_id, kept, said | {"frames": hashes, "complete": False})
         run.report(
             state="storing",
@@ -349,39 +358,95 @@ def take(
         if not cancelled and not failed:
             _record(project, run_id, None, said | {"frames": hashes, "complete": True})
             _remember(project, job, sha, size, edge)
-        run.report(state="cancelled" if cancelled else "failed" if failed else "done")
-        return not failed
+        state = "cancelled" if cancelled else "failed" if failed else "done"
+        if state == "done" and (short := made.get("ends_early_s")) is not None:
+            said_of = f"{_clock(short)} of {_clock(made['duration_s'])}"
+            run.report(state="done_short", reason=f"the video ends early at {said_of}")
+        else:
+            run.report(state=state)
+        return state
     except external.StoppedError:
-        _give_up(job, target, keep=False)
+        _give_up(job, target)
         run.report(state="cancelled")
-        return True
-    except child.StageError as exc:
-        # The video's own fault: it is refused, as a file that is no photograph is.
-        log.warning("not importing %s: %s", job.path, exc)
-        _give_up(job, target, keep=False)
-        run.report(state="refused", reason=_reason(exc))
-        return True
+        return "cancelled"
     except Exception as exc:
         # One video that cannot be read does not end the import.
-        log.exception("importing %s failed", job.path)
-        _give_up(job, target, keep=True)
-        run.report(state="failed", reason=_reason(exc))
-        return False
+        reason = _reason(exc)
+        refused = _unusable(exc)
+        log.log(logging.WARNING if refused else logging.ERROR, "importing %s: %s", job.path, exc)
+        _give_up(job, target)
+        state = "refused" if refused else "failed"
+        run.report(state=state, reason=reason)
+        return state
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _give_up(job: Job, target: Path, keep: bool) -> None:
-    """The project keeps no video it has no frames of. A staged copy that may work another time
-    goes back where it was."""
+def _unusable(exc: Exception) -> bool:
+    """Whether the file itself is why: no video, or one over a limit. A crash, a time or memory
+    limit and a full disk say nothing about it, and it can be read again."""
+    said = str(exc)
+    if "disk is too full" in said:
+        return False
+    if isinstance(exc, video.VideoError):
+        return True
+    return isinstance(exc, child.StageError) and said.startswith(("VideoError:", "LimitError:"))
+
+
+def _clock(seconds: float) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+def _give_up(job: Job, target: Path) -> None:
+    """The project keeps no video it has no frames of. A staged copy goes back where it was:
+    its sender may have nothing else."""
     if not target.is_file():
         return
-    if keep and job.key is None:
-        _move(target, job.path)
+    if job.key is None:
+        if job.path != target:
+            move_file(target, job.path)
+        else:
+            return
     else:
         target.unlink()
     if not any(target.parent.iterdir()):
         target.parent.rmdir()
+
+
+def rehome(project: Project, run_id: str) -> None:
+    """Before a run is deleted: a video it keeps that other runs' frames came from moves to one
+    of them, which keeps it from then on."""
+    mine = project.run(run_id)["header"].get("video") or {}
+    if not mine.get("file") or not mine.get("sha256"):
+        return
+    others = [
+        other
+        for other in project.run_ids()
+        if other != run_id
+        and (project.run(other)["header"].get("video") or {}).get("sha256") == mine["sha256"]
+    ]
+    source = project.stored(run_id, mine["file"])
+    if not others or source is None or not source.is_file():
+        return
+    heir = others[0]
+    project.layout.require("originals", write=True)
+    target = project.originals_dir(heir) / mine["file"]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    move_file(source, target)
+    flush(target.parent)
+    for other in (*others, run_id):
+        said = project.run(other)["header"]["video"]
+        said.pop("stored_in", None)
+        said.pop("file", None)
+        said |= {"file": mine["file"]} if other == heir else {"stored_in": heir}
+        project.update_run_header(other, {"video": said})
+    with project.db() as conn:
+        conn.execute(
+            "update inventory set scope_id = ? where scope_id = ? and item_id = ?"
+            " and role = 'video'",
+            (heir, run_id, mine["file"]),
+        )
 
 
 __all__ = ["Job", "holdings", "sort_videos", "take", "why_unreadable"]

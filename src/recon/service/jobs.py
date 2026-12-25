@@ -6,6 +6,8 @@ import logging
 import threading
 from collections.abc import Callable
 
+import httpx
+
 from recon.project import Project
 from recon.service.fullpass import (
     ClientFactory,
@@ -71,6 +73,18 @@ class JobControl:
             mark_cancelled(self.project, self.rt, self.job_id, str(exc))
             return True
         return False
+
+
+def give_up(project: Project, job_id: str, client) -> None:
+    """A job the Studio will not follow again is stopped on the server, where it would run on
+    unseen; a finished one is unaffected."""
+    server_job = project.server_job(job_id)
+    if server_job is None or client is None:
+        return
+    try:
+        cancel_server_job(client, server_job)
+    except (ServerError, httpx.HTTPError) as exc:
+        log.warning("%s still runs on the server: %s", job_id, exc)
 
 
 def mark_cancelled(project: Project, rt: ProjectRuntime, job_id: str, reason: str) -> None:

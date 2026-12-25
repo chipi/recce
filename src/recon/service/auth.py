@@ -177,7 +177,13 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/moves/{move_id}/cancel"): "owner",
     ("POST", "/api/v1/moves/{move_id}/resume"): "owner",
     ("POST", "/api/v1/moves/{move_id}/discard"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/abandon"): "owner",
+    ("GET", "/api/v1/catalogs/{catalog_id}/old-copies"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/old-copies/remove"): "owner",
+    ("POST", "/api/v1/moves/{move_id}/old-copies/keep"): "owner",
+    ("POST", "/api/v1/catalogs/{catalog_id}/leftover"): "owner",
     ("POST", "/api/v1/storage/staging/clear"): "owner",
+    ("POST", "/api/v1/storage/staging/finish"): "owner",
 }
 
 

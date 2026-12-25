@@ -1,0 +1,356 @@
+"""Still-image decoders in a limited child (RFC-0022 section 8, the Studio's side).
+
+A RAW file, or a picture no project has accepted yet, is a file from outside and its decoder is
+native code: a crash or a hang there must not take the Studio with it. `call(fn, *args)` runs a
+module-level function in a worker process that `recon.stages.child.run` starts and watches, under
+a time and a memory limit. A worker lives on for the next call, because starting Python for every
+file would take longer than reading it, and is replaced when it dies or is stopped.
+
+Only a process that asks for this (`isolate()`, which the Studio does) is split; elsewhere, and
+inside a worker or a stage, `call` is a plain function call. Arguments are JSON with paths as
+strings; a function returns JSON, bytes or a numpy array. Nothing from the worker is unpickled.
+"""
+
+from __future__ import annotations
+
+import atexit
+import importlib
+import json
+import logging
+import os
+import secrets
+import shutil
+import socket
+import struct
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from recon import limits
+from recon.stages import child
+
+log = logging.getLogger("recon.decode")
+
+WORKERS = 3
+IDLE_S = 60.0
+_START_S = 60.0
+# A worker's whole life: each call has its own limit, this one only ends a forgotten worker.
+_LIFE_S = 7 * 24 * 3600.0
+_MAX_HEADER = 1 << 20
+_MAX_PAYLOAD = 4 << 30
+
+
+class DecodeError(ValueError):
+    """The decoder could not read the file; the message says why."""
+
+
+class DecodeTimeoutError(DecodeError):
+    pass
+
+
+class DecodeCrashError(DecodeError):
+    pass
+
+
+_isolated = False
+
+
+def isolate(on: bool = True) -> None:
+    global _isolated
+    _isolated = on
+
+
+# the wire
+
+
+def _send(sock: socket.socket, header: dict, payload: bytes | memoryview = b"") -> None:
+    said = json.dumps({**header, "payload": len(payload)}).encode()
+    sock.sendall(struct.pack(">I", len(said)) + said)
+    if len(payload):
+        sock.sendall(payload)
+
+
+def _exactly(sock: socket.socket, size: int) -> bytearray:
+    out = bytearray(size)
+    view, got = memoryview(out), 0
+    while got < size:
+        n = sock.recv_into(view[got:])
+        if not n:
+            raise ConnectionError("the other end is gone")
+        got += n
+    return out
+
+
+def _receive(sock: socket.socket) -> tuple[dict, bytearray]:
+    size = struct.unpack(">I", _exactly(sock, 4))[0]
+    if size > _MAX_HEADER:
+        raise ConnectionError("a reply's header is too large")
+    header = json.loads(bytes(_exactly(sock, size)))
+    size = header.get("payload", 0)
+    if not isinstance(size, int) or not 0 <= size <= _MAX_PAYLOAD:
+        raise ConnectionError("a reply is too large")
+    return header, _exactly(sock, size)
+
+
+# the worker's side
+
+
+def _answer(sock: socket.socket, request: dict) -> None:
+    module, _, name = request["fn"].partition(":")
+    try:
+        result = getattr(importlib.import_module(module), name)(*request["args"])
+        if isinstance(result, bytes | bytearray):
+            _send(sock, {"kind": "bytes"}, result)
+        elif hasattr(result, "__array_interface__"):
+            import numpy as np
+
+            array = np.ascontiguousarray(result)
+            shape = {"kind": "array", "shape": array.shape, "dtype": array.dtype.str}
+            _send(sock, shape, memoryview(array).cast("B"))
+        else:
+            _send(sock, {"kind": "json", "value": result})
+    except Exception as exc:  # a decoder's errors have no common base
+        kind = type(exc).__name__
+        if isinstance(exc, OSError):
+            kind = "OSError"
+        _send(sock, {"kind": "error", "type": kind, "message": str(exc)[:1000]})
+
+
+def serve(inputs: dict, params: dict, workdir: Path) -> dict:
+    """The stage `child.run` starts: answers calls until the Studio hangs up."""
+    with socket.create_connection(("127.0.0.1", params["port"]), timeout=_START_S) as sock:
+        sock.settimeout(None)
+        _send(sock, {"token": params["token"]})
+        while True:
+            try:
+                request, _ = _receive(sock)
+            except (ConnectionError, OSError):
+                return {}
+            _answer(sock, request)
+
+
+# the Studio's side
+
+
+class _Worker:
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+        self.failure = ""
+        self.since = 0.0
+        token = secrets.token_hex(16)
+        # Not under tempfile.tempdir, which the Studio keeps on the catalog's disk.
+        base = os.environ.get("TMPDIR") or os.environ.get("TEMP")
+        workdir = Path(tempfile.mkdtemp(prefix="recce-decode-", dir=base or None))
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(0.2)
+            params = {"port": server.getsockname()[1], "token": token}
+            self.thread = threading.Thread(
+                target=self._run, args=(params, workdir), name="decode-worker", daemon=True
+            )
+            self.thread.start()
+            self.sock = self._accept(server, token)
+
+    def _run(self, params: dict, workdir: Path) -> None:
+        try:
+            child.run(
+                "decode",
+                {},
+                params,
+                workdir,
+                memory_gb=limits.DECODE_MEMORY_GB,
+                time_s=_LIFE_S,
+                stop=self.stop,
+                entry="recon.decode:serve",
+            )
+        except child.StageMemoryError:
+            self.failure = "reading it needed more memory than the decoder may use"
+        except Exception as exc:  # it says why; the caller sees the closed connection
+            self.failure = str(exc)[:300]
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    def _accept(self, server: socket.socket, token: str) -> socket.socket:
+        deadline = time.monotonic() + _START_S
+        while time.monotonic() < deadline and self.thread.is_alive():
+            try:
+                sock, _ = server.accept()
+            except TimeoutError:
+                continue
+            sock.settimeout(_START_S)
+            if _receive(sock)[0].get("token") == token:
+                return sock
+            sock.close()
+        self.close()
+        raise DecodeCrashError(f"the decoder did not start: {self.failure or 'no answer'}")
+
+    def ask(self, fn: str, args: list, time_s: float):
+        self.sock.settimeout(time_s)
+        try:
+            _send(self.sock, {"fn": fn, "args": args})
+            header, payload = _receive(self.sock)
+        except TimeoutError:
+            self.close()
+            raise DecodeTimeoutError(f"took too long to read (over {time_s:g} s)") from None
+        except (ConnectionError, OSError, ValueError):
+            self.thread.join(5.0)
+            why = self.failure if "memory" in self.failure else "the decoder crashed reading it"
+            self.close()
+            raise DecodeCrashError(why) from None
+        return header, payload
+
+    @property
+    def alive(self) -> bool:
+        return not self.stop.is_set() and self.thread.is_alive()
+
+    def close(self) -> None:
+        self.stop.set()
+        sock = getattr(self, "sock", None)
+        if sock is not None:
+            sock.close()
+        self.thread.join(5.0)
+
+
+_lock = threading.Lock()
+_idle: list[_Worker] = []
+_slots = threading.BoundedSemaphore(WORKERS)
+
+
+def _take() -> _Worker:
+    while True:
+        with _lock:
+            if not _idle:
+                break
+            worker = _idle.pop()
+        if worker.alive:
+            return worker
+    return _Worker()
+
+
+def _give(worker: _Worker) -> None:
+    if not worker.alive:
+        return
+    worker.since = time.monotonic()
+    with _lock:
+        _idle.append(worker)
+    timer = threading.Timer(IDLE_S, _retire)
+    timer.daemon = True
+    timer.start()
+
+
+def _retire() -> None:
+    with _lock:
+        old = [w for w in _idle if time.monotonic() - w.since >= IDLE_S]
+        for worker in old:
+            _idle.remove(worker)
+    for worker in old:
+        worker.close()
+
+
+def shutdown() -> None:
+    with _lock:
+        workers, _idle[:] = list(_idle), []
+    for worker in workers:
+        worker.close()
+
+
+atexit.register(shutdown)
+
+
+def _plain(value):
+    return str(value) if isinstance(value, Path) else value
+
+
+def _raised(kind: str, message: str) -> Exception:
+    if kind == "OSError":
+        return OSError(message)
+    if kind == "LimitError":
+        return limits.LimitError(message)
+    return DecodeError(message or kind)
+
+
+def call(fn: Callable, *args, time_s: float | None = None):
+    """`fn(*args)`, in a worker when this process is split. Raises DecodeError for what the
+    decoder could not do, its subclasses for a crash and a timeout; OSError stays OSError."""
+    if not _isolated:
+        return fn(*args)
+    name = f"{fn.__module__}:{fn.__qualname__}"
+    with _slots:
+        worker = _take()
+        header, payload = worker.ask(
+            name, [_plain(a) for a in args], limits.DECODE_S if time_s is None else time_s
+        )
+        _give(worker)
+    if header["kind"] == "error":
+        raise _raised(header.get("type", ""), header.get("message", ""))
+    if header["kind"] == "bytes":
+        return bytes(payload)
+    if header["kind"] == "array":
+        import numpy as np
+
+        return np.frombuffer(payload, dtype=np.dtype(header["dtype"])).reshape(header["shape"])
+    return header["value"]
+
+
+# the RAW reads
+
+
+def raw_sizes(path: str) -> dict:
+    """From the header alone: nothing is unpacked."""
+    import rawpy
+
+    with rawpy.RawPy() as raw:
+        raw.open_file(str(path))
+        sizes = raw.sizes
+        return {
+            "raw_width": sizes.raw_width,
+            "raw_height": sizes.raw_height,
+            "width": sizes.width,
+            "height": sizes.height,
+            "flip": sizes.flip,
+        }
+
+
+def raw_thumbnail(path: str) -> bytes | None:
+    """The JPEG a RAW file carries, or None."""
+    import rawpy
+
+    try:
+        with rawpy.RawPy() as raw:
+            raw.open_file(str(path))
+            thumb = raw.extract_thumb()
+    except (rawpy.LibRawError, OSError):
+        return None
+    return bytes(thumb.data) if thumb.format == rawpy.ThumbFormat.JPEG else None
+
+
+def raw_colour(path: str) -> dict:
+    """The colour matrix, one row per camera channel, and the camera's white balance."""
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        return {
+            "matrix": [[float(v) for v in row] for row in raw.rgb_xyz_matrix[:3]],
+            "wb": [float(v) for v in raw.camera_whitebalance],
+        }
+
+
+def raw_white_balance(path: str) -> list[float]:
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        return [float(v) for v in raw.camera_whitebalance]
+
+
+def raw_develop(path: str, options: dict):
+    """`rawpy`'s postprocess, with `output_color` by name."""
+    import rawpy
+
+    options = dict(options)
+    if space := options.get("output_color"):
+        options["output_color"] = getattr(rawpy.ColorSpace, space)
+    if "gamma" in options:
+        options["gamma"] = tuple(options["gamma"])
+    with rawpy.imread(str(path)) as raw:
+        return raw.postprocess(**options)

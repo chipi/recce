@@ -1,7 +1,7 @@
 <script lang="ts">
   // The setup after a Studio's first start: a page of its own over the one the person was going
   // to, which follows when it closes. Every step can be skipped.
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { api, type SetupStepId } from '../api.ts';
   import { auth } from '../auth.svelte.ts';
   import { after, before, shownSteps, startAt, summaryLines, TITLES, stateWord, type At } from '../setup.ts';
@@ -34,6 +34,11 @@
   const current = $derived(steps.find((s) => s.id === at));
   const back = $derived(before(view, at));
 
+  // While "Close" or "Skip all" is on its way, nothing else of the flow answers.
+  let leaving = $state(false);
+  let gone = false;
+  onDestroy(() => (gone = true));
+
   function close() {
     setup.open = false;
   }
@@ -58,10 +63,13 @@
     });
   }
   async function skipAll() {
+    leaving = true;
     await guarded(async () => {
       setup.view = await api.setupRecord('all', 'skipped');
-      close();
+      // Left and opened again from the palette meanwhile: that flow is not this one's to close.
+      if (!gone) close();
     });
+    leaving = false;
   }
   async function reload() {
     await guarded(async () => void (setup.view = await api.setup()));
@@ -72,10 +80,10 @@
 </script>
 
 {#if auth.token}
-  <div class="setup">
+  <div class="setup" inert={leaving} aria-busy={leaving}>
     <header>
       <span class="brand"><i aria-hidden="true"></i>Set up Recce</span>
-      {#if at !== 'summary'}<button type="button" class="btn" onclick={skipAll}>{setup.again ? 'Close' : 'Skip all'}</button>{/if}
+      {#if at !== 'summary'}<button type="button" class="btn" disabled={leaving} onclick={skipAll}>{setup.again ? 'Close' : 'Skip all'}</button>{/if}
     </header>
     <nav aria-label="Setup steps">
       <ol>

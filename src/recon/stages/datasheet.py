@@ -103,10 +103,37 @@ def _working(
     return found
 
 
+def _built_in(state: str, frame: str) -> dict:
+    """What a product's own entry states of its size and frame."""
+    metric = state.startswith("metric") or state == "scaled-by-markers"
+    return {"scale": state, "unit": "m" if metric else "model units", "frame": frame}
+
+
+def _frames(from_photos: bool, sfm: dict, state: str) -> tuple[dict, dict]:
+    """What the fused surface and what the camera model's products were each built in. A model
+    that solved the photographs on their own states a `scale` or `upright` of its own; it shares
+    neither with a surface fused at the phone's poses."""
+    own = "scale" in sfm or "upright" in sfm
+    if from_photos:
+        both = _built_in(state, "the model's own" if own else "the device's")
+        return both, both
+    fused = _built_in(state, "the device's")
+    if not own:
+        return fused, fused
+    return fused, _built_in(sfm.get("scale", "arbitrary"), "the model's own")
+
+
 def _sfm_limits(sfm: dict) -> list[str]:
     limits = []
     if left := sfm.get("without_poses"):
-        limits.append(f"{left} photographs without phone poses were not used.")
+        if (placed := sfm.get("without_poses_placed")) is None:
+            limits.append(f"{left} photographs without phone poses were not used.")
+        else:
+            rest = f", {left - placed} not" if left > placed else ""
+            limits.append(
+                f"{left} photographs came without phone poses: {placed} were placed against the"
+                f" posed ones{rest}."
+            )
     if sfm.get("upright", {}).get("determined") is False:
         limits.append("Orientation not determined: the model is not turned upright.")
     if relaxed := sfm.get("relaxed"):
@@ -177,9 +204,14 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     low, high = (mesh.low, mesh.high) if mesh.vertices else (np.zeros(3), np.zeros(3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
-    if from_photos and "images" in sfm:
-        registered = int(sfm["images"])  # the preview places nothing without depth; COLMAP did
-    metric = state.startswith("metric") or state == "scaled-by-markers"
+    # The pass's own cameras, not the preview's: it may not have run. COLMAP's where the pass
+    # solved them, else the poses the Studio sent, which the surface was fused at.
+    listed = snapshot.get("inputs")
+    if "images" in sfm:
+        registered = int(sfm["images"])
+    elif isinstance(listed, dict) and type(listed.get("posed")) is int:
+        registered = max(listed["posed"], registered)
+    fused, dense = _frames(from_photos, sfm, state)
 
     sheet: dict[str, Any] = {
         "datasheet": 1,
@@ -194,7 +226,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             "triangles": mesh.triangles,
             "bbox_min": low.round(4).tolist(),
             "bbox_max": high.round(4).tolist(),
-            "unit": "m" if metric else "model units",
+            "unit": fused["unit"],
             "depth_maps": counts.get("depth_maps"),
             "poses": fusion.get("poses"),
             "min_confidence": fusion.get("min_confidence"),
@@ -202,12 +234,14 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         "products": []
         if from_photos
         else [
-            {"kind": "mesh", "file": "products/mesh.glb", "sha256": _sha256(inputs["mesh_glb"])},
+            {"kind": "mesh", "file": "products/mesh.glb", "sha256": _sha256(inputs["mesh_glb"])}
+            | fused,
             {
                 "kind": "mesh_ply",
                 "file": "products/mesh.ply",
                 "sha256": _sha256(inputs["mesh_ply"]),
-            },
+            }
+            | fused,
         ],
         "limits": limits,
     }
@@ -230,6 +264,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                     "sha256": _sha256(inputs["mesh_textured_glb"]),
                     "triangles": texture.get("faces"),
                 }
+                | fused
             )
             sheet["limits"].append(
                 "The textured mesh is decimated to "
@@ -245,6 +280,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "renderer": "OpenMVS",
                 "good_for": "sharp where the photographs overlap well; holes on blank surfaces",
             }
+            | dense
         )
     if "splat_ply" in inputs:
         sheet["products"].append(
@@ -255,6 +291,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "renderer": "Brush",
                 "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
             }
+            | dense
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
     if provenance := _provenance(params, working):

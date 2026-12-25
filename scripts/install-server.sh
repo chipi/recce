@@ -27,7 +27,7 @@ usage() {
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-HOST="" PORT="" DATA="" START="--start"
+HOST="" PORT="" DATA="" START="--start" FROM="" GIVEN_PIN=""
 while [ $# -gt 0 ]; do
   case $1 in
     --no-start) START=""; shift; continue ;;
@@ -38,14 +38,23 @@ while [ $# -gt 0 ]; do
     --host) HOST=$2 ;;
     --port) PORT=$2 ;;
     --dir) DATA=$2 ;;
-    --from) STUDIO=${2%/}; PIN="" ;;
-    --pin) PIN=$2 ;;
+    --from) FROM=${2%/} ;;
+    --pin) GIVEN_PIN=$2 ;;
   esac
   shift 2
 done
+# Whatever order they were given in: another source drops the filled-in pin, --pin sets one.
+[ -z "$FROM" ] || { STUDIO=$FROM; PIN=""; }
+[ -z "$GIVEN_PIN" ] || PIN=$GIVEN_PIN
 case $STUDIO in http://* | https://*) ;; *) fail "name the source: --from https://<studio or server>" ;; esac
-# curl's form of a pin, from either form.
-case $PIN in sha256//*) ;; sha256/*) PIN="sha256//${PIN#sha256/}" ;; esac
+case $STUDIO in http://*) [ -z "$PIN" ] || fail "a pin protects only https://: drop --pin, or name an https source" ;; esac
+# curl's form of a pin, from either form. The base64 is 44 long and may itself begin with a slash,
+# so the length, not the second slash, says which form this is.
+case $PIN in
+  sha256/*)
+    DIGEST=${PIN#sha256/}
+    [ ${#DIGEST} -ne 44 ] || PIN="sha256//$DIGEST" ;;
+esac
 # The server's own options, kept for `check` and `install`; empty ones keep what was installed.
 set --
 [ -z "$HOST" ] || set -- "$@" --host "$HOST"

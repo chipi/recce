@@ -11,12 +11,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .memory import StageMemoryError
+
 _POLL_S = 0.5
 _GRACE_S = 5
 
 # Where a stage's child process notes the containers it starts, for the agent to remove should the
 # child be killed before it can (recon.stages.child).
 NOTED_IN = "RECCE_STAGE_CONTAINERS"
+
+# The kernel's kill as a return code, and as Docker and a shell report it.
+_KILLED = (-9, 137)
 
 _stop: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("stop", default=None)
 
@@ -55,6 +60,11 @@ def run(cmd: list[str], cwd: Path, container: str | None = None) -> subprocess.C
         while True:
             try:
                 out, err = proc.communicate(timeout=_POLL_S)
+                if proc.returncode in _KILLED:
+                    raise StageMemoryError(
+                        f"the system killed {Path(cmd[0]).name} (exit {proc.returncode}), most"
+                        " likely because the node ran out of memory"
+                    )
                 return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
             except subprocess.TimeoutExpired:
                 check()

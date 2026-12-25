@@ -1,17 +1,21 @@
 """A Recce server on a machine of its own: the service it writes, what it refuses, status, update
 and uninstall. Nothing here starts, stops or asks about a real service."""
 
+import os
 import platform
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 
 import pytest
-from package_helpers import fake_build, serve_folder
+from package_helpers import SCRIPT, fake_build, serve_folder
 
+from recon import tlspin
 from recon.server import __main__ as server_main
 from recon.server import service, status, update, upgrade
 from recon.server.coordinator import SCHEMA_VERSION, Coordinator, SchemaError
+from recon.service import install
 
 PIN = "sha256/" + "/" + "A" * 42 + "="
 CURL_PIN = "sha256//" + PIN.removeprefix("sha256/")
@@ -285,16 +289,16 @@ def program(tmp_path, monkeypatch):
 
 
 def test_update_installs_the_sources_build_and_restarts(
-    tmp_path, program, this_machine_is_not_touched
+    tmp_path, program, capsys, this_machine_is_not_touched
 ):
     fake_build(tmp_path / "dist", "two", SCHEMA_VERSION)
     with serve_folder(tmp_path / "dist") as url:
-        said = update.update(url)
-        assert "not protected" in said and "updated to build two" in said
+        said = update.update(url, insecure=True)
+        assert "not protected" in capsys.readouterr().out and "updated to build two" in said
         assert update.installed_build(program) == "two"
         assert (program / "recon-server").read_text() == update.wrapper(program)
         assert this_machine_is_not_touched == service.start_commands()
-        assert "already on build two" in update.update(url)
+        assert "already on build two" in update.update(url, insecure=True)
     assert not program.with_name("app.old").exists()
 
 
@@ -304,7 +308,7 @@ def test_a_file_that_does_not_match_the_manifest_is_refused(
     fake_build(tmp_path / "dist", "two", SCHEMA_VERSION)
     (tmp_path / "dist" / "wheels-linux-x86_64.tar").write_bytes(b"other")
     with serve_folder(tmp_path / "dist") as url, pytest.raises(service.InstallError, match="match"):
-        update.update(url)
+        update.update(url, insecure=True)
     assert update.installed_build(program) == "one" and this_machine_is_not_touched == []
 
 
@@ -312,16 +316,115 @@ def test_update_does_not_go_back_across_a_schema(tmp_path, program):
     fake_build(tmp_path / "dist", "older", SCHEMA_VERSION - 1)
     old_database(tmp_path / "data", SCHEMA_VERSION)
     with serve_folder(tmp_path / "dist") as url, pytest.raises(SchemaError, match="knows up to"):
-        update.update(url)
+        update.update(url, insecure=True)
     assert update.installed_build(program) == "one"
 
 
 def test_update_is_for_the_installed_program_only(tmp_path):
     with pytest.raises(service.InstallError, match="git"):
-        update.update("http://127.0.0.1:1")
+        update.update("http://127.0.0.1:1", insecure=True)
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", ".hidden", ""])
 def test_a_source_cannot_name_a_file_outside_the_download(tmp_path, name):
     with pytest.raises(service.InstallError, match="cannot take"):
         update.Source("http://127.0.0.1:1").get(name, tmp_path)
+
+
+def test_update_over_plain_http_needs_insecure_and_says_so_first(tmp_path, program, capsys):
+    fake_build(tmp_path / "dist", "two", SCHEMA_VERSION)
+    with serve_folder(tmp_path / "dist") as url:
+        with pytest.raises(service.InstallError, match="--insecure"):
+            update.update(url)
+        assert server_main.main(["update", "--from", url]) == 1
+    assert update.installed_build(program) == "one"
+    assert "not protected" in capsys.readouterr().err
+
+
+def test_update_says_the_download_is_unprotected_before_it_downloads(
+    tmp_path, program, capsys, monkeypatch
+):
+    def stop(*a):
+        raise service.InstallError(f"at the manifest, after: {capsys.readouterr().out}")
+
+    monkeypatch.setattr(update, "manifest_of", stop)
+    with pytest.raises(service.InstallError, match="not protected"):
+        update.update("http://127.0.0.1:1", insecure=True)
+
+
+def test_update_refuses_a_pin_for_a_plain_source(tmp_path, program):
+    with pytest.raises(service.InstallError, match="pin"):
+        update.update("http://127.0.0.1:1", PIN, insecure=True)
+
+
+PLAIN_PIN = "sha256/" + "A" * 43 + "="
+
+
+def _script(tmp_path, script, *args, filled=None):
+    text = script.read_text()
+    for name, value in (filled or {}).items():
+        text = text.replace(f'{name}="__{name}__"', f'{name}="{value}"')
+    path = tmp_path / script.name
+    path.write_text(text)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    (bin_ / "curl").write_text('#!/bin/sh\necho "$*" >> "$HOME/curled"\nexit 22\n')
+    (bin_ / "curl").chmod(0o755)
+    env = os.environ | {"HOME": str(tmp_path), "PATH": f"{bin_}:{os.environ['PATH']}"}
+    return subprocess.run(  # noqa: S603 -- the script under test, a fake curl first on PATH
+        ["/bin/sh", str(path), *args], env=env, capture_output=True, text=True
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--pin", PIN, "--from", "http://10.0.0.1:8711"],
+        ["--from", "http://10.0.0.1:8711", "--pin", PIN],
+    ],
+)
+def test_the_server_installer_refuses_a_pin_for_a_plain_source(tmp_path, args):
+    ran = _script(tmp_path, SCRIPT, *args)
+    assert ran.returncode and "pin" in ran.stderr, ran.stderr
+    assert not (tmp_path / "curled").exists()
+
+
+def test_the_server_installer_keeps_a_pin_given_before_the_source(tmp_path):
+    _script(tmp_path, SCRIPT, "--pin", PLAIN_PIN, "--from", "https://10.0.0.1:8711")
+    curled = (tmp_path / "curled").read_text()
+    assert f"--pinnedpubkey sha256//{'A' * 43}=" in curled
+
+
+def test_the_server_installer_drops_the_baked_pin_with_another_source(tmp_path):
+    filled = {"STUDIO": "https://studio:8710", "PIN": CURL_PIN}
+    _script(tmp_path, SCRIPT, "--from", "https://10.0.0.1:8711", filled=filled)
+    assert "--pinnedpubkey" not in (tmp_path / "curled").read_text()
+
+
+def test_the_agent_installer_refuses_a_pin_for_a_plain_source(tmp_path):
+    filled = {"STUDIO": "http://studio:8710", "PIN": CURL_PIN}
+    agent = SCRIPT.with_name("install-agent.sh")
+    ran = _script(tmp_path, agent, "http://s:8711", "123456", filled=filled)
+    assert ran.returncode and "pin" in ran.stderr, ran.stderr
+    assert not (tmp_path / "curled").exists()
+
+
+# A pin's base64 may begin with a slash or a plus, about one key in 32.
+SLASH, PLUS = "/" + "A" * 42 + "=", "+" + "A" * 42 + "="
+
+
+@pytest.mark.parametrize("digest", [SLASH, PLUS])
+@pytest.mark.parametrize("form", ["sha256/", "sha256//"])
+def test_the_server_installer_hands_curl_the_whole_pin(tmp_path, form, digest):
+    _script(tmp_path, SCRIPT, "--pin", form + digest, "--from", "https://10.0.0.1:8711")
+    assert f"--pinnedpubkey sha256//{digest} " in (tmp_path / "curled").read_text()
+
+
+@pytest.mark.parametrize("digest", [SLASH, PLUS])
+def test_the_agent_installer_and_python_keep_the_whole_pin(tmp_path, digest):
+    filled = {"STUDIO": "https://studio:8710", "PIN": f"sha256//{digest}"}
+    _script(tmp_path, SCRIPT.with_name("install-agent.sh"), "https://s:8711", "1", filled=filled)
+    assert f"--pinnedpubkey sha256//{digest} " in (tmp_path / "curled").read_text()
+    for text in (f"sha256/{digest}", f"sha256//{digest}"):
+        assert tlspin.normal_pin(text) == f"sha256/{digest}"
+    assert install.curl_form(f"sha256/{digest}") == f"sha256//{digest}"

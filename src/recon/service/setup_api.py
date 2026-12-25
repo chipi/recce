@@ -7,6 +7,8 @@ or creates: the routes that do are the ones every other page uses.
 
 from __future__ import annotations
 
+import logging
+import os
 import shlex
 import shutil
 import sys
@@ -17,6 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from recon.project import layout, moves
 from recon.service import first_run, home, install, servers
 from recon.service.auth import Auth
 from recon.service.browse import Places
@@ -24,11 +27,19 @@ from recon.service.import_api import is_local
 from recon.service.servers_api import Links
 from recon.service.tls import TlsIdentity
 
+log = logging.getLogger("recon.service")
+
 STEPS = ("catalog", "permissions", "rendering", "nodes", "phone")
+# What Recce writes into a catalog's folder beside its projects. A file under any of these, or a
+# project, is earlier work; empty folders are not.
+_WRITTEN = (".trash", ".exports", ".uploads", ".studio", "imports", layout.CONFIG)
+_STAGING = (".creating-", ".importing-")
 
 
 class StepBody(BaseModel):
     state: Literal["done", "skipped"]
+    # The catalog that was open until another folder was chosen in the setup.
+    replaces: str | None = None
 
 
 def _holds_projects(folder: Path) -> bool | None:
@@ -37,6 +48,55 @@ def _holds_projects(folder: Path) -> bool | None:
         return any(home.is_project(p) for p in folder.iterdir() if not p.name.startswith("."))
     except OSError:
         return None
+
+
+def _files(path: Path) -> bool:
+    """Whether anything but folders is at or under `path`; what cannot be read counts."""
+    if path.is_symlink() or not path.is_dir():
+        return path.name != ".DS_Store"
+    try:
+        return any(_files(p) for p in path.iterdir())
+    except OSError:
+        return True
+
+
+def _unused(folder: Path) -> bool:
+    try:
+        entries = list(folder.iterdir())
+    except OSError:  # a disk that is away: nothing is known of it
+        return False
+    return not any(
+        home.is_project(p) or ((p.name in _WRITTEN or p.name.startswith(_STAGING)) and _files(p))
+        for p in entries
+    )
+
+
+def _remove_empty(folder: Path) -> None:
+    """The folder and the empty folders in it; `rmdir` refuses whatever has come to hold more."""
+    if folder.is_symlink() or _files(folder):
+        return
+    try:
+        for where, _, names in os.walk(folder, topdown=False):
+            for name in names:  # only .DS_Store, or _files said otherwise
+                os.unlink(os.path.join(where, name))
+            os.rmdir(where)
+    except OSError:
+        log.info("%s is left where it is", folder, exc_info=True)
+
+
+def drop_unused_default(catalogs: home.Catalogs, catalog_id: str) -> None:
+    """Takes the home's own "Default" off the list once another folder was chosen instead and
+    nothing was ever done in it."""
+    first = catalogs.all()[0]
+    if (first.id, first.name) != (catalog_id, "Default") or first.id == catalogs.open_id:
+        return
+    journals = moves.open_moves(catalogs.home / "moves")
+    if any(j.get("subject", {}).get("catalog") == first.id for j in journals):
+        return
+    if not _unused(first.path):
+        return
+    catalogs.remove(first.id)
+    _remove_empty(first.path)
 
 
 def recon_command() -> str:
@@ -184,6 +244,8 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
                 first_run.answer_permissions(held, put_off=True)
 
         first_run.change(folder, edit)
+        if step_id == "catalog" and body.state == "done" and body.replaces:
+            drop_unused_default(catalogs, body.replaces)
         return view(request)
 
     @api.get("/setup/server-line", dependencies=owner)

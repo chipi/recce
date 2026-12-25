@@ -2,7 +2,7 @@
 // frame of its own: its cameras and points replace the preview's, and what only the preview knows
 // is moved over by `from_preview`, or not drawn. A phone's pass shares the preview's frame and
 // draws as the preview does.
-import type { Camera, Gap } from './api.ts';
+import type { Camera, Gap, JobStage } from './api.ts';
 import { camKey, heldKey } from './model.ts';
 import type { PointBuffer } from './reducer.ts';
 import type { PassPhotographs } from './results.ts';
@@ -166,4 +166,24 @@ export function textureCorners(turn = 0): number[][] {
   const corners = [[0, 1], [1, 1], [1, 0], [0, 0]];
   const k = turn / 90;
   return corners.map((_, i) => corners[(i + k) % 4]);
+}
+
+const STAGE_MAKES: Record<string, string> = {
+  'mesh/tsdf': 'the mesh',
+  'mesh/textured': 'the textured mesh',
+  'sfm/colmap': 'the camera model',
+  'mesh/openmvs': 'the mesh',
+  'splat/brush': 'the splat',
+  'datasheet/full': 'the datasheet'
+};
+
+/** What a job waits for when no node of its server could ever run a stage of it. */
+export function waitingFor(stages: JobStage[]): string[] {
+  return stages
+    .filter((s) => s.blocked)
+    .map((s) => {
+      const what = STAGE_MAKES[s.stage] ?? s.stage;
+      const why = s.reason?.replace(/^waiting: /, '').replaceAll(s.stage, what);
+      return `Waiting: ${why ?? `no node here can make ${what}`}`;
+    });
 }

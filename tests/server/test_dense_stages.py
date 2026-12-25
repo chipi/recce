@@ -92,7 +92,9 @@ def test_the_dense_sizes_follow_the_working_size_and_are_recorded(tmp_path, monk
         return {"images": len(images)}
 
     monkeypatch.setattr(sfm, "build_from_images", build_from_images)
-    inputs = _sfm_inputs(tmp_path, posed=0)
+    monkeypatch.setattr(sfm, "build", lambda shots, out, **kw: build_from_images(shots, out))
+    # Depth comes with the phone's poses; without them the photographs are solved on their own.
+    inputs = _sfm_inputs(tmp_path, posed=4 if depth else 0)
     inputs["preview"].write_text(
         json.dumps({"working": {"long_side": 3200, "jpeg_quality": 90, "depth": depth}})
     )

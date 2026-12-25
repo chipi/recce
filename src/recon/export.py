@@ -1,11 +1,13 @@
 """A full pass's model as files for other tools and for a 3D printer (plan: cameras, scale, print,
 section 5).
 
-Plain exports keep the model as made: OBJ with its material and texture, PLY with vertex
-colours, GLB.
+Plain exports are OBJ with its material and texture, PLY with vertex colours, and GLB.
+
+Units, one rule for every plain file of an archive, so that they overlay: with a true size asked,
+millimetres at 1:N; without, the model's units. STL and 3MF are prints, in millimetres always.
 
 The dense point cloud (`products/points.ply`, z-up) goes out as PLY beside them, y-up like the
-other PLY, in the model's units, or in millimetres at 1:N when a true size is asked.
+other PLY.
 
 A print is prepared first. The model becomes a solid on a voxel grid: filled down to a flat base
 for scans open underneath (a reef, a wreck, a seabed), or filled where enclosed for an object
@@ -432,6 +434,14 @@ def _print(meshes: list[trimesh.Trimesh], spec: PrintSpec) -> tuple[dict, list]:
     return account, parts
 
 
+def _plain(meshes: list[trimesh.Trimesh], mm_per_unit: float | None) -> list[trimesh.Trimesh]:
+    """The z-up meshes as the plain formats write them: y-up, and in millimetres at true size."""
+    upright = _turned(meshes, np.array(YUP_TO_ZUP).T)
+    for mesh in upright:
+        mesh.apply_scale(mm_per_unit or 1.0)
+    return upright
+
+
 def export(
     glb: bytes | Path,
     name: str,
@@ -444,11 +454,14 @@ def export(
     does not close is left out, with the reason in the report's `print.error`."""
     data = glb.read_bytes() if isinstance(glb, Path) else glb
     meshes = load(data, up)
-    upright = _turned(meshes, np.array(YUP_TO_ZUP).T)  # y-up again, for the plain formats
+    factor = spec.mm_per_unit if spec else None
+    upright = _plain(meshes, factor)
     files: dict[str, bytes] = {}
-    report: dict = {"formats": formats} | (also or {})
+    units = "model units" if factor is None else f"millimetres at 1:{spec.scale_ratio}"
+    report: dict = {"formats": formats, "units": units} | (also or {})
     if "glb" in formats:
-        files[f"{name}.glb"] = data if up == "y" else trimesh.Scene(upright).export(file_type="glb")
+        as_made = up == "y" and factor is None
+        files[f"{name}.glb"] = data if as_made else trimesh.Scene(upright).export(file_type="glb")
     if "obj" in formats:
         files.update(_obj(upright, name))
     if "ply" in formats:
