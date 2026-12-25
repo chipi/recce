@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importError, listed, readingVideo, resultParts, sumImports, videoWords } from '../src/lib/importing.ts';
+import { importError, setAsideText, listed, readingVideo, resultParts, sumImports, videoWords } from '../src/lib/importing.ts';
 
 test('a result line appears once the outcome is written, and a zero raises no alarm', () => {
   assert.deepEqual(resultParts({ found: 4 }), []);
@@ -39,4 +39,9 @@ test('a video says the frames kept, how they were chosen and whether it can stil
   assert.match(words.defaults, /default settings/);
   assert.equal(readingVideo([undefined, { found: 0, video: { ...video } }]), true);
   assert.equal(readingVideo([{ found: 9, video: { ...video, state: 'done' } }]), false);
+});
+
+test('what could not be read is counted with its size', () => {
+  assert.match(setAsideText({ count: 1, bytes: 10 }), /^Could not be read: 1 file, /);
+  assert.match(setAsideText({ count: 3, bytes: 10 }), /3 files/);
 });

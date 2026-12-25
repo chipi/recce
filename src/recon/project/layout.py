@@ -25,8 +25,9 @@ from recon.safe import UnsafeNameError, resolve_within, safe_name
 KINDS = ("originals", "results", "caches")
 CONFIG = "catalog.json"
 MARKER = ".recce-location.json"
-_ORIGINAL_FOLDERS = ("images", "depth", "confidence", "video")
-_CACHE_FOLDERS = ("renditions", "thumbs")
+# `unreadable` is what an import could not read: it may be the only copy.
+ORIGINAL_FOLDERS = ("images", "depth", "confidence", "video", "unreadable")
+CACHE_FOLDERS = ("renditions", "thumbs")
 _NOUN = {"originals": "photographs", "results": "results", "caches": "caches", "catalog": "files"}
 
 
@@ -67,17 +68,19 @@ def kind_of(relative: str | os.PathLike) -> str:
     if parts[:2] == (".trash", "photos") and len(parts) > 4:
         # A trashed file stays in the location it was in: <batch>/<run>/<folder>/...
         folder = parts[4]
-        if folder in _ORIGINAL_FOLDERS:
+        if folder in ORIGINAL_FOLDERS:
             return "originals"
-        return "caches" if folder in _CACHE_FOLDERS else "catalog"
-    if parts[:1] == ("runs",) and len(parts) > 2 and parts[2] in _ORIGINAL_FOLDERS:
+        return "caches" if folder in CACHE_FOLDERS else "catalog"
+    if parts[:1] == ("runs",) and len(parts) > 2 and parts[2] in ORIGINAL_FOLDERS:
         return "originals"
     if parts[:2] == ("recce", "reconstructions"):
         return "results"
-    if parts[:1] == ("recce",) and len(parts) > 1 and parts[1] in _CACHE_FOLDERS:
+    if parts[:1] == ("recce",) and len(parts) > 1 and parts[1] in CACHE_FOLDERS:
         return "caches"
-    # The receipts of finished uploads cannot be made again.
-    if parts[:1] == (".exports",) or (parts[:1] == (".uploads",) and parts[1:2] != ("finished",)):
+    # The receipts of finished uploads cannot be made again, and the Studio's lock is taken in
+    # the catalog's own folder.
+    kept = (("finished",), ("studio.lock",))
+    if parts[:1] == (".exports",) or (parts[:1] == (".uploads",) and parts[1:2] not in kept):
         return "caches"
     return "catalog"
 
@@ -365,8 +368,10 @@ def of_catalog(catalog: Path) -> Layout:
 
 
 __all__ = [
+    "CACHE_FOLDERS",
     "CONFIG",
     "KINDS",
+    "ORIGINAL_FOLDERS",
     "Config",
     "Layout",
     "LocationError",

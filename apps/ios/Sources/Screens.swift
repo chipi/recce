@@ -139,6 +139,7 @@ struct ProjectPicker: View {
     // The Studio refuses a longer one: a name is one line on its card.
     static let nameChars = 30
     @State private var newName = ""
+    @State private var results: ProjectSummary?
 
     var body: some View {
         NavigationStack {
@@ -146,7 +147,8 @@ struct ProjectPicker: View {
                 // The few projects changed last; the rest are a tap away (owner, 2026-12-24).
                 Section(app.catalog?.name ?? "Recent") {
                     ForEach(ProjectSummary.recent(app.projects)) { project in
-                        ProjectRow(project: project, chosen: project.id == app.project?.id) { choose(project) }
+                        ProjectRow(project: project, chosen: project.id == app.project?.id,
+                                   results: { results = project }) { choose(project) }
                     }
                     if app.projects.isEmpty { Text("No projects yet.").foregroundStyle(.secondary) }
                 }
@@ -160,7 +162,7 @@ struct ProjectPicker: View {
                             .disabled(app.busy || newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     if app.projects.count > ProjectSummary.recent(app.projects).count {
-                        NavigationLink("Other projects") { AllProjects(onChoose: choose) }
+                        NavigationLink("Other projects") { AllProjects(onChoose: choose, onResults: { results = $0 }) }
                     }
                 }
                 if let message = app.message ?? app.catalogNotice { Section { MessageLine(text: message) } }
@@ -170,6 +172,7 @@ struct ProjectPicker: View {
             .task { await app.loadProjects() }
             .refreshable { await app.loadProjects() }
         }
+        .fullScreenCover(item: $results) { ResultsView(project: $0).environmentObject(app) }
     }
 
     private func choose(_ project: ProjectSummary) {
@@ -188,20 +191,29 @@ struct ProjectPicker: View {
     }
 }
 
-/// One line per project: the name, and its photograph count.
+/// A project: its name and photograph count, then its results.
 private struct ProjectRow: View {
     let project: ProjectSummary
     let chosen: Bool
+    let results: () -> Void
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(project.name).foregroundStyle(.primary).lineLimit(1)
-                Spacer()
-                Text("\(project.photoCount ?? 0)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: action) {
+                HStack {
+                    Text(project.name).foregroundStyle(.primary).lineLimit(1)
+                    Spacer()
+                    Text("\(project.photoCount ?? 0)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                }
+                .contentShape(Rectangle())
             }
+            // Two targets in one row: borderless, or the row takes both taps.
+            .buttonStyle(.borderless)
+            Button(action: results) { ResultsLabel(entry: ResultsEntry(project)).font(.footnote) }
+                .buttonStyle(.borderless)
+                .disabled(ResultsEntry(project) != .open)
         }
     }
 }
@@ -210,6 +222,7 @@ private struct ProjectRow: View {
 private struct AllProjects: View {
     @EnvironmentObject var app: AppState
     let onChoose: (ProjectSummary) -> Void
+    let onResults: (ProjectSummary) -> Void
     @State private var query = ""
 
     var body: some View {
@@ -219,13 +232,13 @@ private struct AllProjects: View {
         }
         List {
             ForEach(shown.filter { $0.archived != true }) { p in
-                ProjectRow(project: p, chosen: p.id == app.project?.id) { onChoose(p) }
+                ProjectRow(project: p, chosen: p.id == app.project?.id, results: { onResults(p) }) { onChoose(p) }
             }
             let archived = shown.filter { $0.archived == true }
             if !archived.isEmpty {
                 Section("Archived") {
                     ForEach(archived) { p in
-                        ProjectRow(project: p, chosen: p.id == app.project?.id) { onChoose(p) }
+                        ProjectRow(project: p, chosen: p.id == app.project?.id, results: { onResults(p) }) { onChoose(p) }
                     }
                 }
             }

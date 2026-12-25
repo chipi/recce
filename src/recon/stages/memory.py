@@ -12,6 +12,11 @@ from collections.abc import Mapping, Sequence
 # is about 298 B per source pixel per extraction thread (321 at one thread, the rest included),
 # under 0.25 GB besides, and under 0.1 GB for matching six.
 #
+# The `thorough` feature search (domain-size pooling) needs no more, so the same figure serves both.
+# Measured 2026-12-25, 8 photographs of ETH3D kicker, 1, 2 and 4 threads, standard against
+# thorough: 0.71, 1.27, 2.41 and 0.64, 1.15, 2.14 GB at 1600x1200; 2.46, 4.73, 9.24 and 2.20,
+# 4.21, 8.21 GB at 3200x2400, so about 295 and 260 B per source pixel per thread.
+#
 # Unguided matching needs far less than extraction and does not grow with the pairs: 11,026
 # exhaustive pairs of 149 photographs, with mapping after them, peaked at 0.8 GB on 8 threads; the
 # retrieval path's vocabulary is under 0.1 MB a photograph. Both are within the fixed part below.

@@ -145,6 +145,21 @@ def _sfm_limits(sfm: dict) -> list[str]:
     return limits
 
 
+def _guarded_limits(sfm: dict) -> list[str]:
+    limits = []
+    if left := sfm.get("guarded"):
+        limits.append(
+            f"{left} {'photograph was' if left == 1 else 'photographs were'} left out because too"
+            f" few points held {'it' if left == 1 else 'them'}."
+        )
+    if sfm.get("sift_on_cpu"):
+        limits.append(
+            "Features were looked for on the processor: the graphics card's SIFT has no"
+            " domain-size pooling."
+        )
+    return limits
+
+
 def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
     """The share of the photographs placed and the separate pieces; a low share leads `limits`.
     Those placed with relaxed thresholds are listed."""
@@ -245,7 +260,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         ],
         "limits": limits,
     }
-    sheet["limits"] += _sfm_limits(sfm)
+    sheet["limits"] += _sfm_limits(sfm) + _guarded_limits(sfm)
+    sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:
         _placement(sfm, sheet["registration"], sheet["limits"])
     texture: dict = {}

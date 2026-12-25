@@ -811,12 +811,15 @@ def test_a_job_says_what_a_finished_stage_left_out_and_takes_the_matching_budget
     agent = Agent(server, cache_dir=tmp_path / "agent", in_process=True)
     agent.register = lambda: _register_as(server, agent, every)  # type: ignore[method-assign]
     agent.register()
-    answer = server.post(f"{B}/jobs", json={**body, "params": {"match_minutes": 45}}).json()
+    params = {"match_minutes": 45, "sift": "thorough"}
+    answer = server.post(f"{B}/jobs", json={**body, "params": params}).json()
     assert not any("match_minutes" in w for w in answer.get("warnings", []))
     lease = server.app.state.coordinator._db.execute(
         "SELECT params FROM tasks WHERE stage='sfm/colmap'"
     ).fetchone()
     assert json.loads(lease["params"])["match_minutes"] == 45
+    assert json.loads(lease["params"])["sift"] == "thorough"
+    assert not any("sift" in w for w in answer.get("warnings", []))
     while agent.run_once():
         pass
     done = server.get(f"{B}/jobs/{answer['job_id']}").json()

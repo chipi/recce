@@ -577,7 +577,7 @@ def camera_of(path: Path) -> str | None:
     """The camera's make and model from a photograph's EXIF."""
     try:
         return decode.call(read_camera, path)
-    except (decode.DecodeError, OSError):
+    except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
         return None
 
 
@@ -631,12 +631,15 @@ class Thumbnails:
                 self._held.move_to_end(key)
                 return self._held[key]
         with self._slots:
-            made = self._make(path)
-        if made is not None:
-            with self._lock:
-                self._held[key] = made
-                while len(self._held) > THUMB_CACHE:
-                    self._held.popitem(last=False)
+            try:
+                made = self._make(path)
+            except decode.DecodeUnavailableError:
+                return None  # nothing is known of the file: asked again the next time
+        # A file that cannot be shown is remembered as such: one that hangs costs its wait once.
+        with self._lock:
+            self._held[key] = made
+            while len(self._held) > THUMB_CACHE:
+                self._held.popitem(last=False)
         return made
 
     @staticmethod

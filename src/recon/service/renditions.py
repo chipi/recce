@@ -49,6 +49,11 @@ _TURNS = {3: 180, 6: 90, 8: 270}
 
 def exif_turn(path: Path) -> int:
     """How far a stored file's pixels are turned, clockwise, to stand as they were taken."""
+    if path.suffix.lower() in limits.HEIF_SUFFIXES:
+        try:
+            return _TURNS.get(decode.call(decode.heif_orientation, path), 0)
+        except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
+            return 0
     try:
         with Image.open(path) as im:
             return _TURNS.get(im.getexif().get(_ORIENTATION), 0)

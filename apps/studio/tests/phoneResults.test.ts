@@ -1,0 +1,126 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  firstShown, framing, fullLabel, glbBox, isDoubleTap, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
+  unplacedRows, warningLines, type PhoneProduct, type PhoneSummary, type ProductId
+} from '../src/lib/phone/results.ts';
+
+const product = (id: ProductId, state: PhoneProduct['state'] = 'ready', more: Partial<PhoneProduct> = {}): PhoneProduct => ({
+  id, state, bytes: null, full_bytes: null, path: null, ...more
+});
+const summary = (products: PhoneProduct[], more: Partial<PhoneSummary> = {}): PhoneSummary => ({
+  name: 'Pipes', pass: { reconstruction: 'rec-1', made_at: null }, running: false, products, warnings: [], ...more
+});
+
+test('a pass with a mesh only offers the model', () => {
+  const list = offers(summary([product('mesh')]));
+  assert.deepEqual(list.map((o) => o.label), ['Model']);
+  assert.equal(firstShown(list), 'mesh');
+});
+
+test('the switch keeps its order: model, points, splat', () => {
+  assert.deepEqual(offers(summary([product('points'), product('mesh')])).map((o) => o.label), ['Model', 'Points']);
+});
+
+test('a failed splat stays in the switch and says why', () => {
+  const list = offers(summary([product('mesh'), product('splat', 'failed', { error: 'out of memory' })]));
+  assert.equal(list[1].note, 'Splat failed: out of memory');
+  assert.equal(firstShown(list), 'mesh');
+  assert.equal(offers(summary([product('points', 'running')]))[0].note, 'Points are being made');
+});
+
+test('a pass with no product offers none', () => {
+  assert.deepEqual(offers(summary([])), []);
+  assert.equal(firstShown([]), null);
+});
+
+test('the full original is offered with its size', () => {
+  const [splat] = offers(summary([product('splat', 'ready', { full_bytes: 387_000_000 })]));
+  assert.equal(fullLabel(splat), 'Load the full splat · 387 MB');
+});
+
+const photographs = { made_at: null, sent: 155, placed: 139, added: 0, removed: 0, unplaced: [] };
+
+test("the summary line says how many were placed and where the size comes from", () => {
+  assert.equal(summaryLine({ scale: { state: 'arbitrary' } }, null, photographs), '139 of 155 photographs placed · size unknown');
+  assert.equal(
+    summaryLine({ scale: { state: 'metric-from-priors' }, registration: { photos: 12, registered: 11 } }, null, null),
+    "11 of 12 photographs placed · size from the phone's positions"
+  );
+  assert.equal(summaryLine({ scale: { state: 'arbitrary' } }, { state: 'from-reference', checked: false }, null), 'size from a given distance');
+  assert.equal(sizeWords('scaled-by-markers'), 'size checked');
+  assert.equal(summaryLine(null, null, photographs), '');
+});
+
+test("the pass's date is a day and a time", () => {
+  assert.equal(madeWords('2026-12-23T14:05:00Z', 'UTC'), '23 Dec 14:05');
+  assert.equal(madeWords('not a date'), '');
+});
+
+test('warnings: out of date first, then what failed', () => {
+  const got = warningLines(summary([], { photographs: { ...photographs, added: 1, removed: 2 }, warnings: ['Splat failed: no node'] }));
+  assert.deepEqual(got, ['Out of date: 1 photograph added, 2 deleted or rejected since', 'Splat failed: no node']);
+  assert.deepEqual(warningLines(summary([], { photographs })), []);
+});
+
+test('a not-placed row has its photograph, its name and one sentence', () => {
+  const rows = unplacedRows({
+    ...photographs,
+    unplaced: [
+      { run_id: 'run-1', photo_id: '000004.jpg', name: 'IMG_4.jpg', said: 'It is blurred.' },
+      { run_id: 'run-1', photo_id: '000005.jpg' }
+    ]
+  });
+  assert.deepEqual(rows[0], { key: 'run-1/000004.jpg', run: 'run-1', photo: '000004.jpg', name: 'IMG_4.jpg', said: 'It is blurred.' });
+  assert.equal(rows[1].name, '000005.jpg');
+  assert.equal(rows[1].said, 'The pass does not say why.');
+});
+
+test('a project with no full pass says so, with the preview if there is one', () => {
+  assert.deepEqual(noPassLines(summary([], { pass: null })), ['No full pass yet']);
+  assert.deepEqual(noPassLines(summary([], { pass: null, running: true, preview: { photos: 12, registered: 9 } })), [
+    'No full pass yet', 'A full pass is running', 'Preview: 9 of 12 photographs placed'
+  ]);
+});
+
+test('the box of a cloud leaves its stray points out', () => {
+  const head = new TextEncoder().encode(
+    'ply\nformat binary_little_endian 1.0\nelement vertex 101\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nend_header\n'
+  );
+  const buf = new Uint8Array(head.length + 101 * 13);
+  buf.set(head);
+  const view = new DataView(buf.buffer, head.length);
+  for (let i = 0; i < 101; i += 1) for (let a = 0; a < 3; a += 1) view.setFloat32(i * 13 + a * 4, i === 100 ? 1000 : i / 100, true);
+  const box = plyBox(buf.buffer)!;
+  assert.ok(box.min[0] > 0.04 && box.max[0] < 0.96);
+  assert.equal(plyBox(new TextEncoder().encode('nothing').buffer), null);
+  const [a, b] = framing(box);
+  assert.ok(a[0] < b[0] && a[1] === b[1]);
+});
+
+test("the box of a mesh is in the scene's z-up frame, through a node's scale and shift", () => {
+  const doc = JSON.stringify({
+    nodes: [{ mesh: 0, translation: [1, 2, 3], scale: [0.5, 0.5, 0.5] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5123, count: 2 }],
+    bufferViews: [{ byteStride: 8 }]
+  });
+  const json = new TextEncoder().encode(doc.padEnd(Math.ceil(doc.length / 4) * 4));
+  const buf = new ArrayBuffer(20 + json.length + 8 + 16);
+  const view = new DataView(buf);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(12, json.length, true);
+  new Uint8Array(buf, 20).set(json);
+  [0, 0, 0, 0, 20, 40, 60, 0].forEach((v, i) => view.setUint16(20 + json.length + 8 + i * 2, v, true));
+  const box = glbBox(buf)!;
+  assert.deepEqual(box.min, [1, -33, 2]);
+  assert.equal(glbBox(new ArrayBuffer(4)), null);
+});
+
+test('a double tap is two near taps in quick succession', () => {
+  const first = { x: 100, y: 100, t: 1000 };
+  assert.ok(isDoubleTap(first, { x: 110, y: 100, t: 1200 }));
+  assert.ok(!isDoubleTap(first, { x: 110, y: 100, t: 1500 }));
+  assert.ok(!isDoubleTap(first, { x: 200, y: 100, t: 1200 }));
+  assert.ok(!isDoubleTap(null, first));
+});

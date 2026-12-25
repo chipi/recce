@@ -267,6 +267,14 @@ def test_full_pass_takes_products_and_nodes_from_the_projects_version(fclient, f
     assert recorded(fapp, pid, job_id) == {"id": made["id"], "version": 2}
 
 
+def test_a_thorough_feature_search_is_sent_with_the_pass(fclient, fake):
+    made = mine(fclient)
+    save(fclient, made["id"], {"dense": {"on": True}, "sfm": {"settings": {"sift": "thorough"}}})
+    pid = filled(fclient, {"id": made["id"]})
+    wait_for(fclient, pid, start(fclient, pid))
+    assert fake.jobs[0]["params"]["sift"] == "thorough"
+
+
 def test_without_depth_the_dense_mesh_still_replaces_the_textured_one(fclient, fake):
     pid = filled(fclient, depth=False)
     wait_for(fclient, pid, start(fclient, pid))

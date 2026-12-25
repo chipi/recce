@@ -1,5 +1,6 @@
 // What the Import page says about an import, apart from its markup.
 import type { ImportCounts, VideoRead } from './api.ts';
+import { formatBytes } from './catalogs.ts';
 
 export type Tone = 'ok' | 'dim' | 'warn' | 'err';
 export type Part = { id: 'stored' | 'duplicates' | 'unreadable' | 'failed'; label: string; n: number; tone: Tone };
@@ -77,3 +78,8 @@ export function videoWords(v: VideoRead) {
 
 /** Whether there is still a video to stop. */
 export const readingVideo = (runs: (ImportCounts | undefined)[]) => runs.some((c) => c?.video && ['waiting', 'copying', 'reading', 'storing'].includes(c.video.state));
+
+/** "Could not be read: 3 files, 12 MB". */
+export function setAsideText(v: { count: number; bytes: number }) {
+  return `Could not be read: ${v.count} ${v.count === 1 ? 'file' : 'files'}, ${formatBytes(v.bytes)}`;
+}

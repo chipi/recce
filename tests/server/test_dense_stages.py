@@ -370,3 +370,33 @@ def test_the_matching_budget_is_a_declared_parameter():
     for bad in (0, 721, 1.5, "30"):
         with pytest.raises(ParamError):
             stage.check_params({"match_minutes": bad})
+
+
+@pytest.mark.parametrize("sift", ["standard", "thorough"])
+def test_the_camera_stage_takes_the_feature_search_to_the_solver_and_records_it(
+    tmp_path, monkeypatch, sift
+):
+    seen: dict = {}
+
+    def build_from_images(images, out, **kw):
+        seen["sift"] = kw["sift"]
+        _fake_model(out)
+        return {"images": 3, "photos": 3, "registered": 3, "unregistered": 0, "unplaced": []}
+
+    monkeypatch.setattr(sfm, "build_from_images", build_from_images)
+    inputs = {"preview": tmp_path / "preview"}
+    inputs["preview"].write_text(json.dumps({"working": {"depth": False}}))
+    for name in ("a", "b", "c"):
+        _jpeg(tmp_path / name, (10, 20, 30))
+        inputs[f"image/r/{name}"] = tmp_path / name
+    (tmp_path / "out").mkdir()
+    params = {} if sift == "standard" else {"sift": sift}
+    STAGES["sfm/colmap"].check_params(params)
+    out = STAGES["sfm/colmap"].fn(inputs, params, tmp_path / "out")
+    stats = json.loads(out["sfm_stats"].read_text())
+    assert (seen["sift"], stats["sift"], stats["guarded"]) == (sift, sift, 0)
+
+
+def test_the_feature_search_is_one_of_two():
+    with pytest.raises(ParamError):
+        STAGES["sfm/colmap"].check_params({"sift": "fast"})

@@ -49,6 +49,8 @@
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const path = $derived(page.url.pathname);
+  // The phone's pages have none of the Studio's bars, and read nothing a paired phone is refused.
+  const bare = $derived(path.startsWith('/phone/'));
   const sizeChip = $derived(frame.chips[0]);
 
   const globalCommands: Command[] = [
@@ -98,7 +100,7 @@
 
   // Asked once a token is there. A link followed while the setup is up closes it.
   $effect(() => {
-    if (auth.token) untrack(() => void checkSetup());
+    if (auth.token && !bare) untrack(() => void checkSetup());
   });
   $effect(() => {
     void path;
@@ -123,6 +125,7 @@
   // Once for the whole app; again with another token.
   $effect(() => {
     void auth.token;
+    if (bare) return;
     return untrack(followCatalogs);
   });
 
@@ -162,6 +165,9 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if bare}
+  {@render children()}
+{:else}
 <div class={['shell', flow && 'flow']}>
   {#if flow}
   <main><Setup /></main>
@@ -260,6 +266,7 @@
     <Banner floating ondismiss={() => (catalogs.refused = '')}>{catalogs.refused}</Banner>
   {/if}
 </div>
+{/if}
 
 {#if paletteOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

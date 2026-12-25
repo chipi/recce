@@ -103,3 +103,8 @@ def test_sfms_estimate_takes_the_photographs_real_pixels():
     assert square == memory.sfm_gb(100, 3200 * 3200, 1) > at_4_3
     # A photograph reduced for extraction counts at its reduced size.
     assert memory.sfm_colmap(100, 6400, {"image_pixels": 6400 * 6400}) == square
+
+
+def test_a_thorough_feature_search_asks_for_no_more_memory():
+    plain = memory.sfm_colmap(100, 3200, {"sift": "standard"})
+    assert memory.sfm_colmap(100, 3200, {"sift": "thorough"}) == plain

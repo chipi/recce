@@ -84,7 +84,7 @@ STUDIO_LOGIN = (
 FUSION_POSES_DEFAULT = "prior"
 FUSION_MIN_CONFIDENCE_DEFAULT = 2
 # The job's parameters that reach sfm/colmap, which else takes what the server sets.
-SFM_JOB_PARAMS = ("match_minutes",)
+SFM_JOB_PARAMS = ("match_minutes", "sift")
 _MAX_STATS_BYTES = 16 * 1024**2
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 # Products a full pass can make beyond the textured mesh, and the stage that renders each; both

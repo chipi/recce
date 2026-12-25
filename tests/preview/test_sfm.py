@@ -264,26 +264,139 @@ def test_a_photograph_joins_a_relaxed_round_only_if_its_own_fit_holds(
     monkeypatch.setattr(sfm, "RELAXED_WORSE_PX", 100.0)
     rec, relaxed, refused = sfm._extend(first, whole / "database.db", whole / "images", tmp_path, 1)
     if shifted:
-        assert (relaxed, refused) == (set(), {"000007.jpg"})
+        assert (relaxed, set(refused)) == (set(), {"000007.jpg"})
         assert rec is first
     else:
-        assert (relaxed, refused) == ({"000007.jpg"}, set())
+        assert (relaxed, refused) == ({"000007.jpg"}, {})
         assert rec.num_reg_images() == 8
 
 
-def test_a_photograph_with_too_few_points_of_its_own_is_refused(whole):
+def _strip(rec, name: str, keep: int) -> None:
+    """Leave the photograph `name` of `rec` on `keep` triangulated points."""
+    image = next(i for i in rec.reg_image_ids() if rec.image(i).name == name)
+    seen = [i for i, p in enumerate(rec.image(image).points2D) if p.has_point3D()]
+    for i in seen[keep:]:
+        if rec.image(image).points2D[i].has_point3D():
+            rec.delete_observation(image, i)
+
+
+def test_a_photograph_on_too_few_points_is_taken_out_and_a_well_held_one_stays(whole):
     import pycolmap
 
     rec = pycolmap.Reconstruction(whole / "sparse" / "0")
-    image = next(i for i in rec.reg_image_ids() if rec.image(i).name == "000000.jpg")
-    seen = [i for i, p in enumerate(rec.image(image).points2D) if p.has_point3D()]
-    for i in seen[sfm.RELAXED_MIN_INLIERS - 1 :]:
-        if rec.image(image).points2D[i].has_point3D():
-            rec.delete_observation(image, i)
-    assert sfm._unreliable(rec, {"000000.jpg"}, 100.0) == {"000000.jpg"}
-    assert rec.num_reg_images() == 7
+    _strip(rec, "000000.jpg", sfm.GUARD_MIN_POINTS - 1)
+    refused = sfm._guard(rec, sfm._registered(rec))
+    assert list(refused) == ["000000.jpg"]
+    assert 0 < refused["000000.jpg"][0] < sfm.GUARD_MIN_POINTS
+    assert rec.num_reg_images() == 7 and "000000.jpg" not in sfm._registered(rec)
+
+
+def test_a_photograph_that_fits_badly_is_taken_out(whole):
+    import pycolmap
+
+    rec = pycolmap.Reconstruction(whole / "sparse" / "0")
+    image = next(i for i in rec.reg_image_ids() if rec.image(i).name == "000003.jpg")
+    frame = rec.frame(rec.image(image).frame_id)
+    pose = frame.rig_from_world
+    frame.rig_from_world = pycolmap.Rigid3d(pose.rotation, pose.translation + np.array([0.3, 0, 0]))
+    refused = sfm._guard(rec, sfm._registered(rec))
+    assert list(refused) == ["000003.jpg"]
+    assert refused["000003.jpg"][1] > 1.5
+
+
+def test_the_guard_looks_only_at_the_photographs_named(whole):
+    import pycolmap
+
+    rec = pycolmap.Reconstruction(whole / "sparse" / "0")
+    _strip(rec, "000000.jpg", 3)
+    assert sfm._guard(rec, sfm._registered(rec) - {"000000.jpg"}) == {}
+    assert rec.num_reg_images() == 8
+
+
+def test_a_photograph_of_the_first_round_on_too_few_points_is_left_out_with_its_numbers(
+    whole, tmp_path, monkeypatch
+):
+    import pycolmap
+
+    mapped = pycolmap.Reconstruction(whole / "sparse" / "0")
+    _strip(mapped, "000000.jpg", 3)
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **kw: {0: mapped})
+    images = sorted((whole / "images").iterdir())
+    stats = sfm.build_from_images(images, tmp_path / "model", features=2000)
+    assert stats["registered"] == 7 and stats["guarded"] == 1
+    (left,) = stats["unplaced"]
+    assert (left["name"], left["why"], left["points"]) == (
+        "000000.jpg", "not positioned reliably", 3,
+    )  # fmt: skip
+    assert left["own_error_px"] > 0
+    assert stats["models"][0]["images"] == 7 and len(stats["models"]) == 1
+    written = pycolmap.Reconstruction(tmp_path / "model" / "undistorted" / "sparse")
+    assert written.num_reg_images() == 7
+
+
+def _shots_and_loose(tmp_path):
+    shots, loose = [], []
+    for i, az in enumerate(range(0, 80, 10)):
+        centre = sc.arc_centre(az)
+        image = sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(centre))
+        if i in (2, 5):
+            loose.append((f"{i:06d}.jpg", image, None))
+            continue
+        rot, trans = sc.look_at(centre)
+        k = (sc.FOCAL, sc.FOCAL, sc.W / 2, sc.H / 2)
+        shots.append(sfm.Shot(f"{i:06d}.jpg", image, k, rot, trans))
+    return shots, loose
+
+
+def test_with_phone_poses_only_the_photographs_placed_by_the_images_are_guarded(
+    tmp_path, monkeypatch
+):
+    import pycolmap
+
+    real = pycolmap.incremental_mapping
+
+    def weak(*a, **kw):
+        models = real(*a, **kw)
+        for rec in models.values():
+            _strip(rec, "000000.jpg", 3)  # posed: the device places it
+            _strip(rec, "000002.jpg", 3)  # loose
+        return models
+
+    monkeypatch.setattr(pycolmap, "incremental_mapping", weak)
+    shots, loose = _shots_and_loose(tmp_path)
+    stats = sfm.build(shots, tmp_path / "model", features=2000, partners=7, loose=loose)
+    assert (stats["images"], stats["guarded"], stats["without_poses_placed"]) == (7, 1, 1)
+    (left,) = stats["unplaced"]
+    assert (left["name"], left["why"], left["points"]) == (
+        "000002.jpg", "not positioned reliably", 3,
+    )  # fmt: skip
+
+
+def test_a_capture_of_phone_poses_alone_is_never_guarded(tmp_path, monkeypatch):
+    def fail(*a):
+        raise AssertionError("the guard ran on photographs the device placed")
+
+    monkeypatch.setattr(sfm, "_guard", fail)
+    shots, _ = _shots_and_loose(tmp_path)
+    assert sfm.build(shots, tmp_path / "model", features=2000, partners=6)["images"] == 6
+
+
+def test_a_thorough_search_pools_over_sizes_and_runs_on_the_processor():
+    import pycolmap
+
+    from recon.preview import compute
+
+    gpu = compute.Compute(threads=2, gpu=True)
+    plain, thorough = (sfm._extraction(100, 2, None, s) for s in ("standard", "thorough"))
+    assert not plain.sift.domain_size_pooling and thorough.sift.domain_size_pooling
+    assert sfm._extract_on(plain, gpu, "standard") == pycolmap.Device.cuda and plain.use_gpu
+    assert sfm._extract_on(thorough, gpu, "thorough") == pycolmap.Device.cpu
+    assert not thorough.use_gpu
 
 
 def test_a_refused_photograph_is_said_to_be_not_positioned_reliably():
-    found = sfm.placement(["a", "b"], {"a"}, [], {"b": 500}, {"b": {"a": 200}}, refused={"b"})
-    assert found == [{"name": "b", "why": "not positioned reliably", "best_inliers": 200}]
+    found = sfm.placement(["a", "b"], {"a"}, [], {"b": 500}, {"b": {"a": 200}}, {"b": (4, 0.8)})
+    assert found == [
+        {"name": "b", "why": "not positioned reliably", "best_inliers": 200,
+         "points": 4, "own_error_px": 0.8}
+    ]  # fmt: skip

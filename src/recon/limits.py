@@ -13,6 +13,8 @@ from PIL import Image
 
 from recon.develop import RAW_SUFFIXES
 
+# Decoded by native code wherever they are decoded: in the decode worker, accepted or not.
+HEIF_SUFFIXES = (".heic", ".hif")
 PHOTOGRAPH_BYTES = 200 * 1024 * 1024  # one photograph or RAW file
 JSON_BODY_BYTES = 8 * 1024 * 1024  # a request body that is not a file
 MULTIPART_MARGIN_BYTES = 16 * 1024 * 1024  # around a photograph: depth, confidence, meta, envelope
@@ -68,6 +70,16 @@ def _raw_pixels(path: Path) -> int:
     return sizes["raw_width"] * sizes["raw_height"]
 
 
+def _raise_for_the_worker(exc: Exception) -> None:
+    """A decoder that hung, died or could not start is not an image of unknown size: asking
+    again for its size would only wait again."""
+    from recon import decode
+
+    stopped = (decode.DecodeTimeoutError, decode.DecodeCrashError, decode.DecodeUnavailableError)
+    if isinstance(exc, stopped):
+        raise exc
+
+
 def image_pixels(path_or_bytes: str | Path | bytes) -> int:
     """The pixels an image declares in its header, nothing decoded; 0 for what cannot be read."""
     data = isinstance(path_or_bytes, bytes | bytearray | memoryview)
@@ -83,7 +95,8 @@ def image_pixels(path_or_bytes: str | Path | bytes) -> int:
         # Pillow refuses before it says the size anywhere but in its message.
         found = _BOMB.search(str(exc))
         return int(found[1]) if found else IMAGE_PIXELS + 1
-    except Exception:  # decoders and LibRaw share no base class; unknown is 0
+    except Exception as exc:  # decoders and LibRaw share no base class; unknown is 0
+        _raise_for_the_worker(exc)
         return 0
 
 

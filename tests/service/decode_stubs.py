@@ -14,3 +14,8 @@ def read_header(path: str):
     if Path(path).stem.startswith("crash"):
         os._exit(7)
     return importing.read_header(path)
+
+
+def sleep(seconds: float):
+    time.sleep(seconds)
+    return None

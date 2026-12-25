@@ -31,11 +31,11 @@
   let error = $state('');
   let busy = $state(false);
 
-  async function finish(id: string) {
+  async function finish(id: string, aside = false) {
     busy = true;
     error = '';
     try {
-      await api.finishStaging(catalog.id, id);
+      await (aside ? api.putAsideStaging(catalog.id, id) : api.finishStaging(catalog.id, id));
       await onrefresh();
     } catch (e) {
       error = reason(e);
@@ -114,7 +114,10 @@
           <span class="mono">{formatBytes(i.bytes)}</span>
           <span class="mono faint">{new Date(i.at).toLocaleDateString()}</span>
           {#if i.kind === 'pending'}
-            <button class="btn" aria-label="Finish importing {i.name}" disabled={busy} onclick={() => finish(i.id)}>Finish importing</button>
+            <span class="two">
+              <button class="btn" aria-label="Finish importing {i.name}" disabled={busy} onclick={() => finish(i.id)}>Finish importing</button>
+              <button class="btn" aria-label="Put aside {i.name}" title="Import nothing more; keep the files with those that could not be read" disabled={busy} onclick={() => finish(i.id, true)}>Put aside</button>
+            </span>
           {:else}
             <button class="btn" aria-label="Clear {i.name}" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: [i.id] }))}>Clear…</button>
           {/if}
@@ -169,6 +172,7 @@
   .head .btn { margin-left: auto; }
   .staging li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-3); align-items: center; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
   .what { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .two { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
   dialog { width: min(440px, calc(100vw - 32px)); padding: var(--sp-4); background: var(--bg-panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); }
   dialog::backdrop { background: var(--scrim); }
   .ask { display: grid; gap: var(--sp-3); overflow-wrap: anywhere; }

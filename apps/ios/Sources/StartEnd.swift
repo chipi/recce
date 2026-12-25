@@ -8,6 +8,7 @@ struct StartView: View {
     @State private var studio = false
     @State private var settings = false
     @State private var adding: AddPhotosView.Purpose?
+    @State private var results: ProjectSummary?
     @AppStorage(Prefs.rateKey) private var rate = 1.0
 
     var body: some View {
@@ -55,6 +56,15 @@ struct StartView: View {
                     .font(.footnote).foregroundStyle(Ink.dim).frame(maxWidth: .infinity)
                 add("Add photographs", .photographs)
                 add("Add video", .videos)
+                if let project = app.project {
+                    Button { results = project } label: {
+                        ResultsLabel(entry: ResultsEntry(project))
+                            .font(.headline).frame(maxWidth: .infinity).frame(height: 54)
+                            .background(Color(red: 0.106, green: 0.125, blue: 0.161), in: Capsule())
+                    }
+                    .disabled(ResultsEntry(project) != .open)
+                    .padding(.top, 8)
+                }
                 if let record = sends.record {
                     Button { adding = .status } label: {
                         Text(record.startLine).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
@@ -72,6 +82,19 @@ struct StartView: View {
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-addPhotographs") { adding = .photographs } }
         #endif
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Settings") { settings = true } } }
+        .task {
+            await app.refreshProject()
+            #if DEBUG
+            // `-showProjects` and `-showResults` open the list or the first project's results, for simulator checks.
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-showProjects") { picking = true }
+            if args.contains("-showResults") {
+                await app.loadProjects()
+                results = app.projects.first { $0.hasFullPass == true }
+            }
+            #endif
+        }
+        .fullScreenCover(item: $results) { ResultsView(project: $0).environmentObject(app) }
         .sheet(isPresented: $picking) { ProjectPicker() }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
         .sheet(item: $adding, onDismiss: { Task { await app.refreshProject() } }) {

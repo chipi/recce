@@ -84,12 +84,13 @@ class _Held:
             self._edges[key] = None if path is None else imported.edge_sha256(path)
         return self._edges[key]
 
-    def could_be(self, size: int, edge: str | None) -> bool:
+    def could_be(self, size: int, edge: str | None, old: str | None) -> bool:
         """Whether a file of this size and edge hash may be a photograph held or deleted. An
         unknown size or edge on either side may be."""
         if None in self._gone_sizes:
             return True
-        if any(e is None or edge is None or e == edge for e in self._gone_sizes.get(size, [])):
+        same = {edge, f"1:{old}"}
+        if any(e is None or edge is None or e in same for e in self._gone_sizes.get(size, [])):
             return True
         for photo in [*self._stored.get(size, []), *self._stored.get(None, [])]:
             stored = self._stored_edge(photo)
@@ -109,7 +110,7 @@ class _Held:
         if found:
             return found
         unfilled = any(e is None for _, e in rows)
-        if not unfilled and not self.could_be(key[1], edge):
+        if not unfilled and not self.could_be(key[1], edge, imported.edges(path)[1]):
             return set()
         sha = _full(path)
         if sha is None or (sha not in self.known and sha not in self.gone):
@@ -244,8 +245,8 @@ def repair(project: Project, files: list[Path], hashes: dict[Path, str] | None =
                 _rewrite(path, project.originals_dir(run) / relative, sha)
                 with project.db(durable_commit=True) as conn:
                     conn.execute(
-                        "update inventory set status = 'verified', reason = ? where scope_id = ?"
-                        " and item_id = ? and role = ?",
+                        "update inventory set status = coalesce(was, 'verified'), was = null,"
+                        " reason = ? where scope_id = ? and item_id = ? and role = ?",
                         (f"repaired from {path.name}", run, item_id, role),
                     )
                 project.log(f"repaired {relative} of {run} from a copy added again")

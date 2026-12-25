@@ -20,6 +20,7 @@
   import FolderBrowser from '#lib/FolderBrowser.svelte';
   import FromThisComputer from '#lib/FromThisComputer.svelte';
   import SkippedLine from '#lib/SkippedLine.svelte';
+  import SetAside from '#lib/SetAside.svelte';
 
   const info = projectInfo();
   // null until a person chooses, or the Studio says where the browser is.
@@ -171,6 +172,8 @@
       </div>
     </Panel>
   {/if}
+
+  <SetAside projectId={info.id} changed={`${running}:${runs.length}`} />
 
   {#if runs.length}
     <section>

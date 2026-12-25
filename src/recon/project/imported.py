@@ -7,6 +7,7 @@ import hashlib
 import sqlite3
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 SCHEMA = """
@@ -32,22 +33,35 @@ EDGE_BYTES = 64 * 1024
 EDGE_VERSION = 2
 
 
+def edges(path: Path) -> tuple[str | None, str | None]:
+    """A file's edge hash, and the one version 1 made (its size and both ends), from one read of
+    the blocks, kept while the file's size and time are the same. None when it cannot be read."""
+    try:
+        found = path.stat()
+        # ctime and the inode too: a file rewritten with its old size and time is another file.
+        return _edges(str(path), found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino)
+    except OSError:
+        return None, None
+
+
+@lru_cache(maxsize=8192)
+def _edges(path: str, size: int, *changed: int) -> tuple[str, str]:
+    with open(path, "rb") as f:
+        head = f.read(EDGE_BYTES)
+        digest = hashlib.sha256(b"%d:" % size + head)
+        for quarter in (1, 2, 3):
+            f.seek(size * quarter // 4)
+            digest.update(f.read(EDGE_BYTES))
+        f.seek(max(len(head), size - EDGE_BYTES))
+        tail = f.read(EDGE_BYTES)
+    digest.update(tail)
+    return digest.hexdigest(), hashlib.sha256(b"%d:" % size + head + tail).hexdigest()
+
+
 def edge_sha256(path: Path) -> str | None:
     """A file's size, both its ends and a block at each quarter, hashed: two cameras' files of one
     name, size and time differ here. None when the file cannot be read."""
-    try:
-        size = path.stat().st_size
-        with path.open("rb") as f:
-            head = f.read(EDGE_BYTES)
-            digest = hashlib.sha256(b"%d:" % size + head)
-            for quarter in (1, 2, 3):
-                f.seek(size * quarter // 4)
-                digest.update(f.read(EDGE_BYTES))
-            f.seek(max(len(head), size - EDGE_BYTES))
-            digest.update(f.read(EDGE_BYTES))
-    except OSError:
-        return None
-    return digest.hexdigest()
+    return edges(path)[0]
 
 
 def _now() -> str:
@@ -94,9 +108,12 @@ def seen(conn: sqlite3.Connection) -> dict[Key, list[tuple[str, str | None]]]:
 
 
 def deleted(conn: sqlite3.Connection) -> dict[str, tuple[int | None, str | None]]:
-    """The size and edge hash, by hash, of each photograph deleted and not held again."""
+    """The size and edge hash, by hash, of each photograph deleted and not held again. An edge
+    hash of version 1 is marked `1:`: a file whose version 1 hash differs is another file, which
+    spares reading it in full."""
     sql = (
-        "select sha256, bytes, case when edge_version = ? then edge_sha256 end"
+        "select sha256, bytes, case when edge_version = ? then edge_sha256"
+        " when edge_sha256 is not null then '1:' || edge_sha256 end"
         " from deleted_photos where sha256 not in (select sha256 from photos)"
     )
     return {r[0]: (r[1], r[2]) for r in conn.execute(sql, (EDGE_VERSION,))}

@@ -11,6 +11,7 @@ model had 10,699 points at 1.03 px; on the living room (529) 38,136 (overnight p
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,13 +67,20 @@ def _pipeline(threads: int) -> pycolmap.IncrementalPipelineOptions:
     return options
 
 
-def _extraction(features: int, threads: int, max_image_size: int | None):
+def _extraction(features: int, threads: int, max_image_size: int | None, sift: str = "standard"):
     """Extraction's memory goes with threads and pixels (recon.stages.memory): both are set."""
     extraction = pycolmap.FeatureExtractionOptions()
+    extraction.sift.domain_size_pooling = sift == "thorough"
     extraction.sift.max_num_features = features
     extraction.num_threads = threads
     extraction.max_image_size = min(max_image_size or memory.SIFT_MAX_SIDE, memory.SIFT_MAX_SIDE)
     return extraction
+
+
+def _extract_on(extraction, hw, sift: str) -> pycolmap.Device:
+    """Where to extract, set in `extraction` too. COLMAP's GPU SIFT has no domain-size pooling."""
+    extraction.use_gpu = hw.gpu and sift != "thorough"
+    return hw.device if extraction.use_gpu else pycolmap.Device.cpu
 
 
 def model_cameras(model: Path, point_cap: int) -> tuple[list[dict], list[list[float]]]:
@@ -164,6 +172,7 @@ def build(
     match_minutes: float = sfm_pairs.MATCH_MINUTES,
     camera_model: str | None = None,
     allowed_gb: float | None = None,
+    sift: str = "standard",
 ) -> dict:
     """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats.
 
@@ -182,8 +191,8 @@ def build(
     db_path.unlink(missing_ok=True)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "PINHOLE"
-    extraction = _extraction(features, threads, max_image_size)
-    extraction.use_gpu = hw.gpu
+    extraction = _extraction(features, threads, max_image_size, sift)
+    device = _extract_on(extraction, hw, sift)
     for s in shots:
         reader.camera_params = ",".join(str(v) for v in s.k)
         pycolmap.extract_features(
@@ -193,7 +202,7 @@ def build(
             camera_mode=pycolmap.CameraMode.PER_IMAGE,
             reader_options=reader,
             extraction_options=extraction,
-            device=hw.device,
+            device=device,
         )
 
     centres = np.array([-s.rotation.T @ s.translation for s in shots])
@@ -249,7 +258,7 @@ def build(
         rec, said = _register_loose(
             rec, out, [s.name for s in shots], loose, features=features, threads=threads,
             max_image_size=max_image_size, match_minutes=match_minutes,
-            camera_model=camera_model, allowed_gb=allowed_gb,
+            camera_model=camera_model, allowed_gb=allowed_gb, sift=sift,
         )  # fmt: skip
     sparse = out / "sparse" / "0"
     sparse.mkdir(parents=True, exist_ok=True)
@@ -284,6 +293,7 @@ def _register_loose(
     match_minutes: float,
     camera_model: str | None,
     allowed_gb: float | None,
+    sift: str,
 ) -> tuple[pycolmap.Reconstruction, dict]:
     """`rec` with the pose-less photographs that match it registered, the posed frames held fixed;
     and what to say of them. Their focal lengths and poses are COLMAP's to find."""
@@ -291,8 +301,8 @@ def _register_loose(
     db_path, images = out / "database.db", out / "images"
     names = [name for name, _, _ in loose]
     groups = _camera_groups([path for _, path, _ in loose], images, names)
-    extraction = _extraction(features, threads, max_image_size)
-    extraction.use_gpu = hw.gpu
+    extraction = _extraction(features, threads, max_image_size, sift)
+    device = _extract_on(extraction, hw, sift)
     for group in groups:
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = camera_model or camera_meta.colmap_model(
@@ -301,7 +311,7 @@ def _register_loose(
         reader.camera_params = _camera_params(reader.camera_model, group["meta"], group["size"])
         pycolmap.extract_features(
             db_path, images, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
-            reader_options=reader, extraction_options=extraction, device=hw.device,
+            reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
     every = [*posed, *names]
     matching, threads, said = _matching_options(db_path, len(every), threads, hw, allowed_gb)
@@ -336,13 +346,15 @@ def _register_loose(
     best = max(models.values(), key=lambda r: r.num_reg_images(), default=rec)
     if best.num_reg_images() > rec.num_reg_images():
         rec = best
+    guarded = _guard(rec, set(names))  # those with poses are placed by the device (ADR-0002)
     main = _registered(rec)
-    unplaced = placement(every, main, [], *_inliers(db_path))
+    unplaced = placement(every, main, [], *_inliers(db_path), guarded)
     return rec, {
         "photos": len(every),
         "registered": len(main),
         "unregistered": len(unplaced),
         "unplaced": unplaced,
+        "guarded": len(guarded),
         "without_poses": len(names),
         "without_poses_placed": sum(n in main for n in names),
         "matching": {"pairs": len(pairs)} | said,
@@ -545,6 +557,11 @@ RELAXED_WORSE_PX = 0.15
 # admitted with (the first round ends with as few as 22 on Kitchen2), and a mean error of its own
 # this far over the first model's at most (the worst of its first round sits 0.7 px over).
 RELAXED_OWN_WORSE_PX = 1.0
+# Every photograph placed by the images alone, whichever round placed it, holds up on its own. On
+# ETH3D kicker a photograph placed 3.4 and 22.7 degrees wrong rested on 13 and 2 points; no other
+# set measured had a photograph under 16, or one more than 0.72 px over its model (2026-12-25).
+GUARD_MIN_POINTS = 15
+GUARD_OWN_WORSE_PX = 1.0
 # Why a photograph is not in the model: fewer keypoints than this say nothing, and fewer verified
 # matches with one placed photograph than COLMAP's `abs_pose_min_num_inliers` cannot place it.
 FEW_FEATURES = 100
@@ -649,23 +666,36 @@ def own_fit(rec: pycolmap.Reconstruction, image_id: int) -> tuple[int, float]:
     return len(errors), float(np.mean(errors)) if errors else float("inf")
 
 
-def _unreliable(rec: pycolmap.Reconstruction, added: set[str], limit_px: float) -> set[str]:
-    """Take out of `rec` those of `added` that do not hold up on their own; their names."""
-    refused = {}
+def _take_out(
+    rec: pycolmap.Reconstruction, names: set[str], min_points: int, limit_px: float
+) -> dict[str, tuple[int, float]]:
+    """Take out of `rec` those of `names` that do not hold up on their own; each one's triangulated
+    points and mean error."""
+    refused, frames = {}, []
     for image_id in rec.reg_image_ids():
         image = rec.image(image_id)
-        if image.name in added:
+        if image.name in names:
             points, error = own_fit(rec, image_id)
-            if points < RELAXED_MIN_INLIERS or error > limit_px:
-                refused[image.name] = image.frame_id
-    for frame_id in refused.values():
+            if points < min_points or error > limit_px:
+                refused[image.name] = (points, error)
+                frames.append(image.frame_id)
+    for frame_id in frames:
         rec.deregister_frame(frame_id)
-    return set(refused)
+    return refused
+
+
+def _guard(rec: pycolmap.Reconstruction, names: set[str]) -> dict[str, tuple[int, float]]:
+    """`_take_out` until all of `names` that stay hold up: one that goes takes points with it."""
+    limit_px = rec.compute_mean_reprojection_error() + GUARD_OWN_WORSE_PX
+    refused = {}
+    while found := _take_out(rec, names, GUARD_MIN_POINTS, limit_px):
+        refused |= found
+    return refused
 
 
 def _extend(
     rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
-) -> tuple[pycolmap.Reconstruction, set[str], set[str]]:
+) -> tuple[pycolmap.Reconstruction, set[str], dict[str, tuple[int, float]]]:
     """`rec` continued with relaxed registration (the photographs of other pieces that share
     points with it join it), the names that joined so and the names refused because their own fit
     is poor; `rec` itself when nothing joins or the whole fit gets worse."""
@@ -681,15 +711,15 @@ def _extend(
     models = pycolmap.incremental_mapping(db_path, folder, made, options=options, input_path=given)
     better = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
     if better is None or better.num_reg_images() <= rec.num_reg_images():
-        return rec, set(), set()
+        return rec, set(), {}
     mean = rec.compute_mean_reprojection_error()
     if better.compute_mean_reprojection_error() > mean + RELAXED_WORSE_PX:
-        return rec, set(), set()
+        return rec, set(), {}
     added = _registered(better) - _registered(rec)
-    refused = _unreliable(better, added, mean + RELAXED_OWN_WORSE_PX)
+    refused = _take_out(better, added, RELAXED_MIN_INLIERS, mean + RELAXED_OWN_WORSE_PX)
     if better.num_reg_images() <= rec.num_reg_images():
         return rec, set(), refused
-    return better, added - refused, refused
+    return better, added - refused.keys(), refused
 
 
 def placement(
@@ -698,11 +728,12 @@ def placement(
     others: list[set[str]],
     keypoints: dict[str, int],
     inliers: dict[str, dict[str, int]],
-    refused: frozenset[str] | set[str] = frozenset(),
+    refused: Mapping[str, tuple[int, float]] | None = None,
 ) -> list[dict]:
-    """The photographs outside the main model, each with why: `not positioned reliably` (refused
-    by the relaxed round), `no features`, `too few matches` with every placed one, `separate piece`
-    (in a model of its own) or `not positioned`."""
+    """The photographs outside the main model, each with why: `not positioned reliably` (`refused`,
+    with its `points` and `own_error_px`), `no features`, `too few matches` with every placed one,
+    `separate piece` (in a model of its own) or `not positioned`."""
+    refused = refused or {}
     found = []
     for name in names:
         if name in main:
@@ -718,7 +749,11 @@ def placement(
             why = "too few matches"
         else:
             why = "not positioned"
-        found.append({"name": name, "why": why, "best_inliers": best})
+        entry = {"name": name, "why": why, "best_inliers": best}
+        if name in refused:
+            points, error = refused[name]
+            entry |= {"points": points, "own_error_px": round(error, 3) if points else None}
+        found.append(entry)
     return found
 
 
@@ -781,6 +816,7 @@ def build_from_images(
     threads: int | None = None,
     max_image_size: int | None = None,
     allowed_gb: float | None = None,
+    sift: str = "standard",
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -796,7 +832,8 @@ def build_from_images(
     groups = _camera_groups(images, folder)
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
-    extraction = _extraction(features, threads, max_image_size)
+    extraction = _extraction(features, threads, max_image_size, sift)
+    device = _extract_on(extraction, hw, sift)
     for group in groups:
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = camera_model or camera_meta.colmap_model(
@@ -805,7 +842,7 @@ def build_from_images(
         reader.camera_params = _camera_params(reader.camera_model, group["meta"], group["size"])
         pycolmap.extract_features(
             db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
-            reader_options=reader, extraction_options=extraction, device=hw.device,
+            reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
     names = [f"{i:06d}.jpg" for i in range(len(images))]
     matched = _match(
@@ -819,12 +856,16 @@ def build_from_images(
         raise ValueError("no model: the photographs did not match each other")
     pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
     rec = pieces[0]
-    relaxed, refused = set(), set()
+    relaxed, refused = set(), {}
     if rec.num_reg_images() < len(images):
         rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
-    main = _registered(rec)
     # A piece the main model has since taken in is no longer a piece of its own.
-    others = [p for p in pieces[1:] if _registered(p) - main]
+    others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
+    refused |= _guard(rec, _registered(rec))
+    main = _registered(rec)
+    if not main:
+        raise ValueError("no model: no photograph was positioned reliably")
+    relaxed &= main
     unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path), refused)
     found = [
         {"images": p.num_reg_images(), "points": p.num_points3D(),
@@ -862,6 +903,7 @@ def build_from_images(
         "models": found,
         "unplaced": unplaced,
         "relaxed": sorted(relaxed),
+        "guarded": len(refused),
         "matching": matched,
         "cameras": _cameras_of(rec, groups),
         "upright": upright,

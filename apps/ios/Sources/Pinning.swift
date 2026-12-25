@@ -108,21 +108,32 @@ final class PinningDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let answer = Pin.answer(challenge, expected: pin, trustFirst: true)
+        if let presented = answer.presented { lock.withLock { seen = presented } }
+        completionHandler(answer.disposition, answer.credential)
+    }
+}
+
+/// The one check of a Studio's certificate, for the app's requests and for its web view.
+extension Pin {
+    /// `trustFirst` takes the key seen when none is pinned yet: only for pairing by a typed code, where the
+    /// person then compares it.
+    static func accepts(presented: String?, expected: String?, trustFirst: Bool) -> Bool {
+        guard let presented else { return false }
+        if let expected { return expected == presented }
+        return trustFirst
+    }
+
+    static func answer(_ challenge: URLAuthenticationChallenge, expected: String?, trustFirst: Bool)
+        -> (disposition: URLSession.AuthChallengeDisposition, credential: URLCredential?, presented: String?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
+            return (.performDefaultHandling, nil, nil)
         }
-        let presented = Pin.ofLeaf(trust)
-        let accept: Bool = lock.withLock {
-            seen = presented
-            guard let presented else { return false }
-            return expected == nil || expected == presented
+        let presented = ofLeaf(trust)
+        guard accepts(presented: presented, expected: expected, trustFirst: trustFirst) else {
+            return (.cancelAuthenticationChallenge, nil, presented)
         }
-        if accept {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        }
+        return (.useCredential, URLCredential(trust: trust), presented)
     }
 }

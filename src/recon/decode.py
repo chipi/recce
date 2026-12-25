@@ -14,6 +14,7 @@ strings; a function returns JSON, bytes or a numpy array. Nothing from the worke
 from __future__ import annotations
 
 import atexit
+import contextlib
 import importlib
 import json
 import logging
@@ -34,6 +35,8 @@ from recon.stages import child
 log = logging.getLogger("recon.decode")
 
 WORKERS = 3
+# Of them, how many may do what a person is looking at; the rest are an import's.
+INTERACTIVE = 2
 IDLE_S = 60.0
 _START_S = 60.0
 # A worker's whole life: each call has its own limit, this one only ends a forgotten worker.
@@ -52,6 +55,11 @@ class DecodeTimeoutError(DecodeError):
 
 class DecodeCrashError(DecodeError):
     pass
+
+
+class DecodeUnavailableError(RuntimeError):
+    """No worker could be started: this says nothing about the file, which is read again later.
+    Not a DecodeError, so that nothing calls the file unreadable for it."""
 
 
 _isolated = False
@@ -139,6 +147,7 @@ class _Worker:
         self.stop = threading.Event()
         self.failure = ""
         self.since = 0.0
+        self.calls = 0
         token = secrets.token_hex(16)
         # Not under tempfile.tempdir, which the Studio keeps on the catalog's disk.
         base = os.environ.get("TMPDIR") or os.environ.get("TEMP")
@@ -215,28 +224,59 @@ class _Worker:
 _lock = threading.Lock()
 _idle: list[_Worker] = []
 _slots = threading.BoundedSemaphore(WORKERS)
+_interactive = threading.BoundedSemaphore(INTERACTIVE)
+_context = threading.local()
+_reaper: threading.Thread | None = None
 
 
-def _take() -> _Worker:
-    while True:
+@contextlib.contextmanager
+def for_import():
+    """Calls made here are an import's: browsing and developing never hold all the workers."""
+    before = getattr(_context, "importing", False)
+    _context.importing = True
+    try:
+        yield
+    finally:
+        _context.importing = before
+
+
+def _start() -> _Worker:
+    try:
+        return _Worker()
+    except (DecodeError, OSError, RuntimeError) as exc:
+        raise DecodeUnavailableError(str(exc)) from exc
+
+
+def _take(fresh: bool) -> _Worker:
+    while not fresh:
         with _lock:
             if not _idle:
                 break
             worker = _idle.pop()
         if worker.alive:
             return worker
-    return _Worker()
+    try:
+        return _start()
+    except DecodeUnavailableError:
+        return _start()
 
 
 def _give(worker: _Worker) -> None:
+    global _reaper
     if not worker.alive:
         return
     worker.since = time.monotonic()
     with _lock:
         _idle.append(worker)
-    timer = threading.Timer(IDLE_S, _retire)
-    timer.daemon = True
-    timer.start()
+        if _reaper is None:  # one for the process, however many calls it serves
+            _reaper = threading.Thread(target=_reap, name="decode-reaper", daemon=True)
+            _reaper.start()
+
+
+def _reap() -> None:
+    while True:
+        time.sleep(IDLE_S / 2)
+        _retire()
 
 
 def _retire() -> None:
@@ -258,6 +298,24 @@ def shutdown() -> None:
 atexit.register(shutdown)
 
 
+def _asked(name: str, args: list, time_s: float):
+    """One call, tried once more on a new worker when the first one died: a worker the system
+    killed while idle, or one that was dying, is not the file's doing. A file that takes too long
+    is not tried again."""
+    for retry in (False, True):
+        worker = _take(retry)
+        try:
+            answer = worker.ask(name, args, time_s)
+        except DecodeCrashError:
+            if retry:
+                raise
+            continue
+        worker.calls += 1
+        _give(worker)
+        return answer
+    raise AssertionError("unreachable")
+
+
 def _plain(value):
     return str(value) if isinstance(value, Path) else value
 
@@ -276,12 +334,11 @@ def call(fn: Callable, *args, time_s: float | None = None):
     if not _isolated:
         return fn(*args)
     name = f"{fn.__module__}:{fn.__qualname__}"
-    with _slots:
-        worker = _take()
-        header, payload = worker.ask(
+    mine = contextlib.nullcontext() if getattr(_context, "importing", False) else _interactive
+    with mine, _slots:
+        header, payload = _asked(
             name, [_plain(a) for a in args], limits.DECODE_S if time_s is None else time_s
         )
-        _give(worker)
     if header["kind"] == "error":
         raise _raised(header.get("type", ""), header.get("message", ""))
     if header["kind"] == "bytes":
@@ -354,3 +411,21 @@ def raw_develop(path: str, options: dict):
         options["gamma"] = tuple(options["gamma"])
     with rawpy.imread(str(path)) as raw:
         return raw.postprocess(**options)
+
+
+def heif_rgb(path: str, upright: bool):
+    """A HEIC file's pixels as an RGB array."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    limits.register_heif()
+    with Image.open(str(path)) as im:
+        return np.asarray((ImageOps.exif_transpose(im) if upright else im).convert("RGB"))
+
+
+def heif_orientation(path: str) -> int | None:
+    from PIL import Image
+
+    limits.register_heif()
+    with Image.open(str(path)) as im:
+        return im.getexif().get(0x0112)

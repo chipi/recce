@@ -26,6 +26,11 @@ create table if not exists inventory (
   primary key (scope, scope_id, item_id, role)
 );
 create index if not exists inventory_of on inventory (scope_id);
+create table if not exists set_aside (
+  id integer primary key, run_id text not null, file text not null, name text not null,
+  sha256 text not null, bytes integer not null, reason text not null, owner text,
+  at text not null
+);
 create index if not exists inventory_item on inventory (scope_id, item_id, role);
 """
 
@@ -211,13 +216,15 @@ def record_verification(project, result: dict) -> None:
             key = (r["scope_id"], r["item_id"], r["role"])
             if key in hashes and key not in bad:
                 conn.execute(
-                    "update inventory set status = 'verified', reason = null, at = ?"
-                    " where scope_id = ? and item_id = ? and role = ?",
+                    "update inventory set status = coalesce(was, 'verified'), reason = null,"
+                    " was = null, at = ? where scope_id = ? and item_id = ? and role = ?",
                     (_now(), *key),
                 )
         for (run, item_id, role), (status, reason) in bad.items():
             done = conn.execute(
-                "update inventory set status = ?, reason = ?, at = ?"
+                # What it was before it was found damaged: a repair gives it no better standing.
+                "update inventory set was = case when status in ('missing', 'mismatch')"
+                " then was else status end, status = ?, reason = ?, at = ?"
                 " where scope_id = ? and item_id = ? and role = ?",
                 (status, reason, _now(), run, item_id, role),
             )

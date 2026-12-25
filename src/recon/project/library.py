@@ -9,6 +9,7 @@ off is finished at the next open of the project. Both moves can be run again fro
 
 from __future__ import annotations
 
+import filecmp
 import json
 import logging
 import os
@@ -862,9 +863,33 @@ def _finish(project: Project, folder: Path, batch: dict) -> None:
         _finish_restore(project, folder, batch)
 
 
+def gather_set_aside(project: Project) -> bool:
+    """A file set aside (`runs/<run>/unreadable/`) that a move left in the project's own folder,
+    taken to where the photographs are: it may be the only copy. False when the disk is away."""
+    if project.layout.location("originals") is None:
+        return True
+    found = [p for p in project.path.glob("runs/*/unreadable/*") if p.is_file()]
+    if found and not project.layout.available("originals", write=True):
+        return False
+    for path in found:
+        there = project.originals_dir(path.parent.parent.name) / "unreadable" / path.name
+        if not there.exists():
+            there.parent.mkdir(parents=True, exist_ok=True)
+            part = there.with_name(there.name + ".part")
+            shutil.copy2(path, part)
+            flush(part)
+            os.replace(part, there)
+            flush(there.parent)
+        if filecmp.cmp(path, there, shallow=False):
+            path.unlink()
+        else:
+            log.warning("%s differs from %s: both are kept", path, there)
+    return True
+
+
 def repair(project: Project) -> bool:
     """Finish every move that was cut off; False when one has to wait for a disk."""
-    done = True
+    done = gather_set_aside(project)
     with _lock(project):
         for listing_file in sorted(_trash(project).glob("*/batch.json")):
             folder = listing_file.parent

@@ -127,6 +127,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove` | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
 | `POST /catalogs/{id}/leftover` | `{"path", "confirm": "<file name>"}` | `{"removed"}`; only a `.recce-part` file inside the catalog, its locations or an open move's source; else `422` |
 | `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds, and never one of `kind: "pending"` |
+| `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
 | `POST /storage/staging/finish?catalog=` | `{"id"}` | `{"finishing"}`: takes up the import of a `pending` item from its staged copies; `404` when there is none, `503` while another import runs in the project; the Studio's own token only |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
@@ -176,11 +177,16 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
 | `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
-| `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory) |
+| `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory); a phone sees the `unreadable/` rows of its own uploads only |
+| `GET /projects/{id}/set-aside` | | `{"items": [{"id", "name", "bytes", "reason", "at", "path"}], "count", "bytes"}`, the [files that could not be read](#files-that-could-not-be-read); the Studio's own token only |
+| `POST /projects/{id}/set-aside/{item}/retry` | | The import's answer; `422` with the reason while it still cannot be read; the Studio's own token only |
+| `DELETE /projects/{id}/set-aside/{item}` | | `{"ok": true}`; the file is deleted; the Studio's own token only |
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
+| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "viewpoint", "up", "warnings"}`; `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read |
+| `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, made at first request, with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -256,8 +262,31 @@ pose whose model is in a frame of its own and is not drawn.
 
 `GET /events` is the Studio's own stream and carries `catalog_opened {id, name}`.
 
-The phone talks only to this API (pair, read the open catalog, start a run, send photos, end the
-run).
+The phone talks to this API (pair, read the open catalog, start a run, send photos, end the run) and
+shows one page of the web UI, [its results page](#a-phones-results-page).
+
+#### A phone's results page
+
+`/phone/projects/{id}` is a page of the Studio's web UI with none of its bars: the 3D view (the
+Studio's own scene) over a sheet with the product switch, the pass in one line, the readiness stamps
+and the photographs not placed. The phone app opens it in a web view that pins the Studio's key as
+its requests do, puts the phone's token in the page's storage before any script runs (in a web view
+that keeps nothing), and goes nowhere but `/phone/` and the API of the paired Studio. A Studio
+without `--ui` has no such page.
+
+The page loads light copies (`src/recon/service/phone_copies.py`), each made once per
+reconstruction in a limited child and kept under `recce/renditions/phone/<reconstruction>/`, so they
+move with the caches and stay out of an export (a changed develop recipe clears them too, and they are
+made again); the copies of an earlier pass are deleted when one is made
+for a later pass. The products themselves are not touched.
+
+| Product | The light copy |
+|---|---|
+| `mesh` (textured, else the fused, else the dense mesh) | A GLB of at most about 15 MB: at most 350,000 faces by clustering on a grid (one position per cell, one texture coordinate per cell and chart, so no seam opens), positions quantised (`KHR_mesh_quantization`), textures JPEG of at most 2048 px |
+| `points` | At most 500,000 points, every n-th, without normals |
+| `splat` | At most 400,000 gaussians, those with the largest opacity times size; the view-dependent colour, which the viewer does not draw, is left out |
+
+The original is loaded only when the person asks, with its size said.
 
 **Who may call what.** There are two kinds of token: the Studio's own (the launch token) and a
 paired phone's. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
@@ -275,7 +304,7 @@ where they start with `/projects` or a name under it.
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
 | Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
 | Setup after the first start | | | `GET /setup`, `POST /setup/{step}`, `POST /setup/reset`, `GET /setup/server-line` |
-| Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, the project's picture, product files, model export, events; `GET /events` | |
+| Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, a phone's results page and its light copies, the project's picture, product files, model export, events; `GET /events` | |
 | Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
@@ -416,8 +445,10 @@ only what is missing.
 #### What an import remembers
 
 A folder import records each file it reads by its name, size, modification time and edge hash: the
-SHA-256 of its size, its first and last 64 KiB and 64 KiB at each quarter. The row says which edge
-hash made it (`edge_version` 2); one made by another counts as none. A later import passes over a file without reading
+SHA-256 of its size, its first and last 64 KiB and 64 KiB at each quarter, read once per file
+(320 KiB). The row says which edge hash made it (`edge_version` 2). A remembered file whose row an
+earlier one made is read in full once; a deletion's earlier edge hash still tells another file apart
+without reading it. A later import passes over a file without reading
 it in full only when all four are those of a photograph the project still holds; two cameras' files
 of one name, size and time differ in the edge hash and are both taken. A row without an edge hash
 matches nothing until the file is read in full once. A file that may be a photograph held or
@@ -428,32 +459,65 @@ again, by any route, forgets the deletion.
 
 **Repair.** A file added again, from a folder or by upload, whose hash is that of an original or
 video the inventory has as `missing` or `mismatch`, is written back in its place, read back, and
-marked `verified` with `repaired from <name>`; it makes no new photograph.
+given back the standing it had (`verified`, or `unverified` when no sender vouched for it), with
+`repaired from <name>`; it makes no new photograph.
 
 #### An import that breaks off
 
 An upload's import is on disk before its sender hears that the files are held:
-`<project>/recce/imports/<upload id>.json` names the staged files with their hashes' standing, the
-runs they go into, the workflow and what stays out (`service/pending.py`). The record and the
-staging go when every file is stored or set aside. At start, before the first request, and when a
-catalog is opened, a record left `importing` is finished from the staged copies; files already
-stored are recognised by their hash. Any other open run of an import, a folder's among them, is
-ended with what it stored, and its `import` header gains `broken_off`, "the import broke off: import
-it again from <folder>". A record left `failed` or `stopped` waits for "Finish importing" in
-Settings.
+`<project>/recce/imports/<upload id>.json` names each staged file with the sha256 and size received,
+its sender's standing and the attempts to read it, the runs the files go into (their ids chosen
+before they exist), the workflow, what stays out and the finish's answer (`service/pending.py`). The
+answer's receipt is written from it, so a finish repeated after a stop gets the same answer.
 
-#### Decoding stills
+**Where a file is** is read from the disk and the catalog, not from what the import said: `stored`,
+set `aside`, `dropped` (deleted by a person), `staged`, `changed` (staged, not what was received) or
+`missing`. The staging and the record go only when every file is stored, set aside or dropped. A
+`changed` file is `mismatch` and a `missing` one is `missing` in the inventory and the run's counts,
+and the record stays (`failed` or `incomplete`).
 
-The Studio runs every RAW call (header, embedded preview, white balance, develop), the header read
-of an import's probe, the camera name and the small pictures of a browsed folder in a worker process
-(`recon/decode.py`): `stages/child.py`'s `run`, with its watcher, kept alive between calls and
-spoken to over a loopback socket in JSON and raw bytes. At most three, closed after a minute idle. A
-call has 60 s (a develop 300 s) and the worker 6 GB; a file that hangs or crashes it is reported as
-unreadable with the reason, and the next call gets a new worker. A RAW header is read without
-unpacking the sensor data for an import's probe and its sizes. A PNG with no `eXIf` chunk is not
-asked for EXIF, which would decode it whole. Full decodes of photographs a project has accepted, and
-the header and EXIF reads of JPEG, PNG and HEIC after the probe, run in the Studio. An original, its depth and confidence maps, their folders and the catalog row
-  that names them are flushed to disk before the answer.
+**At start**, before the first request, when a catalog is opened, when a move of it ends and then
+every 30 s while something waits, a record left `importing` is finished from its staged copies, one
+after another for each project. A catalog a move is not over in is left alone. The name of the
+staged file being read is noted; a file the Studio stopped on twice is set aside as "reading it
+stopped the Studio twice", and a record taken up four times with nothing to show is left `failed`.
+Any other open run of an import, a folder's among them, is ended: with `broken_off`, "the import
+broke off: import it again from <folder>", unless its counts were already written.
+
+**One Studio at a time** imports into a catalog: it holds a lock on `.uploads/studio.lock` there
+for as long as it runs (`flock`, on Windows `msvcrt.locking`; the system releases it when the
+process ends). Another Studio's imports, uploads and project deletion there answer `503`, and it
+takes up nothing.
+
+**Waiting imports** are listed in Settings, never offered for clearing, also those of a deleted
+project. "Finish importing" takes one up; "Put aside" keeps every file not stored with those that
+could not be read and ends it. A project with an import running or waiting is not deleted (`409`).
+
+#### Files that could not be read
+
+A staged file that is not taken is kept as received in `runs/<run>/unreadable/` (under the upload's
+id when it made no run), an originals folder, and listed in the project's table `set_aside` with its
+name, sha256, size, reason and sender. `POST .../verify` checks them and answers `set_aside`
+(`[{"name", "state": "missing" or "mismatch"}]`) when one is gone or changed. They count against
+their sender's room for uploads. The import page shows their number and size; "Try again" imports a
+copy and removes the set-aside one when it is stored, "Delete" removes it.
+
+#### Decoding
+
+What the Studio reads of a file it has not stored (header, size, capture time, intrinsics, camera
+name, a browsed folder's picture) and every RAW and HEIC decode, accepted or not (develop, renditions,
+thumbnails, orientation), runs in a worker process (`recon/decode.py`): `stages/child.py`'s `run`,
+with its watcher, kept alive between calls and spoken to over a loopback socket in JSON and raw
+bytes. One call answers everything an import asks of a file. At most three workers, one of them kept
+for imports, closed after a minute idle. A call has 60 s (a develop 300 s) and the worker 6 GB. A
+worker that dies is replaced and the call made once more; a file that crashes two, or hangs one, is
+unreadable with the reason. A worker that cannot start says nothing of the file: the import counts it
+`failed` and keeps it, a finish answers `503`. JPEG and PNG full decodes (thumbnails, previews, the
+measure of an imported group) run in the Studio, behind the pixel limit. A PNG with no `eXIf` chunk
+is not asked for EXIF, which would decode it whole.
+
+**Durability.** An original, its depth and confidence maps, their folders and the catalog row that
+names them are flushed to disk before the answer.
 
 #### The inventory
 
@@ -645,11 +709,35 @@ The Studio answers `said`, `why` and `best_inliers` on the unplaced rows of the 
 one photograph and of `full-pass/cameras`. A datasheet without `measures` gives the sentence of its
 `why`; one without `unplaced` gives none.
 
+**The guard.** A photograph placed by the images alone, in either registration round, holds up on
+its own in the final model: at least 15 triangulated points that it observes, and a mean
+reprojection error of its own at most 1.0 px over the model's mean. One that does not is taken out
+(`deregister_frame`), with `why` `not positioned reliably`, its `points` and its `own_error_px`; the
+rule is applied again until every photograph that stays holds, since one that goes takes points
+with it. No bundle adjustment follows: what goes rests on too little to have shaped the rest. A
+photograph with a phone pose is placed by the device and confirmed by triangulation
+([ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md)), so the guard never takes it out.
+`sfm_stats.guarded` and the datasheet's `registration.guarded` count what was left out, and a
+sentence in `limits` says so.
+
+The two limits come from measurements (2026-12-25). On ETH3D kicker a photograph placed 3.4 and
+22.7 degrees wrong rests on 13 and 2 points. On kicker, courtyard, pipes and 149 kitchen
+photographs, three mappings each with the standard and the thorough search, no photograph placed by
+the two rounds has under 16 points or an error more than 0.72 px over its model's mean, so the
+guard takes none of them out. The kitchen set has no true poses.
+
+**The feature search.** The camera step of a workflow has `sift`: `standard` (the default in every
+system workflow) or `thorough`, which describes each feature over several sizes (COLMAP's
+domain-size pooling). COLMAP's GPU SIFT does not do that, so `thorough` extracts on the processor
+on every node; on a node with a graphics card `sfm_stats` says `sift_on_cpu` and the datasheet says
+it in `limits`. The job carries `sift` only when it is not `standard`. `sfm_stats.sift` and the
+datasheet's `registration.sift` record it.
+
 **Relaxed placements.** The second registration round keeps a model whose mean reprojection error is
 at most 0.15 px over the first's. Each photograph that joins in it also holds up on its own: at
 least 15 triangulated points (the inliers the round asks of a pose), and a mean error of its own at
 most 1.0 px over the first model's mean. One that does not is taken out, with `why`
-`not positioned reliably`. `sfm_stats.relaxed` and the datasheet's `registration.relaxed` list
+`not positioned reliably`; then the guard applies as to every other. `sfm_stats.relaxed` and the datasheet's `registration.relaxed` list
 those that stay (`<run>/<id>`), a sentence in `limits` counts them, the photograph rows carry
 `relaxed: true`, and `full-pass/cameras` lists them in `photographs.relaxed`.
 
@@ -758,7 +846,7 @@ in the project: the logical path. `recon.project.layout` turns it into a file.
 
 | Kind | Logical paths |
 |---|---|
-| originals | `runs/<run>/{images,depth,confidence,video}/**` |
+| originals | `runs/<run>/{images,depth,confidence,video,unreadable}/**` |
 | results | `recce/reconstructions/**`, the point cloud's view copy included |
 | caches | `recce/{renditions,thumbs}/**`; the catalog's `.uploads/` (not `finished/`) and `.exports/` |
 | catalog | everything else: databases, run records, ledgers, `develop.json`, `thumbnail.jpg`, the receipts in `.uploads/finished/` |
@@ -812,8 +900,20 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   (`409`); a new run or upload (`503`, which the phone tries again).
 - **Switched** means the pointer names the new place, and nothing else: from then on Discard is
   `409` and nothing there is overwritten. Old files are removed only when every location's marker
-  also reads back. Discard removes a copy only while it is byte for byte what was written, and keeps
-  the copies of a source that has since been removed.
+  also reads back; the markers are written again while they do not. With the catalog's folder away a
+  location's pointer cannot be read, and the move is neither switched nor discarded. A renamed move
+  is not switched to until everything is in the new place. Discard removes a copy only while it is
+  byte for byte what was written, and keeps the copies of a source that has since been removed.
+- **A disk that is away is never read as empty.** A half-renamed move whose entries are in neither
+  place stays open. Discard before the switch needs only what the old place needs (both ends for
+  renames): copies on a target that is gone are recorded and listed when it is seen again.
+- **What a move says it would accept** is `actions` in the Move: `cancel`, `resume`, `discard`,
+  `abandon`. An offered action is accepted; one not offered is `409`.
+- **What a closed move left** is listed under the catalog until the person acts: old copies of an
+  abandoned move and copies a discarded one left on a disk (removable), and files left where they
+  were because they differ or cannot be accounted for (kept only).
+- A catalog whose folder is gone may be taken off the list with a move unfinished; nothing is
+  touched.
 - **What was made in the old place since the move began** is taken across inside the same journal,
   in phase `removing`: the move is not `done` before it is. A file the new place has differently
   stays in the old one and is named in `kept`.
@@ -825,8 +925,11 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   stops the move, which names it (`leftover`); the person removes it by typing its name.
 - **Late files** are counted into `files_total` and `bytes_total` when listed (`late_files`), and
   are renamed, not copied, where the move itself renamed.
-- A folder that cannot be read refuses the move, naming it. The journal, `catalog.json`, each marker
-  and `catalogs.json` are flushed to their own drives (`F_FULLFSYNC`) as they are written.
+- A folder that cannot be read refuses the move, naming it.
+- **Durability of the pointers.** The journal, `catalog.json`, each marker and `catalogs.json` are
+  written to a temporary file, synced, renamed, and their folder synced, before an old file is
+  removed. On macOS each is also flushed to its drive (`F_FULLFSYNC`); on Linux the rule is
+  `fsync` of the file and of its parent folder.
 
 **The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
 answers for the open catalog. Four routes also answer for a catalog left behind, so that work in
@@ -1377,10 +1480,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 8 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
+| `sfm/colmap` | 9 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`) |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 15 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 16 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -1417,7 +1520,9 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
 size that would. The measured figures behind it (2026-12-24, pycolmap 4.2.1, 6 synthetic
 photographs, 1, 2 and 4 threads) are 0.66, 1.24 and 2.37 GB at 1600x1200 and 2.52, 4.81 and 9.27 GB
-at 3200x2400, about 298 B per source pixel per thread. The mapping terms (1.4 and 0.01) are not
+at 3200x2400, about 298 B per source pixel per thread. The `thorough` feature search needs no more
+(2026-12-25, 8 photographs of ETH3D kicker: about 260 B against 295 for the standard one), so the
+formula serves both. The mapping terms (1.4 and 0.01) are not
 measured, and the other stages' coefficients are rough and measured at one size each.
 
 **The agent.** A node checks a task's parameters against the declarations, the shape of every hash
@@ -1549,6 +1654,8 @@ ADR (no RFC) once the first build confirms it:
   login, checks on the loopback routes and on pairing, schema 8.
 - **2026-12-25.** A catalog's originals, results and caches may each lie in another folder: the
   layout, `catalog.json`, the marker and the `503` for a disk that is not connected (ADR-0006).
+- **2026-12-25.** The engine API gains a phone's results page: `GET /projects/{id}/phone` and
+  `/phone/{product}`, with light copies kept with the caches.
 - **2026-12-25.** The server API gains members, invitations and per-member isolation (RFC-0021
   sections 1 and 2), removal that deletes a member's data, and schema 5.
 - **2026-12-24.** RFC-0022's build, as far as it goes: the Studio's gate, route table, limits, names
@@ -1589,3 +1696,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-25.** Usage records and fair shares between members (schema 7, `/usage`,
   `/settings/queue`, `PATCH /members/{id}`), and members' files leave a node after their task
   (`keep`); `datasheet/full` is 14 and names the server and nodes.
+- **2026-12-25.** Every photograph placed by the images alone is guarded, and the camera step has a
+  `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).

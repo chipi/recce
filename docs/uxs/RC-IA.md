@@ -37,6 +37,7 @@ model" card.
 | §surfaces/nodes | Render nodes | `/nodes` | Built: [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | The phone app: pair, projects, capture, add photographs, settings | `apps/ios/` | Built |
+| §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
@@ -122,6 +123,23 @@ say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured,
 under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
 on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
 its latest pass placed under 80%.
+
+## A project's results on the phone
+
+At a site the question is whether the pass gave what the person came for.
+
+- **The app.** Each project in the list, and the chosen project on the start screen, has
+  **Results** (an icon and the word), greyed as **No full pass yet** until there is one. It opens
+  full screen with **Close**, the project's name and **Reload**. The screen stays awake. On low
+  memory the results are unloaded and the screen says so.
+- **The view.** The model fills the screen. One finger orbits, two pan and pinch, **Fit** or a
+  double tap frames it. A splat is first seen from where a photograph was taken.
+- **The sheet.** The switch **Model · Points · Splat** holds what the pass has; a product still
+  being made or failed stays in it and says so. Under it: "139 of 155 photographs placed · size
+  unknown" and the pass's date, the first warning (out of date, a failed or skipped extra), and
+  **Load the full splat · 387 MB** for the product shown. A tap opens what the model is fit for,
+  in the Report's words, and **Not placed: 16**, each photograph with its one sentence.
+- **Without a full pass** the page says so, with the preview's count, and nothing else.
 
 ## Servers
 
@@ -218,6 +236,7 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 | `/workflows` | Workflows |
 | `/projects/{id}` | Live view |
 | `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
+| `/phone/projects/{id}` | A project's results for the phone app, without the Studio's bars |
 
 The app is a single-page build with a fallback page, because project ids are runtime data. The API
 sits beside it at `/api/v1` ([RC-TA](../adr/RC-TA.md#contracts)).
@@ -302,6 +321,7 @@ flowchart LR
   LIB --> DEV
   SHR -. publishes .-> VIEW[Share viewer]
   PH[Phone app] -. photographs .-> PRJ
+  PH --> RES[Results]
 ```
 
 ## Surfaces that need a UX spec
@@ -313,6 +333,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.8, 2026-12-25.** A project's results on the phone.
 - **v0.7, 2026-12-25.** The setup after the first start.
 - **v0.6, 2026-12-25.** Several linked servers: Settings, Render nodes and the workflow editor;
   invitations and members; no server address is typed on a project's pages.

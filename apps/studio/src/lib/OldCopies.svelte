@@ -46,11 +46,16 @@
     });
 </script>
 
-{#each items as item (item.move)}
+{#each items as item (`${item.move}:${item.cause}`)}
   <div class="old">
-    <p>{oldCopiesText(item)}</p>
+    <div>
+      <p>{oldCopiesText(item)}</p>
+      {#if !item.removable}
+        <ul class="paths">{#each item.paths as path (path)}<li class="mono">{path}</li>{/each}</ul>
+      {/if}
+    </div>
     <span class="acts">
-      <button class="btn" onclick={() => ((typed = ''), (error = ''), (asking = item))}>Remove…</button>
+      {#if item.removable}<button class="btn" onclick={() => ((typed = ''), (error = ''), (asking = item))}>Remove…</button>{/if}
       <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move)))}>Keep</button>
     </span>
   </div>
@@ -76,7 +81,8 @@
 
 <style>
   .old { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
-  .old p { min-width: 0; overflow-wrap: anywhere; }
+  .old > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  .paths { margin: 0; padding: 0; list-style: none; color: var(--text-dim); max-height: 8rem; overflow: auto; }
   .acts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
   .btn { height: 36px; }
   .danger { color: var(--error-ink); }

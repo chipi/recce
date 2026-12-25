@@ -62,6 +62,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{project_id}/gaps"): "phone",
     ("GET", "/api/v1/projects/{project_id}/advice"): "phone",
     ("GET", "/api/v1/projects/{project_id}/datasheet"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/phone"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/phone/{product}"): "phone",
     ("GET", "/api/v1/projects/{project_id}/full-pass/cameras"): "phone",
     ("GET", "/api/v1/projects/{project_id}/thumbnail"): "phone",
     ("GET", "/api/v1/projects/{project_id}/photos"): "phone",
@@ -184,6 +186,10 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/catalogs/{catalog_id}/leftover"): "owner",
     ("POST", "/api/v1/storage/staging/clear"): "owner",
     ("POST", "/api/v1/storage/staging/finish"): "owner",
+    ("POST", "/api/v1/storage/staging/put-aside"): "owner",
+    ("GET", "/api/v1/projects/{project_id}/set-aside"): "owner",
+    ("DELETE", "/api/v1/projects/{project_id}/set-aside/{item}"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/set-aside/{item}/retry"): "owner",
 }
 
 

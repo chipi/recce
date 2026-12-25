@@ -21,6 +21,7 @@ _CATALOG = "recce/catalog.sqlite3"
 _TABLES = {
     "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history", "inventory",
     "measurements", "scale_references", "scale_trust", "imported_files", "deleted_photos",
+    "set_aside",
     "sqlite_sequence", "sqlite_stat1",
 }  # fmt: skip
 _NEEDED = {"runs", "photos", "history"}
@@ -205,6 +206,12 @@ def _check_catalog(folder: Path) -> None:
         _check_measured(rows)
         for i in rows("inventory"):
             _segment(i.get("scope_id"), "an inventory's run or job id")
+        for r in rows("set_aside"):  # "Delete" removes the file a row names
+            safe_name(r.get("run_id"), what="a set-aside file's run id")
+            folder_name, _, file_name = str(r.get("file")).partition("/")
+            if folder_name != "unreadable":
+                raise ArchiveError("a set-aside file is not in its run's folder")
+            safe_name(file_name, what="a set-aside file's name", max_len=200)
 
 
 def _check_rows(folder: Path, rows) -> None:

@@ -45,6 +45,8 @@ class Job:
     key: imported.Key | None = None
     # What the inventory says of the video once held: `unverified` when its sender gave no hash.
     status: str = "verified"
+    # The sha256 of a staged copy as it was received.
+    expected: str | None = None
 
 
 @dataclass
@@ -314,6 +316,8 @@ def take(
         project.layout.require("originals", write=True)
         project.layout.require("caches", write=True)
         sha = _bring_in(job, target, stop)
+        if job.expected and sha != job.expected:
+            raise OSError("the staged copy changed: it is not what was received")
         size = target.stat().st_size
         edge = imported.edge_sha256(target)
         # A video read before is read as it was then, so that its frames are the same files.
@@ -339,7 +343,6 @@ def take(
         elsewhere = before and before.run != run_id and before.file
         elsewhere = elsewhere and project.stored(before.run, before.file)
         if elsewhere and elsewhere.is_file():
-            target.unlink()
             said["stored_in"] = before.run
         else:
             relative = f"video/{target.name}"
@@ -355,6 +358,8 @@ def take(
         )
         failed = store(frames, sources, sha)
         cancelled = stop.is_set()
+        if "stored_in" in said:
+            _drop_copy(job, target, done=not cancelled and not failed)
         if not cancelled and not failed:
             _record(project, run_id, None, said | {"frames": hashes, "complete": True})
             _remember(project, job, sha, size, edge)
@@ -380,6 +385,17 @@ def take(
         return state
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _drop_copy(job: Job, target: Path, done: bool) -> None:
+    """A second copy of a video another run keeps goes only once its frames are in: until then
+    it may be the one they are taken from."""
+    if not done:
+        _give_up(job, target)
+        return
+    target.unlink()
+    if not any(target.parent.iterdir()):
+        target.parent.rmdir()
 
 
 def _unusable(exc: Exception) -> bool:

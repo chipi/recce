@@ -20,6 +20,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
 | Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
+| Results | A project's finished full pass, from the project list or the start screen: the Studio's page for a phone, full screen |
 
 **Video and Photo.** Video, the default, keeps frames from ARKit's video stream (1920 × 1440 on an iPhone 15
 Pro, silent, with the same pose and depth): one each time the phone has moved 15 cm or turned 10 degrees since
@@ -202,6 +203,17 @@ Video stops keeping frames below 300 MB free and the bar warns below 1 GB. The c
 is in front and hands what is unsent to the system's background uploader when the app leaves the front; it takes
 it back when the app returns. Add photographs uses the background uploader throughout.
 
+**Results** (`Sources/Results.swift`) is a web view on the paired Studio's `/phone/projects/<id>`, shown
+for a project with a full pass (`has_full_pass`); the Studio has to serve its web UI (`--ui`).
+
+- The certificate: the web view's challenge goes through the same check as the app's requests
+  (`Pin.answer` in `Sources/Pinning.swift`), and never takes a first key: only the pinned one.
+- The token is not in the address. A script that runs before the page's own puts it in the page's storage,
+  for the Studio's origin only, and the page sends it as `Authorization` like the Studio's other pages. The
+  web view's data store is not persistent, so nothing stays on the phone between openings. A custom URL
+  scheme that adds the header natively was not used: it changes the page's origin and every address in it.
+- Navigation stays on the paired Studio's `/phone/` pages and API.
+
 ## Build
 
 Needs Xcode 16 or later. The project has no generated parts: `Recce.xcodeproj` is checked in, with
@@ -233,7 +245,8 @@ xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Sim
 
 **Debug-only launch arguments**, for the simulator: `-pairURL '<recce://pair?…>'` pairs without the system's
 prompt; `-holdSplash` keeps the splash; `-captureIn <project id>` (or `new`) skips the splash and starts a
-run; `-addPhotographs` opens that sheet from the start screen; `-sendFolder <dir>` sends that folder's
+run; `-addPhotographs` opens that sheet from the start screen; `-showProjects` opens the project list and
+`-showResults` the first project's results; `-sendFolder <dir>` sends that folder's
 files to the chosen project; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
 `thumbs/`) through the app's own queue, with each pose turned back into ARKit's convention and the intrinsics
 scaled to the thumbnail (`Sources/ReplayFeeder.swift`); `-endRun` ends the restored run once its queue is empty.
@@ -328,4 +341,6 @@ These need a real device and are checked on the first run:
 - Add video: what the library hands over and how long the copy takes, a multi-GB video sent with the phone
   locked, its length and picture on the tile, a card reader's videos through Files, and the frames count from a
   real Studio;
-- the two hints' thresholds.
+- the two hints' thresholds;
+- Results on a device: the three products' load time and frame rate, the touch gestures, memory with a large
+  splat at full quality, and the pinned certificate over Wi-Fi or the tailnet (checked in the simulator only).

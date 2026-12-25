@@ -187,3 +187,28 @@ def test_a_pass_with_none_relaxed_says_nothing_of_them(tmp_path):
     sheet = _sheet_of(tmp_path, {"images": 9, "models": [{"images": 9}], "relaxed": []}, 10)
     assert "relaxed" not in sheet["registration"]
     assert not any("relaxed" in line for line in sheet["limits"])
+
+
+@pytest.mark.parametrize(
+    ("guarded", "sentence"),
+    [
+        (0, None),
+        (1, "1 photograph was left out because too few points held it."),
+        (3, "3 photographs were left out because too few points held them."),
+    ],
+)
+def test_the_datasheet_says_the_feature_search_and_what_the_guard_left_out(
+    tmp_path, guarded, sentence
+):
+    stats = {"images": 9, "models": [{"images": 9}], "sift": "thorough", "guarded": guarded}
+    sheet = _sheet_of(tmp_path, stats, 10)
+    assert sheet["registration"]["sift"] == "thorough"
+    assert sheet["registration"]["guarded"] == guarded
+    said = [line for line in sheet["limits"] if "too few points" in line]
+    assert said == ([sentence] if sentence else [])
+    assert not any("processor" in line for line in sheet["limits"])
+
+
+def test_the_datasheet_says_when_the_graphics_card_was_not_used_to_look(tmp_path):
+    stats = {"images": 9, "models": [{"images": 9}], "sift": "thorough", "sift_on_cpu": True}
+    assert any("processor" in line for line in _sheet_of(tmp_path, stats, 9)["limits"])

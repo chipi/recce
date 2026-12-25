@@ -543,6 +543,8 @@ export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; 
 
 export type NotImported = { name: string; reason: string };
 export type NotSupported = { name: string; why: string };
+export type SetAsideFile = { id: number; name: string; bytes: number; reason: string; at: string; path: string };
+export type SetAsideView = { items: SetAsideFile[]; count: number; bytes: number };
 
 export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[] };
 
@@ -696,6 +698,11 @@ export const api = {
   discardMove: (id: string) => request<Move>(`/moves/${enc(id)}/discard`, { method: 'POST' }),
   clearStaging: (id: string, ids: string[]) =>
     request<{ removed: number; bytes: number }>(`/storage/staging/clear?catalog=${enc(id)}`, { method: 'POST', body: JSON.stringify({ ids }) }),
+  putAsideStaging: (catalog: string, id: string) =>
+    request<{ put_aside: string }>(`/storage/staging/put-aside?catalog=${enc(catalog)}`, { method: 'POST', body: JSON.stringify({ id }) }),
+  setAside: (project: string) => request<SetAsideView>(`/projects/${enc(project)}/set-aside`),
+  retrySetAside: (project: string, id: number) => request<unknown>(`/projects/${enc(project)}/set-aside/${id}/retry`, { method: 'POST' }),
+  deleteSetAside: (project: string, id: number) => request<unknown>(`/projects/${enc(project)}/set-aside/${id}`, { method: 'DELETE' }),
   finishStaging: (catalog: string, id: string) =>
     request<{ finishing: string }>(`/storage/staging/finish?catalog=${enc(catalog)}`, { method: 'POST', body: JSON.stringify({ id }) }),
   health: (signal?: AbortSignal) => request<{ ok: boolean; version: string }>('/health', { signal }),

@@ -76,7 +76,11 @@ const BEFORE_SWITCH: Move['phase'][] = ['planned', 'copying', 'verifying', 'rena
 
 export const canCancel = (move: Move) => move.running && BEFORE_SWITCH.includes(move.phase);
 /** After the switch the new place is in use: only finishing is left. */
-export const canDiscard = (move: StuckMove) => !move.running && !isOver(move) && !move.switched && move.phase !== 'switched' && move.phase !== 'removing';
+export const canDiscard = (move: StuckMove) =>
+  !move.running &&
+  !isOver(move) &&
+  (move.actions ? move.actions.includes('discard') : !move.switched && move.phase !== 'switched' && move.phase !== 'removing');
+export const canResume = (move: StuckMove) => !move.running && !isOver(move) && (move.actions?.includes('resume') ?? true);
 
 export function progressShare(move: Move): number {
   if (move.phase === 'verifying' || move.phase === 'removing') {
@@ -141,6 +145,8 @@ export type Abandoned = {
   only_there: Named;
   not_taken: Named;
   unlisted: boolean;
+  /** Given up before the switch: the catalog still looks for its files in the old place. */
+  unswitched?: boolean;
 };
 export type StuckMove = Move & {
   /** The pointer names the new place: it cannot be discarded. */
@@ -149,13 +155,29 @@ export type StuckMove = Move & {
   leftover?: string | null;
   late_files?: number;
   abandoned?: Abandoned | null;
+  /** What the Studio would accept now. */
+  actions?: ('cancel' | 'resume' | 'discard' | 'abandon')[];
 };
-export type OldCopies = { move: string; kind: LocationKind; disk: string; files: number; bytes: number };
+export type OldCopies = {
+  move: string;
+  kind: LocationKind;
+  disk: string;
+  cause: 'abandoned' | 'discarded' | 'kept';
+  /** False: a file that differs from what was copied, or cannot be accounted for. */
+  removable: boolean;
+  files: number;
+  bytes: number;
+  paths: string[];
+};
 
-export const canAbandon = (move: StuckMove) => !move.running && !isOver(move) && !!move.switched && !!move.missing?.length;
+export const canAbandon = (move: StuckMove) =>
+  !move.running && !isOver(move) && !!move.missing?.length && (move.actions ? move.actions.includes('abandon') : !!move.switched);
 
 export function missingText(move: StuckMove, disk: string): string {
-  if (!move.switched) return `${disk} is not connected. Nothing has switched yet: Discard puts things back as before.`;
+  if (!move.switched) {
+    const then = canDiscard(move) ? 'Discard puts things back as before.' : 'Connect it to go on, or to put things back.';
+    return `${disk} is not connected. Nothing has switched yet. ${then}`;
+  }
   return `${disk} is not connected. The move has already switched to the new place, so it cannot be discarded.`;
 }
 
@@ -163,6 +185,7 @@ export function missingText(move: StuckMove, disk: string): string {
 export function abandonedText(a: Abandoned): string[] {
   const size = (c: Count) => `${many(c.files, 'file')}, ${formatBytes(c.bytes)}`;
   const out = ['Nothing was deleted.'];
+  if (a.unswitched) out.push('Nothing had switched: the catalog still looks for these files where they were.');
   if (a.kept_old.files) out.push(`Old copies not removed: ${size(a.kept_old)}.`);
   if (a.on_missing.files) out.push(`Old copies that may still be on ${a.disk}: ${size(a.on_missing)}.`);
   if (a.only_there.count) out.push(`Only on the missing disk, and lost unless it returns: ${many(a.only_there.count, 'file')}.`);
@@ -171,8 +194,13 @@ export function abandonedText(a: Abandoned): string[] {
   return out;
 }
 
-export const oldCopiesText = (item: OldCopies) =>
-  `Old copies left from an abandoned move on ${item.disk}: ${many(item.files, 'file')}, ${formatBytes(item.bytes)}`;
+const LEFT: Record<OldCopies['cause'], string> = {
+  abandoned: 'Old copies left from an abandoned move on',
+  discarded: 'Copies a discarded move left on',
+  kept: 'Files a move left as they were, from'
+};
+
+export const oldCopiesText = (item: OldCopies) => `${LEFT[item.cause]} ${item.disk}: ${many(item.files, 'file')}, ${formatBytes(item.bytes)}`;
 
 export const fileName = (path: string) => path.split(/[/\\]/).pop() ?? path;
 

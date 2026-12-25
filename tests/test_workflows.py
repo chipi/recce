@@ -323,3 +323,20 @@ def test_the_dense_and_splat_steps_offer_their_stages_settings():
             assert wf._RANGES[key] == (declared.low, declared.high)
     with pytest.raises(wf.WorkflowError, match="splat_steps"):
         wf.resolve({"steps": {"splat": {"on": True, "settings": {"splat_steps": 10}}}})
+
+
+def test_the_camera_step_offers_the_feature_search_and_every_system_workflow_keeps_the_standard():
+    from recon import stages
+
+    cat = {s["id"]: s for s in wf.catalogue()["steps"]}
+    (sift,) = [x for x in cat["sfm"]["settings"] if x["key"] == "sift"]
+    assert (sift["type"], sift["choices"], sift["default"]) == (
+        "choice", ["standard", "thorough"], "standard",
+    )  # fmt: skip
+    assert tuple(sift["choices"]) == stages.STAGES["sfm/colmap"].params["sift"].choices
+    for workflow in wf.SYSTEM_WORKFLOWS:
+        assert wf.resolve(workflow)["sfm"]["settings"]["sift"] == "standard"
+    chosen = wf.resolve({"steps": {"sfm": {"settings": {"sift": "thorough"}}}})
+    assert chosen["sfm"]["settings"]["sift"] == "thorough"
+    with pytest.raises(wf.WorkflowError, match="sift"):
+        wf.resolve({"steps": {"sfm": {"settings": {"sift": "fast"}}}})

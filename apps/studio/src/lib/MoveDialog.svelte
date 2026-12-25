@@ -5,7 +5,7 @@
   import { api, type LocationKind, type Move, type MoveCheck, type Target } from './api.ts';
   import { reason } from './catalogs.ts';
   import { loadCatalogs } from './catalogs.svelte.ts';
-  import { abandonedText, canAbandon, canCancel, canDiscard, checkText, fileName, isOver, kindLabel, missingText, phaseText, progressShare, progressText, stuck, timeLeft, type StuckMove } from './storage.ts';
+  import { abandonedText, canAbandon, canCancel, canDiscard, canResume, checkText, fileName, isOver, kindLabel, missingText, phaseText, progressShare, progressText, stuck, timeLeft, type StuckMove } from './storage.ts';
   import FolderPicker from './FolderPicker.svelte';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -182,7 +182,7 @@
     <div class="acts">
       {#if move && !over && !move.running}
         {#if canDiscard(move)}<button class="btn" disabled={busy} onclick={() => act(api.discardMove)}>Discard</button>{/if}
-        <button class="btn primary" disabled={busy} onclick={() => act(api.resumeMove)}>Resume</button>
+        {#if canResume(move)}<button class="btn primary" disabled={busy} onclick={() => act(api.resumeMove)}>Resume</button>{/if}
       {:else if move && canCancel(move)}
         <button class="btn" disabled={busy} onclick={() => act(api.cancelMove)}>Cancel the move</button>
       {/if}

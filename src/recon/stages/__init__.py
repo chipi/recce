@@ -25,6 +25,8 @@ CAMERA_MODELS = (
     "FULL_OPENCV", "FOV", "SIMPLE_RADIAL_FISHEYE", "RADIAL_FISHEYE", "THIN_PRISM_FISHEYE",
     "RAD_TAN_THIN_PRISM_FISHEYE",
 )  # fmt: skip
+# How the camera model looks for features: `thorough` pools descriptors over sizes.
+SIFT_SETTINGS = ("standard", "thorough")
 # The fusion's defaults, here and not in recon.surface: a server checks a job's parameters against
 # them and has no Open3D.
 VOXEL_M = 0.02
@@ -240,7 +242,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "8",
+            "9",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
@@ -253,6 +255,7 @@ STAGES: dict[str, Stage] = {
                 "features": Param(int, 100, 50_000),
                 "camera_model": Param(str, choices=CAMERA_MODELS),
                 "match_minutes": Param(int, 1, 720),
+                "sift": Param(str, choices=SIFT_SETTINGS),
             },
         ),
         Stage(
@@ -283,7 +286,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "15",
+            "16",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on
@@ -307,6 +310,7 @@ STAGES: dict[str, Stage] = {
 __all__ = [
     "CAMERA_MODELS",
     "RESTARTED",
+    "SIFT_SETTINGS",
     "STAGES",
     "Param",
     "ParamError",

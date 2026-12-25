@@ -77,6 +77,7 @@ from recon.service import (
     measure_api,
     pass_cameras,
     pending,
+    phone_copies,
     renditions,
     servers,
     servers_api,
@@ -91,7 +92,6 @@ from recon.service import products as products_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
 from recon.service.browse import Places
-from recon.service.calibration import intrinsics_from_exif
 from recon.service.events import EventBus
 from recon.service.fullpass import (
     WORKING_LONG_SIDE,
@@ -114,7 +114,6 @@ from recon.service.importing import (
     TooManyFilesError,
     capture_time,
     default_source_roots,
-    embedded_preview,
     group_runs,
     iso,
     sniff_format,
@@ -156,20 +155,15 @@ MAX_WORKFLOW_BYTES = 1 << 20
 _SKIPPED = {"duplicates": ("duplicate", None), "deleted": ("dropped", library.DELETED_REASON)}
 
 BROKEN_OFF = "the import broke off: import it again from {}"
+# How long until an import that could not be taken up (a move, a disk, another Studio) is tried
+# again.
+RETRY_S = 30.0
+STOPPED_TWICE = "reading it stopped the Studio twice: it was not read again"
+STAGED_CHANGED = "the staged copy changed: it is not what was received"
 
 
 def _after_file(path: Path) -> None:
     """Called between the files of an import; a test stops one here."""
-
-
-def _set_aside(project: Project, run_id: str, path: Path) -> None:
-    """A staged copy that was not taken is kept, as received, in its run's `unreadable` folder:
-    its sender may have nothing else."""
-    folder = project.originals_dir(run_id) / "unreadable"
-    folder.mkdir(parents=True, exist_ok=True)
-    videos.move_file(path, folder / path.name)
-    for made in (folder, folder.parent):
-        flush(made)
 
 
 class _Tally:
@@ -182,13 +176,30 @@ class _Tally:
         names: dict[Path, str],
         staged: bool,
         base: Path | None,
-        aside: list[str],
+        owner: str | None = None,
     ) -> None:
         self.project, self.run_id, self.names = project, run_id, names
-        self.staged, self.base = staged, base
-        self.counts = {"stored": 0, "duplicates": 0, "unreadable": len(aside), "failed": 0}
-        self.listed: dict[str, list[str]] = {"unreadable": list(aside), "failed": []}
+        self.staged, self.base, self.owner = staged, base, owner
+        self.counts = {"stored": 0, "duplicates": 0, "unreadable": 0, "failed": 0}
+        self.listed: dict[str, list[str]] = {"unreadable": [], "failed": []}
         self.unread: list[tuple[Path, str]] = []
+
+    def account_gone(self, gone: list[tuple[Path, str]]) -> None:
+        for path, state in gone:
+            self.gone(path, state)
+
+    def gone(self, path: Path, state: str) -> None:
+        """A file of the import that is no longer staged: where the account finds it."""
+        name = self.names.get(path, path.name)
+        if state == "stored":
+            self.counts["stored"] += 1
+        elif state == "dropped":
+            self.counts["deleted"] = self.counts.get("deleted", 0) + 1
+        elif state == "aside":
+            self.counts["unreadable"] += 1
+            self.listed["unreadable"].append(name)
+        else:
+            self.lost("failed", path, "missing", "its staged copy is gone")
 
     def note(self, path: Path, status: str, sha: str | None = None, why: str | None = None):
         # The path in the folder chosen; a staged copy's own numbered name.
@@ -222,40 +233,46 @@ class _Tally:
     def set_aside(self) -> int:
         """The staged copies that were not taken, out of the staging; how many could not be."""
         stuck = 0
-        for path, _ in self.unread if self.staged else []:
+        for path, why in self.unread if self.staged else []:
+            if not path.is_file():
+                continue
             try:
-                _set_aside(self.project, self.run_id, path)
+                name = self.names.get(path, path.name)
+                pending.set_aside(self.project, self.run_id, path, name, why, self.owner)
             except OSError:
                 log.exception("setting %s aside failed", path)
                 stuck += 1  # so that its staged copy is not removed
         return stuck
 
 
-def _clip_failed(project: Project, run_id: str, job: videos.Job, state: str) -> int:
+def _twin(
+    path: Path, outcome: str, extra_of: tuple, expected: dict[Path, str], counted: set[str]
+) -> tuple[str, tuple]:
+    """The second of two files with one hash is a duplicate, also when a run that is taken up
+    again finds both stored."""
+    if outcome != "stored":
+        return outcome, extra_of
+    sha = expected.get(path) or cs.sha256_file(path)
+    if sha in counted:
+        return "duplicates", (sha, False)
+    counted.add(sha)
+    return outcome, extra_of
+
+
+def _clip_failed(
+    project: Project, run_id: str, job: videos.Job, state: str, owner: str | None
+) -> int:
     """1 when a video's staged copy is still to be dealt with: it failed, or it is refused and
     could not be set aside."""
     if state == "refused" and job.key is None and job.path.is_file():
         try:
-            _set_aside(project, run_id, job.path)
+            said = project.run(run_id)["header"].get("import", {}).get("video", {})
+            why = said.get("reason") or "not a video that can be used"
+            pending.set_aside(project, run_id, job.path, job.name, why, owner)
         except OSError:
             log.exception("setting %s aside failed", job.path)
             return 1
     return int(state == "failed")
-
-
-def _settle_record(project: Project, record: dict, complete: bool, failed: int, stopped: int):
-    """Staged copies go only when every one of them is safely stored or set aside. Until then
-    their record stays, and says whether a start is to take them up again."""
-    try:
-        if complete and not failed and not stopped:
-            staging = project.catalog_layout.where(record["staging"])
-            shutil.rmtree(staging, ignore_errors=True)
-            pending.remove(project, record["id"])
-        else:
-            state = "stopped" if complete and not failed else "failed"
-            pending.save(project, record | {"state": state})
-    except OSError:
-        log.exception("recording the end of the import %s failed", record["id"])
 
 
 def _extras(repaired: int, not_supported: list[dict]) -> dict:
@@ -339,6 +356,7 @@ def _upload_record(
     upload_id: str,
     names: dict[Path, str],
     statuses: dict[Path, str],
+    hashes: dict[Path, str],
     planned: list[dict],
     read: list[dict],
 ) -> dict:
@@ -348,8 +366,10 @@ def _upload_record(
         "kind": "upload",
         "state": "importing",
         "staging": f".uploads/{upload_id}",
+        # As received: what a later read of the staging is compared with.
         "files": [
             {"file": path.name, "name": name, "status": statuses.get(path, "unverified")}
+            | {"sha256": hashes[path], "bytes": path.stat().st_size}
             for path, name in names.items()
         ],
         "runs": [
@@ -694,6 +714,10 @@ def _from_workflow(
     for step in ("dense", "splat"):
         if resolved[step]["on"]:
             params |= {k: v for k, v in resolved[step]["settings"].items() if v is not None}
+    # Only when it says something: a server from before the setting refuses a parameter.
+    sift = resolved["sfm"]["settings"]["sift"]
+    if sift != "standard" and (resolved["dense"]["on"] or resolved["splat"]["on"]):
+        params["sift"] = sift
     return products, params | ({"targets": targets} if targets else {}), resolved
 
 
@@ -855,9 +879,11 @@ def photograph_header(path: Path) -> tuple[str, tuple[int, int]] | None:
             return path.suffix.lower()[1:], renditions.upright_size(path)
         except (decode.DecodeTimeoutError, decode.DecodeCrashError):
             raise
+        except decode.DecodeUnavailableError:
+            raise
         except Exception:  # LibRaw's errors have no common base with OSError
             return None
-    found = decode.call(importing.read_header, path)
+    found = importing.describe(path)
     if found is None:
         return None
     limits.refuse_over(found["pixels"], "the photograph")
@@ -883,12 +909,10 @@ def why_unreadable(path: Path) -> str | None:
     return None if head else "not a photograph that can be read"
 
 
-def _intrinsics(path: Path, data: bytes, size: tuple[int, int]) -> dict | None:
-    """From the file's EXIF, else from the preview a RAW file carries."""
-    k = intrinsics_from_exif(data, size[0], size[1])
-    if k is None and develop.is_raw(path) and (preview := embedded_preview(path)):
-        k = intrinsics_from_exif(preview, size[0], size[1])
-    return k
+def _intrinsics(path: Path) -> dict | None:
+    """From the file's EXIF, else from the preview a RAW file carries; read in the worker."""
+    said = importing.describe(path)
+    return said and said["intrinsics"]
 
 
 def _check_same_maps(project: Project, run_id: str, photo_id: str, extras: dict) -> None:
@@ -1100,6 +1124,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     runtimes_lock = threading.Lock()
     # Held while the open catalog changes and while work that pins it starts.
     switch_lock = threading.RLock()
+    # The catalogs this Studio imports into, and whether it is shutting down.
+    locks = pending.Locks()
+    closing = threading.Event()
     # (project, run) still open when its catalog was left: a capture finishes where it started.
     carried: dict[tuple[str, str], Path] = {}
     studio_bus = EventBus()
@@ -1110,9 +1137,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         spool.start()
+        closing.clear()
         try:
             yield
         finally:
+            closing.set()
+            locks.release()
             spool.stop()
 
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
@@ -1164,6 +1194,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         runtime(project_of(project_id)).drain()
 
     app.state.drain = drain
+    # What the system does to a killed Studio, for the tests that leave one frozen.
+    app.state.die = lambda: (closing.set(), locks.release())
     app.state.runtime = runtime
     app.state.runtimes = runtimes
     app.state.bus = bus
@@ -1322,11 +1354,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, "confirm with the project's exact name")
         if project.running_job():
             raise HTTPException(409, "a full pass is running for this project")
-        with runtimes_lock:
-            rt = runtimes.pop(str(project.path), None)
-        if rt is not None:
-            rt.shutdown()
-        moved = ProjectStore(project.path.parent).remove(project.id)
+        hold_catalog(project.path.parent)
+        with switch_lock:  # no import starts while the folder moves
+            live = runtimes.get(str(project.path))
+            if live is not None and live.import_lock.locked():
+                raise HTTPException(409, "an import is running for this project: let it end")
+            if pending.of_project(project):
+                raise HTTPException(
+                    409,
+                    "an import of this project did not finish: finish it in Settings, or put it"
+                    " aside there, first",
+                )
+            with runtimes_lock:
+                rt = runtimes.pop(str(project.path), None)
+            if rt is not None:
+                rt.shutdown()
+            moved = ProjectStore(project.path.parent).remove(project.id)
         return {"deleted": project.id, "kept_in": str(moved)}
 
     # Scale markers to print (recon.markers): each sheet a fresh pair of IDs, so sheets in one
@@ -1677,7 +1720,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         data, fmt, size = read
         sha = hashlib.sha256(data).hexdigest()
         if sha in mine:  # stored by this run before the import broke off
-            return "stored", _intrinsics(path, data, size), sha
+            return "stored", _intrinsics(path), sha
         if sha in known:
             return "duplicates", None, sha
         if sha in refused:
@@ -1685,7 +1728,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         record: dict = {"source_name": source_name, "taken": iso(capture_time(path)) or ""}
         if source is not None:
             record["video"] = {"sha256": source[0], "frame": source[1]}
-        k = _intrinsics(path, data, size)
+        k = _intrinsics(path)
         if k is not None:
             record["intrinsics"] = k
         else:
@@ -1736,10 +1779,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         source: tuple[str, int] | None,
         status: str,
         mine: frozenset[str],
+        expected: str | None,
     ) -> tuple[str, tuple]:
         """`_import_file`'s outcome with what goes with it: for a file that did not get in, its
-        inventory status and why; else its sha256 and whether it carried a calibration."""
+        inventory status and why; else its sha256 and whether it carried a calibration.
+        `expected` is a staged copy's sha256 as it was received; while such a copy is read its
+        name is noted, for a start to know what the Studio stopped on."""
+        staged = None if expected is None else path.parent
         try:
+            if staged is not None:
+                pending.reading(staged, path.name)
+                if cs.sha256_file(path) != expected:
+                    raise CopyMismatchError(STAGED_CHANGED)
             outcome, k, sha = _import_file(
                 project, rt, run_id, path, name, known, reasons, refused, source, status, mine
             )
@@ -1751,6 +1802,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             # One photograph that cannot be stored does not end the import.
             log.exception("importing %s into %s failed", path, run_id)
             return "failed", ("missing", f"could not be stored: {exc}"[:300])
+        finally:
+            if staged is not None:
+                pending.reading(staged, None)
         if outcome == "unreadable":
             why = reasons.get(name, "not a photograph that can be read")
             return outcome, ("rejected", why)
@@ -1804,15 +1858,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         sources: dict[Path, tuple[str, int]] | None = None,
         statuses: dict[Path, str] | None = None,
         rejected: dict[Path, str] | None = None,
-        aside: list[str] | None = None,
+        gone: list[tuple[Path, str]] | None = None,
+        record: dict | None = None,
     ) -> int:
         """Store one run's photographs and record what became of each file in its header;
         returns how many could not be stored. `rejected` are staged files already found
-        unreadable, with why; `aside` the names of those set aside before a break."""
-        aside, rejected = aside or [], rejected or {}
-        tally = _Tally(project, run_id, names, staging is not None, base, aside)
+        unreadable, with why; `gone` those no longer staged, with where the account finds them."""
+        gone, rejected = gone or [], rejected or {}
+        owner = record.get("owner") if record else None
+        tally = _Tally(project, run_id, names, staging is not None, base, owner)
         counts, listed = tally.counts, tally.listed
-        counts["found"] = len(files) + len(aside)
+        counts["found"] = len(files) + len(gone)
+        tally.account_gone(gone)
+        expected = {staging / f["file"]: f["sha256"] for f in record["files"]} if record else {}
+        counted: set[str] = set()  # twins: the second of one hash is a duplicate
         calibrated = done = 0
         reasons: dict[str, str] = {}  # why a file over a limit was not taken
         mine = frozenset(sha for _, sha, _ in project.photo_keys(run_id))
@@ -1829,8 +1888,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             source = (sources or {}).get(path)
             status = (statuses or {}).get(path, "verified")
             outcome, extra_of = _try_import(
-                project, rt, run_id, path, name, known, reasons, refused, source, status, mine
-            )
+                project, rt, run_id, path, name, known, reasons, refused, source, status, mine,
+                expected.get(path),
+            )  # fmt: skip
+            outcome, extra_of = _twin(path, outcome, extra_of, expected, counted)
             if outcome in listed:
                 tally.lost(outcome, path, *extra_of)
                 return False
@@ -1883,10 +1944,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         return videos.take(project, run_id, job, rt.import_stop, store)
 
+    def _close_runs(project: Project, rt: ProjectRuntime, run_ids: list[str]) -> None:
+        for run_id in run_ids:
+            try:
+                if run_id in project.open_runs():
+                    finish_run(project, rt, project.run(run_id))
+            except Exception:
+                log.exception("ending the import run %s failed", run_id)
+
     def _import_thread(
         project: Project,
         rt: ProjectRuntime,
-        runs: list[tuple[str, list[Path], list[str]]],
+        runs: list[tuple[str, list[Path], list[tuple[Path, str]]]],
         names: dict[Path, str],
         extra: dict,
         staging: Path | None,
@@ -1897,66 +1966,84 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rejected: dict[Path, str],
         record: dict | None,
     ) -> None:
-        ended: set[str] = set()
+        owner = record.get("owner") if record else None
+        # Every run of the import ends here, those with nothing left to do among them.
+        every = [run[0] for run in (*runs, *clips)]
+        if record is not None:
+            every = [g["run_id"] for g in (*record["runs"], *record["clips"])]
         failed = stopped = 0
         complete = False
-
-        def end(run_id: str) -> None:
-            ended.add(run_id)
-            try:
-                finish_run(project, rt, project.run(run_id))
-            except Exception:
-                log.exception("ending the import run %s failed", run_id)
-
         try:
-            known = project.known_hashes()
-            every = [run[0] for run in (*runs, *clips)]
-            for i, (run_id, files, aside) in enumerate(runs):
-                first = extra if i == 0 else {}
-                failed += _import_run(
-                    project, rt, run_id, files, known, names, first, staging, base, refused,
-                    None, statuses, rejected, aside,
-                )  # fmt: skip
-                if run_id != every[-1]:
-                    end(run_id)
-            for run_id, job in clips:
-                state = _import_clip(project, rt, run_id, job, known, refused)
-                failed += _clip_failed(project, run_id, job, state)
-                stopped += state == "cancelled"
-                if run_id != every[-1]:
-                    end(run_id)
-            complete = True
+            with decode.for_import():
+                known = project.known_hashes()
+                for i, (run_id, files, gone) in enumerate(runs):
+                    first = extra if i == 0 else {}
+                    failed += _import_run(
+                        project, rt, run_id, files, known, names, first, staging, base, refused,
+                        None, statuses, rejected, gone, record,
+                    )  # fmt: skip
+                    if run_id != every[-1]:
+                        _close_runs(project, rt, [run_id])
+                for run_id, job in clips:
+                    state = _import_clip(project, rt, run_id, job, known, refused)
+                    failed += _clip_failed(project, run_id, job, state, owner)
+                    stopped += state == "cancelled"
+                    if run_id != every[-1]:
+                        _close_runs(project, rt, [run_id])
+                complete = True
         finally:
+            # In this order, so that a stop between any two leaves a true state: what each run
+            # got is in its header already, the record then goes or says what is left, and a run
+            # found open with its counts written is only ended.
             if record is not None:
-                _settle_record(project, record, complete, failed, stopped)
+                state = "stopped" if complete and stopped and not failed else "failed"
+                try:
+                    pending.settle(project, record, state)
+                except OSError:
+                    log.exception("recording the end of the import %s failed", record["id"])
             # Freed before the last run is marked ended, so a client that sees it end may import
             # again; every run ends whatever happened above, or a client waiting for it waits
             # forever.
             rt.import_lock.release()
-            for run_id, *_ in (*runs, *clips):
-                if run_id not in ended:
-                    end(run_id)
+            _close_runs(project, rt, every)
+        if record is not None:
+            recover_imports()  # the next one of this project that broke off, one at a time
 
     # Imports a quit or a crash left open.
 
     def break_off(project: Project, run_id: str) -> None:
-        """A folder's run that nothing will finish: ended, and said how to complete it."""
+        """A run of an import that nothing will finish: ended, and said how to complete it."""
         run = project.run(run_id)
         header = run["header"]
         said = dict(header.get("import", {}))
-        stored = len(project.photo_keys(run_id))
-        lost = max(said.get("found", 0) - stored, 0)
-        why = BROKEN_OFF.format(header.get("folder") or "where it was read")
-        if video := said.get("video"):
-            said["video"] = video | {"state": "failed", "reason": why}
-        said |= {"stored": stored, "failed": lost, "broken_off": why}
-        said |= {k: said.get(k, 0) for k in ("duplicates", "unreadable")}
-        project.update_run_header(run_id, {"import": said})
-        project.log(f"the import into {run_id} broke off after {stored} photographs; {why}")
+        video = said.get("video")
+        if "stored" in said:  # its counts were written: it only missed being ended
+            if video and video["state"] in ("waiting", "copying", "reading", "storing"):
+                complete = header.get("video", {}).get("complete")
+                said["video"] = video | {"state": "done" if complete else "failed"}
+                project.update_run_header(run_id, {"import": said})
+        else:
+            stored = len(project.photo_keys(run_id))
+            lost = max(said.get("found", 0) - stored, 0)
+            why = BROKEN_OFF.format(header.get("folder") or "where it was read")
+            if video:
+                said["video"] = video | {"state": "failed", "reason": why}
+            said |= {"stored": stored, "failed": lost, "broken_off": why}
+            said |= {k: said.get(k, 0) for k in ("duplicates", "unreadable")}
+            project.update_run_header(run_id, {"import": said})
+            project.log(f"the import into {run_id} broke off after {stored} photographs; {why}")
         finish_run(project, runtime(project), run)
 
-    def resume_upload(project: Project, record: dict) -> bool:
-        """Finish an upload's import from its staged copies; False when there are none left.
+    def hold_catalog(catalog: Path) -> None:
+        if not locks.hold(catalog):
+            raise HTTPException(
+                503,
+                "another Studio has this catalog open for imports: close it there first",
+                headers={"Retry-After": "30"},
+            )
+
+    def resume_upload(project: Project, record: dict, resumed: bool = True) -> bool:
+        """Finish an upload's import from its staged copies; False when it is not taken up.
         Raises 503 while another import runs for the project."""
         # A disk that is out is not staging that is gone: the record waits for it.
         project.catalog_layout.require("caches", write=True)
@@ -1964,26 +2051,66 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt = hold_import(project)
         started = False
         try:
-            if staging.is_dir():
-                _start_recorded(project, rt, record | {"state": "importing"}, staging)
-                started = True
-            else:  # cleared or lost: nothing is left to import from
-                pending.remove(project, record["id"])
+            if resumed:
+                name = pending.was_reading(staging)
+                if name is None:
+                    record["resumes"] = record.get("resumes", 0) + 1
+                    if record["resumes"] > pending.MOST_RESUMES:
+                        pending.save(project, record | {"state": "failed"})
+                        return False
+                for entry in record["files"]:
+                    if entry["file"] == name:
+                        record["resumes"] = 0
+                        entry["attempts"] = entry.get("attempts", 0) + 1
+                        if entry["attempts"] >= pending.MOST_ATTEMPTS:
+                            record["rejected"][name] = STOPPED_TWICE
+                pending.save(project, record)
+                pending.reading(staging, None)
+            _start_recorded(project, rt, record | {"state": "importing"}, staging)
+            started = True
         finally:
             if not started:
                 rt.import_lock.release()
         return started
 
     def _made_run(project: Project, rt: ProjectRuntime, record: dict, group: dict) -> str:
-        """The run a group of a record's files goes into, made now if it has none."""
+        """The run a group of a record's files goes into, made now if it has none. Its id is
+        written down before it exists, so that a stop between the two makes no second run."""
         if group["run_id"] in project.run_ids():
             return group["run_id"]
+        if group["run_id"] is None or group.get("made"):  # none yet, or deleted since
+            group["run_id"], group["made"] = new_id("run"), False
+            pending.save(project, record)
         header = dict(group["header"])
-        group["run_id"] = project.create_run("capture_set", group["device"], header)
+        project.create_run("capture_set", group["device"], header, group["run_id"])
+        group["made"] = True
         pending.save(project, record)
         project.log(f"started run {group['run_id']}; {group['what']}, no pose convention")
         rt.submit_start(group["run_id"], header)
         return group["run_id"]
+
+    def _record_clip(
+        project: Project, record: dict, group: dict, run_id: str, staging: Path, state: str
+    ) -> videos.Job | None:
+        """The video still to be read for a run, if any."""
+        if state in ("stored", "aside", "dropped"):
+            return None
+        path = staging / group["file"]
+        if not path.is_file():
+            path = videos.video_path(project, run_id, group["name"])
+        if not path.is_file():
+            header = project.run(run_id)["header"]
+            why = "its staged copy is gone"
+            said = header.get("import", {}) | {"stored": 0, "failed": 1}
+            said["video"] = said.get("video", {}) | {"state": "failed", "reason": why}
+            project.update_run_header(run_id, {"import": said})
+            entry = inventory.row(group["name"], "video", "missing", reason=why)
+            _note_import(project, run_id, [entry])
+            return None
+        sha = next(f["sha256"] for f in record["files"] if f["file"] == group["file"])
+        return videos.Job(
+            path, group["name"], group["settings"], group["defaults"], None, group["status"], sha
+        )
 
     def _start_recorded(
         project: Project, rt: ProjectRuntime, record: dict, staging: Path
@@ -1994,39 +2121,35 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         names = {staging / f["file"]: f["name"] for f in record["files"]}
         statuses = {staging / f["file"]: f["status"] for f in record["files"]}
         rejected = {staging / name: why for name, why in record["rejected"].items()}
+        first_ids = [g["run_id"] for g in (*record["runs"], *record["clips"]) if g.get("made")]
+        for run_id in first_ids or [record["id"]]:
+            for name in record["rejected"]:
+                pending.adopt_stray(
+                    project, run_id, name, record["rejected"][name], record.get("owner")
+                )
+        found = pending.account(project, record, verify=False)
         runs, clips, answer = [], [], []
+        grouped: set[str] = set()
         for group in record["runs"]:
             run_id = _made_run(project, rt, record, group)
+            grouped |= set(group["files"])
             files = [staging / f for f in group["files"] if (staging / f).is_file()]
-            gone = project.originals_dir(run_id) / "unreadable"
-            aside = [
-                names[staging / f]
-                for f in group["files"]
-                if not (staging / f).is_file() and (gone / f).is_file()
-            ]
-            runs.append((run_id, files, aside))
-            answer.append({"run_id": run_id, "found": len(files) + len(aside), **group["when"]})
+            gone = [(staging / f, found[f]) for f in group["files"] if not (staging / f).is_file()]
+            # One with nothing left staged and all of it counted already is only ended.
+            said = project.run(run_id)["header"].get("import", {})
+            if files or "stored" not in said or any(s == "missing" for _, s in gone):
+                runs.append((run_id, files, gone))
+            answer.append({"run_id": run_id, "found": len(group["files"]), **group["when"]})
         for group in record["clips"]:
             run_id = _made_run(project, rt, record, group)
-            kept = videos.video_path(project, run_id, group["name"])
-            path = staging / group["file"]
-            if project.run(run_id)["header"].get("video", {}).get("complete"):
-                continue
-            if not path.is_file():
-                path = kept
-            if not path.is_file():
-                continue
-            job = videos.Job(
-                path, group["name"], group["settings"], group["defaults"], None, group["status"]
-            )
-            clips.append((run_id, job))
+            grouped.add(group["file"])
+            job = _record_clip(project, record, group, run_id, staging, found[group["file"]])
+            if job is not None:
+                clips.append((run_id, job))
             answer.append({"run_id": run_id, "found": 0, "video": group["name"]})
-        if record["unstored"] and (made := [*record["runs"], *record["clips"]]):
-            _note_import(project, made[0]["run_id"], record["unstored"])
-            record["unstored"] = []
-            pending.save(project, record)
-        since = _deleted(project) - set(record["deleted_then"])
-        refused = set(record["refused"]) | since
+        _keep_refused(project, record, staging, grouped, answer)
+        _receipt(project, record, answer)
+        refused = pending.kept_out(project, record)
         done = (record["extra"], staging, None, refused, clips, statuses, rejected)
         threading.Thread(
             target=_import_thread,
@@ -2036,43 +2159,97 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         ).start()
         return answer
 
+    def _keep_refused(
+        project: Project, record: dict, staging: Path, grouped: set[str], answer: list[dict]
+    ) -> None:
+        """Refused files that no run takes in (videos only, or nothing but refused ones) are set
+        aside before anything else happens; what did not arrive is noted."""
+        under = answer[0]["run_id"] if answer else record["id"]
+        names = {f["file"]: f["name"] for f in record["files"]}
+        for name, why in record["rejected"].items():
+            if name not in grouped and (staging / name).is_file():
+                owner = record.get("owner")
+                pending.set_aside(project, under, staging / name, names[name], why, owner)
+        if record["unstored"]:
+            _note_import(project, under, record["unstored"])
+            record["unstored"] = []
+            pending.save(project, record)
+
+    def _receipt(project: Project, record: dict, answer: list[dict]) -> None:
+        """The finish's answer, from the record that was written in one step before it."""
+        if (reply := record.get("reply")) is None:
+            return
+        said = reply | {"run_id": answer[0]["run_id"] if answer else None}
+        said |= {"photos": sum(r["found"] for r in answer), "runs": answer}
+        integrity.save_finished(project.path.parent, record["id"], project.id, said, clock)
+
+    retry_lock = threading.Lock()
+    retries: list[threading.Timer] = []
+
+    def retry_later() -> None:
+        with retry_lock:
+            if retries or closing.is_set():
+                return
+
+            def again() -> None:
+                with retry_lock:
+                    retries.clear()
+                if not closing.is_set():
+                    recover_imports()
+
+            retries.append(threading.Timer(RETRY_S, again))
+            retries[0].daemon = True
+            retries[0].start()
+
     def recover_imports() -> None:
         """Takes up every import a quit or a crash left: an upload's is finished from its staged
-        copies, any other open run of an import is ended as broken off."""
+        copies, any other open run of an import is ended as broken off. A catalog a move is
+        not over in, or that another Studio has, is left alone and looked at again later."""
+        waiting = False
         for catalog in catalogs.all():
-            if not catalog.path.is_dir() or quiet.blocked(catalog.path):
-                continue
             try:
+                if not catalog.path.is_dir():
+                    continue
+                if quiet.blocked(catalog.path) or moves.unfinished_in(catalog.path):
+                    waiting = True
+                    continue
                 projects = ProjectStore(catalog.path, create=False).list()
+                # One with no project has nothing to take up, and stays as the person left it.
+                if projects and not locks.hold(catalog.path):
+                    waiting = True
+                    continue
             except Exception:
                 log.exception("looking for unfinished imports in %s failed", catalog.path)
+                waiting = True
                 continue
             for project in projects:
                 try:
                     _recover(project)
                 except Exception:  # one broken project does not stop the rest
                     log.exception("recovering the imports of %s failed", project.name)
+                    waiting = True
+        if waiting:
+            retry_later()
 
     def _recover(project: Project) -> None:
-        live = runtimes.get(str(project.path))
-        if live is not None and live.import_lock.locked():
-            return
-        records = pending.of_project(project)
-        left = [
-            run_id for run_id in project.open_runs() if "import" in project.run(run_id)["header"]
-        ]
-        resumed: set[str] = set()
-        for record in records:
-            if record["state"] != "importing":
-                continue
-            runs = {g["run_id"] for g in (*record["runs"], *record["clips"])}
-            project.log(f"finishing the import of {record['id']}, which broke off")
-            if resume_upload(project, record):
-                resumed = runs
-                break  # one import of a project at a time
-        for run_id in left:
-            if run_id not in resumed:
+        with switch_lock:
+            live = runtimes.get(str(project.path))
+            if live is not None and live.import_lock.locked():
+                return
+            records = pending.of_project(project)
+            waiting = [r for r in records if r["state"] == "importing"]
+            theirs = {g["run_id"] for r in waiting for g in (*r["runs"], *r["clips"])}
+            left = [
+                run_id
+                for run_id in project.open_runs()
+                if run_id not in theirs and "import" in project.run(run_id)["header"]
+            ]
+            for run_id in left:
                 break_off(project, run_id)
+            for record in waiting:
+                project.log(f"finishing the import of {record['id']}, which broke off")
+                if resume_upload(project, record):
+                    break  # one import of a project at a time; its end takes up the next
 
     def chosen_folder(body: ImportBody) -> tuple[browse.Root, Path]:
         """The folder an import asks for, when the Studio may read it."""
@@ -2094,6 +2271,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def hold_import(project: Project) -> ProjectRuntime:
         """The project's one import, taken; whoever takes it releases it."""
         project.layout.require("originals", write=True)
+        hold_catalog(project.path.parent)
         with switch_lock:
             rt = runtime(project)
             if not rt.import_lock.acquire(blocking=False):
@@ -2159,9 +2337,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             found = [p for p in found if p not in repaired]
             stills = [p for p in found if not video_mod.is_video(p)]
             moving = [p for p in found if video_mod.is_video(p)]
-            sorted_ = adding.sort_files(
-                project, stills, body.include_deleted, why_unreadable, limit=MAX_IMPORT_PHOTOS
-            )
+            with decode.for_import():
+                sorted_ = adding.sort_files(
+                    project, stills, body.include_deleted, why_unreadable, limit=MAX_IMPORT_PHOTOS
+                )
             clips = videos.sort_videos(project, moving, body.include_deleted)
             files, left = sorted_.add, sorted_.left
             unread = adding.Sorted(unreadable=[*sorted_.unreadable, *clips.unreadable])
@@ -2220,13 +2399,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         clips: list[videos.Job] | None = None,
         statuses: dict[Path, str] | None = None,
         rejected: dict[Path, str] | None = None,
-        upload_id: str | None = None,
+        upload: dict | None = None,
     ) -> dict:
         """Runs for these files, grouped by capture session, imported on a thread. `staging` is a
         folder of uploaded copies, removed when all of them are in; `names` their own names.
         `riders` join the run of the file they are listed under, or the first run: they are
-        recorded, and make no run of their own. An upload's plan is on disk before this returns.
-        Called with the project's import held, which this releases."""
+        recorded, and make no run of their own. `upload` is what an upload's record adds: its
+        id, the hashes received, its owner and what to answer. That record, with the receipt of
+        the finish, is on disk before this returns. Called with the project's import held, which
+        this releases."""
         names, rejected = names or {}, rejected or {}
         try:
             groups = group_runs(
@@ -2244,7 +2425,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             planned = _planned_stills(groups, origin, chosen, device)
             read = _planned_clips(clips or [], origin, chosen, {} if planned else dict(extra or {}))
             if staging is not None:
-                record = _upload_record(upload_id, names, statuses or {}, planned, read) | {
+                record = _upload_record(
+                    upload["id"], names, statuses or {}, upload["hashes"], planned, read
+                ) | {
+                    "owner": upload["owner"],
+                    "reply": upload["reply"],
+                    "replaces": upload.get("replaces"),
                     "extra": extra or {},
                     "unstored": unstored or [],
                     "refused": sorted(refused or ()),
@@ -2342,6 +2528,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if count is not None and count > limits.PHOTOGRAPHS:
             raise HTTPException(422, f"an upload holds at most {limits.PHOTOGRAPHS} photographs")
         upload_id = new_id("upl")
+        hold_catalog(project.path.parent)
         project.layout.require("originals", write=True)
         project.catalog_layout.require("caches", write=True)
         folder = project.catalog_layout.where(f".uploads/{upload_id}")
@@ -2434,17 +2621,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         free = shutil.disk_usage(entry["folder"]).free
         if originals := shared.location("originals"):
             free = min(free, shutil.disk_usage(originals).free)
+        aside = sum(
+            row["bytes"]
+            for row in pending.set_aside_rows(Project(entry["path"]))
+            if row["owner"] == entry["owner"]
+        )
         with uploads_lock:
             if entry["closed"]:
                 raise closed()
-            # Every upload of this sender has to fit again when it is imported.
+            # Every upload of this sender has to fit again when it is imported, beside what of
+            # theirs is set aside.
             staged = sum(u["bytes"] for u in uploads.values() if u["owner"] == entry["owner"])
-            if staged + size > free - limits.FREE_RESERVE_BYTES:
+            if staged + aside + size > free - limits.FREE_RESERVE_BYTES:
                 raise HTTPException(507, "the Studio's disk is too full for this upload")
             entry["touched"] = time.monotonic()
             if len(entry["files"]) >= MAX_IMPORT_PHOTOS:
                 raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
             entry["staged"] += 1
+            entry["bytes"] += size  # taken now, set right when the file is staged
             return entry["staged"]
 
     def take_upload(
@@ -2462,7 +2656,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         if wrong := _not_taken(name, file.size, moving):
             raise refuse(*wrong)
-        number = reserve(entry, file.size or 0)
+        promised = file.size or 0
+        number = reserve(entry, promised)
+        try:
+            return keep_staged(entry, file, name, number, index, said, refusal_key)
+        finally:
+            with uploads_lock:
+                entry["bytes"] -= promised
+
+    def keep_staged(
+        entry: dict,
+        file: UploadFile,
+        name: str,
+        number: int,
+        index: int | None,
+        said: str | None,
+        refusal_key: tuple,
+    ) -> dict:
         # Numbered: two cameras both have a DSC_0001. The end of a long name keeps its suffix.
         target = entry["folder"] / _staged_name(number, name)
         sha, size = stage_in(entry, file.file, target)
@@ -2528,6 +2738,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with entry["finishing"] if entry else nullcontext():
             folders = [c.path for c in catalogs.all()]
             done = integrity.load_finished(folders, upload_id, project_id, clock)
+            if done is None and entry is None:
+                # A stop between the record and the receipt: the record says the same.
+                recorded = pending.find(folders, project_id, upload_id)
+                done = recorded and recorded.get("reply")
+                if done is not None:
+                    done = done | {"run_id": None, "photos": 0, "runs": []}
             if done:
                 may_use(done.pop("owner", None), request)
                 return done
@@ -2547,7 +2763,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         bad = {}
         for key, (path, name, _, _) in held.items():
             check = videos.why_unreadable if video_mod.is_video(name) else why_unreadable
-            why = check(path)
+            try:
+                with decode.for_import():
+                    why = check(path)
+            except decode.DecodeUnavailableError as exc:
+                raise HTTPException(
+                    503, f"the files cannot be checked now: {exc}", headers={"Retry-After": "10"}
+                ) from exc
             if why:
                 bad[key] = (name, why)
         return bad
@@ -2585,16 +2807,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if files:
             flush_to_drive(files[0])
 
-    def keep_refused(
-        project: Project, upload_id: str, rejected: dict[Path, str], unstored: list[dict]
-    ) -> None:
-        """An upload that made no run: what was refused is set aside under the upload's id."""
-        rows = list(unstored)
-        for path, why in rejected.items():
-            _set_aside(project, upload_id, path)
-            rows.append(inventory.row(f"unreadable/{path.name}", "image", "rejected", reason=why))
-        if rows:
-            _note_import(project, upload_id, rows)
+    def _left_out(project: Project, good: dict, skipped: dict, taken: set[Path]) -> set[str]:
+        """The hashes of what a browser's upload leaves out as deleted earlier."""
+        if not skipped["deleted"]:
+            return set()
+        return {v[2] for v in good.values() if v[0] not in taken} - project.known_hashes()
+
+    def _nothing_to_import(project: Project, staging: Path, record: dict) -> None:
+        """The same record, and the same one place that lets the staging go once every file is
+        accounted for."""
+        pending.save(project, record)
+        _keep_refused(project, record, staging, set(), [])
+        _receipt(project, record, [])
+        pending.settle(project, record, "failed")
 
     def finish_staged(project_id: str, upload_id: str, partial: bool, only_new: bool) -> dict:
         entry = upload_of(project_id, upload_id)
@@ -2614,62 +2839,71 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         # sends is taken, deleted earlier or not.
         names = {path: name for path, name, _, _ in held.values()}
         statuses = {path: status for path, _, _, status in held.values()}
+        hashes = {path: sha for path, _, sha, _ in held.values()}
         rejected = {held[key][0]: why for key, (_, why) in bad.items()}
         rt = hold_import(project)
         skipped, files, riders, started = {}, [], None, False
         try:
             flush_staged(entry["folder"], list(names))
             repaired = adding.repair(project, *zip_hashes(good))
-            for path in repaired:
-                path.unlink(missing_ok=True)
             good = {k: v for k, v in good.items() if v[0] not in repaired}
             files = sorted(v[0] for v in good.values())
+            left_out: set[str] = set()
             if only_new:
                 skipped, files, riders, refused_videos = sort_staged(project, good)
                 unstored += refused_videos
                 unread = skipped["not_imported_files"]
                 unread += [{"name": name, "reason": why} for name, why in bad.values()]
                 skipped["unreadable"] += len(bad)
+                left_out = _left_out(project, good, skipped, {*files, *_all(riders)})
             elif bad:
                 skipped = {
                     "unreadable": len(bad),
                     "not_imported_files": [{"name": n, "reason": w} for n, w in bad.values()],
                 }
+            reply = {
+                **skipped,
+                "missing": missing,
+                "refused": sorted(name for name, _ in (refused | bad).values())[:MAX_LISTED],
+                **_extras(len(repaired), []),
+                "items": items,
+                "owner": entry["owner"],
+            }
+            upload = {"id": upload_id, "owner": entry["owner"], "hashes": hashes, "reply": reply}
             if files:
                 started = True
                 stills = [p for p in files if not video_mod.is_video(names[p])]
                 moving = [p for p in files if video_mod.is_video(names[p])]
                 extra_riders = dict(riders or {})
-                extra_riders[None] = [*extra_riders.get(None, []), *sorted(rejected)]
-                kept = [*files, *_all(extra_riders)]
+                if stills:
+                    extra_riders[None] = [*extra_riders.get(None, []), *sorted(rejected)]
                 jobs = jobs_for(project, entry["workflow"], moving, names, staged=True)
                 for job in jobs:
                     job.status = statuses[job.path]
                 made = begin_import(
                     project, rt, stills, entry["workflow"], {"source": "upload"},
-                    device=entry["device"], staging=entry["folder"],
-                    names={p: names[p] for p in kept}, unstored=unstored, riders=extra_riders,
-                    clips=jobs, statuses=statuses, rejected=rejected, upload_id=upload_id,
+                    device=entry["device"], staging=entry["folder"], names=names,
+                    unstored=unstored, riders=extra_riders, clips=jobs, statuses=statuses,
+                    rejected=rejected, refused=left_out, upload=upload,
                 )  # fmt: skip
             else:
                 made = {"run_id": None, "runs": []}
-                keep_refused(project, upload_id, rejected, unstored)
-                shutil.rmtree(entry["folder"], ignore_errors=True)
+                record = _upload_record(upload_id, names, statuses, hashes, [], []) | {
+                    "extra": {},
+                    "owner": entry["owner"],
+                    "reply": reply,
+                    "unstored": unstored,
+                    "refused": sorted(left_out),
+                    "rejected": {p.name: why for p, why in rejected.items()},
+                    "deleted_then": sorted(_deleted(project)),
+                }
+                _nothing_to_import(project, entry["folder"], record)
         finally:
             if not started:
                 rt.import_lock.release()
-        answer = {
-            **skipped,
-            "run_id": made["run_id"],
-            "photos": sum(r["found"] for r in made["runs"]),
-            "runs": made["runs"],
-            "missing": missing,
-            "refused": sorted(name for name, _ in (refused | bad).values())[:MAX_LISTED],
-            **_extras(len(repaired), []),
-            "items": items,
-        }
-        kept = answer | {"owner": entry["owner"]}
-        integrity.save_finished(entry["path"].parent, upload_id, project.id, kept, clock)
+        answer = {k: v for k, v in reply.items() if k != "owner"}
+        answer |= {"run_id": made["run_id"], "runs": made["runs"]}
+        answer["photos"] = sum(r["found"] for r in made["runs"])
         with uploads_lock:
             uploads.pop(upload_id, None)
         return answer
@@ -2692,11 +2926,25 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # What arrived whole (RFC-0022 section 3), and whether it still is.
 
     @protected.get("/projects/{project_id}/runs/{run_id}/inventory")
-    def run_inventory(project_id: str, run_id: str, items: bool = True) -> dict:
+    def run_inventory(project_id: str, run_id: str, request: Request, items: bool = True) -> dict:
         project = capture_project(project_id, run_id)
         run = run_of(project, run_id)
         with project.db() as conn:
             found = inventory.items(conn, ("run", "import"), run_id)
+        token = bearer(request)
+        if not auth.is_launch(token):
+            # What was set aside is named after its sender's files: only its sender's to see.
+            mine = hashlib.sha256(str(token).encode()).hexdigest()
+            theirs = {
+                (row["run_id"], row["file"])
+                for row in pending.set_aside_rows(project)
+                if row["owner"] == mine
+            }
+            found = [
+                i
+                for i in found
+                if not i["id"].startswith("unreadable/") or (run_id, i["id"]) in theirs
+            ]
         return integrity.report(inventory.scope_of(run["header"]), run_id, found, items)
 
     @protected.get("/projects/{project_id}/jobs/{job_id}/inventory")
@@ -2734,6 +2982,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             try:
                 found = inventory.verify_files(project, progress)
                 inventory.record_verification(project, found)
+                if aside := pending.check_set_aside(project):
+                    found["set_aside"] = aside
                 bad = len(found["mismatch"]) + len(found["missing"])
                 project.log(f"checked {found['checked']} stored files: {bad} wrong or gone")
                 answer.update(found)
@@ -2754,6 +3004,104 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield json.dumps(answer)
 
         return StreamingResponse(body(), media_type="application/json")
+
+    def aside_row(project: Project, item: int) -> dict:
+        for row in pending.set_aside_rows(project):
+            if row["id"] == item and pending.set_aside_path(project, row).is_file():
+                return row
+        raise HTTPException(404, "no such file")
+
+    @protected.get("/projects/{project_id}/set-aside", dependencies=owner)
+    def set_aside_list(project_id: str) -> dict:
+        found = pending.set_aside_view(project_of(project_id))
+        return {"items": found, "count": len(found), "bytes": sum(i["bytes"] for i in found)}
+
+    @protected.delete("/projects/{project_id}/set-aside/{item}", dependencies=owner)
+    def set_aside_delete(project_id: str, item: int) -> dict:
+        project = project_of(project_id)
+        row = aside_row(project, item)
+        pending.forget_set_aside(project, row, delete_file=True)
+        project.log(f"deleted {row['name']}, which could not be read")
+        return {"ok": True}
+
+    @protected.post("/projects/{project_id}/set-aside/{item}/retry", dependencies=owner)
+    def set_aside_retry(project_id: str, item: int) -> dict:
+        """Imports a file that could not be read, as it is now: a copy of it is staged and goes
+        the way of any upload; the set-aside one goes when it is stored."""
+        project = project_of(project_id)
+        row = aside_row(project, item)
+        source = pending.set_aside_path(project, row)
+        moving = video_mod.is_video(row["name"])
+        check = videos.why_unreadable if moving else why_unreadable
+        if why := check(source):
+            raise HTTPException(422, why)
+        upload_id = new_id("upl")
+        rt = hold_import(project)
+        started = False
+        try:
+            folder = project.catalog_layout.where(f".uploads/{upload_id}")
+            folder.mkdir(parents=True)
+            path = folder / source.name
+            shutil.copyfile(source, path)
+            flush(path)
+            sha = cs.sha256_file(path)
+            names = {path: row["name"]}
+            jobs = jobs_for(project, None, [path], names, staged=True) if moving else []
+            for job in jobs:
+                job.status = "unverified"
+            upload = {"id": upload_id, "owner": row["owner"], "hashes": {path: sha}}
+            upload |= {"reply": None, "replaces": row["id"]}
+            started = True
+            made = begin_import(
+                project, rt, [] if moving else [path], None, {"source": "upload"},
+                device="retry", staging=folder, names=names, clips=jobs,
+                statuses={path: "unverified"}, upload=upload,
+            )  # fmt: skip
+        finally:
+            if not started:
+                rt.import_lock.release()
+        return made
+
+    def put_aside(catalog: Path, upload_id: str) -> bool:
+        """ "Put aside" on an unfinished import: nothing more is imported, and every file of it
+        that is not stored is kept with what could not be read. False when nothing records it."""
+        found = pending.uploads_of(catalog).get(upload_id)
+        if found is None:
+            return False
+        project, record = found
+        if project.path.parent != catalog:
+            raise HTTPException(409, "its project was deleted: restore it first")
+        rt = hold_import(project)
+        try:
+            staging = project.catalog_layout.where(record["staging"])
+            under = next(
+                (g["run_id"] for g in (*record["runs"], *record["clips"]) if g.get("made")),
+                upload_id,
+            )
+            why = "put aside: its import was not finished"
+            names = {f["file"]: f["name"] for f in record["files"]}
+            state = pending.account(project, record)
+            for name, where in state.items():
+                if where in ("staged", "changed"):
+                    pending.set_aside(
+                        project, under, staging / name, names[name], why, record.get("owner")
+                    )
+            for group in record["clips"]:
+                kept = videos.video_path(project, group["run_id"] or under, group["name"])
+                if state[group["file"]] == "missing" and kept.is_file():
+                    pending.set_aside(project, under, kept, group["name"], why, record.get("owner"))
+            for run_id in project.open_runs():
+                if run_id in {g["run_id"] for g in (*record["runs"], *record["clips"])}:
+                    break_off(project, run_id)
+            pending.remove(project, upload_id)
+            if staging.is_dir() and not [
+                p for p in staging.iterdir() if p.suffix != ".part" and p.name != ".reading"
+            ]:
+                shutil.rmtree(staging)
+            project.log(f"put aside the unfinished import {upload_id}")
+        finally:
+            rt.import_lock.release()
+        return True
 
     @protected.get("/projects/{project_id}/preview")
     def preview(project_id: str) -> dict:
@@ -3520,13 +3868,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with switch_lock:
             folder = catalogs.get(catalog_id).path
             if moves.running(catalog_id) or moves.open_of(catalog_id):
-                raise CatalogError("a move of this catalog is not over: resume or discard it first")
+                # A catalog whose folder is gone may leave the list: nothing of it is touched.
+                if moves.running(catalog_id) or delete_files or folder.is_dir():
+                    why = "a move of this catalog is not over: resume or discard it first"
+                    raise CatalogError(why)
+                moves.forget(catalog_id)
             with runtimes_lock:
                 inside = {k: rt for k, rt in runtimes.items() if rt.project.path.parent == folder}
             if delete_files and any(rt.import_lock.locked() for rt in inside.values()):
                 raise CatalogError("an import is still running in this catalog")
             if catalog_id != catalogs.open_id:  # remove() refuses the open one itself
                 check_idle(folder, delete_files)
+            locks.release(folder)
             gone = catalogs.remove(catalog_id, delete_files, confirm)
             if not delete_files:
                 return gone
@@ -3618,6 +3971,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def move_stop(folder: Path, move_id: str) -> None:
         """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        locks.release(folder)
         for path, thread in list(closing_now):
             if inside(folder, path):
                 thread.join()
@@ -3647,6 +4001,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 store.current = ProjectStore(catalogs.open.path, create=False)
                 spool.point()
                 studio_bus.publish("studio", "catalog_opened", open_catalog_id())
+        retry_later()  # what the move held up
 
     def finish_left(catalog: Path, upload_id: str) -> bool:
         """ "Finish importing" on a left-over upload; False when no record names it."""
@@ -3654,7 +4009,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             found = pending.uploads_of(catalog).get(upload_id)
             if found is None:
                 return False
-            resume_upload(*found)
+            resume_upload(*found, resumed=False)
             return True
 
     def claim_upload(upload_id: str) -> bool:
@@ -3676,6 +4031,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         claim=claim_upload,
         lock=switch_lock,
         finish=finish_left,
+        put_aside=put_aside,
     )
     catalogs_api.add_routes(
         protected, catalogs, open_catalog, remove_catalog, require_owner, moves, staging
@@ -3685,6 +4041,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
+    phone_copies.add_routes(protected, project_of, runtime)
     setup_api.add_routes(
         protected,
         catalogs,

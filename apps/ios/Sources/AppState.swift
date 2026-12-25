@@ -99,6 +99,12 @@ final class AppState: ObservableObject {
         return StudioClient(base: base, token: token, session: session)
     }
 
+    /// Where a project's results page is read from, with what the web view needs to read it.
+    var resultsSite: ResultsSite? {
+        guard let token, let base = client?.base else { return nil }
+        return ResultsSite(apiBase: base, token: token, pin: pinning.pin)
+    }
+
     private func persist() {
         if let run, let data = try? JSONEncoder().encode(run) {
             UserDefaults.standard.set(data, forKey: Prefs.runKey)

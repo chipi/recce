@@ -14,6 +14,7 @@ from pathlib import Path
 
 from recon import develop, limits
 from recon.project.store import atomic_write, new_id, now_iso
+from recon.stages import SIFT_SETTINGS
 
 MAX_NAME_CHARS = 200
 MAX_DESCRIPTION_CHARS = 2000
@@ -49,6 +50,13 @@ _DEVELOP = (
 )  # fmt: skip
 _PAIRS = (
     {"key": "pairs", "label": "Pairs", "type": "choice", "choices": ["auto"], "default": "auto"},
+    {
+        "key": "sift",
+        "label": "Feature search",
+        "type": "choice",
+        "choices": list(SIFT_SETTINGS),
+        "default": "standard",
+    },
 )
 _CONFIDENCE = (
     {"key": "min_confidence", "label": "Lowest depth confidence", "type": "number", "default": 1},

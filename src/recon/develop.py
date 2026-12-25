@@ -417,6 +417,10 @@ def linear(
         else:
             options["user_wb"] = [float(v) for v in (wb[0], wb[1], wb[2], wb[1])]
         return _postprocess(path, options)
+    from recon import decode, limits
+
+    if path.suffix.lower() in limits.HEIF_SUFFIXES:
+        return _SRGB_TO_LINEAR16[decode.call(decode.heif_rgb, path, upright)]
     with Image.open(path) as im:
         srgb = np.asarray((ImageOps.exif_transpose(im) if upright else im).convert("RGB"))
     return _SRGB_TO_LINEAR16[srgb]

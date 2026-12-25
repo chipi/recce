@@ -37,6 +37,8 @@ class Staging:
     lock: AbstractContextManager
     # Takes up the import of an upload's staged copies; False when nothing records it.
     finish: Callable[[Path, str], bool]
+    # Keeps an unfinished import's files as they are and ends it; False when nothing records it.
+    put_aside: Callable[[Path, str], bool]
 
 
 class Target(BaseModel):
@@ -180,9 +182,17 @@ def _staged(catalog: Path, studio: Staging) -> Iterator[tuple[str, str, Path]]:
             yield f"caches:.uploads/{entry.name}", kind, entry
         elif entry.name.startswith("video-"):
             yield f"caches:.uploads/{entry.name}", "video", entry
+    if not importing:
+        yield from _unstaged(root / ".uploads", unfinished.keys() - live)
     for entry in _children(root / ".exports"):
         if time.time() - _newest(entry) > EXPORT_AGE_S:
             yield f"caches:.exports/{entry.name}", "export", entry
+
+
+def _unstaged(folder: Path, records: set[str]) -> Iterator[tuple[str, str, Path]]:
+    """The unfinished imports whose staging is gone."""
+    for upload_id in records - {p.name for p in _children(folder)}:
+        yield f"caches:.uploads/{upload_id}", "pending", folder / upload_id
 
 
 def _leftovers(catalog: Path, studio: Staging) -> Iterator[tuple[str, str, Path]]:
@@ -209,9 +219,12 @@ def abandoned(catalog: Path, studio: Staging) -> list[dict]:
     out = []
     for item, kind, path in found:
         try:
-            at = datetime.fromtimestamp(_newest(path), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            there = os.path.lexists(path)
+            newest = _newest(path) if there else time.time()
+            at = datetime.fromtimestamp(newest, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            size = home._size(path) if there else 0
             out.append(
-                {"id": item, "kind": kind, "name": path.name, "bytes": home._size(path), "at": at}
+                {"id": item, "kind": kind, "name": path.name, "bytes": size, "at": at}
                 | {"path": path}
             )
         except OSError:  # gone since it was listed
@@ -341,6 +354,16 @@ def add_routes(  # noqa: C901 - a route table
             if body.id not in listed or not studio.finish(found.path, listed[body.id]["name"]):
                 raise HTTPException(404, "there is no unfinished import of that")
             return {"finishing": body.id}
+
+    @router.post("/storage/staging/put-aside", dependencies=owner)
+    def staging_put_aside(body: FinishBody, catalog: str | None = None) -> dict:
+        with move_errors():
+            found = catalogs.get(catalog or catalogs.open_id)
+            still(found.id)
+            listed = {i["id"]: i for i in abandoned(found.path, studio) if i["kind"] == "pending"}
+            if body.id not in listed or not studio.put_aside(found.path, listed[body.id]["name"]):
+                raise HTTPException(404, "there is no unfinished import of that")
+            return {"put_aside": body.id}
 
     @router.post("/storage/staging/clear", dependencies=owner)
     def staging_clear(body: ClearBody, catalog: str | None = None) -> dict:

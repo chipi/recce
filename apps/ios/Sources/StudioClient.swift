@@ -51,6 +51,7 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
     var updatedAt: String? = nil
     var archived: Bool? = nil
     var tags: [String]? = nil
+    var hasFullPass: Bool? = nil
 
     /// Most recently changed first, archived ones left out: what the picker offers first.
     static func recent(_ all: [ProjectSummary], count: Int = 4) -> [ProjectSummary] {

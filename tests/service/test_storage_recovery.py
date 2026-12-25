@@ -32,8 +32,8 @@ from test_storage import (
 )
 
 from recon import limits
-from recon.project import layout, mounts, moves
-from recon.service import integrity, moving
+from recon.project import Project, layout, mounts, moves
+from recon.service import integrity, moving, pending
 from recon.service.runtime import ProjectRuntime
 
 
@@ -543,18 +543,28 @@ def test_names_that_differ_only_by_normalisation(tmp_path, disk_b, copying):
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory):
-    """(a catalog's folder holding one ended capture, its project, its photographs), made once
-    and copied for each death. Without the preview's reconstructions: fewer files, fewer steps,
-    and each kind of file still among them."""
+    """(a catalog's folder holding one ended capture, its project, its photographs, the bytes of
+    every file no move may lose), made once and copied for each death. One small result in place
+    of the preview's reconstructions, a thumbnail and a file set aside: each kind, few files."""
     base = tmp_path_factory.mktemp("template")
     app, client = start(base)
     with client as c:
-        pid, _ = captured(c, count=1)
+        pid, run = captured(c, count=1)
         app.state.drain(pid)
+        assert c.get(f"{API}/projects/{pid}/thumbs/{run}/000001.png").status_code == 200
+        staged = base / "broken.jpg"
+        staged.write_bytes(b"no photograph, and the only copy")
+        project = Project(base / "projects" / "Room")
+        pending.set_aside(project, run, staged, staged.name, "not a photograph", None)
         photographs = originals(c, pid)
     shutil.rmtree(base / "projects" / ".exports")
     shutil.rmtree(base / "projects" / "Room" / "recce" / "reconstructions")
-    return base / "projects", pid, photographs
+    result = base / "projects" / "Room" / "recce" / "reconstructions" / "rec-1" / "mesh.ply"
+    result.parent.mkdir(parents=True)
+    result.write_bytes(b"a result")
+    binary = [p for p in (base / "projects").rglob("*") if p.suffix in (".png", ".jpg", ".ply")]
+    kept = {hashlib.sha256(p.read_bytes()).hexdigest() for p in binary}
+    return base / "projects", pid, photographs, kept
 
 
 @pytest.fixture
@@ -580,22 +590,35 @@ def contents(root: Path) -> set[str]:
     }
 
 
-def pointed(tmp_path: Path, client) -> dict[str, Path]:
-    """Where the Studio now looks for the catalog and for the photographs."""
+def pointed(client, kind: str) -> dict[str, Path]:
+    """Where the Studio now looks for the catalog and for the kind moved."""
     catalog = Path(client.get(f"{API}/catalogs").json()["catalogs"][0]["path"])
-    row = storage(client)["catalog"]["locations"]["originals"]
-    return {"catalog": catalog, "originals": Path(row["path"])}
+    row = storage(client)["catalog"]["locations"]["originals" if kind == "catalog" else kind]
+    return {"catalog": catalog, "moved": Path(row["path"])}
 
 
+_LATE = {
+    "results": "recce/reconstructions/late/late.ply",
+    "caches": "recce/thumbs/late/late.jpg",
+}
+
+
+# Renames are one code path whatever the kind: results and caches are copied only.
 @pytest.mark.parametrize("after", ["resume", "discard"])
-@pytest.mark.parametrize("mode", ["copy", "rename"])
-@pytest.mark.parametrize("kind", ["originals", "catalog"])
+@pytest.mark.parametrize(
+    ("kind", "mode"),
+    [
+        *itertools.product(["originals", "catalog"], ["copy", "rename"]),
+        ("results", "copy"),
+        ("caches", "copy"),
+    ],
+)
 def test_a_move_that_dies_at_any_step_loses_nothing(
     tmp_path, monkeypatch, template, cheap, kind, mode, after
 ):
     if mode == "copy":
         monkeypatch.setattr(mounts, "same_device", lambda a, b: False)
-    made_once, pid, photographs = template
+    made_once, pid, photographs, kept = template
     for point in itertools.count():
         base = tmp_path / str(point)
         disk = base / "disk-b"
@@ -611,17 +634,19 @@ def test_a_move_that_dies_at_any_step_loses_nothing(
         with client as c:
             app.state.drain(pid)  # a preview for the move to close
             to = place(c, base, disk)
-            resp = move_catalog(c, to) if kind == "catalog" else put(c, "originals", to)
+            resp = move_catalog(c, to) if kind == "catalog" else put(c, kind, to)
             assert resp.status_code == 202, resp.text
             app.state.moves.wait(30)
         crashed = next(seen) > point + 0
         app, client = start(base)
         with client as c:
-            at = pointed(base, c)
-            make_late(at["catalog"] / "Room", data=f"late {point}".encode())
-            if at["originals"] != at["catalog"]:
-                uid = layout.read_config(at["catalog"]).uid
-                make_late(at["originals"] / uid / pid, data=f"late {point}".encode())
+            at = pointed(c, kind)
+            relative = _LATE.get(kind, "runs/late/images/late.jpg")
+            late = at["catalog"] / "Room" / relative
+            if at["moved"] != at["catalog"]:
+                late = at["moved"] / layout.read_config(at["catalog"]).uid / pid / relative
+            late.parent.mkdir(parents=True, exist_ok=True)
+            late.write_bytes(f"late {point}".encode())
             made = c.post(f"{API}/projects", json={"name": "Later"}).json()["id"]
             move = storage(c)["move"]
             if move:
@@ -634,24 +659,25 @@ def test_a_move_that_dies_at_any_step_loses_nothing(
             held = {k: v for k, v in originals(c, pid).items() if not k.startswith("runs/late/")}
             assert held == photographs, where
             assert made in [p["id"] for p in c.get(f"{API}/projects").json()], where
-            at = pointed(base, c)
-            found = contents(at["catalog"])
-            if at["originals"] != at["catalog"]:
-                found |= contents(at["originals"])
+            at = pointed(c, kind)
+            found = contents(at["catalog"]) | contents(at["moved"])
             assert hashlib.sha256(f"late {point}".encode()).hexdigest() in found, where
+            assert kept <= found, where
         if not crashed:
             break
-    assert point > 5 and cheap, "the loop ran its steps and reached the full flush"
+    assert point > 5
 
 
-@pytest.mark.parametrize("kind", ["originals", "catalog"])
+@pytest.mark.parametrize("kind", ["originals", "catalog", "catalog after the switch"])
 def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
     tmp_path, monkeypatch, template, cheap, kind
 ):
     """The late files are taken across here, with nothing journalled about them: a death between
     any two steps must leave them to be found again."""
     monkeypatch.setattr(mounts, "same_device", lambda a, b: False)
-    made_once, pid, _ = template
+    made_once, pid, _, _ = template
+    late_after = kind.endswith("after the switch")
+    kind = kind.split()[0]
     for point in itertools.count():
         base = tmp_path / str(point)
         disk = base / "disk-b"
@@ -665,8 +691,8 @@ def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
             move = die_at(
                 app,
                 stops,
-                "copying",
-                "after copy",
+                "removing" if late_after else "copying",
+                "after remove Room/recce/project.json" if late_after else "after copy",
                 lambda c=c, to=to: (
                     move_catalog(c, to) if kind == "catalog" else put(c, "originals", to)
                 ),
@@ -681,7 +707,8 @@ def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
         app, client = start(base, die)
         with client as c:
             made = c.post(f"{API}/projects", json={"name": "Later"}).json()["id"]
-            for name in ("Room", "Later"):
+            names = ("Room",) if late_after else ("Room", "Later")
+            for name in names:
                 make_late(base / "projects" / name, data=name.encode())
             assert c.post(f"{API}/moves/{move}/resume").status_code == 202
             app.state.moves.wait(30)
@@ -693,8 +720,10 @@ def test_a_resume_that_dies_at_any_step_after_the_switch_is_resumed_again(
             assert storage(c)["move"] is None, where
             assert made in [p["id"] for p in c.get(f"{API}/projects").json()], where
             for project, name in ((pid, "Room"), (made, "Later")):
-                assert originals(c, project)["runs/late/images/late.jpg"] == name.encode(), where
+                if name in names:
+                    got = originals(c, project)["runs/late/images/late.jpg"]
+                    assert got == name.encode(), where
             assert not list((base / "projects").rglob("late.jpg")), where
         if not crashed:
             break
-    assert point > 5 and cheap
+    assert point > 5

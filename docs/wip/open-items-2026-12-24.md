@@ -308,8 +308,11 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 |---|---|
 | A half import after a quit; unreadable files called verified and deleted; no repair of a damaged original; formats passed over unsaid; a video deleted on cancel or failure; still decoders in the Studio's process; eight smaller ones | built, with tests in `tests/service/test_intake.py`; see [RC-TA](../adr/RC-TA.md#an-import-that-breaks-off) |
 | The phone treats `done_short` as still running: it keeps its copy and says the frames are pending (`SendCoordinator.swift`, `frames` and `drop`) | open: an iOS change |
-| A file that fails at every "Finish importing" stays listed with no way to clear it | open |
+| A second review: rejected bytes lost beside videos; a dead decoder blaming good files; a thread per decode call; a deleted project's staging clearable; damaged or missing staged files passing; a second Studio taking over imports; a killer file resumed for ever; and the smaller ones | built, with tests in `tests/service/test_intake_review.py` and `test_intake_model.py`; see [RC-TA](../adr/RC-TA.md#an-import-that-breaks-off) |
+| "Reveal" for a file that could not be read: its path is shown, no file manager is opened | open |
+| The list of files that could not be read is on the import page, not yet in the Library | open |
 | Abandoned uploads do not expire; they count against their sender's free space until cleared | open |
+| The preview opens a HEIC original in the Studio's process | open |
 | Decoder worker on Linux and Windows | open: run on macOS only |
 
 ## AI pathways (owner, 2026-12-25; after the items above)
@@ -337,7 +340,9 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 
 | Item | Status |
 |---|---|
-| SIFT with domain-size pooling places 138 of 149 kitchen photographs against 133, and on ETH3D kicker places one photograph 22.7 degrees wrong on as few as 2 points: a minimum of points for a photograph of the first round too, then measured again on the sets with true poses, then the memory formula | open |
+| The phone shows a project's results: the finished model, point cloud and splat of a pass, the datasheet's summary and what was not placed, from the Studio it is paired with (owner, 2026-12-25: in version 1) | built (the app's Results, `/phone/projects/{id}`, light copies); checked in a browser and the simulator; open: a real phone (load times, gestures, memory) |
+| SIFT with domain-size pooling places 138 of 149 kitchen photographs against 133, and on ETH3D kicker places one photograph 22.7 degrees wrong on as few as 2 points: a minimum of points for a photograph of the first round too, then measured again on the sets with true poses, then the memory formula | built: every photograph placed by the images alone needs 15 points and at most 1 px over the model's mean; a workflow may choose the `thorough` search; see [RC-TA](../adr/RC-TA.md#why-a-photograph-is-not-placed). Measured again, three mappings each: 135, 136 and 138 kitchen photographs against 133, and no wrong pose on kicker, courtyard or pipes |
+| Whether `thorough` becomes the default for photographs-only workflows: the kitchen gain is 2, 3 and 5 photographs, and the rule asks 3 | open: the owner decides |
 | A location whose disk is gone for good: an action that stops using that folder (the move is closed by "give up"; the catalog still points there) | open |
 | The memory estimates for large sets, measured on real nodes (500 photographs without depth ask 44 GB for the mesh today; 10,000 ask about 122 GB for the cameras) | open: with the large-sets item |
 | A second review of the storage moves as changed | open |

@@ -778,7 +778,14 @@ class Move:
             self._set(error=None, leftover=None)
             if phase in _AFTER_SWITCH:
                 self._finish()
-            elif self._is_switched():
+                return self.status()
+            try:
+                switched = self._is_switched()
+            except (OSError, MoveRefused) as exc:
+                self._set(error=str(exc))
+                self._save()
+                return self.status()
+            if switched:
                 self._do_switch()
             elif phase == "switching":
                 self._resume_switching()
@@ -788,6 +795,33 @@ class Move:
                 self._forward(again=True)
         return self.status()
 
+    def discard_refusal(self, *, gone_ok: bool = False) -> str | None:
+        """Why `discard` would do nothing now, or None."""
+        if not _is_open(self._journal):
+            return "this move is over"
+        try:
+            if self._journal["phase"] in _AFTER_SWITCH or self._is_switched():
+                return "the new place is already in use: resume it"
+            self._check_discard(gone_ok)
+        except (OSError, MoveRefused) as exc:
+            return str(exc)
+        return None
+
+    def _check_discard(self, gone_ok: bool) -> None:
+        """Before the switch, only what the old place needs has to be there: a target that is gone
+        keeps its copies. Renames need both ends, to be undone."""
+        ends = ("source", "target") if self._moving else ("source",)
+        if not gone_ok and not self._moving:
+            for pair in self.pairs:
+                if not pair.source.is_dir():
+                    raise MoveRefused(f"the folder {pair.source} is not there")
+        self._check_mounts(ends)
+        for unit in self._moving:
+            pair = self.pairs[unit["pair"]]
+            source, target = pair.source / unit["rel"], pair.target / unit["rel"]
+            if _lstat(source) is None and _lstat(target) is None:
+                raise MoveRefused(f"{source} is in neither place: is its disk connected?")
+
     def discard(self, *, gone_ok: bool = False) -> bool:
         """Put things back as before the move. False once the caller's pointer is switched, or
         when a source is not there to fall back on. With `gone_ok` the caller knows the old place
@@ -795,15 +829,11 @@ class Move:
         with self._working():
             if not _is_open(self._journal):
                 return False
-            phase = self._journal["phase"]
-            if phase in _AFTER_SWITCH or self._is_switched():
+            if refusal := self.discard_refusal(gone_ok=gone_ok):
+                self._set(error=refusal)
                 return False
             try:
-                if gone_ok:
-                    self._check_mounts()
-                else:
-                    self._check_disks()
-                if phase == "switching":
+                if self._journal["phase"] == "switching":
                     # A crash while undoing must not resume into the switch.
                     self._phase("renaming" if self._moving else "verifying")
                 self._undo()
@@ -816,16 +846,29 @@ class Move:
 
     # Giving up on a disk, after the switch
 
-    def abandon(self, missing: Sequence[Path], **said) -> dict:
-        """Close a switched move that cannot finish, deleting nothing, with a record of what was
-        not removed and of what is only on the disks in `missing`."""
+    def abandon(self, missing: Sequence[Path], *, discardable: bool = False, **said) -> dict:
+        """Close a move that cannot finish for want of a disk, deleting nothing, with a record of
+        what was not removed and of what is only on the disks in `missing`. Before the switch
+        that is only when it cannot be discarded either."""
         with self._working():
             if not _is_open(self._journal):
                 raise MoveRefused("this move is over")
-            if self._journal["phase"] not in _AFTER_SWITCH and not self._is_switched():
+            switched = self._journal["phase"] in _AFTER_SWITCH or self._is_switched()
+            if not switched and discardable:
                 raise MoveRefused("nothing has switched: discard it instead")
-            self._phase("abandoned", abandoned=self._left_behind(missing) | said)
+            more = {}
+            if not switched:
+                # The pointer stays on the old place: what reached the new one is spare, or all
+                # there is of a file.
+                more["stranded"] = sorted([i, r] for i, r in self._claims)
+                more["strays"] = [*self._journal["strays"], *self._renamed_across()]
+            report = self._left_behind(missing) | {"unswitched": not switched} | said
+            self._phase("abandoned", abandoned=report, **more)
         return self.status()
+
+    def _renamed_across(self) -> list[str]:
+        """Where a rename cut short may have left entries in the new place."""
+        return [str(self.pairs[u["pair"]].target / u["rel"]) for u in self._moving]
 
     def _left_behind(self, missing: Sequence[Path]) -> dict:
         def away(path: Path) -> bool:
@@ -854,31 +897,55 @@ class Move:
             "unlisted": unlisted,
         }
 
+    # What a closed move left, for the person to see and act on
+
     def old_copies(self) -> list[tuple[Path, Path, dict]]:
-        """(old, new, record) of each old copy of an abandoned move that can be seen now."""
-        report = self._journal.get("abandoned")
-        if self._journal["phase"] != "abandoned" or not report or report.get("dismissed"):
+        """(the copy not in use, its counterpart, record) of each that can be seen now: the old
+        copies of an abandoned move, and what a discarded one left on a disk that was away."""
+        if _is_open(self._journal) or self._journal.get("dismissed"):
             return []
+        unswitched = (self._journal.get("abandoned") or {}).get("unswitched")
+        if self._journal["phase"] == "abandoned" and not unswitched:
+            found = [(key, self.pairs[key[0]].source, self.pairs[key[0]].target)
+                     for key in sorted(self._files)]  # fmt: skip
+        else:
+            found = [((i, r), self.pairs[i].target, self.pairs[i].source)
+                     for i, r in self._journal.get("stranded", [])]  # fmt: skip
         out = []
-        for (index, relative), entry in sorted(self._files.items()):
-            source = self.pairs[index].source / relative
-            found = _lstat(source)
-            if _is_file(found) and found.st_size == entry["size"]:
-                out.append((source, self.pairs[index].target / relative, entry))
+        for key, here, there in found:
+            entry = self._files.get(key)
+            seen = _lstat(here / key[1])
+            if entry and _is_file(seen) and seen.st_size == entry["size"]:
+                out.append((here / key[1], there / key[1], entry))
         return out
 
+    def stayed(self) -> list[Path]:
+        """The files a closed move left where they were, or could not account for."""
+        if _is_open(self._journal) or self._journal.get("dismissed"):
+            return []
+        named = [k["path"] for k in self._journal.get("kept", [])] + self._journal.get("strays", [])
+        removable = {path for path, _, _ in self.old_copies()}
+        found: list[Path] = []
+        for path in map(Path, dict.fromkeys(named)):
+            # A project's folder renamed across is named as one: its files are what stayed.
+            if path.is_dir() and not path.is_symlink():
+                found += sorted(p for p in path.rglob("*") if p.is_file())[:_LISTED]
+            elif _is_file(_lstat(path)):
+                found.append(path)
+        return [p for p in dict.fromkeys(found) if p not in removable]
+
     def remove_old_copies(self) -> dict:
-        """Remove each old copy that is still what was copied and whose new copy still is."""
+        """Remove each copy not in use that is still what was copied, and whose counterpart is."""
         removed = size = kept = 0
         with self._working():
-            for source, target, entry in self.old_copies():
+            for path, other, entry in self.old_copies():
                 if (
                     entry["sha256"]
-                    and _reads_back(source, entry["sha256"])
-                    and _reads_back(target, entry["sha256"])
-                    and not os.path.samefile(source, target)
+                    and _reads_back(path, entry["sha256"])
+                    and _reads_back(other, entry["sha256"])
+                    and not os.path.samefile(path, other)
                 ):
-                    source.unlink()
+                    path.unlink()
                     removed, size = removed + 1, size + entry["size"]
                 else:
                     kept += 1
@@ -887,9 +954,15 @@ class Move:
 
     def keep_old_copies(self) -> None:
         with self._working():
-            if report := self._journal.get("abandoned"):
-                self._set(abandoned=report | {"dismissed": True})
-                self._save()
+            self._set(dismissed=True)
+            self._save()
+
+    def forget(self) -> None:
+        """Close an open move of a catalog that is gone and is taken off the list; nothing is
+        touched."""
+        with self._working():
+            if _is_open(self._journal):
+                self._phase("abandoned", forgotten=True)
 
     def _not_taken(self, away: Callable[[Path], bool]) -> tuple[list[str], bool]:
         """The late files still in the old place, and whether there may be ones not seen."""
@@ -948,6 +1021,7 @@ class Move:
                 self._undo()
                 rolled_back = True
             elif self._moving:
+                self._check_mounts()
                 self._rename_back()
                 rolled_back = not self._claims
         except Exception as exc:  # the journal stays open and says so
@@ -964,14 +1038,12 @@ class Move:
                     raise MoveRefused(f"the folder {pair.source} is not there")
         self._check_mounts()
 
-    def _check_mounts(self) -> None:
+    def _check_mounts(self, ends: Sequence[str] = ("source", "target")) -> None:
         """A disk that was taken out leaves a folder, or none, that must not pass for it."""
         table = mounts.mount_table()
         for pair, saved in zip(self.pairs, self._journal["pairs"], strict=True):
-            for folder, mount in (
-                (pair.source, saved["source_mount"]),
-                (pair.target, saved["target_mount"]),
-            ):
+            for end in ends:
+                folder, mount = getattr(pair, end), saved[f"{end}_mount"]
                 now = _mount_point(folder, table)
                 if mount is not None and now is not None and now != mount:
                     raise MoveRefused(
@@ -1022,6 +1094,9 @@ class Move:
             pair = self.pairs[unit["pair"]]
             source, target = pair.source / unit["rel"], pair.target / unit["rel"]
             if _lstat(target) is None:
+                if _lstat(source) is None:
+                    # Read as put back, a disk that is away would close the move half done.
+                    raise MoveRefused(f"{source} is in neither place: is its disk connected?")
                 continue
             found = _lstat(source)
             if found is not None:
@@ -1046,6 +1121,7 @@ class Move:
     def _resume_renaming(self) -> None:
         """Every entry moved: go on. Otherwise back, so the old location is whole again."""
         try:
+            self._check_mounts()
             forward = self._all_renamed()
             if not forward:
                 self._rename_back()
@@ -1229,6 +1305,8 @@ class Move:
         """Remove what this journal wrote, and put back what it renamed."""
         if self._moving:
             self._rename_back()
+        away = self._away("target")
+        self._set(stranded=sorted([i, r] for i, r in self._claims if i in away))
         for key in sorted(self._claims):
             index, relative = key
             pair = self.pairs[index]
@@ -1259,6 +1337,18 @@ class Move:
                 self._step(f"after discard {relative}")
         self._remove_made()
 
+    def _away(self, end: str) -> set[int]:
+        """The pairs whose folder at that end is not there, or not on the disk it was."""
+        table = mounts.mount_table()
+        out = set()
+        for index, (pair, saved) in enumerate(zip(self.pairs, self._journal["pairs"], strict=True)):
+            folder = getattr(pair, end)
+            now = _mount_point(folder, table)
+            moved = saved[f"{end}_mount"] not in (None, now) and now is not None
+            if moved or not folder.is_dir():
+                out.add(index)
+        return out
+
     def _remove_made(self) -> None:
         for path in sorted(self._made, key=len, reverse=True):
             with contextlib.suppress(OSError):
@@ -1284,11 +1374,20 @@ class Move:
                 self._save()
                 self._forward(again=True)
                 return
+        try:
+            self._check_mounts()
+            if self._moving and not self._is_switched() and not self._all_renamed():
+                raise MoveRefused("not everything is in the new place: is its disk connected?")
+        except (OSError, MoveRefused) as exc:
+            self._set(error=str(exc))
+            self._save()
+            return
         self._do_switch()
 
     def _do_switch(self) -> None:
         try:
-            if not self._is_switched():
+            # Again while what goes with the pointer is not all there: it does no harm twice.
+            if not self._is_switched() or (self._confirmed and not self._confirmed()):
                 self._step("before switch")
                 self._switch()
                 self._step("after switch")
@@ -1407,6 +1506,8 @@ class Move:
         self._current = relative
         self._step(f"before remove {relative}")
         if _same_bytes(source, target):
+            # It may have been copied by a run that died before the drive had it.
+            _flush_drive(target)
             source.unlink()
             self._step(f"after remove {relative}")
         else:
@@ -1444,7 +1545,10 @@ class Move:
         database and its logs go or stay together."""
         listed = {self.pairs[i].source / r for i, r in self._files}
         groups: dict[tuple[Path, str], list[tuple[Path, Path, str]]] = {}
-        for pair in _resolve(self._late()):
+        seen: set[Path] = set()
+        # The listed folders too: once a project's record has gone to the new place, what was
+        # made in its old folder is no longer found by looking for projects.
+        for pair in [*self.pairs, *_resolve(self._late())]:
             dirs: list[dict] = []
             files: list[dict] = []
             for relative in pair.relpaths or ():
@@ -1457,7 +1561,8 @@ class Move:
                 self._swept.add(pair.source / folder["rel"])
             for found in files:
                 relative = found["rel"]
-                if pair.source / relative not in listed:
+                if pair.source / relative not in listed | seen:
+                    seen.add(pair.source / relative)
                     one = (pair.source / relative, pair.target / relative, relative)
                     groups.setdefault((pair.source, _database_of(relative)), []).append(one)
         return [(database, members) for (_, database), members in groups.items()]

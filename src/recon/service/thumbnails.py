@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from recon import limits
+from recon import decode, limits
 from recon.project.store import atomic_write
 
 # Long side: enough to recognise a photograph in a camera frustum, and for a large grid cell.
@@ -26,6 +26,11 @@ def name_of(stem: str, size: int, recipe: str | None) -> str:
 
 def stored_turned(source: Path) -> bool:
     """Whether the file's EXIF orientation asks for its pixels to be turned or mirrored."""
+    if source.suffix.lower() in limits.HEIF_SUFFIXES:
+        try:
+            return decode.call(decode.heif_orientation, source) in range(2, 9)
+        except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
+            return False
     try:
         with Image.open(source) as im:
             return im.getexif().get(0x0112) in range(2, 9)
@@ -35,6 +40,18 @@ def stored_turned(source: Path) -> bool:
 
 def render(source: Path, size: int, upright: bool = False) -> bytes:
     """`upright` turns the pixels as the file's EXIF orientation says."""
+    if source.suffix.lower() in limits.HEIF_SUFFIXES:
+        return decode.call(render_heif, source, size, upright)
+    return _render(source, size, upright)
+
+
+def render_heif(source: str, size: int, upright: bool) -> bytes:
+    """`render` of a HEIC file, in the decode worker."""
+    limits.register_heif()
+    return _render(Path(source), size, upright)
+
+
+def _render(source: Path, size: int, upright: bool) -> bytes:
     limits.check_pixels(source, what="the photograph")
     with Image.open(source) as im:
         im.draft("RGB", (size, size))  # a JPEG is decoded no larger than needed

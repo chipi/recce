@@ -287,6 +287,8 @@ class Project:
                     r["name"] for r in conn.execute("pragma table_info(inventory)")
                 }:
                     conn.execute("alter table inventory add column source_frame integer")
+                if "was" not in {r["name"] for r in conn.execute("pragma table_info(inventory)")}:
+                    conn.execute("alter table inventory add column was text")
                 imported.migrate(conn)
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
@@ -464,12 +466,15 @@ class Project:
 
     # runs
 
-    def create_run(self, kind: str, device: str | None, header: dict) -> str:
-        """`header` is the run's manifest header; its `pose_convention` is already normalised."""
-        run_id = new_id("run")
+    def create_run(
+        self, kind: str, device: str | None, header: dict, run_id: str | None = None
+    ) -> str:
+        """`header` is the run's manifest header; its `pose_convention` is already normalised.
+        `run_id` is one a caller has written down before the run exists."""
+        planned, run_id = run_id, run_id or new_id("run")
         self.layout.require("originals", write=True)
         images = self.originals_dir(run_id) / "images"
-        images.mkdir(parents=True)
+        images.mkdir(parents=True, exist_ok=planned is not None)
         self.run_dir(run_id).mkdir(parents=True, exist_ok=True)
         with self.db() as conn:
             conn.execute(

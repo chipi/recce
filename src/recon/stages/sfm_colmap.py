@@ -5,7 +5,8 @@ mesh/tsdf takes them, and `look/<id>` where a photograph has a look copy for tex
 It runs on as many threads as the node's memory holds (recon.stages.memory), and fails before it
 starts when that is none.
 The intrinsics are for the photograph as taken; the working copy is smaller, so they are scaled by
-the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera). Output
+the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera),
+`sift` (`standard`; `thorough` pools descriptors over sizes, on the processor). Output
 `match_minutes` (30) is the time exhaustive matching may take before the set is matched by order
 and retrieval instead. `sfm_stats` says which photographs are not in the model and, below
 `LOW_SHARE` of them placed, carries a `warning`; `relaxed` names those placed with relaxed
@@ -169,7 +170,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     images = [inputs[n] for n in names]
     for name in sorted(n for n in inputs if n.startswith(("image/", "look/"))):
         limits.check_pixels(inputs[name], what=name)
-    fitting = _fitting(images)
+    sift = params.get("sift", "standard")
+    fitting = _fitting(images) | {"sift": sift}
     # A capture with depth has one frame, the phone's: the mesh is fused in it, so the dense
     # products are solved in it too, however few of the photographs carry a pose.
     has_depth = working.get("depth") is True
@@ -226,6 +228,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         _by_photo_id(result, names)
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
+    result["sift"] = sift
+    result.setdefault("guarded", 0)
+    if sift == "thorough" and compute.current().gpu:
+        result["sift_on_cpu"] = True
     result["measures"] = _measures(images, names, workdir / "model" / "database.db")
     undistorted = workdir / "model" / "undistorted"
     long_side = 0

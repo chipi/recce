@@ -121,6 +121,7 @@ def test_an_uploads_import_that_broke_off_is_finished_at_the_next_start(tmp_path
         assert [i["status"] for i in done["items"]] == ["unverified"] * 4
         assert frozen.wait(20)
         freeze(10**6)
+        first.app.state.die()  # a killed process holds no lock
         again = make_app(tmp_path)
         with TestClient(again, headers=AUTH) as second:
             run = settle(second, project, done["run_id"])
@@ -140,6 +141,7 @@ def test_a_folders_import_that_broke_off_is_ended_and_said_and_can_be_repeated(t
         run_id = answer.json()["run_id"]
         assert frozen.wait(20)
         freeze(10**6)
+        first.app.state.die()  # a killed process holds no lock
         again = make_app(tmp_path)
         with TestClient(again, headers=AUTH) as second:
             run = settle(second, project, run_id, timeout=5)
@@ -530,7 +532,10 @@ def test_a_broken_off_import_whose_staging_is_gone_still_ends_its_run(tmp_path, 
         run_id = first.post(f"{url}/finish").json()["run_id"]
         assert frozen.wait(20)
         freeze(10**6)
+        first.app.state.die()  # a killed process holds no lock
         shutil.rmtree(tmp_path / "projects" / ".uploads" / url.rsplit("/", 1)[1])
         with TestClient(make_app(tmp_path), headers=AUTH) as second:
             run = settle(second, project, run_id, timeout=5)
-            assert run["import"]["broken_off"]
+            assert (run["import"]["stored"], run["import"]["failed"]) == (0, 1)
+            # Kept and listed: the sender was told the file is held.
+            assert [i["kind"] for i in left_over(second)] == ["pending"]

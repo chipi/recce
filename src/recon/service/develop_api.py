@@ -26,14 +26,14 @@ from fastapi.responses import Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from recon import develop, develop_import, limits
+from recon import decode, develop, develop_import, limits
 from recon import workflows as wf
 from recon.develop import Recipe
 from recon.project import Project, new_id
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError
-from recon.service import photo_info, renditions
+from recon.service import importing, photo_info, renditions
 
 log = logging.getLogger("recon.service")
 
@@ -141,7 +141,12 @@ class PresetStore:
 
 def _readable(path: Path) -> bool:
     try:
-        limits.check_pixels(path, what="the photograph")
+        # Asked of the decode worker: an import measures files it has not stored yet.
+        said = importing.describe(path)
+        limits.refuse_over((said and said["pixels"]) or 0, "the photograph")
+    except (decode.DecodeError, decode.DecodeUnavailableError, OSError) as exc:
+        log.warning("%s is not measured: %s", path, exc)
+        return False
     except limits.LimitError as exc:
         log.warning("%s is not measured: %s", path, exc)
         return False

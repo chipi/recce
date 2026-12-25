@@ -5,6 +5,7 @@ import {
   abandonedText,
   canAbandon,
   canDiscard,
+  canResume,
   fileName,
   isOver,
   missingText,
@@ -24,10 +25,11 @@ const move: StuckMove = {
 test('a disk is given up only after the switch, with one missing', () => {
   assert.equal(canAbandon(move), true);
   assert.equal(canAbandon({ ...move, switched: false }), false);
+  assert.equal(canAbandon({ ...move, switched: false, actions: ['abandon'] }), true);
   assert.equal(canAbandon({ ...move, missing: [] }), false);
   assert.equal(canAbandon({ ...move, running: true }), false);
   assert.equal(canDiscard({ ...move, phase: 'switching' }), false);
-  assert.match(missingText({ ...move, switched: false }, '/d'), /Discard puts things back/);
+  assert.match(missingText({ ...move, switched: false, phase: 'copying' }, '/d'), /Discard puts things back/);
   const over = { ...move, phase: 'abandoned' as StuckMove['phase'] };
   assert.equal(isOver(over), true);
   assert.equal(phaseText(over), 'Given up on a disk');
@@ -45,7 +47,7 @@ test('what was given up is said plainly', () => {
     'Only on the missing disk, and lost unless it returns: 1 file.'
   ]);
   assert.equal(
-    oldCopiesText({ move: 'm', kind: 'originals', disk: '/Volumes/a', files: 2, bytes: 2e9 }),
+    oldCopiesText({ move: 'm', kind: 'originals', disk: '/Volumes/a', cause: 'abandoned', removable: true, files: 2, bytes: 2e9, paths: [] }),
     'Old copies left from an abandoned move on /Volumes/a: 2 files, 2 GB'
   );
   assert.equal(fileName('/a/b/x.jpg.recce-part'), 'x.jpg.recce-part');
@@ -72,4 +74,11 @@ test('the typed confirmations are sent as typed', async () => {
     'POST /api/v1/moves/m/old-copies/remove {"confirm":"Default"}',
     'POST /api/v1/catalogs/c/leftover {"path":"/a/x.recce-part","confirm":"x.recce-part"}'
   ]);
+});
+
+test('the buttons are those the Studio says it would accept', () => {
+  const held = { ...move, switched: false, phase: 'copying' as const, actions: ['resume' as const] };
+  assert.deepEqual([canResume(held), canDiscard(held), canAbandon(held)], [true, false, false]);
+  assert.match(missingText(held, '/d'), /Connect it/);
+  assert.equal(canResume({ ...held, actions: [] }), false);
 });

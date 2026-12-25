@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import calendar
+import contextlib
 import getpass
 import io
 import os
 import re
 import sys
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +19,7 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from recon import decode, develop, limits
+from recon.service.calibration import intrinsics_from_exif
 from recon.video import VIDEO_SUFFIXES
 
 # A new run starts when two photographs, taken in order, are more than this far apart. Half an
@@ -50,21 +54,81 @@ def sniff_format(data: bytes) -> str | None:
 
 
 def read_header(path: str) -> dict | None:
-    """Run in the decode worker: the format, size and declared pixels of a file that is not RAW,
-    from its header alone. None for what cannot be read; OSError when it cannot be opened."""
+    """Run in the decode worker: everything an import needs to know of a file it has not stored,
+    in one call: format, declared pixels and size as developed, when it was taken and its
+    intrinsics from EXIF. None for what cannot be read; OSError when it cannot be opened."""
     source = Path(path)
+    raw = develop.is_raw(source)
     with source.open("rb") as f:
-        fmt = sniff_format(f.read(16))
-    pixels = limits.image_pixels(source)
-    if not fmt:
-        return {"format": None, "size": None, "pixels": pixels}
+        head = f.read(16)
+    if raw:
+        fmt, size, pixels = source.suffix.lower()[1:], None, None
+        with contextlib.suppress(Exception):  # LibRaw's errors have no common base
+            sizes = decode.raw_sizes(path)
+            size = [sizes["width"], sizes["height"]]
+            size = size[::-1] if sizes["flip"] in (5, 6) else size
+            pixels = sizes["raw_width"] * sizes["raw_height"]
+    else:
+        fmt, size = sniff_format(head), None
+        pixels = limits.image_pixels(source)
+        if fmt:
+            try:
+                with Image.open(source) as im:
+                    size = list(im.size)
+            except Image.DecompressionBombError:
+                pass
+            except Exception:  # an unreadable image is reported by the caller
+                return None
+    found = {"format": fmt, "size": size, "pixels": pixels, "taken": None, "intrinsics": None}
+    if pixels is not None and pixels > limits.IMAGE_PIXELS:
+        return found
+    preview = embedded_preview(source) if raw else None
+    found["taken"] = _exif_time(source)
+    if found["taken"] is None and preview:
+        found["taken"] = _exif_time(io.BytesIO(preview))
+    shape = size
+    if raw and shape is None:  # LibRaw has no sizes: the picture's own, for its EXIF's sake
+        with contextlib.suppress(Exception), Image.open(source) as im:
+            shape = list(im.size)
+    if shape and fmt:
+        found["intrinsics"] = intrinsics_from_exif(source.read_bytes(), *shape)
+        if found["intrinsics"] is None and preview:
+            found["intrinsics"] = intrinsics_from_exif(preview, *shape)
+    return found
+
+
+_described: OrderedDict[tuple, dict | Exception | None] = OrderedDict()
+_described_lock = threading.Lock()
+_DESCRIBED = 4096
+
+
+def describe(path: Path) -> dict | None:
+    """`read_header` in the worker, once per file: the probe, the run grouping and the store all
+    ask. A file that hung or crashed the decoder is not read a second time."""
+    found = path.stat()
+    key = (str(path), found.st_size, found.st_mtime_ns)
+    with _described_lock:
+        if key in _described:
+            answer = _described[key]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
     try:
-        with Image.open(source) as im:
-            return {"format": fmt, "size": list(im.size), "pixels": pixels}
-    except Image.DecompressionBombError:
-        return {"format": fmt, "size": None, "pixels": pixels}
-    except Exception:  # an unreadable image is reported by the caller
-        return None
+        answer = decode.call(read_header, path)
+    except decode.DecodeError as exc:
+        answer = exc
+    with _described_lock:
+        _described[key] = answer
+        while len(_described) > _DESCRIBED:
+            _described.popitem(last=False)
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
+def forget_all() -> None:
+    with _described_lock:
+        _described.clear()
 
 
 def embedded_preview(path: Path) -> bytes | None:
@@ -81,12 +145,12 @@ def capture_time(path: Path) -> float | None:
     EXIF carries no time zone, so the value is the wall-clock reading read as UTC. Only the
     differences between photographs are used, and those do not depend on the zone. A RAW file
     with no EXIF to read is dated by its file."""
-    found = _exif_time(path)
+    try:
+        said = describe(path)
+    except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
+        said = None
+    found = said and said["taken"]
     if found is not None or not develop.is_raw(path):
-        return found
-    preview = embedded_preview(path)
-    found = _exif_time(io.BytesIO(preview)) if preview else None
-    if found is not None:
         return found
     try:
         modified = path.stat().st_mtime

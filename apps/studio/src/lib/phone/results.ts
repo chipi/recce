@@ -1,0 +1,250 @@
+// The phone's results page, without its drawing: which products a pass offers, what it says of the
+// pass in a line, the photographs it did not place, and where a cloud or a splat lies.
+import type { PassCamera } from '../pass.ts';
+
+export type ProductId = 'mesh' | 'points' | 'splat';
+
+export interface PhoneProduct {
+  id: ProductId;
+  state: 'ready' | 'running' | 'failed';
+  /** The light copy; null until it has been made. */
+  bytes: number | null;
+  full_bytes: number | null;
+  /** The original, as the files route takes it. */
+  path: string | null;
+  error?: string;
+}
+
+export interface Unplaced {
+  run_id: string;
+  photo_id: string;
+  name?: string;
+  said?: string;
+}
+
+export interface Photographs {
+  made_at: string | null;
+  sent: number;
+  placed: number;
+  added: number;
+  removed: number;
+  unplaced: Unplaced[];
+}
+
+export interface PhoneSummary {
+  name: string;
+  pass: { reconstruction: string; made_at: string | null } | null;
+  running: boolean;
+  products: PhoneProduct[];
+  warnings: string[];
+  photographs?: Photographs | null;
+  viewpoint?: PassCamera | null;
+  up?: boolean;
+  preview?: { photos?: number; registered?: number } | null;
+}
+
+export const LABELS: Record<ProductId, string> = { mesh: 'Model', points: 'Points', splat: 'Splat' };
+const NOUNS: Record<ProductId, string> = { mesh: 'model', points: 'points', splat: 'splat' };
+export const noun = (id: ProductId) => NOUNS[id];
+
+export interface Offer extends PhoneProduct {
+  label: string;
+  /** Why it cannot be shown, when it cannot. */
+  note: string;
+}
+
+export function offers(summary: PhoneSummary): Offer[] {
+  return (['mesh', 'points', 'splat'] as const).flatMap((id) => {
+    const p = summary.products.find((x) => x.id === id);
+    if (!p) return [];
+    const note =
+      p.state === 'running'
+        ? `${LABELS[id]} ${id === 'points' ? 'are' : 'is'} being made`
+        : p.state === 'failed'
+          ? `${LABELS[id]} failed: ${p.error || 'no reason given'}`
+          : '';
+    return [{ ...p, label: LABELS[id], note }];
+  });
+}
+
+export const firstShown = (list: Offer[]) => list.find((o) => o.state === 'ready')?.id ?? null;
+
+export const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+
+export function fullLabel(offer: Offer) {
+  const size = offer.full_bytes ? ` · ${megabytes(offer.full_bytes)}` : '';
+  return `Load the full ${noun(offer.id)}${size}`;
+}
+
+export function sizeWords(state: string | undefined, checked = false) {
+  if (checked || state === 'scaled-by-markers' || state === 'metric-checked') return 'size checked';
+  if (state === 'from-reference') return 'size from a given distance';
+  if (state === 'metric-from-priors') return "size from the phone's positions";
+  return 'size unknown';
+}
+
+export function placedWords(
+  photographs: Pick<Photographs, 'placed' | 'sent'> | null | undefined,
+  registration?: { photos?: number; registered?: number }
+) {
+  const placed = photographs?.placed ?? registration?.registered;
+  const of = photographs?.sent ?? registration?.photos;
+  if (typeof placed !== 'number' || typeof of !== 'number') return '';
+  return `${placed} of ${of} photographs placed`;
+}
+
+interface Sheet {
+  scale?: { state?: string };
+  registration?: unknown;
+}
+
+export function summaryLine(
+  sheet: Sheet | null,
+  sized: { state: string; checked: boolean } | null,
+  photographs: Photographs | null | undefined
+) {
+  if (!sheet) return '';
+  const registration = sheet.registration as { photos?: number; registered?: number } | undefined;
+  const size = sizeWords(sized?.state ?? sheet.scale?.state, sized?.checked);
+  return [placedWords(photographs, registration), size].filter(Boolean).join(' · ');
+}
+
+export function madeWords(madeAt: string | null | undefined, timeZone?: string) {
+  if (!madeAt) return '';
+  const at = new Date(madeAt);
+  if (Number.isNaN(at.getTime())) return '';
+  const day = at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone });
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
+  return `${day} ${time}`;
+}
+
+const photos = (n: number) => `${n} ${n === 1 ? 'photograph' : 'photographs'}`;
+
+export function warningLines(summary: PhoneSummary) {
+  const added = summary.photographs?.added ?? 0;
+  const removed = summary.photographs?.removed ?? 0;
+  const since = [added ? `${photos(added)} added` : '', removed ? `${removed} deleted or rejected` : ''].filter(Boolean);
+  return [
+    ...(since.length ? [`Out of date: ${since.join(', ')} since`] : []),
+    ...(summary.pass && summary.running ? ['A job is running: these are the last results'] : []),
+    ...summary.warnings
+  ];
+}
+
+export function unplacedRows(photographs: Photographs | null | undefined) {
+  return (photographs?.unplaced ?? []).map((u) => ({
+    key: `${u.run_id}/${u.photo_id}`,
+    run: u.run_id,
+    photo: u.photo_id,
+    name: u.name || u.photo_id,
+    said: u.said || 'The pass does not say why.'
+  }));
+}
+
+export function noPassLines(summary: PhoneSummary) {
+  const preview = placedWords(null, summary.preview ?? undefined);
+  return [
+    'No full pass yet',
+    ...(summary.running ? ['A full pass is running'] : []),
+    ...(preview ? [`Preview: ${preview}`] : [])
+  ];
+}
+
+export type Box = { min: [number, number, number]; max: [number, number, number] };
+
+const SIZES: Record<string, number> = { float: 4, float32: 4, uchar: 1, uint8: 1, char: 1, int8: 1, short: 2, ushort: 2, int: 4, uint: 4, double: 8, float64: 8 };
+
+/** The extent of a binary PLY's vertices without its stray ones: per axis the middle 90%. */
+export function plyBox(buf: ArrayBuffer): Box | null {
+  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 65536)));
+  const end = head.indexOf('end_header\n');
+  if (end < 0) return null;
+  let count = 0;
+  let stride = 0;
+  const at: Record<string, number> = {};
+  for (const line of head.slice(0, end).split('\n')) {
+    const [word, type, name] = line.split(/\s+/);
+    if (word === 'element' && type === 'vertex') count = Number(name);
+    if (word !== 'property') continue;
+    if (!SIZES[type]) return null;
+    if (type === 'float' || type === 'float32') at[name] = stride;
+    stride += SIZES[type];
+  }
+  const start = end + 'end_header\n'.length;
+  if (at.x === undefined || at.y === undefined || at.z === undefined || !count) return null;
+  if (start + count * stride > buf.byteLength) return null;
+  const data = new DataView(buf, start);
+  const step = Math.max(1, Math.floor(count / 20000));
+  const axes: number[][] = [[], [], []];
+  for (let i = 0; i < count; i += step) {
+    const xyz = [at.x, at.y, at.z].map((o) => data.getFloat32(i * stride + o, true));
+    if (xyz.every(Number.isFinite)) xyz.forEach((v, axis) => axes[axis].push(v));
+  }
+  return middle(axes);
+}
+
+function middle(axes: number[][]): Box | null {
+  if (!axes[0].length) return null;
+  for (const a of axes) a.sort((p, q) => p - q);
+  const q = (f: number) => axes.map((a) => a[Math.floor(f * (a.length - 1))]) as [number, number, number];
+  return { min: q(0.05), max: q(0.95) };
+}
+
+interface Gltf {
+  nodes?: { mesh?: number; children?: number[]; translation?: number[]; scale?: number[]; rotation?: number[]; matrix?: number[] }[];
+  meshes?: { primitives: { attributes: { POSITION: number } }[] }[];
+  accessors: { bufferView: number; byteOffset?: number; componentType: number; count: number }[];
+  bufferViews: { byteOffset?: number; byteStride?: number }[];
+}
+
+/** The same extent of a GLB's mesh, in the scene's z-up frame; null for a layout this does not
+    read (turned or nested nodes), where the scene's own Fit serves. */
+export function glbBox(buf: ArrayBuffer): Box | null {
+  if (buf.byteLength < 20) return null;
+  const head = new DataView(buf);
+  if (head.getUint32(0, true) !== 0x46546c67) return null;
+  const length = head.getUint32(12, true);
+  const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, length))) as Gltf;
+  const base = 20 + length + 8;
+  const axes: number[][] = [[], [], []];
+  for (const node of doc.nodes ?? []) {
+    if (node.rotation || node.matrix?.some((v, i) => v !== (i % 5 ? 0 : 1))) return null;
+    if (node.children?.length && (node.translation || node.scale)) return null;
+    if (node.mesh === undefined) continue;
+    for (const primitive of doc.meshes?.[node.mesh]?.primitives ?? []) {
+      const a = doc.accessors[primitive.attributes.POSITION];
+      const view = doc.bufferViews[a.bufferView];
+      const wide = a.componentType === 5126 ? 4 : a.componentType === 5123 ? 2 : 0;
+      if (!wide) return null;
+      const stride = view.byteStride ?? 3 * wide;
+      const start = base + (view.byteOffset ?? 0) + (a.byteOffset ?? 0);
+      const step = Math.max(1, Math.floor(a.count / 20000));
+      for (let i = 0; i < a.count; i += step) {
+        const [x, y, z] = [0, 1, 2].map((axis) => {
+          const at = start + i * stride + axis * wide;
+          const raw = wide === 4 ? head.getFloat32(at, true) : head.getUint16(at, true);
+          return raw * (node.scale?.[axis] ?? 1) + (node.translation?.[axis] ?? 0);
+        });
+        // glTF is y up.
+        axes[0].push(x);
+        axes[1].push(-z);
+        axes[2].push(y);
+      }
+    }
+  }
+  return middle(axes);
+}
+
+/** The segment `StudioScene.frameSegment` frames the box with: all of it, on a narrow screen too. */
+export function framing(box: Box): [[number, number, number], [number, number, number]] {
+  const centre = box.min.map((v, i) => (v + box.max[i]) / 2) as [number, number, number];
+  const half = Math.max(0.15, Math.hypot(...box.max.map((v, i) => v - box.min[i])) * 0.27);
+  return [
+    [centre[0] - half, centre[1], centre[2]],
+    [centre[0] + half, centre[1], centre[2]]
+  ];
+}
+
+export function isDoubleTap(last: { x: number; y: number; t: number } | null, now: { x: number; y: number; t: number }) {
+  return !!last && now.t - last.t < 320 && Math.hypot(now.x - last.x, now.y - last.y) < 32;
+}
