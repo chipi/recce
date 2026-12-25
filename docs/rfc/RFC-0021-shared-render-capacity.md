@@ -83,7 +83,9 @@ recce-invite:v1:<server address>:<one-time code>:<server certificate pin>
 The friend pastes it into Settings → Recce server → `Join with an invitation`. The Studio
 exchanges the code for its member token over the pinned connection and stores it in the Studio
 home. The code works once and expires after a day. The owner's Studio lists members with their
-last use and a `Remove` action, which revokes the token and cancels that member's queued jobs.
+last use and a `Remove` action, which revokes the token, cancels that member's queued and running
+jobs, takes its shares down and deletes every stored result no other member also holds; the owner
+types the member's name to confirm.
 
 A server with members must be reachable by them: on a shared private network, or published over
 HTTPS. The invitation carries the address the owner chose, and the Studio says plainly when it
@@ -225,7 +227,9 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
 ### Order of work
 
 1. Members and tokens on the server (§1): a member table, a token per member, every job, blob
-   reference, cache entry and share owned by a member, routes filtered by the caller.
+   reference, cache entry and share owned by a member, routes filtered by the caller. *Built
+   (2026-12-25) with the invitation and member routes; a server invites once it has a certificate
+   (1a).*
 1a. TLS on the server, pinned by nodes and Studios.
 2. Invitations (§2): made by the owner, redeemed once by a Studio; members listed and removed.
 3. The Studio: `Invite a Studio` and the member list on Render nodes; `Join with an invitation` in

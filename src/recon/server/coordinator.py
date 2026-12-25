@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..stages import RESTARTED, STAGES, Stage
+from .members import OWNER, Ownership
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -39,11 +40,29 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS attempts (
     task_id TEXT, attempt INTEGER, node TEXT, started_at REAL, ended_at REAL, ending TEXT
 );
+CREATE TABLE IF NOT EXISTS members (
+    member_id TEXT PRIMARY KEY, name TEXT, role TEXT, created_at REAL, last_used REAL,
+    removed_at REAL, allows_owner_access INTEGER DEFAULT 0,
+    removed_jobs INTEGER, removed_shares INTEGER, removed_blobs INTEGER, removed_bytes INTEGER
+);
+CREATE TABLE IF NOT EXISTS blob_grants (
+    member_id TEXT, sha256 TEXT, PRIMARY KEY (member_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS blob_grants_sha ON blob_grants (sha256);
+CREATE TABLE IF NOT EXISTS shares (share_id TEXT PRIMARY KEY, member_id TEXT);
+CREATE TABLE IF NOT EXISTS invitations (
+    code_sha256 TEXT PRIMARY KEY, name TEXT, created_at REAL, expires_at REAL, used_at REAL,
+    member_id TEXT
+);
+CREATE TABLE IF NOT EXISTS node_uploads (
+    task_id TEXT, sha256 TEXT, PRIMARY KEY (task_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS node_uploads_sha ON node_uploads (sha256);
 """
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # mesh/tsdf fuses the phone's own poses when the job names none (recon.stages.mesh_tsdf).
 FUSION_POSES_DEFAULT = "prior"
@@ -121,7 +140,7 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(6)}"
 
 
-class Coordinator:
+class Coordinator(Ownership):
     def __init__(
         self,
         db_path: Path,
@@ -130,7 +149,9 @@ class Coordinator:
         max_attempts: int = 3,
         blob_size: Callable[[str], int | None] | None = None,
         blob_read: Callable[[str], bytes] | None = None,
+        blob_delete: Callable[[str], None] | None = None,
     ) -> None:
+        self._blob_delete = blob_delete
         self._blob_size = blob_size
         self._blob_read = blob_read
         self._clock = clock
@@ -147,12 +168,13 @@ class Coordinator:
         """Add the columns a database of an older server lacks. By date: when an agent last asked
         for work; the pairing it runs under and what the machine reported; a pairing's pause and
         role (NULL: from before roles, it keeps every right); every agent given a task and who
-        made its result; the size of each output and a job's declared inputs (RFC-0022)."""
+        made its result; the size of each output and a job's declared inputs (RFC-0022); whose a
+        pairing, a job and a task are (RFC-0021)."""
         added = {
             "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT"),
-            "tokens": ("paused INTEGER DEFAULT 0", "role TEXT"),
-            "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT"),
-            "jobs": ("inventory TEXT",),
+            "tokens": ("paused INTEGER DEFAULT 0", "role TEXT", "member_id TEXT"),
+            "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT", "member_id TEXT"),
+            "jobs": ("inventory TEXT", "member_id TEXT"),
         }
         for table, columns in added.items():
             has = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
@@ -160,6 +182,7 @@ class Coordinator:
                 if column.split()[0] not in has:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         with self._db:
+            self._migrate_members()
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
             )
@@ -177,19 +200,13 @@ class Coordinator:
     # tokens
 
     def add_token(self, token_sha256: str, client_name: str, role: str | None = None) -> None:
+        """A pairing made on the server's own machine: a Studio's is the owner's."""
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO tokens (token_sha256, client_name, created_at, role) VALUES (?,?,?,?)",
-                (token_sha256, client_name, self._clock(), role),
+                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id)"
+                " VALUES (?,?,?,?,?)",
+                (token_sha256, client_name, self._clock(), role, None if role == "node" else OWNER),
             )
-
-    def token(self, token_sha256: str) -> dict[str, Any] | None:
-        """The pairing this token belongs to, None for an unknown one."""
-        with self._lock:
-            row = self._db.execute(
-                "SELECT role FROM tokens WHERE token_sha256=?", (token_sha256,)
-            ).fetchone()
-        return None if row is None else {"role": row["role"]}
 
     # agents
 
@@ -236,7 +253,9 @@ class Coordinator:
             " ORDER BY t.created_at"
         ).fetchall()
 
-    def nodes(self) -> list[dict[str, Any]]:
+    def nodes(self, member_id: str | None = None) -> list[dict[str, Any]]:
+        """Every node. For a member (`member_id`), another's task shows only as the node being
+        busy, and the counts over everyone's tasks are left out."""
         now = self._clock()
         out = []
         with self._lock, self._db:
@@ -247,7 +266,7 @@ class Coordinator:
                     "SELECT agent_id FROM agents WHERE token_sha256=?", (sha,))]  # fmt: skip
                 marks = ",".join("?" * len(ids))
                 running = self._db.execute(
-                    f"SELECT task_id, job_id, stage, created_at, attempts FROM tasks"  # noqa: S608
+                    f"SELECT task_id, job_id, stage, created_at, attempts, member_id FROM tasks"  # noqa: S608
                     f" WHERE state='leased' AND lease_expires>=? AND agent_id IN ({marks})",
                     (now, *ids),
                 ).fetchone()
@@ -262,6 +281,10 @@ class Coordinator:
                     else "busy" if running
                     else "idle"
                 )  # fmt: skip
+                task = dict(running) if running else None
+                if task and task.pop("member_id") != member_id and member_id is not None:
+                    task = None
+                totals = {"done": counts.get("done", 0), "failed": counts.get("failed", 0)}
                 out.append({
                     "id": sha[:12],
                     "name": row["name"],
@@ -277,19 +300,21 @@ class Coordinator:
                     "backends": json.loads(row["backends"]),
                     "memory_gb": row["memory_gb"],
                     "machine": json.loads(row["machine"] or "{}"),
-                    "task": dict(running) if running else None,
-                    "done": counts.get("done", 0),
-                    "failed": counts.get("failed", 0),
+                    "task": task,
+                    **(totals if member_id is None else {}),
                 })  # fmt: skip
         return out
 
-    def queue(self) -> list[dict[str, Any]]:
-        """Tasks waiting, oldest first, with the nodes that could take each now."""
+    def queue(self, member_id: str | None = None) -> list[dict[str, Any]]:
+        """Tasks waiting, oldest first, with the nodes that could take each now; a member's own
+        with `member_id`."""
         nodes = [n for n in self.nodes() if n["state"] in ("idle", "busy")]
         with self._lock:
             rows = self._db.execute(
                 "SELECT t.* FROM tasks t JOIN jobs j ON j.job_id = t.job_id"
-                " WHERE t.state='queued' AND j.state != 'failed' ORDER BY t.created_at, t.seq"
+                " WHERE t.state='queued' AND j.state != 'failed'"
+                " AND (? IS NULL OR t.member_id=?) ORDER BY t.created_at, t.seq",
+                (member_id, member_id),
             ).fetchall()
             out = []
             for row in rows:
@@ -460,6 +485,7 @@ class Coordinator:
         mesh_inputs: dict[str, str],
         params: dict,
         inventory: dict | None = None,
+        member_id: str = OWNER,
     ) -> str:
         """Queue a full_pass job; `mesh_inputs` is the first task's input name -> sha256."""
         # A dense product nobody can render is refused now rather than left waiting; the textured
@@ -482,11 +508,12 @@ class Coordinator:
         mesh_inputs = {k: v for k, v in mesh_inputs.items() if k not in looks}
         spec = spec | ({"looks": looks} if looks else {})
         with self._lock, self._db:
+            self._require_member(member_id)
             self._db.execute(
                 "INSERT INTO jobs (job_id, kind, recipe, spec, state, outputs, error, created_at,"
-                " inventory) VALUES (?,?,?,?,?,?,?,?,?)",
+                " inventory, member_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (job_id, spec["kind"], spec["recipe"], json.dumps(spec), "queued", "{}", None, now,
-                 json.dumps(inventory) if inventory else None),
+                 json.dumps(inventory) if inventory else None, member_id),
             )  # fmt: skip
             first = recipe_stages(spec)[0]
             if first == "sfm/colmap":
@@ -519,22 +546,27 @@ class Coordinator:
         return named | spec.get("looks", {})
 
     def _add_task(self, job_id: str, seq: int, stage: str, inputs: dict, params: dict) -> None:
-        """Queue a task, or take its outputs from an earlier task with the same cache key."""
+        """Queue a task, or take its outputs from an earlier task of the same member with the same
+        cache key: a hit on another's would say what they had processed."""
+        member_id = self._db.execute(
+            "SELECT member_id FROM jobs WHERE job_id=?", (job_id,)
+        ).fetchone()["member_id"]
         task_id = _new_id("tsk")
         key = STAGES[stage].cache_key(inputs, params)
         stored = self._db.execute(
             "SELECT outputs, sizes, produced_by FROM tasks WHERE cache_key=? AND state='done'"
-            " ORDER BY created_at DESC",
-            (key,),
+            " AND member_id=? ORDER BY created_at DESC",
+            (key, member_id),
         )
         hit = next((row for row in stored if self._whole(STAGES[stage], row)), None)
         self._db.execute(
             "INSERT INTO tasks (task_id, job_id, seq, stage, inputs, params, state, outputs,"
-            " sizes, created_at, cache_key, produced_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sizes, created_at, cache_key, produced_by, member_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, job_id, seq, stage, json.dumps(inputs), json.dumps(params),
              "done" if hit else "queued", hit["outputs"] if hit else None,
              hit["sizes"] if hit else None, self._clock(), key,
-             hit["produced_by"] if hit else None),
+             hit["produced_by"] if hit else None, member_id),
         )  # fmt: skip
         if hit:
             row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
@@ -602,6 +634,52 @@ class Coordinator:
                 (job_id,),
             )
         return "cancelled"
+
+    def job_member(self, job_id: str) -> str | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT member_id FROM jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return None if row is None else row["member_id"]
+
+    def job_summaries(
+        self, member_id: str | None = None, job_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """What the server's owner may know of anyone's job: who, when, how far, how big. Nothing
+        that names, holds or describes a result. Newest first."""
+        with self._lock, self._db:
+            self._reap(self._clock())
+            jobs = self._db.execute(
+                "SELECT j.job_id, j.member_id, m.name, j.state, j.recipe, j.spec, j.created_at"
+                " FROM jobs j LEFT JOIN members m ON m.member_id = j.member_id"
+                " WHERE (? IS NULL OR j.member_id=?) AND (? IS NULL OR j.job_id=?)"
+                " ORDER BY j.created_at DESC, j.rowid DESC",
+                (member_id, member_id, job_id, job_id),
+            ).fetchall()
+            out = []
+            for job in jobs:
+                spec = json.loads(job["spec"])
+                tasks = self._db.execute(
+                    "SELECT stage, state, attempts FROM tasks WHERE job_id=? ORDER BY seq",
+                    (job["job_id"],),
+                ).fetchall()
+                stages = self._stages(
+                    recipe_stages(spec) if job["recipe"] == "e2e-1" else (),
+                    tasks,
+                    "cancelled" if job["state"] == "cancelled" else "waiting",
+                )
+                out.append(
+                    {
+                        "job_id": job["job_id"],
+                        "member_id": job["member_id"],
+                        "member": job["name"],
+                        "state": job["state"],
+                        "stages": [{"stage": s["stage"], "state": s["state"]} for s in stages],
+                        "counts": spec.get("counts", {}),
+                        "created_at": job["created_at"],
+                    }
+                )
+        return out
 
     def job(self, job_id: str, items: bool = False) -> dict[str, Any] | None:
         with self._lock, self._db:
@@ -913,6 +991,16 @@ class Coordinator:
         if row["state"] not in ("leased", "queued") or row["agent_id"] != agent_id:
             raise LeaseError("lease is not held (given away, completed, failed or cancelled)")
 
+    def refuse_cancelled(
+        self, task_id: str, agent_id: str, token_sha256: str | None = None
+    ) -> None:
+        """A result for a cancelled task is refused as such, before anything is said about its
+        blobs: after a member's removal they are gone."""
+        with self._lock:
+            row = self._mine(task_id, agent_id, token_sha256)
+        if row["state"] == "cancelled":
+            self._require_held(row, agent_id)
+
     def heartbeat(self, task_id: str, agent_id: str, token_sha256: str | None = None) -> int:
         with self._lock, self._db:
             row = self._mine(task_id, agent_id, token_sha256)
@@ -1066,6 +1154,8 @@ class Coordinator:
     def _advance(self, row: sqlite3.Row, outputs: dict[str, str]) -> None:
         """The recipe's next step: mesh/tsdf feeds mesh/textured, which feeds datasheet/full, which
         closes the job. The texture works from the inputs and the poses the mesh was fused with."""
+        # Both a node's result and a cache hit come through here.
+        self._grant(row["member_id"], outputs.values())
         job = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (row["job_id"],)).fetchone()
         spec = json.loads(job["spec"])
         merged = json.loads(job["outputs"])

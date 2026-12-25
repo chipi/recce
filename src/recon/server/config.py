@@ -40,6 +40,10 @@ class ServerConfig:
     max_photos: int = field(default_factory=lambda: limits.PHOTOGRAPHS)
     # The agent build to hand to nodes (make dist); None: dist/agent beside the code.
     agent_dist: Path | None = None
+    # The server's certificate and key (PEM). An invitation pins the certificate, so a server
+    # without them invites nobody.
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)

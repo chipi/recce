@@ -65,6 +65,14 @@ export function waitReason(stage: string, named: string[] | null, nodes: RenderN
 }
 
 /** Ticking a node narrows from "any"; unticking the last one goes back to it, never to nobody. */
+/** The note on a step a pass goes without when no node can run it: a splat, and a dense mesh
+    beside a fused one (without depth the dense mesh is the mesh, and the pass waits for it). */
+export function skipNote(step: string, stage: string, draft: WorkflowSteps, nodes: RenderNode[]): string | null {
+  const extra = step === 'splat' || (step === 'dense' && !!draft.fused?.on);
+  if (!extra || !draft[step]?.on || !waitReason(stage, draft[step].nodes, nodes)) return null;
+  return 'No node can run this now: it is skipped';
+}
+
 export function toggleNode(named: string[] | null, name: string): string[] | null {
   const next = named?.includes(name) ? named.filter((n) => n !== name) : [...(named ?? []), name];
   return next.length ? next : null;

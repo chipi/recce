@@ -4,6 +4,9 @@ section 5).
 Plain exports keep the model as made: OBJ with its material and texture, PLY with vertex
 colours, GLB.
 
+The dense point cloud (`products/points.ply`, z-up) goes out as PLY beside them, y-up like the
+other PLY, in the model's units, or in millimetres at 1:N when a true size is asked.
+
 A print is prepared first. The model becomes a solid on a voxel grid: filled down to a flat base
 for scans open underneath (a reef, a wreck, a seabed), or filled where enclosed for an object
 scanned all round. Marching cubes makes its surface, closed by construction, coloured from the
@@ -15,6 +18,7 @@ Up axes. This is the one place they are written down.
 - A product GLB (mesh, mesh_textured, mesh_dense) is y-up, as glTF asks, whether its vertices are
   turned or a node transform turns them.
 - Recce's own working frame, and its `products/mesh.ply` and `splat.ply`, are z-up.
+- `products/points.ply` is z-up too.
 - Exports: GLB, OBJ and PLY are y-up (glTF's rule; OBJ's and PLY's usual reading in the Studio's
   viewer's family of tools and in Sketchfab). STL and 3MF are z-up, as slicers expect.
 Loading turns a model z-up; the plain writers turn it back.
@@ -37,6 +41,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 from skimage import measure
 
+from recon import pointcloud
 from recon.capture_set import YUP_TO_ZUP
 
 PLAIN = ("obj", "ply", "glb")
@@ -433,6 +438,7 @@ def export(
     formats: list[str],
     spec: PrintSpec | None = None,
     up: str = "y",
+    also: dict | None = None,
 ) -> tuple[bytes, dict]:
     """A zip of the asked formats from a GLB whose up axis is `up`, and a report. A print that
     does not close is left out, with the reason in the report's `print.error`."""
@@ -440,7 +446,7 @@ def export(
     meshes = load(data, up)
     upright = _turned(meshes, np.array(YUP_TO_ZUP).T)  # y-up again, for the plain formats
     files: dict[str, bytes] = {}
-    report: dict = {"formats": formats}
+    report: dict = {"formats": formats} | (also or {})
     if "glb" in formats:
         files[f"{name}.glb"] = data if up == "y" else trimesh.Scene(upright).export(file_type="glb")
     if "obj" in formats:
@@ -465,6 +471,30 @@ def export(
             z.writestr(path, data)
         z.writestr("report.json", json.dumps(report, indent=1))
     return buf.getvalue(), report
+
+
+def add_cloud(archive: Path, src: Path, name: str, mm_per_unit: float | None = None) -> None:
+    """The z-up point cloud `src` added to the zip `archive` as a y-up PLY, piece by piece."""
+    turn = np.array(YUP_TO_ZUP).T
+    head = pointcloud.header(src)
+    dtype = pointcloud.layout(head.colours, head.normals)
+    with (
+        zipfile.ZipFile(archive, "a", compression=zipfile.ZIP_DEFLATED) as z,
+        z.open(f"{name}-points.ply", "w", force_zip64=True) as out,
+    ):
+        out.write(pointcloud.header_bytes(head.count, dtype))
+        for piece in pointcloud.chunks(src, head):
+            turned = np.empty(len(piece), dtype)
+            for names, factor in (("x y z", mm_per_unit or 1.0), ("nx ny nz", 1.0)):
+                if names.split()[0] not in dtype.names:
+                    continue
+                xyz = np.column_stack([piece[n] for n in names.split()]) @ turn.T * factor
+                for i, n in enumerate(names.split()):
+                    turned[n] = xyz[:, i]
+            for n in ("red", "green", "blue"):
+                if n in dtype.names:
+                    turned[n] = piece[n]
+            out.write(turned.tobytes())
 
 
 def _obj(meshes: list[trimesh.Trimesh], name: str) -> dict[str, bytes]:

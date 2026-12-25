@@ -255,13 +255,14 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "2",
+            "3",
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
             memory=memory.mesh_openmvs,
             time_limit_s=12 * 3600,
             outputs=("mesh_dense_glb",),
+            optional=("points_ply",),
             params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
         ),
         Stage(

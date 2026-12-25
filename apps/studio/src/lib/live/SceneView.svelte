@@ -9,6 +9,9 @@
   import { scaleBar } from '../stats.ts';
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
   import { productStep, progressText, type Product } from '../products.ts';
+  import { additions, type Addition, type AdditionStep } from '../additions.ts';
+  import type { RenderNode } from '../api.ts';
+  import Plus from 'phosphor-svelte/lib/PlusIcon';
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
@@ -179,15 +182,17 @@
     if (scene && surf && surf.version >= 0) void loadSurface(surf.file);
   });
   // The full pass's products the Studio holds, and the one shown (plan: products and nodes).
-  const productLabels: Record<string, string> = { mesh_textured: 'Textured', mesh_dense: 'Dense', splat: 'Splat', mesh: 'Plain' };
+  const productLabels: Record<string, string> = { mesh_textured: 'Textured', mesh_dense: 'Dense', points: 'Dense points', splat: 'Splat', mesh: 'Plain' };
   const products = $derived(
     store.datasheet?.kind === 'full'
-      ? (['mesh_textured', 'mesh_dense', 'splat', 'mesh'] as const)
+      ? (['mesh_textured', 'mesh_dense', 'points', 'splat', 'mesh'] as const)
           .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
-          .filter((p): p is { kind: string; path: string } => !!p)
+          .filter((p): p is { kind: string; path: string; view_path?: string } => !!p)
+          // The browser draws the thinned copy of a large cloud; the file stays the product.
+          .map((p) => ({ kind: p.kind, path: p.view_path ?? p.path }))
       : []
   );
-  const productNames: Record<string, string> = { mesh_textured: 'textured mesh', mesh_dense: 'dense mesh', splat: 'splat', mesh: 'plain mesh' };
+  const productNames: Record<string, string> = { mesh_textured: 'textured mesh', mesh_dense: 'dense mesh', points: 'dense points', splat: 'splat', mesh: 'plain mesh' };
   let chosenProduct = $state<string | null>(null);
   let drawnPath = $state<string | null>(null);
   let failedPath = $state<string | null>(null);
@@ -215,7 +220,9 @@
       });
       if (abort.signal.aborted || !scene) return;
       loading = { ...shown, drawing: true };
+      const overlay = product.kind === 'splat' || product.kind === 'points';
       if (product.kind === 'splat') await scene.setSplat(buf);
+      else if (product.kind === 'points') await scene.setCloud(buf);
       else if (shownProduct) {
         await scene.swapMeshGlb(buf);
         scene.level();
@@ -223,7 +230,7 @@
         await scene.setSplat(null);
         await scene.setMeshGlb(buf);
       }
-      if (product.kind !== 'splat') meshPath = loadedMesh = product.path;
+      if (!overlay) meshPath = loadedMesh = product.path;
       drawnPath = product.path;
       takePicture(2500, true);
     } catch (err) {
@@ -239,6 +246,48 @@
     failedPath = null;
   }
   onMount(() => () => loading?.abort.abort());
+
+  // What the pass does not have yet is offered beside what it has.
+  let nodes = $state.raw<RenderNode[] | null>(null);
+  let named = $state.raw<Partial<Record<AdditionStep, string[] | null>>>({});
+  const hasPass = $derived(store.datasheet?.kind === 'full');
+  function readNodes() {
+    void api.nodes().then((v) => (nodes = v.nodes)).catch(() => (nodes = null));
+  }
+  $effect(() => {
+    if (!hasPass) return;
+    untrack(() => {
+      readNodes();
+      void api
+        .project(store.id)
+        .then((p) => (p.workflow ? api.workflow(p.workflow.id, p.workflow.version) : null))
+        .then((w) => (named = { dense: w?.steps.dense?.nodes ?? null, splat: w?.steps.splat?.nodes ?? null }))
+        .catch(() => (named = {}));
+    });
+  });
+  const offered = $derived(
+    hasPass ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm) : []
+  );
+  let asking = $state.raw<Addition | null>(null);
+  let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
+  let redone = $state(false);
+  const job = $derived(store.s.job);
+  const jobRuns = $derived(job?.state === 'queued' || job?.state === 'running');
+  function ask(a: Addition) {
+    readNodes();
+    asking = asking?.step === a.step ? null : a;
+  }
+  async function add(step: AdditionStep) {
+    asking = null;
+    try {
+      const got = await api.addProducts(store.id, [step]);
+      redone = got.redo;
+      adding = { step, job: got.job_id };
+      store.followJob(got.job_id);
+    } catch (e) {
+      store.error = `Nothing was added: ${(e as Error).message}`;
+    }
+  }
 
   // A splat reads well only from near where a photograph was taken, so it is looked at from the
   // photograph the timeline is on, with the camera of the frame the splat was trained in.
@@ -295,7 +344,7 @@
     });
   });
   $effect(() => {
-    measurer.available = shownRec !== null && (layers.surface || shownProduct === 'splat');
+    measurer.available = shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
   });
   const s = $derived(store.s);
   // The caption and the legend explain the coverage; with it off the view shows only the model.
@@ -331,10 +380,17 @@
   <div class="top">
     <div class="viewtools">
       {@render tools?.()}
-      {#if products.length > 1}
+      {#if products.length > 1 || offered.length}
         <div class="seg" role="group" aria-label="Product shown">
           {#each products as p (p.kind)}
             <button aria-pressed={shownProduct === p.kind} disabled={loading?.drawing} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product">{productLabels[p.kind] ?? p.kind}</button>
+          {/each}
+          {#each offered as a (a.step)}
+            {#if jobRuns && adding?.job === job?.id && adding?.step === a.step}
+              <a class="add" href={`/projects/${store.id}/jobs`} title="See the job">{a.label} {Math.round((job?.progress ?? 0) * 100)}%</a>
+            {:else}
+              <button class="add" disabled={!!a.reason || jobRuns} aria-expanded={asking?.step === a.step} onclick={() => ask(a)} title={a.reason ?? (jobRuns ? 'A job is running' : a.confirm)}><Icon of={Plus} />{a.label}</button>
+            {/if}
           {/each}
         </div>
       {/if}
@@ -359,6 +415,21 @@
         <button onclick={() => viewFrom([1, 0, 0.35])}>Side</button>
       </div>
     </div>
+    {#if asking}
+      <div class="ask" role="dialog" aria-label="Add {asking.label.toLowerCase()}">
+        <p>{asking.confirm}</p>
+        <div>
+          <button class="btn small primary" onclick={() => add(asking!.step)}>Start</button>
+          <button class="btn small" onclick={() => (asking = null)}>Cancel</button>
+        </div>
+      </div>
+    {/if}
+    {#each offered.filter((a) => a.reason) as a (a.step)}
+      <p class="why">{a.label}: {a.reason}</p>
+    {/each}
+    {#if redone && jobRuns && adding?.job === job?.id}
+      <p class="why">The pass was out of date: all of it is made again.</p>
+    {/if}
     {#if loading && scene}
       <p class="loading" role="status">{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
     {/if}
@@ -429,6 +500,13 @@
   .seg button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: var(--seg-shadow); }
   .seg button:hover:not(:disabled) { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
   .seg button:disabled { opacity: .5; cursor: default; }
+  .seg .add { white-space: nowrap; }
+  .seg a.add { height: 24px; display: inline-flex; align-items: center; padding: 0 var(--sp-3); color: var(--accent); }
+  .ask, .why { align-self: flex-end; margin: 0; max-width: min(100%, 360px); padding: var(--sp-2) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); font-size: var(--fs-sm); pointer-events: auto; }
+  .why { color: var(--text-dim); }
+  .ask { display: grid; gap: var(--sp-2); }
+  .ask p { margin: 0; }
+  .ask div { display: flex; gap: var(--sp-2); }
   .loading {
     align-self: center; margin: 0; max-width: 100%;
     padding: var(--sp-1) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); color: var(--text-dim); font-size: var(--fs-sm);

@@ -4,6 +4,7 @@
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Camera, Gap } from './api.ts';
 import type { PointBuffer } from './reducer.ts';
@@ -100,7 +101,8 @@ export class StudioScene {
   private grid: THREE.GridHelper;
   private surface: THREE.Object3D | null = null;
   private mesh: THREE.Object3D | null = null;
-  // A Gaussian splat from the full pass (Brush), drawn in place of the mesh while shown.
+  // A Gaussian splat or the dense point cloud from the full pass, drawn in place of the mesh
+  // while shown.
   private splat: { remove: () => void; object: THREE.Object3D } | null = null;
   private points: THREE.Points;
   private posAttr: THREE.BufferAttribute;
@@ -1003,6 +1005,25 @@ export class StudioScene {
       remove: () => {
         this.scene.remove(viewer);
         void viewer.dispose();
+      }
+    };
+  }
+
+  /** Shows the dense point cloud (.ply bytes, z up) in place of the mesh. */
+  async setCloud(buf: ArrayBuffer) {
+    const geometry = new PLYLoader().parse(buf);
+    await this.setSplat(null);
+    const colours = geometry.hasAttribute('color');
+    const material = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: colours, color: colours ? 0xffffff : this.theme.surface });
+    const object = new THREE.Points(geometry, material);
+    this.scene.add(object);
+    if (this.mesh) this.mesh.visible = false;
+    this.splat = {
+      object,
+      remove: () => {
+        this.scene.remove(object);
+        geometry.dispose();
+        material.dispose();
       }
     };
   }

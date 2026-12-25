@@ -516,13 +516,14 @@ class ProjectRuntime:
             # Products name files inside their reconstruction; `path` is what the files route
             # takes, given only for a file the Studio holds.
             for product in products:
-                try:
-                    resolve_within(rec, str(product.get("file", "")))
-                except UnsafeNameError:
-                    continue
-                target = rec / str(product["file"])
-                if target.is_file():
-                    product["path"] = target.relative_to(self.project.path).as_posix()
+                for key, path in (("file", "path"), ("view_file", "view_path")):
+                    try:
+                        resolve_within(rec, str(product.get(key, "")))
+                    except UnsafeNameError:
+                        continue
+                    target = rec / str(product[key])
+                    if target.is_file():
+                        product[path] = target.relative_to(self.project.path).as_posix()
             if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
                 for mesh in sorted((rec / "products").glob("mesh.*")):
                     rel = mesh.relative_to(self.project.path).as_posix()

@@ -82,6 +82,11 @@ double click opens the details.
 
 What the scene (§surfaces/live) shows follows what the project has.
 
+- The view's control switches the pass's products: Textured, Dense (mesh), Dense points, Splat and
+  Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
+  pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
+  on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
+  the entry is off and a note says why.
 - A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
   splat's frame.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface

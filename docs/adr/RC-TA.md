@@ -30,7 +30,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
-| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets and the task's earlier attempts, not cost or privacy; the web module is not built |
+| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets and the task's earlier attempts, not cost or privacy; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
@@ -50,7 +50,7 @@ Every contract below is live: the code answers it. Three Recce processes expose 
 | Anchor | Process | Base | Authentication |
 |---|---|---|---|
 | §contracts/engine-api | Studio engine | `/api/v1` | Bearer token from pairing, or the launch token |
-| §contracts/server-api | Recce server | `/server/v1` | Bearer token per client, from its own pairing |
+| §contracts/server-api | Recce server | `/server/v1` | Bearer token per client, from its own pairing or invitation |
 | §contracts/share-gateway | Share gateway | `/s/{share_id}/` | None: the link is the capability |
 
 All three speak plain HTTP in E2E-1; TLS and mutual TLS are planned (RC-04 §3.1). Contract
@@ -139,7 +139,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
-| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown; `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
+| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown; `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | `{"server": null}`, or `{"server", "reachable": false, "error"}`, or `{"server", "reachable": true, "name", "version", "warning"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token"}` | As `GET /server` |
 | `DELETE /server` | | `{"server": null}` |
@@ -148,7 +148,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory) |
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
-| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
+| `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name}]}` (`added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages", "warnings"}]`, newest first; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
@@ -531,6 +531,39 @@ When a job ends, the Studio keeps its `warnings` on the job's record and in the 
 and adds a `job_warning` notification for a finished one. They come from another machine: only
 text, printable, at most 20 of at most 500 characters.
 
+#### The point cloud and the extras
+
+A pass is for the mesh, and the point cloud comes with it. A splat, and a dense mesh beside the
+phone's fused one, are extras (`service/products.py`).
+
+**The dense point cloud.** `mesh/openmvs` returns the cloud OpenMVS builds the mesh from as
+`points_ply`: binary little endian, positions, normals and colours where OpenMVS has them
+(`recon/pointcloud.py`), z up and in the model's units, as `splat.ply`; `mesh_dense.glb` is the same
+frame turned y up. `mesh/tsdf` returns none: the server forwards only its mesh. The Studio keeps the
+cloud as `products/points.ply` and adds to the datasheet it stores a product of kind `points` and a
+block `points` (`count`, `bytes`, `colours`, `normals`, `unit` as the mesh's, `frame`, and
+`view_count` when thinned); `datasheet/full` is given no cloud. Above 3,000,000 points it also makes
+`products/points_view.ply`, every n-th point without normals, which the browser draws (the
+product's `view_file`, served as `view_path`). The `points` format of the model export writes the
+full file y up, like the other PLY, in the model's units, or in millimetres at 1:N with
+`scale_ratio`.
+
+**Extras are not waited for.** As it posts the job, the Studio reads `GET /nodes`. A splat, or a
+dense mesh where a fused mesh remains, whose stage no live node (of the named ones, where the
+workflow names them) offers at the server's version is left out of the job, with its settings and
+targets. The job's `warnings` and the datasheet's `limits` say so, for example "No splat: no render
+node here can train one". Without depth the dense mesh is the mesh and is waited for. A server that
+does not answer `GET /nodes` gets the job as asked, as does a body that names `products`.
+
+**Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
+What the last pass holds is asked for again where a node offers it, and linked over from the last
+pass otherwise, when both solved the same cameras. The job is sent the last pass's snapshot
+(`snapshot.json` beside its datasheet), so that stages already done are cache hits: adding a splat
+to a pass with a dense mesh runs `splat/brush` and `datasheet/full` alone. When photographs were
+added, deleted or rejected since the last pass, everything is made again and the answer says
+`"redo": true`. What a job was started with is kept in `recce/jobs/<job>.json`, so that a restarted
+Studio stores it the same way.
+
 #### Measurements and scale
 
 `project/measure.py`, `project/scale.py` and `service/measure_api.py`. Points are in the frame of
@@ -609,52 +642,98 @@ The Recce server's API (contract 3). Copied from the build plan as it stood on 2
 are the likeliest to go stale: check them against `src/recon/server/app.py` and amend this page
 when they differ.
 
-Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's;
-E2E-1 issues them from a pairing code as in contract 2).
+Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's).
+A node and an owner's Studio get theirs from a pairing code as in contract 2, a member's Studio
+from an [invitation](#members-and-isolation).
 
 **Roles.** A pairing code carries a role, `node` (the default) or `studio`
 (`recon server pair-code --studio`), and the token has it. Jobs, nodes and shares take a `studio`
 token; registering, leasing and reporting on tasks take a `node` token; the other role gets `403`.
 A `node` token reads only the inputs of the tasks it holds and uploads only while it holds one, and
-acts only on its own agents. A token from before roles keeps every right until it is paired again.
+acts only on its own agents. A token from before roles keeps every right until it is paired again; once it registers an agent
+it is a node's and keeps the owner's own resources, without the say over members and nodes.
 
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /server` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (4), and an older server refuses a
-database written by a newer one.
+line), then the Studios. The database records a schema number (5), and an older server refuses a
+database written by a newer one. `features` of `GET /health` lists what a server of this protocol
+has beyond it: `members`.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task. A second upload replaces a stored copy that no longer hashes to its name |
-| `HEAD /blobs/{sha256}` | | `200` or `404`, so the Studio uploads only what is missing; `403` for a node asking for what is not an input of its task, as `GET` |
-| `GET /blobs/{sha256}` | | raw bytes |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request; `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes |
-| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend) |
-| `POST /jobs/{job_id}/cancel` | | `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
+| `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task, or when the task was taken away during the upload. From a Studio the upload [grants](#members-and-isolation) the blob to its member. A second upload by a holder replaces a stored copy that no longer hashes to its name; any other upload replaces the copy without reading it |
+| `HEAD /blobs/{sha256}` | | `200` when the caller's member holds a grant on the blob or it is an input of a task this token holds, else `404`, so a Studio uploads what it does not hold; a node asking for what is not an input of its task gets `403` |
+| `GET /blobs/{sha256}` | | raw bytes, by the rule of `HEAD`; the owner's Studio also reads the blobs of a member who [allows it](#members-and-isolation) |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes |
+| `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
+| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
+| `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
 | `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
-| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}}` | `{"ok": true}`; the same result sent again is accepted; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
+| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}}` | `{"ok": true}`; the same result sent again is accepted; `409` for a cancelled task, before anything about its blobs; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
-| `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits) |
-| `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}` |
-| `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing |
-| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
-| `GET /shares` | | `[{"share_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first |
-| `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404` |
+| `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts |
+| `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
+| `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing; the owner's Studio only |
+| `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; the share is the caller's member's; `400` for a bundle the member holds no grant on; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
+| `GET /shares` | | `[{"share_id", "member_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first: the member's own, and for the owner's Studio also those of members who allow it |
+| `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404`, as is a share the caller does not see in `GET /shares` |
 
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
 again, or fails its job with `lease lapsed 3 times` at the third attempt. A lapsed lease stays the
 agent's until another is given the task, so a late heartbeat or result counts, and takes the lapse
 out of the history. A done task's result is reused by cache key
 (input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
-A stored result whose blobs are gone or of another size is not reused.
+A stored result whose blobs are gone or of another size is not reused, and a result is reused only
+for the member whose job made it.
+
+#### Members and isolation
+
+A server has one owner and any number of members (RFC-0021 sections 1 and 2). The owner's Studios
+are those paired with `recon server pair-code --studio`; a member's Studio joins by invitation.
+A member holds its own token, jobs, cached results, shares and **grants**: a grant names a blob the
+member may read. A grant is given by uploading the bytes (which proves holding them), by sending a
+document inline with a job, and to a job's member for every output of its tasks, run or reused.
+Stored blobs are shared by content, so two members with the same file have one copy and two grants.
+
+A member's switch `allows_owner_access`, off by default, lets the owner's Studio read that member's
+blobs, jobs and shares, and take its shares down. Without it the owner sees of a member's job only
+who, when, its state, its stages and its counts. A node reads what it is given to work on, and
+whoever runs a node or the server can read what is on the machine.
+
+| Method and path | Who | Body or query | Answer |
+|---|---|---|---|
+| `POST /invitations` | owner's Studio | `{"name", "address"}`: the `https` address the friend's Studio is to use, not a loopback one | `{"line": "recce-invite:v1:<address>:<code>:<pin>", "expires_at"}`, the line read from its ends since the address holds colons; `<pin>` is `sha256/<base64>` of the certificate's public key; `409` when the server has no certificate (`tls_cert` and `tls_key` in `server/config.py`); `422` for an unusable address |
+| `GET /invitations` | owner's Studio | | `[{"id", "name", "created_at", "expires_at", "used_at", "expired"}]`; the code is kept only as a hash |
+| `DELETE /invitations/{id}` | owner's Studio | | `{"ok": true}`; `404` |
+| `POST /invitations/redeem` | anyone | `{"code", "name"?}` | `{"token", "member_id", "server_name"}`; a code works once, for 24 hours; an unknown, used or expired one is `403` in the same words, `429` after 20 wrong ones in a minute; a valid code is never refused for that |
+| `GET /members` | owner's Studio | | `[{"member_id", "name", "role", "created_at", "last_used", "removed_at", "allows_owner_access", "deleted"?}]`; `last_used` is noted at most once a minute |
+| `GET /members/me`, `PATCH /members/me` | any Studio | `{"allows_owner_access"}` | the member's own entry |
+| `POST /members/me/leave?confirm=<name>` | any Studio | | As `DELETE`; `409` for the owner |
+| `DELETE /members/{id}?confirm=<name>` | owner's Studio | | `{"removed": true, "jobs", "shares", "blobs", "bytes"}`; `409` without the member's name in `confirm`, and for the owner; `404` |
+
+A server does not serve TLS itself yet, so a certificate in its config serves only to make
+invitation lines.
+
+**Removal deletes, and cannot be undone.** The member's tokens stop at once, its unfinished jobs are
+cancelled, its shares come down, and its jobs, cached results, grants and invitations are deleted.
+Every blob that no other grant names, and that no other member's running task has uploaded, is
+deleted from disk, with what a node uploaded for the member's tasks. The task rows stay, emptied,
+so that a node still at one is answered `409`; an upload that arrives too late is deleted. What
+remains of the member is its name, when it was removed, and the counts. A node's own cache of
+downloaded inputs is not reached.
+
+**Upgrading.** A database from before members gives all it holds to the owner: jobs, tasks, Studio
+tokens (the two Studios that shared a server are both the owner's), shares, and, once, every blob
+on disk. Tokens with no role keep none.
 
 #### Server limits and checks
 
 Every route declares its caller with `caller(...)` (`server/access.py`): `public`, `owner` (the
-server's own machine), `paired` (any token), `studio` or `node`. `Guard` checks the token and the
+server's own machine), `paired` (any token), `studio`, `admin` (a Studio of the server's owner) or
+`node`. `Guard` checks the token and the
 body's size before anything is parsed, and refuses a route that declares nothing (`403`).
 
 | What | Cap (`server/config.py`) |
@@ -811,7 +890,7 @@ and the agent (execution).
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
 | `sfm/colmap` | 6 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
-| `mesh/openmvs` | 2 | cpu, cuda | OpenMVS | `mesh_dense_glb` | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
+| `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 13 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
 
@@ -976,6 +1055,8 @@ ADR (no RFC) once the first build confirms it:
   and the table of who may call what; folder import reads subfolders. The server API gains token
   roles, the protocol number, stage versions at registration and lease, the lease reaper and
   retryable failures.
+- **2026-12-25.** The server API gains members, invitations and per-member isolation (RFC-0021
+  sections 1 and 2), removal that deletes a member's data, and schema 5.
 - **2026-12-24.** RFC-0022's build, as far as it goes: the Studio's gate, route table, limits, names
   and archive checks, the transfer answers, the inventory and `verify`; declared stage outputs and
   parameters, the server's caps and `scrub`, schema 4, attempts and the restart report, memory-fitted
@@ -997,3 +1078,5 @@ ADR (no RFC) once the first build confirms it:
   with browsing, thumbnails and the Mac's first-run questions; folder import is confined to them,
   takes only what is new and leaves out what was deleted; an upload can do the same and can be
   cancelled; catalog schema 5.
+- **2026-12-25.** The dense point cloud is a product (`mesh/openmvs` 3, `points_ply`); extras no
+  node can make are left out of a pass; `add` on the full pass route adds products to a pass.

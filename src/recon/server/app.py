@@ -12,10 +12,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from cryptography import x509
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from .. import SERVER_PROTOCOL, __version__
 from ..limits import LimitError
@@ -43,6 +44,7 @@ from .coordinator import (
     OutputError,
     recipe_stages,
 )
+from .members import OWNER, FailureLimit, RemovedError, address_problem, invitation_line
 from .store import BlobStore, HashMismatchError, is_sha256
 
 _MAX_LISTED = 64  # stages, backends, outputs, node names: far above what there is
@@ -118,6 +120,21 @@ class ShareBody(BaseModel):
     expires_in_s: int | None = None
 
 
+class InviteBody(BaseModel):
+    name: str
+    # Where the friend's Studio is to reach this server: the owner's Studio knows, we do not.
+    address: str = Field(max_length=_MAX_TEXT)
+
+
+class RedeemBody(BaseModel):
+    code: str = Field(max_length=_MAX_TEXT)
+    name: str | None = None
+
+
+class MemberSettingsBody(BaseModel):
+    allows_owner_access: StrictBool
+
+
 def _iso(ts: float | None) -> str | None:
     if ts is None:
         return None
@@ -148,14 +165,14 @@ def _role(key: str) -> str:
     return _ROLES.get(key.split("/")[0], "document")
 
 
-def _document_inputs(inputs: dict[str, Any], store: BlobStore) -> dict[str, str]:
+def _document_inputs(inputs: dict[str, Any], keep: Callable[[str, bytes], None]) -> dict[str, str]:
     named: dict[str, str] = {}
     for key in _DOCUMENTS:
         value = inputs.get(key)
         if isinstance(value, dict):
             data = json.dumps(value, sort_keys=True).encode()
             value = hashlib.sha256(data).hexdigest()
-            store.put(value, data)
+            keep(value, data)
         if value is not None:
             if not isinstance(value, str):
                 raise ValueError(f"inputs.{key} must be a blob hash or an object")
@@ -193,14 +210,19 @@ def _photo_inputs(inputs: dict[str, Any], max_photos: int) -> dict[str, str]:
 
 
 def _task_inputs(
-    inputs: dict[str, Any], store: BlobStore, max_photos: int
+    inputs: dict[str, Any],
+    max_photos: int,
+    keep: Callable[[str, bytes], None],
+    held: Callable[[list[str]], set[str]],
 ) -> tuple[dict[str, str], dict]:
     """Map a job's inputs (Amendment 1, item 3) to the first task's named blob hashes.
 
     `intrinsics`, `poses` and `preview` are JSON documents, given as a blob hash or inline (an
     inline one is stored here). Depth, confidence and working images are `[{photo_id, sha256}]`.
+    `held` gives those of the hashes the caller may use: the answer for the others is the same
+    whether the server holds them or not.
     """
-    named = _document_inputs(inputs, store) | _photo_inputs(inputs, max_photos)
+    named = _document_inputs(inputs, keep) | _photo_inputs(inputs, max_photos)
     if not inputs.get("depth") and not inputs.get("working_images"):
         raise ValueError("inputs need depth or photographs: there is nothing to build from")
     if inputs.get("depth") and "preview" not in named and "poses" not in named:
@@ -208,7 +230,8 @@ def _task_inputs(
     bad = sorted(h[:80] for h in named.values() if not is_sha256(h))
     if bad:
         raise ValueError(f"not sha256 hashes: {bad[:20]}")
-    missing = sorted(h for h in named.values() if not store.has(h))
+    usable = held(list(named.values()))
+    missing = sorted(h for h in named.values() if h not in usable)
     if missing:
         raise ValueError(f"blobs not uploaded: {missing[:20]}")
     counts = {
@@ -297,6 +320,55 @@ def _display_name(text: str, what: str) -> str:
     return text
 
 
+def _member_blobs(
+    coord: Coordinator, store: BlobStore, member_id: str
+) -> tuple[Callable[[str, bytes], None], Callable[[list[str]], set[str]]]:
+    """For one member's job: how an inline document is kept, and which hashes may be used."""
+
+    def keep(sha: str, data: bytes) -> None:
+        store.put(sha, data, compare=bool(coord.granted(member_id, [sha])))
+        coord.keep_grant(member_id, sha)
+
+    def held(shas: list[str]) -> set[str]:
+        return {h for h in coord.granted(member_id, shas) if store.has(h)}
+
+    return keep, held
+
+
+def _server_pin(cfg: ServerConfig) -> str | None:
+    if cfg.tls_cert is None and cfg.tls_key is None:
+        return None
+    if cfg.tls_cert is None or cfg.tls_key is None or not cfg.tls_key.is_file():
+        raise ValueError("TLS needs both a certificate and its key file")
+    # Here, not at the top: recon.service imports the whole Studio.
+    from ..service.tls import cert_pin
+
+    return cert_pin(x509.load_pem_x509_certificate(cfg.tls_cert.read_bytes()))
+
+
+def _share_settings(body: ShareBody, member_id: str, now: float) -> dict[str, Any]:
+    if body.kind not in ("anonymous", "protected"):
+        raise HTTPException(400, "a share is anonymous or protected")
+    settings: dict[str, Any] = {"kind": body.kind, "created_at": now, "member_id": member_id}
+    if body.kind == "protected":
+        if not body.password or not (
+            MIN_SHARE_PASSWORD_CHARS <= len(body.password) <= MAX_PASSWORD_CHARS
+        ):
+            raise HTTPException(
+                400,
+                f"a protected share needs a password of {MIN_SHARE_PASSWORD_CHARS} to "
+                f"{MAX_PASSWORD_CHARS} characters",
+            )
+        settings["password"] = hash_password(body.password)
+    elif body.password is not None:
+        raise HTTPException(400, "only a protected share takes a password")
+    if body.expires_in_s is not None:
+        if not 0 < body.expires_in_s <= MAX_SHARE_LIFETIME_S:
+            raise HTTPException(400, "expires_in_s is between 1 second and 365 days")
+        settings["expires_at"] = now + body.expires_in_s
+    return settings
+
+
 def _long_side(inputs: dict[str, str], store: BlobStore) -> int:
     """The working photographs' long side, from their headers; 0 when none can be read."""
     found = 0
@@ -382,7 +454,11 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         cfg.max_attempts,
         store.size,
         store.get,
+        store.remove,
     )
+    pin = _server_pin(cfg)
+    coord.grant_stored_once(store.hashes)
+    wrong_codes = FailureLimit(clock)
     pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
 
     app = FastAPI(title="Recce server", docs_url=None, redoc_url=None, openapi_url=None)
@@ -394,11 +470,19 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def pairing_of(token: str) -> tuple[str, dict] | None:
         sha = _hash_token(token)
         found = coord.token(sha)
-        return None if found is None else (sha, found)
+        if found is None:
+            return None
+        if found["member_id"]:
+            coord.note_use(found["member_id"])
+        return sha, found
 
     caps = {"json": cfg.max_json_bytes, "job": cfg.max_job_bytes}
     app.add_middleware(Guard, routes=app.router.routes, pairing_of=pairing_of, caps=caps)
     base = "/server/v1"
+
+    @app.exception_handler(RemovedError)
+    def removed_midway(request: Request, exc: RemovedError) -> JSONResponse:
+        return JSONResponse({"detail": "missing or unknown bearer token"}, 401)
 
     @app.get(f"{base}/health")
     @caller("public")
@@ -408,6 +492,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
+            "features": ["members"],
         }
 
     # Pairing: a code is shown on the server's own machine; exchanging it yields a bearer token.
@@ -453,11 +538,24 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "protocol": SERVER_PROTOCOL,
         }
 
-    # Blobs: a node reads the inputs of the task it holds and writes while it holds one.
+    # Blobs: a member reads what it sent or what was made for it (a grant), the owner also what
+    # a member opens to them; a node reads the inputs of the task it holds and writes while it
+    # holds one.
 
-    def may_read(request: Request, sha256: str) -> None:
-        if request.state.role == "node" and not coord.holds_input(request.state.token_sha, sha256):
-            raise HTTPException(403, "not an input of a task this node holds")
+    def may_read(request: Request, sha256: str) -> bool:
+        who = request.state
+        held = coord.holds_input(who.token_sha, sha256)
+        if who.role == "node":
+            if not held:
+                raise HTTPException(403, "not an input of a task this node holds")
+            return True
+        return held or bool(coord.granted(who.member_id, [sha256]))
+
+    def grants_uploads(request: Request) -> bool:
+        who = request.state
+        if who.role == "node":
+            return False
+        return who.role == "studio" or not coord.worked_for_others(who.token_sha)
 
     @app.put(f"{base}/blobs/{{sha256}}", status_code=201)
     @caller("paired", body="stream")
@@ -471,19 +569,24 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         said = request.headers.get("content-length", "")
         if said.isdigit() and int(said) > cap:
             raise HTTPException(413, f"the upload is over the limit of {cap} bytes")
+        member = request.state.member_id
+        known = bool(member and coord.granted(member, [sha256]))
         try:
-            await store.put_stream(sha256, request.stream(), cap, cfg.max_image_bytes)
+            await store.put_stream(sha256, request.stream(), cap, cfg.max_image_bytes, known)
         except HashMismatchError as exc:
             raise HTTPException(400, str(exc)) from exc
         except LimitError as exc:
             raise HTTPException(413, str(exc)) from exc
+        # Sending the bytes proves the sender has them.
+        kept = coord.accept_upload(sha256, member, request.state.token_sha, grants_uploads(request))
+        if not kept:
+            raise HTTPException(403, "this token's uploads are taken only while it holds a task")
         return Response(status_code=201)
 
     @app.head(f"{base}/blobs/{{sha256}}")
     @caller("paired")
     def head_blob(sha256: str, request: Request) -> Response:
-        may_read(request, sha256)
-        size = store.size(sha256)
+        size = store.size(sha256) if may_read(request, sha256) else None
         if size is None:
             return Response(status_code=404)
         return Response(status_code=200, headers={"content-length": str(size)})
@@ -491,16 +594,32 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @app.get(f"{base}/blobs/{{sha256}}")
     @caller("paired")
     def get_blob(sha256: str, request: Request) -> Response:
-        may_read(request, sha256)
-        if not store.has(sha256):
+        allowed = may_read(request, sha256) or (
+            request.state.admin and coord.opened_to_owner(sha256)
+        )
+        if not allowed or not store.has(sha256):
             raise HTTPException(404, "no such blob")
         return FileResponse(store.path(sha256), media_type="application/octet-stream")
 
     # Jobs
 
+    def opened(request: Request, member_id: str) -> bool:
+        """Whether the caller may see this member's results: their own, or the owner's Studio
+        with the member's leave."""
+        if member_id == request.state.member_id:
+            return True
+        return request.state.admin and coord.allows_owner(member_id)
+
+    def job_member(request: Request, job_id: str) -> str:
+        """Whose job it is, when the caller may know it exists."""
+        member_id = coord.job_member(job_id)
+        if member_id is None or (member_id != request.state.member_id and not request.state.admin):
+            raise HTTPException(404, "no such job")
+        return member_id
+
     @app.post(f"{base}/jobs")
     @caller("studio", body="job")
-    def create_job(body: JobBody) -> dict:
+    def create_job(body: JobBody, request: Request) -> dict:
         if body.kind != "full_pass" or body.recipe != "e2e-1":
             raise HTTPException(400, "only kind=full_pass with recipe=e2e-1 is supported")
         params = dict(body.params)
@@ -508,7 +627,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             settings = _job_settings(params)
             products = _products(params, bool(body.inputs.get("depth")))
             check_job_params(params)
-            mesh_inputs, counts = _task_inputs(body.inputs, store, cfg.max_photos)
+            member = request.state.member_id
+
+            keep, held = _member_blobs(coord, store, member)
+            mesh_inputs, counts = _task_inputs(body.inputs, cfg.max_photos, keep, held)
             items = body.inputs.get("items")
             if items is not None:
                 items = _declared_items(items, mesh_inputs, store)
@@ -545,26 +667,30 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         taken = _taken_params(stages)
         warnings += [f"params.{n} is not used by this job" for n in params if n not in taken]
         try:
-            job_id = coord.create_job(spec, mesh_inputs, params, inventory)
+            job_id = coord.create_job(spec, mesh_inputs, params, inventory, member)
         except JobError as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"job_id": job_id} | ({"warnings": warnings} if warnings else {})
 
+    @app.get(f"{base}/jobs")
+    @caller("studio")
+    def list_jobs(request: Request) -> list[dict]:
+        found = coord.job_summaries(None if request.state.admin else request.state.member_id)
+        return [job | {"created_at": _iso(job["created_at"])} for job in found]
+
     @app.get(f"{base}/jobs/{{job_id}}")
     @caller("studio")
-    def get_job(job_id: str, items: bool = False) -> dict:
-        job = coord.job(job_id, items)
-        if job is None:
-            raise HTTPException(404, "no such job")
-        return job
+    def get_job(job_id: str, request: Request, items: bool = False) -> dict:
+        if not opened(request, job_member(request, job_id)):
+            summary = coord.job_summaries(job_id=job_id)[0]
+            return summary | {"created_at": _iso(summary["created_at"])}
+        return coord.job(job_id, items)
 
     @app.post(f"{base}/jobs/{{job_id}}/cancel")
     @caller("studio")
-    def cancel_job(job_id: str) -> dict:
-        state = coord.cancel_job(job_id)
-        if state is None:
-            raise HTTPException(404, "no such job")
-        return {"job_id": job_id, "state": state}
+    def cancel_job(job_id: str, request: Request) -> dict:
+        job_member(request, job_id)
+        return {"job_id": job_id, "state": coord.cancel_job(job_id)}
 
     # Agents and tasks
 
@@ -587,29 +713,30 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     @app.get(f"{base}/nodes")
     @caller("studio")
-    def nodes() -> dict:
-        listed = coord.nodes()
+    def nodes(request: Request) -> dict:
+        only = None if request.state.admin else request.state.member_id
+        listed = coord.nodes(only)
         live = [n for n in listed if n["state"] in ("idle", "busy")]
         offered = sorted({s for n in live for s in set(n["stages"]) - set(n["behind"])})
-        return {"nodes": listed, "queue": coord.queue(), "offered_stages": offered,
+        return {"nodes": listed, "queue": coord.queue(only), "offered_stages": offered,
                 "live_s": coord.LIVE_S}  # fmt: skip
 
     @app.post(f"{base}/nodes/{{node_id}}/pause")
-    @caller("studio")
+    @caller("admin")
     def pause_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, True):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": True}
 
     @app.post(f"{base}/nodes/{{node_id}}/resume")
-    @caller("studio")
+    @caller("admin")
     def resume_node(node_id: str) -> dict:
         if not coord.set_paused(node_id, False):
             raise HTTPException(404, "no such node")
         return {"node": node_id, "paused": False}
 
     @app.delete(f"{base}/nodes/{{node_id}}")
-    @caller("studio")
+    @caller("admin")
     def unpair_node(node_id: str, request: Request) -> dict:
         if node_id == request.state.token_sha[:12]:
             raise HTTPException(409, "a client cannot unpair itself")
@@ -662,12 +789,13 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 outputs[safe] = given
         if bad := sorted(n for n, h in outputs.items() if not is_sha256(h)):
             raise HTTPException(422, f"not sha256 hashes for outputs {bad}")
+        owner = owner_of(request)
+        _lease_op(lambda: coord.refuse_cancelled(task_id, body.agent_id, owner))
         absent = sorted(h for h in outputs.values() if not store.has(h))
         if absent:
             raise HTTPException(400, f"output blobs not uploaded: {absent}")
         if wrong := sorted(n for n, size in sizes.items() if size != store.size(outputs[n])):
             raise HTTPException(422, f"the blobs held are not the size declared for {wrong}")
-        owner = owner_of(request)
         _lease_op(lambda: coord.complete(task_id, outputs, body.agent_id, owner))
         if len(sizes) == len(outputs):
             return {"ok": True}
@@ -689,31 +817,33 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         )
         return {"ok": True}
 
-    # Shares
+    # Shares. The member is written with the share's settings, which appear with the bundle, and
+    # in the database, which survives a damaged settings file; a share from before members has
+    # neither and is the owner's.
+
+    def share_member(share_id: str) -> str:
+        if found := coord.share_member(share_id):
+            return found
+        try:
+            return read_meta(bundles_dir, share_id).get("member_id") or OWNER
+        except (MetaMissingError, ValueError):
+            return OWNER
+
+    def share_ids() -> list[str]:
+        children = bundles_dir.iterdir() if bundles_dir.is_dir() else []
+        return [c.name for c in children if _SHARE_ID.fullmatch(c.name) and c.is_dir()]
+
+    def take_down(share_id: str) -> None:
+        shutil.rmtree(bundles_dir / share_id)
+        remove_share_files(bundles_dir, share_id)
+        coord.forget_share(share_id)
 
     @app.post(f"{base}/shares")
     @caller("studio")
-    def create_share(body: ShareBody) -> dict:
-        if body.kind not in ("anonymous", "protected"):
-            raise HTTPException(400, "a share is anonymous or protected")
-        settings: dict[str, Any] = {"kind": body.kind, "created_at": clock()}
-        if body.kind == "protected":
-            if not body.password or not (
-                MIN_SHARE_PASSWORD_CHARS <= len(body.password) <= MAX_PASSWORD_CHARS
-            ):
-                raise HTTPException(
-                    400,
-                    f"a protected share needs a password of {MIN_SHARE_PASSWORD_CHARS} to "
-                    f"{MAX_PASSWORD_CHARS} characters",
-                )
-            settings["password"] = hash_password(body.password)
-        elif body.password is not None:
-            raise HTTPException(400, "only a protected share takes a password")
-        if body.expires_in_s is not None:
-            if not 0 < body.expires_in_s <= MAX_SHARE_LIFETIME_S:
-                raise HTTPException(400, "expires_in_s is between 1 second and 365 days")
-            settings["expires_at"] = clock() + body.expires_in_s
-        size = store.size(body.bundle)
+    def create_share(body: ShareBody, request: Request) -> dict:
+        member = request.state.member_id
+        settings = _share_settings(body, member, clock())
+        size = store.size(body.bundle) if coord.granted(member, [body.bundle]) else None
         if size is None:
             raise HTTPException(400, "bundle blob not uploaded")
         if size > cfg.max_bundle_bytes:  # before it is read into memory
@@ -724,6 +854,11 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             )
         except BundleError as exc:
             raise HTTPException(400, str(exc)) from exc
+        try:
+            coord.record_share(share_id, member)
+        except RemovedError:
+            take_down(share_id)
+            raise
         return {
             "share_id": share_id,
             "url": f"{cfg.share_base_url.rstrip('/')}/s/{share_id}/",
@@ -733,13 +868,14 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     @app.get(f"{base}/shares")
     @caller("studio")
-    def list_shares() -> list[dict]:
+    def list_shares(request: Request) -> list[dict]:
         out = []
-        for child in bundles_dir.iterdir() if bundles_dir.is_dir() else []:
-            if not _SHARE_ID.fullmatch(child.name) or not child.is_dir():
+        for share_id in share_ids():
+            member = share_member(share_id)
+            if not opened(request, member):
                 continue
             try:
-                meta = read_meta(bundles_dir, child.name)
+                meta = read_meta(bundles_dir, share_id)
             except MetaMissingError:
                 meta = {"kind": "anonymous"}  # made before settings; the gateway adopts it
             except ValueError:
@@ -747,28 +883,139 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             expires = meta.get("expires_at")
             out.append(
                 {
-                    "share_id": child.name,
+                    "share_id": share_id,
+                    "member_id": member,
                     "kind": meta.get("kind", "anonymous"),
                     "created_at": _iso(meta.get("created_at")),
                     "expires_at": _iso(expires),
                     "expired": expires is not None and clock() >= expires,
-                    "views": read_views(bundles_dir, child.name),
+                    "views": read_views(bundles_dir, share_id),
                 }
             )
         return sorted(out, key=lambda x: x["created_at"] or "", reverse=True)
 
     @app.delete(f"{base}/shares/{{share_id}}")
     @caller("studio")
-    def delete_share(share_id: str) -> dict:
+    def delete_share(share_id: str, request: Request) -> dict:
         # Only the shape unpack_bundle makes: nothing else ever names a directory here.
         if not _SHARE_ID.fullmatch(share_id):
             raise HTTPException(404, "no such share")
-        target = bundles_dir / share_id
-        if not target.is_dir():
+        if not (bundles_dir / share_id).is_dir() or not opened(request, share_member(share_id)):
             raise HTTPException(404, "no such share")
-        shutil.rmtree(target)
-        remove_share_files(bundles_dir, share_id)
+        take_down(share_id)
         return {"ok": True}
+
+    # Members and invitations (RFC-0021 sections 1 and 2)
+
+    def take_down_of(member_id: str) -> int:
+        found = [i for i in share_ids() if share_member(i) == member_id]
+        for share_id in found:
+            take_down(share_id)
+        return len(found)
+
+    def end_member(member_id: str, confirm: str | None) -> dict:
+        member = coord.member(member_id)
+        if member is None or member["removed_at"] is not None:
+            raise HTTPException(404, "no such member")
+        if confirm != member["name"]:
+            raise HTTPException(
+                409,
+                "this deletes the member's jobs, shares and files for good: confirm with their"
+                " name",
+            )
+        # The folders go before the rows: a folder nobody is named for would be the owner's.
+        shares = take_down_of(member_id)
+        deleted = coord.remove_member(member_id)
+        if deleted is None:
+            raise HTTPException(404, "no such member")
+        shares += take_down_of(member_id)  # one published while the others were being removed
+        coord.note_removed_shares(member_id, shares)
+        return {"removed": True, "shares": shares} | deleted
+
+    def shown(member: dict) -> dict:
+        return {
+            "member_id": member["member_id"],
+            "name": member["name"],
+            "role": member["role"],
+            "created_at": _iso(member["created_at"]),
+            "last_used": _iso(member["last_used"]),
+            "removed_at": _iso(member["removed_at"]),
+            "allows_owner_access": bool(member["allows_owner_access"]),
+        } | (
+            {}
+            if member["removed_at"] is None
+            else {
+                "deleted": {k: member[f"removed_{k}"] for k in ("jobs", "shares", "blobs", "bytes")}
+            }
+        )
+
+    @app.post(f"{base}/invitations")
+    @caller("admin")
+    def invite(body: InviteBody) -> dict:
+        name = _display_name(body.name, "name")
+        if pin is None:
+            raise HTTPException(
+                409, "this server has no certificate: start it with TLS to invite a Studio"
+            )
+        if problem := address_problem(body.address):
+            raise HTTPException(422, problem)
+        code, expires = coord.invite(name)
+        return {"line": invitation_line(body.address, code, pin), "expires_at": _iso(expires)}
+
+    @app.get(f"{base}/invitations")
+    @caller("admin")
+    def list_invitations() -> list[dict]:
+        times = ("created_at", "expires_at", "used_at")
+        return [i | {k: _iso(i[k]) for k in times} for i in coord.invitations()]
+
+    @app.delete(f"{base}/invitations/{{invitation_id}}")
+    @caller("admin")
+    def withdraw_invitation(invitation_id: str) -> dict:
+        if not coord.withdraw_invitation(invitation_id):
+            raise HTTPException(404, "no such invitation")
+        return {"ok": True}
+
+    @app.post(f"{base}/invitations/redeem")
+    @caller("public")
+    def redeem(body: RedeemBody) -> dict:
+        name = None if body.name is None else _display_name(body.name, "name")
+        token = secrets.token_urlsafe(32)
+        member_id = coord.redeem(body.code, name, _hash_token(token))
+        if member_id is None:
+            if wrong_codes.failed():
+                raise HTTPException(429, "too many wrong codes: try again in a minute")
+            raise HTTPException(403, "no such invitation: ask for a new one")
+        return {"token": token, "member_id": member_id, "server_name": cfg.server_name}
+
+    @app.get(f"{base}/members")
+    @caller("admin")
+    def list_members() -> list[dict]:
+        return [shown(m) for m in coord.members()]
+
+    @app.get(f"{base}/members/me")
+    @caller("studio")
+    def me(request: Request) -> dict:
+        return shown(coord.member(request.state.member_id))
+
+    @app.patch(f"{base}/members/me")
+    @caller("studio")
+    def set_me(body: MemberSettingsBody, request: Request) -> dict:
+        coord.set_owner_access(request.state.member_id, body.allows_owner_access)
+        return shown(coord.member(request.state.member_id))
+
+    @app.post(f"{base}/members/me/leave")
+    @caller("studio")
+    def leave(request: Request, confirm: str | None = None) -> dict:
+        if request.state.member_id == OWNER:
+            raise HTTPException(409, "the server's owner cannot leave it")
+        return end_member(request.state.member_id, confirm)
+
+    @app.delete(f"{base}/members/{{member_id}}")
+    @caller("admin")
+    def remove_member(member_id: str, confirm: str | None = None) -> dict:
+        if member_id == OWNER:
+            raise HTTPException(409, "the server's owner cannot be removed")
+        return end_member(member_id, confirm)
 
     # The agent build, for a node that reaches this server but not the Studio (RFC-0020, step 6).
     # No pin here: the server speaks plain HTTP, so this is for a private network (a tailnet).

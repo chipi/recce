@@ -39,7 +39,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from recon import SERVER_PROTOCOL, __version__, develop, limits, markers
+from recon import SERVER_PROTOCOL, __version__, develop, limits, markers, pointcloud
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
@@ -77,6 +77,7 @@ from recon.service import (
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
 from recon.service import nodes as nodes_mod
+from recon.service import products as products_mod
 from recon.service import share as share_mod
 from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
 from recon.service.browse import Places
@@ -89,6 +90,7 @@ from recon.service.fullpass import (
     ServerError,
     default_client_factory,
     follow_job,
+    nodes_view,
     put_blob,
     run_full_pass,
 )
@@ -279,6 +281,9 @@ class FullPassBody(BaseModel):
     server_token: str = ""
     # mesh_textured, mesh_dense (OpenMVS) and splat (Brush); none: the project's workflow says.
     products: list[str] | None = None
+    # Catalogue steps (fused, dense, splat) switched on for this one job: what a person adds to a
+    # project that has a pass.
+    add: list[str] | None = None
 
 
 class ImportBody(BaseModel):
@@ -401,21 +406,26 @@ def _described(workflows: wf.WorkflowStore, row: dict) -> dict:
     return row
 
 
-def _from_workflow(workflows: wf.WorkflowStore, ref: dict) -> tuple[list[str], dict]:
-    """A full pass's products and job params from the project's workflow at its version."""
+def _from_workflow(
+    workflows: wf.WorkflowStore, ref: dict, add: tuple[str, ...] | list[str] = ()
+) -> tuple[list[str], dict, dict]:
+    """A full pass's products and job params from the project's workflow at its version, with the
+    steps of `add` switched on; and the workflow as resolved."""
     try:
         resolved = wf.resolve(workflows.get(ref["id"], ref["version"]))
     except wf.WorkflowError as exc:
         raise HTTPException(
             409, f"the project's workflow cannot be used ({exc}): choose another"
         ) from exc
+    for step in add:
+        resolved[step]["on"] = True
     products, targets = wf.products_and_targets(resolved)
     params = {**resolved["fused"]["settings"], "workflow": ref}
     # Each node stage reads its own settings; a step that is off sends none.
     for step in ("dense", "splat"):
         if resolved[step]["on"]:
             params |= {k: v for k, v in resolved[step]["settings"].items() if v is not None}
-    return products, params | ({"targets": targets} if targets else {})
+    return products, params | ({"targets": targets} if targets else {}), resolved
 
 
 def _num(d: dict, key: str) -> float:
@@ -1115,10 +1125,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if source is None:
             raise HTTPException(404, "this full pass holds no such model")
         asked = [f for f in formats.split(",") if f]
-        if not asked or any(
-            f not in (*model_export_mod.PLAIN, *model_export_mod.PRINT) for f in asked
-        ):
-            raise HTTPException(422, "formats: obj, ply, glb, stl, 3mf")
+        known = (*model_export_mod.PLAIN, *model_export_mod.PRINT, "points")
+        if not asked or any(f not in known for f in asked):
+            raise HTTPException(422, f"formats: {', '.join(known)}")
+        cloud = products / "points.ply" if "points" in asked else None
+        if cloud is not None and not cloud.is_file():
+            raise HTTPException(404, "this full pass holds no point cloud")
         _check_print(fill, size_mm, wall_mm)
         bed = _print_bed(bed_mm)
         mm_per_unit = None if scale_ratio is None else _mm_per_unit(project, rec.name, scale_ratio)
@@ -1132,16 +1144,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             scale_ratio=scale_ratio,
         )
         try:
-            data, report = model_export_mod.export(source, project.path.name, asked, spec)
+            said = None
+            if cloud is not None:
+                unit = "model units" if mm_per_unit is None else f"mm at 1:{scale_ratio}"
+                said = {"points": {"count": pointcloud.header(cloud).count, "unit": unit}}
+            meshes = [f for f in asked if f != "points"]
+            data, report = model_export_mod.export(
+                source, project.path.name, meshes, spec, also=said
+            )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         refused = (report.get("print") or {}).get("error")
-        if refused and not any(f in model_export_mod.PLAIN for f in asked):
+        if refused and not any(f in (*model_export_mod.PLAIN, "points") for f in asked):
             raise HTTPException(422, f"no print file was made: {refused}")
         out_dir = project.path.parent / ".exports"
         out_dir.mkdir(exist_ok=True)
         out = out_dir / f"{project.path.name}-model.zip"
-        atomic_write(out, data)
+        if cloud is None:
+            atomic_write(out, data)
+        else:
+            part = out.with_name(f"{out.name}.part")
+            part.write_bytes(data)
+            model_export_mod.add_cloud(part, cloud, project.path.name, mm_per_unit)
+            part.replace(out)
         project.log(f"exported the model ({', '.join(asked)}): {json.dumps(report.get('print'))}")
         return FileResponse(
             out,
@@ -2545,6 +2570,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         products: list[str] | None = None,
         resume: str | None = None,
         params: dict | None = None,
+        leave_out: bool = False,
+        snapshot: dict | None = None,
     ):
         """Run a full pass, or with `resume` (the server's job id) follow one already started."""
         project, rt, job_id = control.project, control.rt, control.job_id
@@ -2589,10 +2616,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 result = run_full_pass(
                     project,
                     client,
-                    rt.snapshot(),
+                    snapshot or rt.snapshot(),
                     told,
                     poll_interval_s,
                     products=products,
+                    leave_out=leave_out,
                     on_started=lambda sj: control.posted(client, sj, notices),
                     check=control.check,
                     params=params,
@@ -2603,7 +2631,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 renditions.record_provenance(project, result["reconstruction"], used)
             publish("done", 1.0, result)
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
-            made = [k for k in ("mesh_textured", "mesh_dense", "splat") if result.get(k)]
+            kinds = ("mesh_textured", "mesh_dense", "points", "splat")
+            made = [k for k in kinds if result.get(k)]
             notices.add(
                 "job_done",
                 "success",
@@ -2656,13 +2685,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if project.running_job():
             raise HTTPException(409, "a job is already running for this project")
         ref = dict(project.workflow)
-        products, params = _from_workflow(workflows, ref)
+        add = list(dict.fromkeys(body.add or []))
+        if unknown := [s for s in add if s not in products_mod.ADDABLE]:
+            raise HTTPException(422, f"add: {unknown} is not an optional product step")
+        adding = _adding(project, ref, add, body) if add else {}
+        products, params, _ = _from_workflow(workflows, ref, adding.get("steps", ()))
         rt = runtime(project)
         rt.server = (body.server, body.server_token)
         used = renditions.used_recipes(project)
         job_id = project.create_job(
             "full_pass", body.server, ref | ({"develop": used} if used else {})
         )
+        if previous := adding.get("previous"):
+            products_mod.remember(project, job_id, previous=previous)
         start_job(
             project,
             rt,
@@ -2671,8 +2706,42 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             body.server_token,
             products=products if body.products is None else body.products,
             params=params,
+            leave_out=body.products is None,
+            snapshot=adding.get("snapshot"),
         )
-        return {"job_id": job_id}
+        if not add:
+            return {"job_id": job_id}
+        return {"job_id": job_id, "redo": adding["redo"]}
+
+    def _adding(project: Project, ref: dict, add: list[str], body: FullPassBody) -> dict:
+        """What a job that adds products to the last pass runs with; 409 when what was asked
+        for cannot be made."""
+        _, _, resolved = _from_workflow(workflows, ref, add)
+        if "fused" in add and not any(p["depth_file"] for p in project.photos()):
+            raise HTTPException(409, "The fused mesh needs depth; these photographs have none")
+        client = client_factory(body.server, body.server_token)
+        try:
+            view = nodes_view(client)
+        finally:
+            client.close()
+        if view is not None and (why := products_mod.refusal(add, resolved, view)):
+            raise HTTPException(409, why)
+        previous, sheet = products_mod.latest_sheet(project)
+        # What the pass holds is asked for again (a cache hit) where a node is there to be
+        # named; the rest is carried over as it is stored.
+        held = [
+            s
+            for s in products_mod.held_steps(sheet)
+            if view and not products_mod.refusal([s], resolved, view)
+        ]
+        if previous is None or products_mod.stale(project, sheet):
+            return {"steps": [*add, *held], "redo": previous is not None}
+        return {
+            "steps": [*add, *held],
+            "redo": False,
+            "snapshot": products_mod.kept_snapshot(previous),
+            "previous": previous.name,
+        }
 
     @protected.get("/projects/{project_id}/jobs")
     def jobs(project_id: str) -> list[dict]:

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords, skipNote } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -99,4 +99,14 @@ test('a number setting shows its range and the unit of its label', () => {
 test('a reason that counts the attempts is not counted again', () => {
   assert.equal(saysAttempt('attempt 3; before: x3 stopped answering, twice'), true);
   assert.equal(saysAttempt('no node offers it'), false);
+});
+
+test('a step a pass goes without says so: a splat, and a dense mesh only beside a fused one', () => {
+  const draft = (fused: boolean) => ({ fused: { on: fused, settings: {}, nodes: null }, dense: { on: true, settings: {}, nodes: null }, splat: { on: true, settings: {}, nodes: null } });
+  const said = 'No node can run this now: it is skipped';
+  assert.equal(skipNote('splat', 's/dense', draft(false), []), said);
+  assert.equal(skipNote('dense', 's/dense', draft(true), [node('a', 'offline')]), said);
+  assert.equal(skipNote('dense', 's/dense', draft(false), []), null);
+  assert.equal(skipNote('splat', 's/dense', draft(true), [node('a', 'busy')]), null);
+  assert.equal(skipNote('fused', 's/dense', draft(true), []), null);
 });

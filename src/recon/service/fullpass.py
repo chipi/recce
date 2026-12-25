@@ -8,6 +8,10 @@ splat) and the preview snapshot, which also says under `working` what the copies
 uploads only blobs the server lacks (HEAD, then PUT), posts one job, polls it, and stores the
 outputs under a new reconstruction folder.
 
+An extra product no render node can make now is left out of the job, not waited for
+(recon.service.products). The dense point cloud is described in the datasheet here, as the Studio
+stores it: the server hands the datasheet stage no cloud.
+
 Nothing is sent until every stored file has been checked against its hash (RFC-0022 section 3).
 The job declares its inputs item by item and the photographs it had to leave out, and the
 project keeps the job's inventory. Upload takes the first fifth of the progress bar; the
@@ -26,9 +30,10 @@ import httpx
 import pi_heif
 from PIL import Image, ImageOps
 
-from recon import develop, limits
+from recon import develop, limits, pointcloud
 from recon.project import Project, inventory, library
 from recon.service import pass_cameras, renditions
+from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
 from recon.stages import camera_meta
@@ -63,6 +68,7 @@ _PRODUCT_KINDS = {
     "mesh_dense_glb": ("mesh_dense",),
     "mesh_textured": ("mesh_textured",),
     "splat_ply": ("splat",),
+    "points_ply": (),
     "sfm_cameras": (),  # no product of the datasheet's: its hash is what it is checked against
 }
 
@@ -83,6 +89,29 @@ def default_client_factory(server: str, token: str) -> httpx.Client:
         headers={"Authorization": f"Bearer {token}"},
         timeout=httpx.Timeout(60.0, connect=10.0),
     )
+
+
+def fetch_blob(client: httpx.Client, sha: str, path: Path) -> None:
+    """A blob written to `path` as it arrives: a point cloud is larger than memory should hold."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            digest = hashlib.sha256()
+            with client.stream("GET", f"blobs/{sha}") as resp:
+                if resp.status_code != 200:
+                    raise ServerError(f"GET blob {sha[:12]}: HTTP {resp.status_code}")
+                with path.open("wb") as out:
+                    for piece in resp.iter_bytes(1 << 20):
+                        digest.update(piece)
+                        out.write(piece)
+        except httpx.TransportError as exc:
+            if delay is None:
+                raise ServerError(f"GET blob {sha[:12]}: {exc}") from exc
+            log.warning("GET blob %s: %s; again in %s s", sha[:12], exc, delay)
+            time.sleep(delay)
+            continue
+        if digest.hexdigest() != sha:
+            raise ServerError(f"blob {sha[:12]} arrived with a different hash")
+        return
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -449,6 +478,7 @@ def run_full_pass(
     params: dict | None = None,
     job_id: str | None = None,
     on_omitted: Callable[[str], None] | None = None,
+    leave_out: bool = False,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
@@ -459,8 +489,13 @@ def run_full_pass(
     `job_id` is the Studio's, whose inventory is kept; `on_omitted` is told before the job is
     posted that photographs are left out.
 
-    `params` may name a `working_size` (long side in px) and a `camera_model` for COLMAP."""
+    `params` may name a `working_size` (long side in px) and a `camera_model` for COLMAP.
+
+    With `leave_out`, an extra product no render node offers now is not asked for, and the job
+    says so."""
     params = dict(params or {})
+    if job_id is not None:
+        extras_mod.remember(project, job_id, snapshot=snapshot)
     chosen = {
         key: params.pop(name)
         for name, key in (("working_size", "long_side"), ("camera_model", "camera_model"))
@@ -475,6 +510,11 @@ def run_full_pass(
     if not inputs["depth"]:
         # No depth, no fused surface: the dense mesh stands in for the textured one.
         wanted = [p for p in wanted if p not in ("mesh_textured", "mesh")] or ["mesh_dense"]
+    if leave_out and (view := nodes_view(client)) is not None:
+        wanted, params, said = extras_mod.leave_out(wanted, params, view)
+        if said and job_id is not None:
+            extras_mod.remember(project, job_id, skipped=said)
+            _record_warnings(project, job_id, said)
     body = {
         "kind": "full_pass",
         "inputs": inputs,
@@ -498,6 +538,16 @@ def run_full_pass(
     return follow_job(
         project, client, server_job, publish, poll_interval_s, timeout_s, check, job_id
     )
+
+
+def nodes_view(client: httpx.Client) -> dict | None:
+    """The server's render nodes; None when it cannot say."""
+    try:
+        resp = client.get("nodes")
+        view = resp.json() if resp.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+    return view if isinstance(view, dict) and isinstance(view.get("nodes"), list) else None
 
 
 def follow_job(
@@ -568,7 +618,9 @@ def _record_warnings(project: Project, job_id: str | None, warnings: object) -> 
     for text in said:
         project.log(f"full pass {job_id}: {text}")
     if job_id is not None:
-        project.set_job_warnings(job_id, said)
+        # What this Studio left out of the job stays beside what the server says.
+        skipped = extras_mod.recall(project, job_id).get("skipped") or []
+        project.set_job_warnings(job_id, list(dict.fromkeys([*skipped, *said])))
 
 
 def _confirm_inputs(
@@ -634,6 +686,44 @@ def _cameras(
         raise ServerError(f"the pass's cameras cannot be used: {exc}"[:500]) from exc
 
 
+def _describe(
+    project: Project,
+    client: httpx.Client,
+    outputs: dict,
+    folder: Path,
+    datasheet: dict,
+    job_id: str | None,
+    asked: dict,
+    result: dict,
+) -> bool:
+    """The point cloud, what the last pass already had and what this one went without, into
+    the pass and its datasheet; True when the datasheet changed."""
+    base = Path("recce") / "reconstructions" / folder.name / "products"
+    changed = False
+    if sha := outputs.get("points_ply"):
+        path = folder / "products" / "points.ply"
+        fetch_blob(client, sha, path)
+        try:
+            extras_mod.add_points(folder, datasheet)
+        except pointcloud.PointCloudError as exc:  # the mesh is not lost for it
+            log.warning("job %s: the point cloud cannot be read: %s", job_id, exc)
+            path.unlink()
+        else:
+            row = inventory.row("points_ply", "product", "verified", sha, bytes=path.stat().st_size)
+            _record_job(project, job_id, [row])
+            result["points"] = (base / "points.ply").as_posix()
+            changed = True
+    if previous := asked.get("previous"):
+        was = project.path / "recce" / "reconstructions" / previous
+        for kind, name in extras_mod.carry_over(was, folder, datasheet).items():
+            result[kind] = (base / name).as_posix()
+            changed = True
+    if skipped := asked.get("skipped"):
+        datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
+        changed = True
+    return changed
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
@@ -655,12 +745,14 @@ def _store_outputs(
     }
     mesh = got[mesh_name]
     cameras = _cameras(project, client, outputs, datasheet, job_id)
+    asked = extras_mod.recall(project, job_id)
     rec_id, folder = project.new_reconstruction("full", RECIPE)
     ext = mesh_extension(mesh)
     products = folder / "products"
     products.mkdir()
     (products / f"mesh.{ext}").write_bytes(mesh)
-    (folder / "datasheet.json").write_bytes(datasheet_bytes)
+    if "snapshot" in asked:
+        extras_mod.keep_snapshot(folder, asked["snapshot"])
     if cameras is not None:
         (folder / "cameras.json").write_bytes(_json_bytes(cameras))
     base = Path("recce") / "reconstructions" / rec_id / "products"
@@ -674,6 +766,10 @@ def _store_outputs(
         if outputs.get(key):
             (products / name).write_bytes(got[key])
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
+    described = _describe(project, client, outputs, folder, datasheet, job_id, asked, result)
+    (folder / "datasheet.json").write_bytes(
+        _json_bytes(datasheet) if described else datasheet_bytes
+    )
     project.set_reconstruction_status(rec_id, "done")
     if job_id is not None:
         with project.db() as conn:

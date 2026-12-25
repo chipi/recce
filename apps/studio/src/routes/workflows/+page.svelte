@@ -5,7 +5,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type RenderNode, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { changed, choiceOptions, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { changed, choiceOptions, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Icon from '#lib/Icon.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
@@ -293,7 +293,8 @@
                             </span>
                           {/each}
                         {/if}
-                        {#if state.on && nodes && waitReason(s.stage, state.nodes, nodes)}<span class="waits">would wait</span>{/if}
+                        {#if nodes && skipNote(s.id, s.stage, draft, nodes)}<span class="faint">skipped</span>
+                        {:else if state.on && nodes && waitReason(s.stage, state.nodes, nodes)}<span class="waits">would wait</span>{/if}
                       </span>
                     {/if}
                   </button>
@@ -356,7 +357,8 @@
                   {name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not known to this Studio' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span>
                 </label>
               {/each}
-              {#if waits}<p class="note waits">{waits}</p>{/if}
+              {const skipped = $derived(nodes ? skipNote(step.id, step.stage, draft, nodes) : null)}
+              {#if skipped}<p class="note">{skipped}</p>{:else if waits}<p class="note waits">{waits}</p>{/if}
             </fieldset>
           {/if}
           {#if !step.settings.length && !nodeStep(step)}<p class="note">This step has no settings.</p>{/if}

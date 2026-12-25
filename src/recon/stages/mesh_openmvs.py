@@ -2,7 +2,9 @@
 
 Inputs: `sfm_tar`; the geometry is made from its matching photographs, the texture from its look
 photographs when it has them. Params: `resolution_level` (1: densify at half size) and
-`max_resolution` (else the model's). Output `mesh_dense_glb` (the texture embedded). OpenMVS runs as
+`max_resolution` (else the model's). Output `mesh_dense_glb` (the texture embedded) and, where
+OpenMVS left one, `points_ply`: the dense point cloud the mesh was built from, z up in the model's
+frame (the GLB is that frame turned y up, as glTF asks). OpenMVS runs as
 programs on PATH or from the node's container image (`recce/openmvs:develop`), never imported
 (docs/LICENSING.md). The desk took about 5 minutes on the X3 (overnight plan, phase 4): sharp where
 photographs agree, holes on blank surfaces.
@@ -10,6 +12,7 @@ photographs agree, holes on blank surfaces.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
@@ -18,10 +21,13 @@ from pathlib import Path
 
 import trimesh
 
+from recon import pointcloud
 from recon.agent.capabilities import OPENMVS_IMAGE, tool_path
 
 from . import external
 from .sfm_colmap import sizes, unpack, use_look
+
+log = logging.getLogger("recon.stages")
 
 # In the image, the programs and the libraries they load (OpenMVS's and vcpkg's).
 _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
@@ -106,7 +112,16 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")
     out = workdir / "mesh_dense.glb"
     scene.export(out)
-    return {"mesh_dense_glb": out}
+    made = {"mesh_dense_glb": out}
+    dense = model / "mvs" / "scene_dense.ply"
+    if dense.is_file():
+        try:
+            pointcloud.canonical(dense, workdir / "points.ply")
+        except pointcloud.PointCloudError as exc:  # the mesh stands without it
+            log.warning("no point cloud: %s", exc)
+        else:
+            made["points_ply"] = workdir / "points.ply"
+    return made
 
 
 __all__ = ["run"]

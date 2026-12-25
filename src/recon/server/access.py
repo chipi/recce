@@ -18,6 +18,7 @@ CALLERS = (
     "owner",  # loopback only: the server's own machine
     "paired",  # any token
     "studio",  # a Studio's token, or one from before roles
+    "admin",  # a Studio token of the server's owner, from any machine
     "node",  # a node's token, or one from before roles
 )
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -89,7 +90,8 @@ def _replay(body: bytes, receive):
 
 
 class Guard:
-    """ASGI middleware. `pairing_of(token)` answers `(token_sha256, {"role": ...})` or None."""
+    """ASGI middleware. `pairing_of(token)` answers
+    `(token_sha256, {"role", "member_id", "admin"})` or None."""
 
     def __init__(self, app, routes: list, pairing_of: Callable, caps: dict[str, int]) -> None:
         self.app, self.routes, self.pairing_of, self.caps = app, routes, pairing_of, caps
@@ -112,10 +114,14 @@ class Guard:
         sha, pairing = found
         role = pairing["role"]
         # No role: a pairing from before roles, which keeps what it could do.
-        if rule.caller != "paired" and role not in (None, rule.caller):
+        if rule.caller == "admin":
+            if not pairing["admin"]:
+                return 403, "this needs the Studio token of the server's owner"
+        elif rule.caller != "paired" and role not in (None, rule.caller):
             return 403, f"this needs a {rule.caller} token"
         state = scope.setdefault("state", {})
         state["token_sha"], state["role"] = sha, role
+        state["member_id"], state["admin"] = pairing["member_id"], pairing["admin"]
         return None
 
     async def __call__(self, scope, receive, send) -> None:

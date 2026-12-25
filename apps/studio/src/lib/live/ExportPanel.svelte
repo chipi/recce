@@ -36,6 +36,9 @@
   let error = $state('');
   let report = $state<ModelExportReport | null>(null);
   const printing = $derived(formats.some((f) => f === 'stl' || f === '3mf'));
+  const hasCloud = $derived(!!store.datasheet?.products?.some((p) => p.kind === 'points' && p.path));
+  const cloud = $derived(hasCloud && formats.includes('points'));
+  const sized = $derived(printing || cloud);
   const NO_SIZE = 'The size is unknown: measure a known distance first.';
   const known = $derived(store.factor !== null);
   const trueMode = $derived(mode === 'true' && known);
@@ -43,7 +46,7 @@
   const preview = $derived(
     trueMode ? trueSize(store.datasheet?.mesh as { bbox_min?: number[]; bbox_max?: number[] } | undefined, store.factor, ratio, bed, fill === 'shell' ? wall : 0) : null
   );
-  const unready = $derived(printing && trueMode && (ratio === null || !!preview?.problem));
+  const unready = $derived(trueMode && ((sized && ratio === null) || (printing && !!preview?.problem)));
 
   function toggle(id: string) {
     formats = formats.includes(id) ? formats.filter((x) => x !== id) : [...formats, id];
@@ -54,7 +57,8 @@
     report = null;
     busy = true;
     try {
-      report = await api.modelExport(store.id, name, { formats, ...(printing && trueMode ? { scale_ratio: ratio! } : { size_mm: size }), fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
+      const asked = formats.filter((f) => f !== 'points' || hasCloud);
+      report = await api.modelExport(store.id, name, { formats: asked, ...(sized && trueMode ? { scale_ratio: ratio! } : { size_mm: size }), fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
     } catch (err) {
       error = `No export: ${(err as Error).message}`;
     } finally {
@@ -71,6 +75,17 @@
         {#each plain as f (f.id)}
           <label class="opt"><input type="checkbox" checked={formats.includes(f.id)} onchange={() => toggle(f.id)} /> <b>{f.label}</b> <span class="faint">{f.note}</span></label>
         {/each}
+        {#if hasCloud}
+          <label class="opt"><input type="checkbox" checked={formats.includes('points')} onchange={() => toggle('points')} /> <b>Point cloud PLY</b> <span class="faint">every dense point, in the model's units</span></label>
+          {#if cloud && !printing}
+            <label class="opt"><input type="checkbox" disabled={!known} checked={trueMode} onchange={() => (mode = trueMode ? 'fit' : 'true')} /> Points in millimetres at true size 1:N</label>
+            {#if !known}<p class="note">{NO_SIZE}</p>{/if}
+            {#if trueMode}
+              <label class="field">Scale 1:N<input class="input" inputmode="numeric" bind:value={ratioText} aria-invalid={ratio === null} /></label>
+              {#if ratio === null}<p class="note err">A whole number from 1 to 10000.</p>{/if}
+            {/if}
+          {/if}
+        {/if}
       </fieldset>
       <fieldset>
         <legend>For a 3D printer</legend>

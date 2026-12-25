@@ -1,0 +1,445 @@
+"""Members of a server, what each owns, and the invitations that make them (RFC-0021 sections 1, 2).
+
+`Ownership` is the part of the coordinator that answers "whose is this": it shares the
+coordinator's one connection and lock, so that removing a member and creating a job cannot
+interleave.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import logging
+import secrets
+import socket
+import sqlite3
+import threading
+from collections import deque
+from collections.abc import Callable, Iterable
+from typing import Any
+from urllib.parse import urlsplit
+
+log = logging.getLogger("recon.server")
+OWNER = "owner"
+INVITATION_TTL_S = 24 * 3600
+_USE_NOTED_EVERY_S = 60.0
+_REDEEM_FAILURES = 20
+_REDEEM_WINDOW_S = 60.0
+_ID_CHARS = 16
+_CHUNK = 500  # below SQLite's limit of bound parameters
+
+
+class RemovedError(Exception):
+    """The member was removed while its request was under way."""
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _is_loopback(host: str) -> bool:
+    host = host.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # the short forms a resolver takes: 127.1, 2130706433
+            address = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return address.is_loopback or address.is_unspecified
+
+
+def address_problem(address: str) -> str | None:
+    """Why a friend's Studio could not use the address; None when it may."""
+    if not address.isprintable() or any(c.isspace() for c in address):
+        return "an address has no spaces or control characters"
+    try:
+        parts = urlsplit(address)
+        parts.port  # noqa: B018 -- raises for a port that is no number
+    except ValueError:
+        return "the address is not a URL"
+    if parts.scheme != "https" or not parts.hostname:
+        return "the address is https://host:port: an invitation pins the server's certificate"
+    if parts.username or parts.password or parts.query or parts.fragment:
+        return "the address holds no user, query or fragment"
+    if _is_loopback(parts.hostname):
+        return "a loopback address reaches only the server's own machine"
+    return None
+
+
+def invitation_line(address: str, code: str, pin: str) -> str:
+    """The address holds colons and the others none, so the line is read from its ends."""
+    return f"recce-invite:v1:{address.rstrip('/')}:{code}:{pin}"
+
+
+class FailureLimit:
+    """Counts wrong codes in a moving window. It is asked only after a code proved wrong, so it
+    never stands between a person and their valid invitation."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._at: deque[float] = deque(maxlen=_REDEEM_FAILURES + 1)
+
+    def failed(self) -> bool:
+        """Record one; True when there have been too many."""
+        with self._lock:
+            now = self._clock()
+            while self._at and self._at[0] <= now - _REDEEM_WINDOW_S:
+                self._at.popleft()
+            self._at.append(now)
+            return len(self._at) > _REDEEM_FAILURES
+
+
+class Ownership:
+    _db: sqlite3.Connection
+    _lock: threading.RLock
+    _clock: Callable[[], float]
+    _blob_size: Callable[[str], int | None] | None
+    _blob_delete: Callable[[str], None] | None
+
+    def _migrate_members(self) -> None:
+        """Everything a server held before it had members is the owner's. A token with no role
+        keeps its NULL role."""
+        self._db.execute(
+            "INSERT OR IGNORE INTO members (member_id, name, role, created_at) VALUES (?,?,?,?)",
+            (OWNER, OWNER, OWNER, self._clock()),
+        )
+        for table in ("jobs", "tasks"):
+            self._db.execute(
+                f"UPDATE {table} SET member_id=? WHERE member_id IS NULL",  # noqa: S608
+                (OWNER,),
+            )
+        self._db.execute(
+            "UPDATE tokens SET member_id=? WHERE member_id IS NULL"
+            " AND (role IS NULL OR role='studio')",
+            (OWNER,),
+        )
+
+    def grant_stored_once(self, stored: Callable[[], Iterable[str]]) -> None:
+        """The blobs a server from before members holds are the owner's. Once per database: later
+        blobs belong to whoever sent or made them."""
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM meta WHERE key='grants'").fetchone():
+                return
+            self._db.executemany(
+                "INSERT OR IGNORE INTO blob_grants VALUES (?,?)",
+                ((OWNER, sha) for sha in stored()),
+            )
+            self._db.execute("INSERT INTO meta VALUES ('grants', '1')")
+
+    # tokens
+
+    def token(self, token_sha256: str) -> dict[str, Any] | None:
+        """Who holds the token, None for an unknown one.
+
+        A token with no role that registered an agent is a render node's: it keeps the owner's
+        own resources, as it did, and none of the owner's say over members and nodes."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT role, member_id, EXISTS(SELECT 1 FROM agents a"
+                " WHERE a.token_sha256=t.token_sha256) AS agents"
+                " FROM tokens t WHERE token_sha256=?",
+                (token_sha256,),
+            ).fetchone()
+        if row is None:
+            return None
+        studio = row["role"] == "studio" or (row["role"] is None and not row["agents"])
+        return {
+            "role": row["role"],
+            "member_id": row["member_id"],
+            "admin": studio and row["member_id"] == OWNER,
+        }
+
+    def note_use(self, member_id: str) -> None:
+        now = self._clock()
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE members SET last_used=? WHERE member_id=?"
+                " AND (last_used IS NULL OR last_used<=?)",
+                (now, member_id, now - _USE_NOTED_EVERY_S),
+            )
+
+    # blobs
+
+    def _grant(self, member_id: str, shas: Iterable[str]) -> None:
+        self._db.executemany(
+            "INSERT OR IGNORE INTO blob_grants VALUES (?,?)", ((member_id, s) for s in shas)
+        )
+
+    def keep_grant(self, member_id: str, sha256: str) -> None:
+        """A grant for bytes just stored; for a removed member the bytes go instead."""
+        with self._lock, self._db:
+            if self._gone(member_id):
+                self._discard([sha256])
+                raise RemovedError(member_id)
+            self._grant(member_id, [sha256])
+
+    def accept_upload(
+        self, sha256: str, member_id: str | None, token_sha256: str, grants: bool
+    ) -> bool:
+        """Settle an upload that has just been verified. `grants`: the bytes become the member's.
+        What a token uploads while it holds a task is noted against the task, so that it goes with
+        the task's member. False when nothing holds the upload, which is then deleted: the task it
+        was for is gone."""
+        with self._lock, self._db:
+            if member_id and self._gone(member_id):
+                self._discard([sha256])
+                raise RemovedError(member_id)
+            held = [
+                r["task_id"]
+                for r in self._db.execute(
+                    "SELECT t.task_id FROM tasks t JOIN agents a ON a.agent_id = t.agent_id"
+                    " WHERE t.state IN ('leased', 'queued') AND a.token_sha256=?",
+                    (token_sha256,),
+                )
+            ]
+            self._db.executemany(
+                "INSERT OR IGNORE INTO node_uploads VALUES (?,?)", ((t, sha256) for t in held)
+            )
+            if grants:
+                self._grant(member_id, [sha256])
+            elif not held:
+                self._discard([sha256])
+                return False
+        return True
+
+    def _discard(self, shas: Iterable[str]) -> tuple[int, int]:
+        """Delete from disk those of `shas` that no grant names and no running or waiting task's
+        node sent; how many went, and their bytes."""
+        count = freed = 0
+        for sha in shas:
+            if self._db.execute(
+                "SELECT 1 FROM blob_grants WHERE sha256=? UNION ALL"
+                " SELECT 1 FROM node_uploads n JOIN tasks t ON t.task_id = n.task_id"
+                " WHERE n.sha256=? AND t.state IN ('leased', 'queued') LIMIT 1",
+                (sha, sha),
+            ).fetchone():
+                continue
+            size = self._blob_size(sha) if self._blob_size else None
+            if size is None or self._blob_delete is None:
+                continue
+            try:
+                self._blob_delete(sha)
+            except OSError:
+                log.warning("blob %s could not be deleted", sha, exc_info=True)
+                continue
+            count, freed = count + 1, freed + size
+        return count, freed
+
+    def granted(self, member_id: str, shas: Iterable[str]) -> set[str]:
+        """Those of `shas` the member holds a grant for."""
+        wanted, found = list(set(shas)), set()
+        with self._lock:
+            for i in range(0, len(wanted), _CHUNK):
+                some = wanted[i : i + _CHUNK]
+                marks = ",".join("?" * len(some))
+                found |= {
+                    r["sha256"]
+                    for r in self._db.execute(
+                        "SELECT sha256 FROM blob_grants"  # noqa: S608
+                        f" WHERE member_id=? AND sha256 IN ({marks})",
+                        (member_id, *some),
+                    )
+                }
+        return found
+
+    def opened_to_owner(self, sha256: str) -> bool:
+        """Whether a member who allows the owner's access holds the blob."""
+        with self._lock:
+            return bool(
+                self._db.execute(
+                    "SELECT 1 FROM blob_grants g JOIN members m ON m.member_id = g.member_id"
+                    " WHERE g.sha256=? AND m.allows_owner_access=1 AND m.removed_at IS NULL",
+                    (sha256,),
+                ).fetchone()
+            )
+
+    def worked_for_others(self, token_sha256: str) -> bool:
+        """Whether an agent of this token was ever given another member's task: from then on the
+        bytes it uploads may be that member's, late ones included."""
+        with self._lock:
+            return bool(
+                self._db.execute(
+                    "SELECT 1 FROM agents a JOIN tasks t"
+                    " ON t.agent_id = a.agent_id OR instr(t.holders, a.agent_id) > 0"
+                    " WHERE a.token_sha256=? AND t.member_id != ? LIMIT 1",
+                    (token_sha256, OWNER),
+                ).fetchone()
+            )
+
+    # members
+
+    def member(self, member_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM members WHERE member_id=?", (member_id,)
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def members(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM members ORDER BY rowid").fetchall()
+        return [dict(r) for r in rows]
+
+    def allows_owner(self, member_id: str) -> bool:
+        found = self.member(member_id)
+        return bool(found and found["allows_owner_access"] and found["removed_at"] is None)
+
+    def set_owner_access(self, member_id: str, allows: bool) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE members SET allows_owner_access=? WHERE member_id=? AND removed_at IS NULL",
+                (int(allows), member_id),
+            )
+
+    def _gone(self, member_id: str) -> bool:
+        row = self._db.execute(
+            "SELECT removed_at FROM members WHERE member_id=?", (member_id,)
+        ).fetchone()
+        return row is None or row["removed_at"] is not None
+
+    def _require_member(self, member_id: str) -> None:
+        if self._gone(member_id):
+            raise RemovedError(member_id)
+
+    def remove_member(self, member_id: str) -> dict[str, int] | None:
+        """End a member and delete what it holds: tokens, jobs, cached results, and every blob no
+        one else's grant names. What stays is its name, when, and the counts. None for the owner,
+        an unknown member or one already removed."""
+        with self._lock, self._db:
+            if member_id == OWNER or self._gone(member_id):
+                return None
+            mine = "SELECT task_id FROM tasks WHERE member_id=?"
+            held = {
+                r["sha256"]
+                for r in self._db.execute(
+                    "SELECT sha256 FROM blob_grants WHERE member_id=? UNION"  # noqa: S608
+                    f" SELECT sha256 FROM node_uploads WHERE task_id IN ({mine})",
+                    (member_id, member_id),
+                )
+            }
+            for table in ("attempts", "node_uploads"):
+                self._db.execute(
+                    f"DELETE FROM {table} WHERE task_id IN ({mine})",  # noqa: S608
+                    (member_id,),
+                )
+            # The task rows stay, emptied: a node still at one is answered that it was cancelled,
+            # and whose work a node's token has done stays known.
+            self._db.execute(
+                "UPDATE tasks SET state='cancelled', lease_expires=NULL, inputs='{}', params='{}',"
+                " outputs=NULL, sizes=NULL, error=NULL, cache_key=NULL, produced_by=NULL"
+                " WHERE member_id=?",
+                (member_id,),
+            )
+            jobs = self._db.execute("DELETE FROM jobs WHERE member_id=?", (member_id,)).rowcount
+            for table in ("tokens", "blob_grants", "shares", "invitations"):
+                self._db.execute(f"DELETE FROM {table} WHERE member_id=?", (member_id,))  # noqa: S608
+            blobs, freed = self._discard(held)
+            self._db.execute(
+                "UPDATE members SET removed_at=?, created_at=NULL, last_used=NULL,"
+                " allows_owner_access=0, removed_jobs=?, removed_shares=0, removed_blobs=?,"
+                " removed_bytes=? WHERE member_id=?",
+                (self._clock(), jobs, blobs, freed, member_id),
+            )
+        return {"jobs": jobs, "blobs": blobs, "bytes": freed}
+
+    def note_removed_shares(self, member_id: str, shares: int) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE members SET removed_shares=? WHERE member_id=?", (shares, member_id)
+            )
+
+    # invitations
+
+    def invite(self, name: str) -> tuple[str, float]:
+        """A new one-use code and when it stops working; only its hash is kept."""
+        code = secrets.token_urlsafe(16)
+        now = self._clock()
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO invitations (code_sha256, name, created_at, expires_at)"
+                " VALUES (?,?,?,?)",
+                (_hash(code), name, now, now + INVITATION_TTL_S),
+            )
+        return code, now + INVITATION_TTL_S
+
+    def invitations(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM invitations ORDER BY created_at, rowid"
+            ).fetchall()
+        return [
+            {
+                "id": r["code_sha256"][:_ID_CHARS],
+                "name": r["name"],
+                "created_at": r["created_at"],
+                "expires_at": r["expires_at"],
+                "used_at": r["used_at"],
+                "expired": r["used_at"] is None and self._clock() >= r["expires_at"],
+            }
+            for r in rows
+        ]
+
+    def withdraw_invitation(self, invitation_id: str) -> bool:
+        if len(invitation_id) != _ID_CHARS:
+            return False
+        with self._lock, self._db:
+            return bool(
+                self._db.execute(
+                    "DELETE FROM invitations WHERE substr(code_sha256, 1, ?)=?",
+                    (_ID_CHARS, invitation_id),
+                ).rowcount
+            )
+
+    def redeem(self, code: str, name: str | None, token_sha256: str) -> str | None:
+        """Turn an unused, unexpired code into a member holding the token; None otherwise."""
+        offered, now = _hash(code), self._clock()
+        with self._lock, self._db:
+            live = self._db.execute(
+                "SELECT code_sha256, name FROM invitations WHERE used_at IS NULL AND expires_at>?",
+                (now,),
+            ).fetchall()
+            found = None
+            for row in live:
+                if secrets.compare_digest(row["code_sha256"], offered):
+                    found = row
+            if found is None:
+                return None
+            member_id = f"mbr-{secrets.token_hex(6)}"
+            given = name or found["name"]
+            self._db.execute(
+                "UPDATE invitations SET used_at=?, member_id=? WHERE code_sha256=?",
+                (now, member_id, offered),
+            )
+            self._db.execute(
+                "INSERT INTO members (member_id, name, role, created_at) VALUES (?,?,'member',?)",
+                (member_id, given, now),
+            )
+            self._db.execute(
+                "INSERT INTO tokens (token_sha256, client_name, created_at, role, member_id)"
+                " VALUES (?,?,?,'studio',?)",
+                (token_sha256, given, now, member_id),
+            )
+        return member_id
+
+    # shares: a folder in the gateway's directory, and here whose it is
+
+    def record_share(self, share_id: str, member_id: str) -> None:
+        with self._lock, self._db:
+            self._require_member(member_id)
+            self._db.execute("INSERT INTO shares VALUES (?,?)", (share_id, member_id))
+
+    def share_member(self, share_id: str) -> str | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT member_id FROM shares WHERE share_id=?", (share_id,)
+            ).fetchone()
+        return None if row is None else row["member_id"]
+
+    def forget_share(self, share_id: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM shares WHERE share_id=?", (share_id,))

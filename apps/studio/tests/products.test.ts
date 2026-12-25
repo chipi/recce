@@ -48,3 +48,10 @@ test('a response is read whole, telling how far it is', async () => {
     assert.equal(seen.at(-1)?.[0], 3);
   }
 });
+
+test('the dense points are a product like another: the mesh goes in first, then the points', () => {
+  const held = [product('mesh_textured'), product('points')];
+  assert.equal(productStep(held, 'points', null).load?.kind, 'mesh_textured');
+  assert.equal(productStep(held, 'points', 'rec/mesh_textured').load?.kind, 'points');
+  assert.equal(productStep(held, 'points', 'rec/points').drawn, 'points');
+});

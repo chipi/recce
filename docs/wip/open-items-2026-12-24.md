@@ -79,6 +79,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Settings shows where things live (projects, originals, caches, exports) with the free space of each disk | open |
 | Change a location, and move what is there to it, safely (copy, verify, switch, then remove) | open |
 | Separate locations for what differs in size and speed: originals (large, written once), renditions and other caches (large, can be made again: a fast scratch disk), reconstructions and products (large), the catalog and settings (small: a fast and backed-up disk), upload staging, exports | open: design first |
+| The engine that moves a catalog or one of its locations: copy, read back, switch, then remove the old copy, with a journal that resumes or discards after a crash at any step; where a disk is mounted and whether it is local | built (`project/moves.py`, `project/mounts.py`; a crash tried at 101 steps); open: the layout that puts originals, results and caches elsewhere, the routes, Settings, a real second disk |
 | Clean up abandoned uploads in staging | open |
 | Catalogs, phase A ([ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md), [the contract](plan-catalogs-2026-12-24.md)): the Studio home, several catalogs with one open, Settings with sizes and free space, the phone following the Studio's open catalog | done; open: seen on a real phone, and the phone app against a real Studio after a switch |
 | Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | open |
@@ -166,7 +167,7 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Open: the build, in the RFC's order of work |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. Open: TLS on the server pinned by nodes and Studios; several servers in a Studio and its pages; usage and fair shares; privacy on nodes |
 | A server hands a task only to a node whose version of that stage matches | done (tested; not yet shown on real nodes) |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 
@@ -212,6 +213,8 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | Flat blank areas filled from an estimated depth, marked on the datasheet as estimated | open |
 | After an import or a pass: which photographs gave nothing to hold and why, in the Library | part: the not-placed list; open: the reason per photograph |
 | A splat in the photographs-only workflows by default, once Kitchen2's shows what it gives | open: the pass runs (`Kitchen2 photos and splat` on the X3) |
+| The dense point cloud as a product: kept, drawn on the Live page, exported as PLY | part: built for `mesh/openmvs`; open: a real OpenMVS run, the cloud of a fused (phone depth) mesh (the server forwards only its mesh), LAS, LAZ and E57 (new libraries) |
+| The splat as an extra: skipped with a warning when no node can train one, added to a finished pass with "+ Splat" | built |
 | The phone picks a photographs-only workflow when photographs come from the library: Kitchen2 ran as `iPhone with LiDAR` | open |
 | The Live page shows the full pass's numbers once there is one: it showed the preview's 115 placed beside the pass's 139 | open |
 
@@ -222,4 +225,3 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | An MCP server in the Studio: a person's own agent reads projects, runs, datasheets, the not-placed and gap lists and the nodes, and may start a pass or an export, each tool with a declared caller like every route | open: an RFC first (what an agent may read and do, how it signs in) |
 | The reverse: the Studio calls an OpenAI-compatible endpoint the person names (a local model or a hosted one) for features such as advice on a weak reconstruction, a written summary of a datasheet, tags and a description for a project | open: in the same RFC; nothing leaves the machine unless the person names an endpoint |
 | A first few built-in features on those two paths, chosen once the RFC is settled | open |
-

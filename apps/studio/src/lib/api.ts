@@ -499,7 +499,7 @@ export interface PairingStart {
 export interface Datasheet {
   kind?: string;
   scale?: { state?: string; statement?: string; reason?: string };
-  products?: { kind: string; file?: string; path?: string }[];
+  products?: { kind: string; file?: string; path?: string; view_path?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
   mesh?: { poses?: string | null };
   [key: string]: unknown;
@@ -674,6 +674,9 @@ export const api = {
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, server: string, server_token: string, products?: string[]) =>
     request<{ job_id: string }>(`/projects/${id}/full-pass`, json({ server, server_token, ...(products ? { products } : {}) })),
+  /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
+  addProducts: (id: string, add: string[]) =>
+    request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
   cancelJob: (id: string, jobId: string) =>
     request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),

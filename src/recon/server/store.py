@@ -54,16 +54,28 @@ class BlobStore:
     def size(self, sha256: str) -> int | None:
         return self.path(sha256).stat().st_size if self.has(sha256) else None
 
-    def _keep(self, sha256: str, tmp: str, target: Path) -> None:
-        """Put the verified upload in place, unless the stored copy still hashes to its name."""
-        if target.is_file():
+    def remove(self, sha256: str) -> None:
+        self.path(sha256).unlink(missing_ok=True)
+
+    def hashes(self) -> Iterator[str]:
+        """The names of the blobs held."""
+        for path in self.root.glob("??/*"):
+            if is_sha256(path.name) and path.is_file():
+                yield path.name
+
+    def _keep(self, sha256: str, tmp: str, target: Path, compare: bool) -> None:
+        """Put the verified upload in place, unless the stored copy still hashes to its name.
+
+        `compare` is false for an uploader with no grant on the blob: the time it takes to hash a
+        stored copy would say that somebody holds these bytes."""
+        if compare and target.is_file():
             if _hash_file(target) == sha256:
                 Path(tmp).unlink()
                 return
             log.warning("blob %s was damaged on disk: replaced by the uploaded bytes", sha256)
         os.replace(tmp, target)
 
-    def put(self, sha256: str, data: bytes) -> None:
+    def put(self, sha256: str, data: bytes, compare: bool = True) -> None:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise HashMismatchError(f"bytes do not hash to {sha256}")
         target = self.path(sha256)
@@ -72,13 +84,18 @@ class BlobStore:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            self._keep(sha256, tmp, target)
+            self._keep(sha256, tmp, target, compare)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
 
     async def put_stream(
-        self, sha256: str, chunks, max_bytes: int | None = None, max_image_bytes: int | None = None
+        self,
+        sha256: str,
+        chunks,
+        max_bytes: int | None = None,
+        max_image_bytes: int | None = None,
+        compare: bool = True,
     ) -> None:
         """Like `put`, from an async iterator of byte chunks, never holding the whole blob.
         LimitError as soon as more than the cap has arrived."""
@@ -102,7 +119,7 @@ class BlobStore:
             if h.hexdigest() != sha256:
                 raise HashMismatchError(f"bytes do not hash to {sha256}")
             # Hashing a stored copy of hundreds of megabytes must not stall every other request.
-            await asyncio.to_thread(self._keep, sha256, tmp, target)
+            await asyncio.to_thread(self._keep, sha256, tmp, target, compare)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
