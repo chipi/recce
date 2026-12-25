@@ -1,9 +1,13 @@
 """What a paired phone's results page reads: the latest finished full pass in short, and a light
 copy of each of its products.
 
-A copy is made at first request, in a limited child (recon.stages.child), and kept with the
-project's caches under `recce/renditions/phone/<reconstruction>/`: it moves as the caches do and
-stays out of an export. The mesh is clustered on a grid, its positions quantised
+A copy is made when a full pass comes home, or else at first request, in a limited child
+(recon.stages.child), and kept with the project's caches under
+`recce/renditions/phone/<reconstruction>/`: it moves as the caches do and stays out of an export.
+The child writes outside the catalog; only a request or the pass's own job puts the file in, so
+nothing is written into a catalog that is being moved.
+
+The mesh is clustered on a grid, its positions quantised
 (KHR_mesh_quantization) and its textures re-encoded; the cloud is thinned; the splat keeps the
 gaussians that cover the most and drops the view-dependent colour the viewer does not draw."""
 
@@ -13,21 +17,26 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import struct
+import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from recon import pointcloud
 from recon.project import Project, placement
-from recon.service import pass_cameras, renditions
-from recon.stages import child
+from recon.project.moves import durable_write
+from recon.safe import UnsafeNameError, resolve_within
+from recon.service import measure_api, pass_cameras, renditions
+from recon.stages import child, external
 
 log = logging.getLogger("recon.service")
 
@@ -39,6 +48,13 @@ SPLATS = 400_000
 _MEMORY_GB = 6.0
 _TIME_S = 600.0
 _JPEG_QUALITY = 85
+# Children at once, whatever asks for them.
+_MAKERS_AT_ONCE = 2
+# A copy that was asked for and not asked about again for this long is no longer wanted.
+_ABANDON_S = 15.0
+_ANSWER_WITHIN_S = 1.0
+_STAGING = "recce-phone-"
+_BY = " \u00d7 "  # between the sides of a size
 
 # The product a phone shows -> the datasheet's kinds that are it, the first the pass has.
 PRODUCTS = {
@@ -348,8 +364,105 @@ def make(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path
 
 # the Studio's side
 
-_locks: dict[Path, threading.Lock] = {}
-_locks_guard = threading.Lock()
+_slots = threading.BoundedSemaphore(_MAKERS_AT_ONCE)
+_guard = threading.Lock()
+_install_lock = threading.Lock()
+# By the cache's path, which names the reconstruction, the product and its source's size and time.
+_making: dict[Path, _Making] = {}
+_failed: dict[Path, str] = {}
+
+
+def _staging_base() -> str | None:
+    # Not tempfile.tempdir, which the Studio keeps on the catalog's disk (as recon.decode).
+    return os.environ.get("TMPDIR") or os.environ.get("TEMP") or None
+
+
+class _Making:
+    """One copy being made, in a folder outside the catalog."""
+
+    def __init__(self, out: Path, product: str, source: Path) -> None:
+        self.out, self.product, self.source = out, product, source
+        self.stop, self.done = threading.Event(), threading.Event()
+        self.made: Path | None = None
+        self.error: str | None = None
+        self.asked = time.monotonic()
+        self.held = 0  # callers that wait for it to the end
+        self.work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
+        threading.Thread(target=self._run, name="phone-copy", daemon=True).start()
+
+    def _wanted(self, *_: object) -> None:
+        if not self.held and time.monotonic() - self.asked > _ABANDON_S:
+            self.stop.set()
+
+    def _run(self) -> None:
+        try:
+            while not _slots.acquire(timeout=0.2):
+                self._wanted()
+                if self.stop.is_set():
+                    return
+            try:
+                self._wanted()
+                if not self.stop.is_set():
+                    made = child.run(
+                        "phone-copy",
+                        {"src": self.source},
+                        {"kind": self.product},
+                        self.work,
+                        memory_gb=_MEMORY_GB,
+                        time_s=_TIME_S,
+                        stop=self.stop,
+                        entry="recon.service.phone_copies:make",
+                        measured=self._wanted,
+                    )
+                    self.made = made["out"]
+            finally:
+                _slots.release()
+        except external.StoppedError:
+            pass
+        except (child.StageError, child.StageTimeoutError, child.StageMemoryError) as exc:
+            # The same file would fail the same way: not tried again while the Studio runs.
+            # The child names the exception's class first; a person reads the rest.
+            self.error = re.sub(r"^\w+Error: ", "", str(exc))[:200]
+            with _guard:
+                _failed[self.out] = self.error
+        except Exception as exc:  # a full temporary disk, and the like: the next request tries
+            self.error = str(exc)[:200]
+        finally:
+            if self.made is None:
+                shutil.rmtree(self.work, ignore_errors=True)
+            self.done.set()
+
+    def drop(self) -> None:
+        with _guard:
+            if _making.get(self.out) is self:
+                del _making[self.out]
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+def _job(out: Path, product: str, source: Path, hold: bool = False) -> _Making:
+    with _guard:
+        job = _making.get(out)
+        if job is None or job.stop.is_set() or (job.done.is_set() and job.made is None):
+            job = _making[out] = _Making(out, product, source)
+        job.asked = time.monotonic()
+        job.held += hold
+        return job
+
+
+def _sweep_staging() -> None:
+    """The folders a Studio that was killed left behind; its children ended with it."""
+    if sys.platform == "win32":  # there, signal 0 is not a question
+        return
+    for folder in Path(_staging_base() or tempfile.gettempdir()).glob(f"{_STAGING}*"):
+        pid = folder.name.removeprefix(_STAGING).split("-")[0]
+        if not pid.isdigit():
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _named(rec: Path, product: str, source: Path) -> str:
@@ -358,39 +471,94 @@ def _named(rec: Path, product: str, source: Path) -> str:
     return f"recce/renditions/phone/{rec.name}/{name}"
 
 
+def _size_file(out: Path) -> Path:
+    return out.with_name(out.name + ".size")
+
+
+def _whole(out: Path) -> bool:
+    """Whether the file has the size written down when it was put there."""
+    try:
+        size = out.stat().st_size
+        return size > 0 and int(_size_file(out).read_text()) == size
+    except (OSError, ValueError):
+        return False
+
+
 def _cached(project: Project, rec: Path, product: str, source: Path) -> Path | None:
     out = project.layout.where(_named(rec, product, source))
-    return out if project.layout.available("caches") and out.is_file() else None
+    return out if project.layout.available("caches") and _whole(out) else None
 
 
-def _copy(project: Project, rec: Path, product: str, source: Path) -> Path:
-    out = project.layout.where(_named(rec, product, source))
-    with _locks_guard:
-        lock = _locks.setdefault(out, threading.Lock())
-    with lock:
-        if found := _cached(project, rec, product, source):
-            return found
-        project.layout.require("caches", write=True)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        # The copies of an earlier pass are never asked for again.
-        for old in out.parent.parent.iterdir():
-            if old.name != rec.name:
-                shutil.rmtree(old, ignore_errors=True)
-        work = Path(tempfile.mkdtemp(prefix=".making-", dir=out.parent))
-        try:
-            made = child.run(
-                "phone-copy",
-                {"src": source},
-                {"kind": product},
-                work,
-                memory_gb=_MEMORY_GB,
-                time_s=_TIME_S,
-                entry="recon.service.phone_copies:make",
-            )
-            os.replace(made["out"], out)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+def _install(project: Project, rec: Path, job: _Making) -> Path:
+    out = job.out
+    with _install_lock:
+        if not _whole(out):
+            project.layout.require("caches", write=True)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            latest = project.latest_reconstruction("full", status="done")
+            keep = {rec.name, latest.name if latest else rec.name}
+            # The copies of an earlier pass are never asked for again. No work is done in
+            # these folders, so what is left half written in one is left over.
+            for folder in out.parent.parent.iterdir():
+                if folder.name not in keep:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    continue
+                for left in [*folder.glob(".making-*"), *folder.glob("*.part")]:
+                    if left.is_dir():
+                        shutil.rmtree(left, ignore_errors=True)
+                    else:
+                        left.unlink(missing_ok=True)
+            part = out.with_name(out.name + ".part")
+            with job.made.open("rb") as src, part.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
+            durable_write(_size_file(out), str(part.stat().st_size).encode())
+            os.replace(part, out)
+    job.drop()
     return out
+
+
+def _sources(folder: Path, sheet: dict) -> list[tuple[str, Path]]:
+    """(product, file) of a reconstruction as it was just stored: what `latest` lists for it,
+    before the Studio has added the paths."""
+    listed = {
+        p.get("kind"): str(p.get("file") or "")
+        for p in sheet.get("products") or []
+        if isinstance(p, dict)
+    }
+    plain = next((f"products/{m.name}" for m in sorted((folder / "products").glob("mesh.*"))), "")
+    listed = {"mesh_textured": "products/mesh_textured.glb", "mesh": plain} | listed
+    out = []
+    for product, kinds in PRODUCTS.items():
+        for kind in kinds:
+            name = listed.get(kind)
+            try:
+                if name and resolve_within(folder, name) and (folder / name).is_file():
+                    out.append((product, folder / name))
+                    break
+            except UnsafeNameError:
+                continue
+    return out
+
+
+def after_pass(project: Project, folder: Path, sheet: dict) -> None:
+    """Make the light copies of a pass that has come home, before its job ends. Never raises:
+    the pass is whole without them, and a request makes what is missing."""
+    try:
+        for product, source in _sources(folder, sheet):
+            out = project.layout.where(_named(folder, product, source))
+            if out in _failed or _cached(project, folder, product, source):
+                continue
+            job = _job(out, product, source, hold=True)
+            job.done.wait()
+            if job.made is not None:
+                _install(project, folder, job)
+            else:
+                log.warning("%s: no light copy of the %s: %s", project.id, product, job.error)
+                job.drop()
+    except Exception:  # whatever it is, not the pass's failure
+        log.warning("%s: the light copies were not made", project.id, exc_info=True)
 
 
 def _listed(sheet: dict, product: str) -> dict | None:
@@ -488,9 +656,54 @@ def _viewpoint(project: Project, rec: Path) -> dict | None:
     return camera
 
 
+def _asked(project: Project, rec: Path, product: str, source: Path) -> Path | None:
+    """The copy for a request, or None while it is being made; 422 with the reason when it
+    cannot be."""
+    if out := _cached(project, rec, product, source):
+        return out
+    wanted = project.layout.where(_named(rec, product, source))
+    if reason := _failed.get(wanted):
+        raise HTTPException(422, reason)
+    project.layout.require("caches", write=True)
+    job = _job(wanted, product, source)
+    job.done.wait(_ANSWER_WITHIN_S)
+    if job.error is not None:
+        job.drop()
+        log.warning("%s: no light copy of the %s: %s", project.id, product, job.error)
+        raise HTTPException(422, job.error)
+    return None if job.made is None else _install(project, rec, job)
+
+
+def _line(sheet: dict, factor: Callable[[], float | None]) -> str | None:
+    """The pass in a line, from its datasheet, for a pass that says nothing of single photographs:
+    one fused at the phone's poses brings no cameras home, so nothing was "placed" by matching.
+    `factor` is metres per model unit, None while the size is unknown."""
+    registration, mesh = sheet.get("registration"), sheet.get("mesh")
+    if not isinstance(registration, dict):
+        return None
+    used, of = registration.get("registered"), registration.get("photos")
+    if type(used) is not int or type(of) is not int:
+        return None
+    mesh = mesh if isinstance(mesh, dict) else {}
+    said = [f"{used} of {of} photographs used"]
+    if mesh.get("poses"):
+        said.append("positions from the phone")
+    metres = factor()
+    low, high = mesh.get("bbox_min"), mesh.get("bbox_max")
+    if metres is None:
+        said.append("size unknown")
+    elif all(isinstance(v, list) and len(v) == 3 for v in (low, high)):
+        sides = [(b - a) * metres for a, b in zip(low, high, strict=True)]
+        digits = 2 if max(sides) < 1 else 1
+        said.append(f"about {_BY.join(f'{side:.{digits}f}' for side in sides)} m")
+    return " · ".join(said)
+
+
 def add_routes(
     router: APIRouter, project_of: Callable[[str], Project], runtime: Callable[[Project], object]
 ) -> None:
+    _sweep_staging()
+
     def latest(project: Project) -> tuple[Path | None, dict | None]:
         rec = project.latest_reconstruction("full", status="done")
         if rec is None:
@@ -515,35 +728,35 @@ def add_routes(
                 "warnings": [],
             }
         frame = pass_cameras.frame(sheet)
+        photographs = placement.standing(project)
+
+        def factor() -> float | None:
+            scales = measure_api.Scales(project, runtime(project).snapshot)
+            return scales.effective(rec.name)["factor"]
+
         return {
             "name": project.name,
             "pass": {"reconstruction": rec.name, "made_at": sheet.get("made_at")},
             "running": job is not None,
             "products": _products(project, rec, sheet, job),
-            "photographs": placement.standing(project),
+            "photographs": photographs,
+            "line": None if photographs else _line(sheet, factor),
             "viewpoint": _viewpoint(project, rec),
             "up": frame["up"] is not None,
             "warnings": _warnings(project, sheet),
         }
 
-    @router.get("/projects/{project_id}/phone/{product}")
-    def phone_product(project_id: str, product: str) -> FileResponse:
+    @router.get("/projects/{project_id}/phone/{product}", response_model=None)
+    def phone_product(project_id: str, product: str) -> Response:
         project = project_of(project_id)
         rec, sheet = latest(project)
         found = _listed(sheet, product) if rec is not None and product in PRODUCTS else None
         if found is None:
             raise HTTPException(404, "no such product")
         source = project.layout.where(found["path"])
-        try:
-            out = _copy(project, rec, product, source)
-        except (
-            child.StageError,
-            child.StageTimeoutError,
-            child.StageMemoryError,
-            OSError,
-        ) as exc:
-            log.warning("%s: no light copy of the %s: %s", project.id, product, exc)
-            raise HTTPException(422, f"the light copy could not be made: {exc}"[:300]) from exc
+        out = _asked(project, rec, product, source)
+        if out is None:
+            return JSONResponse({"state": "making"}, 202)
         full = project.layout.where(found.get("view_path") or found["path"])
         return FileResponse(
             out,

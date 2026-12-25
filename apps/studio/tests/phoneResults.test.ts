@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  firstShown, framing, fullLabel, glbBox, isDoubleTap, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
+  firstShown, framing, fullLabel, glbBox, isBare, isDoubleTap, lightLabel, refusedWords, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
   unplacedRows, warningLines, type PhoneProduct, type PhoneSummary, type ProductId
 } from '../src/lib/phone/results.ts';
 
@@ -50,6 +50,12 @@ test("the summary line says how many were placed and where the size comes from",
   assert.equal(summaryLine({ scale: { state: 'arbitrary' } }, { state: 'from-reference', checked: false }, null), 'size from a given distance');
   assert.equal(sizeWords('scaled-by-markers'), 'size checked');
   assert.equal(summaryLine(null, null, photographs), '');
+});
+
+test("a pass at the phone's positions is shown in the Studio's own line", () => {
+  const line = '102 of 102 photographs used · positions from the phone · about 7.4 × 7.0 × 3.1 m';
+  const sheet = { scale: { state: 'metric-from-priors' }, registration: { photos: 102, registered: 102 } };
+  assert.equal(summaryLine(sheet, null, null, line), line);
 });
 
 test("the pass's date is a day and a time", () => {
@@ -123,4 +129,25 @@ test('a double tap is two near taps in quick succession', () => {
   assert.ok(!isDoubleTap(first, { x: 110, y: 100, t: 1500 }));
   assert.ok(!isDoubleTap(first, { x: 200, y: 100, t: 1200 }));
   assert.ok(!isDoubleTap(null, first));
+});
+
+test('a light copy is marked as one, with the full one and its size', () => {
+  const list = offers(summary([
+    product('mesh', 'ready', { full_bytes: 164_000_000, path: 'p' }),
+    product('points', 'ready', { full_bytes: 24_000_000, path: 'p' }),
+    product('splat')
+  ]));
+  assert.deepEqual(list.map(lightLabel), [
+    'Light copy · load the full model, 164 MB',
+    'Light copy · load the full points, 24 MB',
+    'Light copy'
+  ]);
+  assert.equal(refusedWords('out of memory'), 'The light copy could not be made: out of memory');
+});
+
+test("the phone's pages are bare: no bars, keys or command palette", () => {
+  assert.ok(isBare('/phone/projects/prj-1'));
+  assert.ok(!isBare('/'));
+  assert.ok(!isBare('/projects/prj-1'));
+  assert.ok(!isBare('/phones'));
 });

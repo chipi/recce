@@ -347,5 +347,10 @@ def test_an_edge_gap_says_why_the_surface_stops(one_run):
         verdicts = g["evidence"]["edge_verdicts"]
         assert sum(verdicts.values()) == g["evidence"]["edge_vertices"]
         once = g["kind"] == "not_seen" and verdicts.get("seen_once", 0) * 2 > sum(verdicts.values())
-        want = "Only one photograph saw past this edge" if once else "The "
+        want = (
+            "Shoot behind this from two sides"
+            if once
+            else {"not_seen": "Step round", "no_depth": "Move closer"}[g["kind"]]
+        )
         assert g["text"]["title"].startswith(want), (g["text"]["title"], verdicts)
+        assert g["text"]["where"].startswith(f"{g['evidence']['extent_m']:.1f} m long")

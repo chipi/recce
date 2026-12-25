@@ -30,8 +30,8 @@
   {#if store.pass}<p class="note first">From the preview</p>{/if}
   {#if leftOutTotal}
     <p class="note first">
-      The largest of each kind; {leftOutTotal} smaller {leftOutTotal === 1 ? 'area is' : 'areas are'} left out
-      ({Object.entries(store.s.leftOut).map(([k, n]) => `${n} ${k.replaceAll('_', ' ')}`).join(', ')}).
+      The largest of each kind are listed; {leftOutTotal} smaller {leftOutTotal === 1 ? 'place is' : 'places are'} not
+      ({Object.entries(store.s.leftOut).map(([k, n]) => `${gapLabel(k)}: ${n}`).join(', ')}).
     </p>
   {/if}
   <div class="cards">

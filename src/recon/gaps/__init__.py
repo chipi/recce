@@ -46,6 +46,8 @@ Without a surface the region rules read the sparse points:
 
 Gap ids are allocated per session and kept while a later list still has a gap of the same kind
 overlapping the same region (or the same photograph); an id is never reused.
+
+What each gap says is in `recon.gaps.words`.
 """
 
 import hashlib
@@ -60,6 +62,7 @@ from scipy.spatial.distance import pdist, squareform
 
 from recon import model as mv
 from recon import surface as surf
+from recon.gaps import words as wording
 from recon.quality import frame_id
 
 GAP_LIST_VERSION = 1
@@ -304,12 +307,7 @@ def _thin_gaps(inp: mv.Inputs, table: mv.PointTable, tracker: GapTracker) -> lis
                 },
                 "viewpoints": [],
                 "landmark": None,
-                "text": {
-                    "title": "This part is seen from a narrow range of directions",
-                    "instruction": "Move to the side; take 3 photographs of it, 10 degrees apart.",
-                    "why": "Rays from the existing photographs are nearly parallel, so depth is "
-                    "uncertain.",
-                },
+                "text": wording.words("one_side"),
                 "hints": {
                     "baseline_deg": {"min": 10, "target": 20},
                     "photos": {"min": 3, "target": 5},
@@ -345,11 +343,7 @@ def _few_gaps(inp: mv.Inputs, table: mv.PointTable, tracker: GapTracker) -> list
                 "close_when": {"observations_per_point_median_min": FEW_PHOTOS_MAX_OBS + 1},
                 "viewpoints": [],
                 "landmark": None,
-                "text": {
-                    "title": "This part is seen by two photographs only",
-                    "instruction": "Take 2 more photographs of it from nearby.",
-                    "why": "A point seen by two photographs cannot be checked against a third.",
-                },
+                "text": wording.words("seen_by_two"),
                 "hints": {"photos": {"min": 2, "target": 3}},
             }
         )
@@ -379,11 +373,7 @@ def _few_total_gap(inp: mv.Inputs, tracker: GapTracker, registered: int) -> list
             "close_when": {"registered_photos_min": MIN_PHOTOS},
             "viewpoints": [],
             "landmark": None,
-            "text": {
-                "title": "Too few photographs to judge the model",
-                "instruction": "Keep going: take photographs that overlap the ones you have.",
-                "why": "Regions are judged from three or more registered photographs.",
-            },
+            "text": wording.words("too_few_in_all", photos=MIN_PHOTOS),
             "hints": {"photos": {"min": MIN_PHOTOS, "target": 10}},
         }
     ]
@@ -428,12 +418,7 @@ def _unjoined_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                 "close_when": {"photo_registered": True},
                 "viewpoints": [],
                 "landmark": None,
-                "text": {
-                    "title": f"{p.photo_id} did not join the model",
-                    "instruction": "Retake it from the same place with a neighbouring view: two "
-                    "photographs that overlap it by half.",
-                    "why": f"Reason: {why['reason_code']} ({why['best_inliers']} matches at best).",
-                },
+                "text": wording.words("not_used", photo_id=p.photo_id, reason=why["reason_code"]),
                 "hints": {
                     "photos": {"min": 2, "target": 3},
                     "overlap_min": 0.5,
@@ -477,25 +462,6 @@ def _photos_by_key(inp: mv.Inputs, keys: list[str]) -> dict:
     wanted = set(keys)
     seen = [p for p in inp.photos if p.uid in wanted]
     return {"photos": sorted(p.photo_id for p in seen), "runs": sorted({p.run_id for p in seen})}
-
-
-_SURFACE_TEXT = {
-    "few_photos": (
-        "Only one photograph saw this part",
-        "Take 2 more photographs of it, from a step to either side.",
-        "A part seen once cannot be checked against a second view.",
-    ),
-    "grazing": (
-        "This part is seen only at a steep angle",
-        "Face it more squarely: 2 photographs from in front of it.",
-        "Depth from a glancing view is the least accurate.",
-    ),
-    "far": (
-        "This part is seen only from far away",
-        f"Move closer, within {FAR_M - 1:g} m of it, and take 2 photographs.",
-        f"Phone depth loses accuracy beyond about {FAR_M:g} m.",
-    ),
-}
 
 
 def _shown(cands: list[dict], kind: str, tracker: GapTracker, left_out: dict) -> list[dict]:
@@ -552,23 +518,23 @@ def _candidates(
     return out
 
 
-def _where(inp: mv.Inputs, centre: np.ndarray) -> str:
+def _place(inp: mv.Inputs, centre: np.ndarray, length_m: float | None = None) -> dict:
     """Height above the floor and the nearest photograph, so two cards never read the same."""
-    parts = []
+    out: dict = {}
+    if length_m is not None:
+        out["length_m"] = round(length_m, 2)
     if inp.floor_z is not None:
-        h = float(centre[2]) - inp.floor_z
-        if h < 0.3:
-            parts.append("at floor level")
-        elif h > 2.0:
-            parts.append(f"high up, {h:.1f} m above the floor")
-        else:
-            parts.append(f"{h:.1f} m above the floor")
+        out["height_m"] = round(float(centre[2]) - inp.floor_z, 2)
     placed = [p for p in inp.photos if p.pose is not None]
     if placed:
         dist = [float(np.linalg.norm(np.asarray(q.pose.centre) - centre)) for q in placed]
         i = int(np.argmin(dist))
-        parts.append(f"{dist[i]:.1f} m from where {placed[i].photo_id} was taken")
-    return ", ".join(parts)
+        out["from"] = {
+            "photo_id": placed[i].photo_id,
+            "run_id": placed[i].run_id,
+            "distance_m": round(dist[i], 2),
+        }
+    return out
 
 
 def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
@@ -590,7 +556,7 @@ def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[d
             members = c["members"]
             mask = np.zeros(len(cov.xyz), bool)
             mask[members] = True
-            title, instruction, why = _SURFACE_TEXT[kind]
+            place = _place(inp, c["centre"])
             out.append(
                 {
                     "id": c["id"],
@@ -615,38 +581,15 @@ def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[d
                     "close_when": {key: limit},
                     "viewpoints": [],
                     "landmark": None,
-                    "text": {
-                        "title": title,
-                        "where": _where(inp, c["centre"]),
-                        "instruction": instruction,
-                        "why": why,
-                    },
+                    "place": place,
+                    "text": wording.words(
+                        "seen_by_one" if kind == "few_photos" else kind, place=place
+                    ),
                     "hints": {"photos": {"min": 2, "target": 3}},
                 }
             )
     out += _edge_gaps(inp, tracker, left_out)
     return out
-
-
-_EDGE_TEXT = {
-    "not_seen": (
-        "The surface stops here",
-        "Point the phone past this edge, from within 2 m: 2 or 3 photographs that show what "
-        "lies beyond it.",
-        "No photograph looked past this edge from near enough for depth, or only one did.",
-    ),
-    "no_depth": (
-        "The depth sensor returned nothing here",
-        "Nothing to do if it is glass, a mirror or a dark, glossy surface: the full pass fills "
-        "it from the photographs. Otherwise take 2 photographs of it from closer.",
-        "Photographs looked at this part from close by and got no depth back.",
-    ),
-    "seen_once": (
-        "Only one photograph saw past this edge",
-        "Take 2 more photographs of it, from a step to either side.",
-        "The surface keeps a part only once two depth maps agree on it.",
-    ),
-}
 
 
 def _edge_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
@@ -702,7 +645,8 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
     counts = {n: int((verdicts == v).sum()) for v, n in names.items() if (verdicts == v).any()}
     # Mostly seen by one view past the edge: the place was seen, too thinly to keep.
     once = kind == "not_seen" and counts.get("seen_once", 0) * 2 > len(verdicts)
-    title, instruction, why = _EDGE_TEXT["seen_once" if once else kind]
+    place = _place(inp, c["centre"], extent)
+    variant = "seen_once" if once else "hidden" if kind == "not_seen" else "no_depth"
     return {
         "id": c["id"],
         "kind": kind,
@@ -721,12 +665,8 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
         "close_when": {"edge_extent_m_max": NOT_SEEN_MIN_EXTENT_M},
         "viewpoints": [],
         "landmark": None,
-        "text": {
-            "title": f"{title}: {extent:.1f} m of edge",
-            "where": _where(inp, c["centre"]),
-            "instruction": instruction,
-            "why": why,
-        },
+        "place": place,
+        "text": wording.words(variant, place=place),
         "hints": {"photos": {"min": 2, "target": 3}},
     }
 
@@ -790,15 +730,11 @@ def _disagreement_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                 "close_when": {"reprojection_px_median_max": limit},
                 "viewpoints": [],
                 "landmark": None,
-                "text": {
-                    "title": "The photographs and the phone's tracking disagree here",
-                    "instruction": "Walk this stretch again slowly, pointing the phone at "
-                    "textured surfaces.",
-                    "why": f"Points triangulated at the phone's poses do not land on these "
-                    f"{len(photos)} photographs"
-                    + (f" (median {median:.1f} px off)" if median is not None else "")
-                    + "; one of the two is wrong here.",
-                },
+                "text": wording.words(
+                    "misplaced",
+                    count=len(photos),
+                    where=wording.photo_list(sorted(p.photo_id for p in photos)),
+                ),
                 "hints": {"photos": {"min": 3, "target": 6}},
             }
         )

@@ -38,6 +38,9 @@ MOST_ATTEMPTS = 2
 # As often may a whole record be taken up with nothing to show for it.
 MOST_RESUMES = 3
 _READING = ".reading"
+# Whose each upload is, beside the stagings and not in them, so that it can be said and the
+# upload deleted by its sender after a restart.
+_SENDERS = ".senders"
 
 
 def _folder(project: Project) -> Path:
@@ -95,6 +98,54 @@ def find(catalogs: list[Path], project_id: str, upload_id: str) -> dict | None:
     return None
 
 
+# whose it is
+
+
+def _sender_of(staging: Path) -> Path:
+    return staging.parent / _SENDERS / staging.name
+
+
+def note_sender(staging: Path, owner: str, project_id: str) -> None:
+    path = _sender_of(staging)
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"sender": owner, "project": project_id}))
+
+
+def forget_sender(staging: Path) -> None:
+    """The staging is gone: whose it was goes with it."""
+    _sender_of(staging).unlink(missing_ok=True)
+
+
+def unfinished_of(shared: Path, catalog: Path, owner: str) -> list[dict]:
+    """The uploads in `shared`, a catalog's staging, that are `owner`'s and that nothing has
+    taken up: neither finished nor recorded as an import."""
+    recorded = uploads_of(catalog)
+    out = []
+    for folder in sorted(shared.glob("upl-*")):
+        if folder.name in recorded:
+            continue
+        if (catalog / ".uploads" / "finished" / f"{folder.name}.json").is_file():
+            continue
+        try:
+            said = json.loads(_sender_of(folder).read_bytes())
+            if said["sender"] != owner:
+                continue
+            files = [p.stat() for p in folder.iterdir() if p.name != _READING]
+            newest = max([s.st_mtime for s in files], default=folder.stat().st_mtime)
+            out.append(
+                {
+                    "upload_id": folder.name,
+                    "project_id": said["project"],
+                    "bytes": sum(s.st_size for s in files),
+                    "at": newest,
+                    "folder": folder,
+                }
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
 # which file was being read
 
 
@@ -139,6 +190,17 @@ def _complete(project: Project, run_id: str | None, sha: str) -> bool:
     return bool(said.get("complete")) and said.get("sha256") == sha
 
 
+def _given_up(record: dict, name: str, rows: list[dict], path: Path) -> bool:
+    """A file that was refused and is kept with what could not be read, though its bytes are no
+    longer those received."""
+    made = {g["run_id"] for g in (*record["runs"], *record["clips"])} | {record["id"]}
+    return (
+        name in record["rejected"]
+        and not path.is_file()
+        and any(r["run_id"] in made and r["file"] == f"unreadable/{name}" for r in rows)
+    )
+
+
 def account(project: Project, record: dict, verify: bool = True) -> dict[str, str]:
     """By staged file name, where it is: `stored` (an original holds its bytes), `aside`,
     `dropped` (deleted by a person), `staged`, `changed` (staged, not what was received) or
@@ -148,9 +210,8 @@ def account(project: Project, record: dict, verify: bool = True) -> dict[str, st
     stored = project.known_hashes()
     held_videos = videos.holdings(project)
     # A file being tried again is not accounted for by the copy it was taken from.
-    aside = {
-        row["sha256"] for row in set_aside_rows(project) if row["id"] != record.get("replaces")
-    }
+    rows = [r for r in set_aside_rows(project) if r["id"] != record.get("replaces")]
+    aside = {row["sha256"] for row in rows}
     out = {}
     refused = kept_out(project, record)
     # A video this import reads is in once its own run has the frames; one it only found to be
@@ -164,7 +225,7 @@ def account(project: Project, record: dict, verify: bool = True) -> dict[str, st
             video = sha in held_videos and held_videos[sha].complete
         if sha in stored or video:
             state = "stored"
-        elif sha in aside:
+        elif sha in aside or _given_up(record, entry["file"], rows, path):
             state = "aside"
         elif sha in refused:
             state = "dropped"
@@ -197,6 +258,7 @@ def settle(project: Project, record: dict, state: str) -> bool:
             if row["id"] == record.get("replaces"):
                 forget_set_aside(project, row, delete_file=True)
         shutil.rmtree(staging, ignore_errors=True)
+        forget_sender(staging)
         remove(project, record["id"])
         return True
     lost = "missing" in found.values()

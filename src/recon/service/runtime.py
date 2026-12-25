@@ -16,6 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
+from recon.gaps.reword import reworded
 from recon.project import Project, ProjectError, library
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
@@ -515,7 +516,7 @@ class ProjectRuntime:
         got = self._read(lambda s: s.gaps(), "gaps.json")
         if got is None:
             return {"gaps": []}
-        return got if isinstance(got, dict) else {"gaps": got}
+        return reworded(got if isinstance(got, dict) else {"gaps": got})
 
     def preview_datasheet(self) -> dict | None:
         return self._read(lambda s: s.datasheet(), "datasheet.json") or None

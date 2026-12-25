@@ -24,7 +24,7 @@ enum WorkflowFit {
 struct AddPhotosView: View {
     enum Purpose: String, Identifiable {
         case photographs, videos
-        /// The send there is, opened from its line on the start screen.
+        /// The send there is, opened from its line on a project or the list of projects.
         case status
         var id: String { rawValue }
     }

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from recon.project import layout
+from recon.project import forgotten, layout
 from recon.project.moves import durable_write
 from recon.project.store import atomic_write, projects_root, workflow_ref
 
@@ -32,7 +32,9 @@ _OWN_FILES = ("tokens.json", "server.json", "servers.json", "notices.jsonl", "ma
 _OWN_FOLDERS = ("tls", "workflows", "develop-presets")
 # What a catalog folder holds beside its projects. `imports` is where `recon studio` keeps card
 # copies when the catalog is ~/Recce; it is never deleted with the catalog.
-_DELETABLE = (".trash", ".exports", ".uploads", ".studio", ".DS_Store", layout.CONFIG)
+_DELETABLE = (
+    ".trash", ".exports", ".uploads", ".studio", ".DS_Store", layout.CONFIG, forgotten.FILE,
+)  # fmt: skip
 _STAGING = (".creating-", ".importing-")
 _KEPT = ("imports",)
 

@@ -38,6 +38,8 @@ export interface PhoneSummary {
   products: PhoneProduct[];
   warnings: string[];
   photographs?: Photographs | null;
+  /** The pass in a line, where it says nothing of single photographs: shown as it is. */
+  line?: string | null;
   viewpoint?: PassCamera | null;
   up?: boolean;
   preview?: { photos?: number; registered?: number } | null;
@@ -76,6 +78,18 @@ export function fullLabel(offer: Offer) {
   return `Load the full ${noun(offer.id)}${size}`;
 }
 
+/** A light copy says it is one: its holes can be closed and its thin walls gone. */
+export function lightLabel(offer: Offer) {
+  const size = offer.full_bytes ? `, ${megabytes(offer.full_bytes)}` : '';
+  return offer.path ? `Light copy · load the full ${noun(offer.id)}${size}` : 'Light copy';
+}
+
+/** What to say when the Studio cannot give the light copy. */
+export const refusedWords = (reason: string) => `The light copy could not be made: ${reason}`;
+
+/** The phone's pages have none of the Studio's bars, keys or commands. */
+export const isBare = (path: string) => path.startsWith('/phone/');
+
 export function sizeWords(state: string | undefined, checked = false) {
   if (checked || state === 'scaled-by-markers' || state === 'metric-checked') return 'size checked';
   if (state === 'from-reference') return 'size from a given distance';
@@ -101,8 +115,10 @@ interface Sheet {
 export function summaryLine(
   sheet: Sheet | null,
   sized: { state: string; checked: boolean } | null,
-  photographs: Photographs | null | undefined
+  photographs: Photographs | null | undefined,
+  said?: string | null
 ) {
+  if (said) return said;
   if (!sheet) return '';
   const registration = sheet.registration as { photos?: number; registered?: number } | undefined;
   const size = sizeWords(sized?.state ?? sheet.scale?.state, sized?.checked);

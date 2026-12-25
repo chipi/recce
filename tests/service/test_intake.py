@@ -89,12 +89,15 @@ def freeze(monkeypatch):
     never runs another line while the test looks."""
     release, frozen = threading.Event(), threading.Event()
     real = app_mod.store_upload
+    before, stopped = set(threading.enumerate()), []
 
     def arm(after: int):
         count = [0]
 
         def store(*args, **kw):
-            if count[0] >= after and not release.is_set():
+            mine = threading.current_thread() not in before
+            if mine and count[0] >= after and not release.is_set():
+                stopped.append(threading.current_thread())
                 frozen.set()
                 release.wait(60)
                 raise SystemExit
@@ -106,6 +109,8 @@ def freeze(monkeypatch):
 
     yield arm
     release.set()
+    for thread in stopped:
+        thread.join(10)
 
 
 @pytest.mark.parametrize("after", [0, 2])

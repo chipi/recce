@@ -31,6 +31,22 @@ struct GapItem: Identifiable, Equatable {
     let title: String
     let where_: String?
     let instruction: String?
+    /// The Studio's own few words for what to do (about 34 characters), when it sends them.
+    let studioShort: String?
+    /// The centre in the Studio's world (z up), and the photographs that saw the gap.
+    let studioCentre: SIMD3<Double>?
+    let photos: [String]
+    let runs: [String]
+    /// The kind in plain words, what goes wrong if the gap stays, and the nearest photograph: a newer
+    /// Studio's.
+    let label: String?
+    let why: String?
+    let from: Anchor?
+
+    struct Anchor: Equatable {
+        let photoID: String
+        let runID: String
+    }
 
     /// The Studio's world is ARKit's with z up (`YUP_TO_ZUP` in `recon.capture_set`): x, -z, y.
     /// Back to ARKit's y-up world: x, z, -y.
@@ -46,11 +62,25 @@ struct GapItem: Identifiable, Equatable {
         kind = g["kind"] as? String ?? ""
         score = (g["severity"] as? [String: Any])?["score"] as? Double ?? 0
         let region = g["region"] as? [String: Any]
-        centre = (region?["centre"] as? [Double]).flatMap(Self.arkit(fromStudio:))
+        let raw = region?["centre"] as? [Double]
+        centre = raw.flatMap(Self.arkit(fromStudio:))
+        studioCentre = raw.flatMap { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : nil }
+        studioShort = (text["short"] as? String ?? g["short"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let evidence = g["evidence"] as? [String: Any]
+        photos = evidence?["photos"] as? [String] ?? []
+        runs = evidence?["runs"] as? [String] ?? []
         radius = Float(region?["radius"] as? Double ?? 0.2)
         self.title = title
         where_ = text["where"] as? String
         instruction = text["instruction"] as? String
+        label = (text["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        why = text["why"] as? String
+        let anchor = (g["place"] as? [String: Any])?["from"] as? [String: Any]
+        if let photo = anchor?["photo_id"] as? String, let run = anchor?["run_id"] as? String {
+            from = Anchor(photoID: photo, runID: run)
+        } else {
+            from = nil
+        }
     }
 }
 
@@ -69,9 +99,12 @@ final class LiveRun: ObservableObject {
     /// Events can arrive before the upload's acknowledgement names the photograph: they wait here.
     private var early: [String: PhotoStatus] = [:]
     private var task: Task<Void, Never>?
+    /// The run whose photographs' events count; nil until it is made at the Studio.
+    private var runID: String?
 
-    func start(client: StudioClient, projectID: String, runID: String) {
+    func start(client: StudioClient, projectID: String, runID: String?) {
         stop()
+        self.runID = runID
         status = [:]; gaps = []; newlyHeld = []; indexOf = [:]; early = [:]
         task = Task { [weak self] in
             await EventStream.follow(
@@ -80,12 +113,14 @@ final class LiveRun: ObservableObject {
                     // Subscribe first, then read the list: a gaps_updated in between is not lost.
                     self?.connected = true
                     try? await self?.reloadGaps(client: client, projectID: projectID)
-                    try? await self?.reloadPlaced(client: client, projectID: projectID, runID: runID)
+                    if let id = self?.runID { try? await self?.reloadPlaced(client: client, projectID: projectID, runID: id) }
                 },
-                event: { self?.handle($0, $1, runID: runID) },
+                event: { self?.handle($0, $1, runID: self?.runID ?? "") },
                 disconnected: { self?.connected = false })
         }
     }
+
+    func began(_ runID: String) { self.runID = runID }
 
     func stop() {
         task?.cancel()

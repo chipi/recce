@@ -44,6 +44,10 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     private var replay: [ReplayFeeder.Shot] = []
     #endif
     private var positions: [Int: SIMD3<Float>] = [:]
+    /// The newest photograph's pose, for where the phone is when there is no frame.
+    private var newest: simd_float4x4?
+    /// Where this run's photographs were taken, seen from above, in order: the map's path.
+    @Published private(set) var track: [CGPoint] = []
     private var lastSample: TimeInterval = 0
 
     let supported = ARWorldTrackingConfiguration.isSupported
@@ -105,6 +109,12 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         session.pause()
     }
 
+    var standing: Standing? {
+        guard let t = session.currentFrame?.camera.transform ?? newest else { return nil }
+        return Standing(position: SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z),
+                        forward: -SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z))
+    }
+
     /// A new run: the counts start empty and the ARKit world carries on. A gap run keeps the coverage of the
     /// run before it, which is the same room.
     func newRun(keepCoverage: Bool) {
@@ -112,9 +122,29 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         sides = [Int](repeating: 0, count: 12)
         taken = 0
         lastIndex = nil
+        newest = nil
+        track = []
         hints = CaptureHints()
         hint = nil
+        saidNoRun = false
     }
+
+    private var saidNoRun = false
+
+    /// The Studio did not make the run: nothing is taken, and Video asks again in a while.
+    private func noRun(_ error: Error, video: ARFrame?) {
+        lastError = error.localizedDescription
+        if let video {
+            pacing = "the Studio does not answer"
+            lastKept = nil
+            lastKeptAt = video.timestamp + Self.retryRunAfter
+            guard !saidNoRun else { return }
+        }
+        saidNoRun = true
+        note = "Nothing was taken. \(error.localizedDescription)"
+    }
+
+    static let retryRunAfter: TimeInterval = 5
 
     func stop() {
         auto = false
@@ -252,6 +282,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     private func noteSide(index: Int, at p: SIMD3<Float>) {
         positions[index] = p
+        track.append(CGPoint(x: CGFloat(p.x), y: CGFloat(-p.z)))
         hints.photograph(height: p.y)
         let all = Array(positions.values)
         let c = all.reduce(SIMD3<Float>.zero, +) / Float(all.count)
@@ -371,9 +402,13 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// One photograph: a high-resolution still (Photo mode), or the given video frame (Record mode).
     func capture(frame given: ARFrame? = nil) async {
-        guard let app, !capturing, let runID = app.run?.runID else { return }
+        guard let app, !capturing, app.run != nil else { return }
         #if DEBUG
         if !supported, !replay.isEmpty {
+            capturing = true
+            defer { capturing = false }
+            let runID: String
+            do { runID = try await app.openRun() } catch { return noRun(error, video: nil) }
             let shot = replay.removeFirst()
             guard let index = app.takeIndex() else { return }
             do {
@@ -384,6 +419,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
                 lastIndex = index
                 let t = shot.transform.columns.3
                 noteSide(index: index, at: SIMD3(t.x, t.y, t.z))
+                newest = shot.transform
             } catch {
                 lastError = error.localizedDescription
             }
@@ -401,6 +437,8 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         }
         capturing = true
         defer { capturing = false }
+        let runID: String
+        do { runID = try await app.openRun() } catch { return noRun(error, video: given) }
 
         // Photo mode: the high-resolution still carries its own pose; where it fails, the video frame stands in.
         let still: ARFrame? = given == nil ? try? await session.captureHighResolutionFrame() : nil
@@ -428,6 +466,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             Task.detached(priority: .utility) { veil.stamp(index: index, camera: camera, imageSize: size, anchors: anchors) }
             let t = frame.camera.transform.columns.3
             noteSide(index: index, at: SIMD3(t.x, t.y, t.z))
+            newest = frame.camera.transform
         } catch {
             lastError = error.localizedDescription
         }

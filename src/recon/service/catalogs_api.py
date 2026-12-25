@@ -156,7 +156,7 @@ def add_routes(  # noqa: C901 - a route table
     router: APIRouter,
     catalogs: Catalogs,
     open_catalog: Callable[[str], None],
-    remove_catalog: Callable[[str, bool, str], dict],
+    remove_catalog: Callable[[str, bool, str, bool], dict],
     owner_only: Callable[..., None],
     moves: Moves,
     studio: storage_api.Staging,
@@ -199,6 +199,7 @@ def add_routes(  # noqa: C901 - a route table
             ):
                 raise HTTPException(409, "a move uses that folder")
             catalogs.create(body.name, body.path)
+            moves.adopt_moves()  # one given up with this catalog is its again
             return listing()
 
     @router.post("/catalogs/{catalog_id}/open", dependencies=owner)
@@ -219,9 +220,11 @@ def add_routes(  # noqa: C901 - a route table
             return listing()
 
     @router.delete("/catalogs/{catalog_id}", dependencies=owner)
-    def catalog_remove(catalog_id: str, delete_files: bool = False, confirm: str = "") -> dict:
+    def catalog_remove(
+        catalog_id: str, delete_files: bool = False, confirm: str = "", give_up_move: bool = False
+    ) -> dict:
         with _catalog_errors():
-            gone = remove_catalog(catalog_id, delete_files, confirm)
+            gone = remove_catalog(catalog_id, delete_files, confirm, give_up_move)
             # What was deleted outside the catalog's folder, and what could not be.
             return listing() | {k: v for k, v in gone.items() if v}
 
@@ -258,6 +261,9 @@ def add_routes(  # noqa: C901 - a route table
                 "staging": storage_api.staging_view(catalog.path, studio)
                 if is_studio(request)
                 else {"bytes": 0, "items": []},
+                "forgotten": storage_api.forgotten_view(catalog.path, moves)
+                if is_studio(request)
+                else [],
             },
             "move": moves.open_of(catalog.id),
         }

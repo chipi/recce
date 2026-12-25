@@ -58,13 +58,20 @@ struct RootView: View {
     @EnvironmentObject var app: AppState
 
     var body: some View {
-        NavigationStack {
-            switch app.stage {
-            case .splash: SplashView()
-            case .pair: PairView()
-            case .start: StartView()
-            case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
-            case .end: EndRunView()
+        Group {
+            // The home has its own stack: a pushed project would otherwise cover the capture screen.
+            if app.stage == .start {
+                HomeView()
+            } else {
+                NavigationStack {
+                    switch app.stage {
+                    case .splash: SplashView()
+                    case .pair: PairView()
+                    case .start: EmptyView()
+                    case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
+                    case .end: EndRunView()
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)

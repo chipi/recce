@@ -266,9 +266,9 @@ def test_a_photo_that_cannot_join_is_held_then_becomes_a_gap(tmp_path):
     assert gaps[0]["evidence"]["solver"]["reason_code"] == held[0]["reason"]
     assert gaps[0]["close_when"] == {"photo_registered": True}
     solver = gaps[0]["evidence"]["solver"]
-    assert gaps[0]["text"]["why"] == (
-        f"Reason: {solver['reason_code']} ({solver['best_inliers']} matches at best)."
-    )
+    assert solver["reason_code"] in ("no_pairs_matched", "too_few_matches")
+    assert gaps[0]["text"]["title"] == "Retake photo 99"
+    assert gaps[0]["text"]["why"].startswith("It is left out: ")
     q = session.quality()
     assert [i["verdict"] for i in q["images"]].count("not_joined") == 1
     assert session.datasheet()["registration"]["not_joined"] == {held[0]["reason"]: 1}

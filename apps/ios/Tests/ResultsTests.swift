@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import Recce
 
@@ -55,6 +56,38 @@ final class ResultsTests: XCTestCase {
         }
     }
 
+    func testAScriptsChangeOfAddressAwayFromThePhonesPagesIsSeen() throws {
+        let site = try site()
+        XCTAssertFalse(site.leftPhonePages(url("https://studio.local:8710/phone/projects/prj-abc")))
+        XCTAssertTrue(site.leftPhonePages(url("https://studio.local:8710/projects")))
+        XCTAssertTrue(site.leftPhonePages(url("https://studio.local:8710/")))
+        // The API is read by the page, never shown in its place.
+        XCTAssertTrue(site.leftPhonePages(url("https://studio.local:8710/api/v1/projects")))
+        XCTAssertTrue(site.leftPhonePages(url("https://elsewhere.example/phone/x")))
+    }
+
+    @MainActor
+    func testAPushStateAwayFromThePhonesPagesIsCaughtInAWebView() async throws {
+        let site = try site()
+        let web = WKWebView()
+        let loaded = Loaded()
+        web.navigationDelegate = loaded
+        web.loadHTMLString("<p>page</p>", baseURL: site.page(projectID: "prj-abc"))
+        await fulfillment(of: [loaded.done], timeout: 30)
+        let left = expectation(description: "left the phone's pages")
+        left.assertForOverFulfill = false
+        var told = false
+        let watch = site.watch(web) {
+            told = true
+            left.fulfill()
+        }
+        _ = try await web.evaluateJavaScript("history.pushState(null, '', '/phone/projects/prj-other'); 1")
+        XCTAssertFalse(told)
+        _ = try await web.evaluateJavaScript("history.pushState(null, '', '/projects'); 1")
+        await fulfillment(of: [left], timeout: 10)
+        watch.invalidate()
+    }
+
     func testTheOriginDropsADefaultPortAndBracketsAnAddress() throws {
         XCTAssertEqual(try site("https://studio.local:443/api/v1").origin, "https://studio.local")
         XCTAssertEqual(try site("http://[fd00::1]:8710/api/v1").origin, "http://[fd00::1]:8710")
@@ -77,4 +110,10 @@ final class ResultsTests: XCTestCase {
         XCTAssertEqual(try entry(#", "has_full_pass": false"#), .noFullPass)
         XCTAssertEqual(try entry(""), .noFullPass)
     }
+}
+
+private final class Loaded: NSObject, WKNavigationDelegate {
+    let done = XCTestExpectation(description: "loaded")
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done.fulfill() }
 }

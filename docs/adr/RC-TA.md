@@ -116,15 +116,19 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
 | `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a catalog with an unfinished move, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
-| `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at"}]}`, `kind` `pending` being an upload whose [import is not finished](#an-import-that-breaks-off), and is empty to any token but the Studio's own, since it names uploads; `bytes` and `parts` are null while they are counted or when the folder is missing |
+| `DELETE /catalogs/{id}?give_up_move=true` | | For a catalog whose folder is gone and whose move renamed some files and did not finish: without it, `409` asking for the disk; with it the catalog leaves the list and the move waits for it |
+| `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at", "expired"?, "idle_days"?}]}`, an `upload` idle for over 7 days (`limits.UPLOAD_EXPIRY_S`) being `expired` and listed first; `forgotten` is `[{"id", "kind", "path", "at", "files", "bytes", "differs", "differ"}]`, the forgotten locations that are connected again and hold files the catalog lacks, empty to any token but the Studio's own; `kind` `pending` being an upload whose [import is not finished](#an-import-that-breaks-off), and is empty to any token but the Studio's own, since it names uploads; `bytes` and `parts` are null while they are counted or when the folder is missing |
 | `PUT /catalogs/{id}/locations/{kind}` | `{"to": Target or null, "check"?}` | Moves `originals`, `results` or `caches`, null back inside the projects. `check`: `200 {"mode": "rename" or "copy", "bytes", "files", "free_bytes", "refused", "note"}`. Else `202` with the Move; `422` for a target that will not do, `409` while something runs, `507` without room |
 | `POST /catalogs/{id}/locations/{kind}/adopt` | `{"confirm": "<the old path>"}` | The location; rewrites the marker of a folder in state `moved`; `409` otherwise |
+| `POST /catalogs/{id}/locations/{kind}/forget` | `{"confirm": "<catalog name>"}` or `{"check": true}` | [Forgets a location](#a-location-whose-disk-is-gone-for-good): `{"kind", "path", "files", "bytes", "photographs", "reconstructions", "projects": [{"id", "name", "trashed", "files", "bytes", "photographs", "names": [at most 100], "reconstructions"}]}`, with `check` what it would answer and nothing done; `409` unless the location is not connected and its folder not there, with a move open, while a thread works in the catalog, or for another name; the Studio's own token only |
+| `POST /catalogs/{id}/forgotten/{entry}/bring-back` | | `{"copied", "bytes", "differs": [path], "failed": [path]}`; `404` when its disk is not there, `507` without room, `409` while a move or another copy runs; the Studio's own token only |
+| `POST /catalogs/{id}/forgotten/{entry}/leave` | | `{"left"}`: it is no longer offered; the Studio's own token only |
 | `GET /catalogs/{id}/delete-preview` | | `{"folders": [{"path", "bytes", "state"}], "left_behind": [{"path", "why"}]}`: what a delete with files removes and leaves |
 | `GET /moves/{id}` | | The Move: `{"id", "catalog", "kind", "source", "target", "mode", "phase", "running", "rolled_back", "bytes_done", "bytes_total", "files_done", "files_total", "current", "seconds_left", "error", "message", "damaged", "kept"}` |
 | `POST /moves/{id}/cancel`, `/resume`, `/discard` | | The Move; `cancel` is `409` once the switch has begun or when it does not run, `resume` answers `202`, `discard` is `409` once the new place is in use |
 | `POST /moves/{id}/abandon` | `{"confirm": "<catalog name>", "disk": "<a path in `missing`>"}` | The Move in phase `abandoned`, with `abandoned`: what was not removed and what is only on the missing disk; `409` before the switch, with no disk missing, or for another name; deletes nothing |
 | `GET /catalogs/{id}/old-copies` | | `{"items": [{"move", "kind", "disk", "files", "bytes"}]}`: old copies of abandoned moves that can be seen now |
-| `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove` | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
+| `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove`; `{"cause"?}` for `keep`, the line to stop listing, else all of the move's | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
 | `POST /catalogs/{id}/leftover` | `{"path", "confirm": "<file name>"}` | `{"removed"}`; only a `.recce-part` file inside the catalog, its locations or an open move's source; else `422` |
 | `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds, and never one of `kind: "pending"` |
 | `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
@@ -149,12 +153,13 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /setup/reset` | | As `GET /setup`; forgets the record and offers the setup until it is closed again |
 | `GET /setup/server-line?host=` | | `{"lines", "built", "local"}`: `lines`, the [server's install line](#a-server-on-its-own-machine) per address of this Studio with `--host` set to `host`, empty without `host` or without a server build (`built` false); `local`, the two commands that install a server on this computer and print its Studio pairing code; `422` for a `host` that is not an address |
 | `POST /projects/{id}/uploads` | `{"device"?, "count"?, "items"?: [{"index", "name", "bytes"}], "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends; with `items`, `count` is their number; `429` with `Retry-After` while the token has 4 uploads in progress |
-| `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full, or too full for everything the token has staged; `404` for any token but the upload's and the Studio's own; `409` once a finish of the upload has begun |
+| `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full, or too full for everything the token has staged, the latter with `unfinished_bytes` and `unfinished_uploads` (`[{"upload_id", "project_id", "bytes", "at"}]`, this token's other uploads that hold files, which it may delete), which `detail` sums up as "3 unfinished uploads from this phone hold 4.1 GB"; `404` for any token but the upload's and the Studio's own; `409` once a finish of the upload has begun |
 | `POST /projects/{id}/uploads/{upload_id}/videos` | multipart, as `files` | As `files`, for a [video](#videos): `413` over 8 GiB, `422` for a name that is not a video's |
 | `POST /projects/{id}/uploads/{upload_id}/finish?partial=&only_new=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are, a video into a run of its own. Before the answer, each staged file is opened by its header: one that cannot be read as what its suffix says, or is over a limit, is `rejected` with the reason and never `verified`, and its bytes are kept, as received, in `runs/<run>/unreadable/` (under the upload's id when no run is made), listed in the inventory and never removed by the Studio; `unreadable` and `not_imported_files` name them. A file sent without a `sha256` is `unverified`, here and in the inventory. The staged files and their folder are flushed to the drive, and the [import's record](#an-import-that-breaks-off) written, before the answer; `repaired` counts the [originals written back](#what-an-import-remembers), absent when none. `404` for any token but the upload's and the Studio's own. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project; with `only_new=true`, which the browser sends and the phone does not, files the project holds and files a person deleted from it are left out, the answer adds `already`, `already_indices`, `deleted`, `deleted_indices`, `unreadable` and `not_imported_files`, and with nothing to add `run_id` is null and `runs` empty |
-| `DELETE /projects/{id}/uploads/{upload_id}` | | `{"ok": true}`; the staged files are removed; only the token that started the upload may, anyone else is answered `404` |
+| `DELETE /projects/{id}/uploads/{upload_id}` | | `{"ok": true}`; the staged files are removed; only the token that started the upload may, anyone else is answered `404`; also after a restart, while no import is recorded for it (`.uploads/.senders/<id>` holds the token's hash) |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
-| `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
+| `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
+| `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
@@ -185,8 +190,8 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
-| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "viewpoint", "up", "warnings"}`; `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read |
-| `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, made at first request, with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
+| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read |
+| `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -232,6 +237,31 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/develop/{group_id}/pick-neutral` | `{"photo_id", "x": 0..1, "y": 0..1}` | `{"wb": [r, g, b], "kelvin", "tint"}` that make the picked patch neutral; `kelvin` and `tint` are null without a camera matrix; `422` for a photograph that is not RAW and for a clipped or almost black patch |
 | `POST /projects/{id}/develop/{group_id}/preview` | `{"photo_id", "recipe": recipe or null, "long_side"?}` | A JPEG developed by that recipe, nothing saved; null is the photograph as imported; `long_side` defaults to 1400, at most 2400 |
 
+#### What the gap list and the advice say
+
+Each gap of `GET /gaps` and `gaps_updated` carries its words in `text` (`src/recon/gaps/words.py`).
+The reader is a person holding a camera, and the words follow
+[the guidance rule](../uxs/RC-IA.md#words-that-guide-a-capture).
+
+| Field | Holds |
+|---|---|
+| `text.label` | The tag, one or two words: "Hidden side" (`not_seen`), "Shiny spot" (`no_depth`), "Few photos" (`few_photos`), "Slanted view" (`grazing`), "Too far" (`far`), "One side" (`thin_angle`), "Not used" (`photo_not_joined`), "Misplaced" (`pose_disagreement`) |
+| `text.short` | An instruction of at most 34 characters, for a strip over the camera |
+| `text.title` | What to do |
+| `text.instruction` | How many photographs and from where; it names the nearest photograph when that one is within 2 m |
+| `text.why` | What goes wrong in the result otherwise |
+| `text.where` | The measured facts as one line: length, height above the floor, distance from a photograph, or the photographs of a stretch. Where the instruction names that photograph, the line says "from there". Absent where nothing is measured |
+| `place` | The same facts as numbers, on gaps of a depth surface: `{"length_m"?, "height_m"?, "from"?: {"photo_id", "run_id", "distance_m"}}` |
+
+An item of `GET /advice` is `{"id", "priority", "short", "title", "do", "why", "evidence"}`, worded
+for the capture's kind. `title`, `instruction`, `why` and `where` are the fields earlier readers
+know; `label`, `short` and `place` are additions, and a reader does without them.
+
+The advice is computed at each request. A gap list is stored in the reconstruction's `gaps.json`
+with its words. A stored gap without `text.short` is worded again when it is read
+(`src/recon/gaps/reword.py`), from its kind, its evidence and its old `where` line; the file is left
+as it is, and a gap whose kind or numbers cannot be read keeps its stored text.
+
 ### contracts/event-stream
 
 The engine's event stream (the second half of contract 2).
@@ -275,10 +305,18 @@ that keeps nothing), and goes nowhere but `/phone/` and the API of the paired St
 without `--ui` has no such page.
 
 The page loads light copies (`src/recon/service/phone_copies.py`), each made once per
-reconstruction in a limited child and kept under `recce/renditions/phone/<reconstruction>/`, so they
+reconstruction, when the full pass comes home (before its job ends; a failure does not fail the
+pass) or else at first request, in a limited child and kept under `recce/renditions/phone/<reconstruction>/`, so they
 move with the caches and stay out of an export (a changed develop recipe clears them too, and they are
 made again); the copies of an earlier pass are deleted when one is made
 for a later pass. The products themselves are not touched.
+
+At most two such children run at once, and one whose copy nobody has asked about for 15 s is
+stopped. A copy that could not be made is not tried again for the same file while the Studio runs:
+the route answers `422` with the reason, and the page offers the full file. The child writes outside
+the catalog; a request or the pass's own job puts the file in, with its size beside it, and a file of
+another size is made again. The page marks what it shows as a light copy: clustering can close
+holes and remove thin walls. What the model is fit for comes from the datasheet, never from a copy.
 
 | Product | The light copy |
 |---|---|
@@ -475,6 +513,10 @@ set `aside`, `dropped` (deleted by a person), `staged`, `changed` (staged, not w
 `missing`. The staging and the record go only when every file is stored, set aside or dropped. A
 `changed` file is `mismatch` and a `missing` one is `missing` in the inventory and the run's counts,
 and the record stays (`failed` or `incomplete`).
+
+**A file that fails at two imports** of its record is set aside with its reason, and the import ends
+without it. A full or read-only disk, a disk that is away and a database that is busy are not
+counted.
 
 **At start**, before the first request, when a catalog is opened, when a move of it ends and then
 every 30 s while something waits, a record left `importing` is finished from its staged copies, one
@@ -867,6 +909,29 @@ catalog while the named folder still holds the same `uid`, else a catalog that w
 waits for the person's confirmation (`layout.adopt`). Opening a catalog
 never rewrites a marker; `layout.adopt` and a confirmed move do.
 
+##### A location whose disk is gone for good
+
+`project/forgotten.py`, [ADR-0007](ADR-0007-forgetting-a-location.md). `<catalog>/forgotten.json`
+holds `{"entries": [{"id", "kind", "path", "uid", "at", "settled"?: "back" or "left", "projects":
+[{"id", "name", "trashed", "files": [{"rel", "bytes", "sha256", "name"?}], "lost": [{"id", "kind",
+"status"}]}]}]}`. It is written first, then the catalog's rows, then `catalog.json`; cut short, the
+location is still not connected and forgetting it again completes it. `sha256` is null where none is
+on record.
+
+- **Photographs:** the files of photographs and videos, those set aside and those in trash batches.
+  Their inventory rows are `missing` with the reason `was on <path>`, which `verify` keeps and
+  answers as `was_on`; the Library's row has `missing_from` and `attention` "missing: was on
+  <path>"; a full pass is `409` naming how many are missing and are not rejected. A file of the same
+  hash imported again [repairs](#what-an-import-remembers) an image or a video, not a depth map.
+- **Results:** reconstructions are `lost`; `GET /projects/{id}` lists them as `lost`
+  (`[{"id", "kind", "created_at", "was_on"}]`) and none counts as the latest.
+- **Caches:** the staged copies of unfinished imports; everything else is made again. Uploads that
+  never finished and old exports are not recorded.
+- **A disk seen again** is one whose `<path>/<uid>` marker reads. "Bring them back" copies what the
+  catalog still expects and lacks, checking each file against its recorded hash and reading the copy
+  back; a different file in the way is listed and left. No move goes into that folder until its
+  files are brought back or left, and no old copies on it are offered for removal.
+
 ##### Moving a catalog and its locations
 
 `recon.service.moving` runs `recon.project.moves` for the Studio. A Target is
@@ -913,7 +978,15 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   abandoned move and copies a discarded one left on a disk (removable), and files left where they
   were because they differ or cannot be accounted for (kept only).
 - A catalog whose folder is gone may be taken off the list with a move unfinished; nothing is
-  touched.
+  touched, and nothing of that move is offered as spare. One that renamed some files and did not
+  finish is given up only when asked (`give_up_move`): it stays open and is the catalog's again
+  when the folder is added, known by the catalog's uid or folder.
+- **Without the catalog's `catalog.json`** nothing is spare, and a move reports the catalog's folder
+  as the one thing missing.
+- **A disk pulled while a move runs** is not made again as a folder, and the move switches only
+  while each end is on the disk it started on. A cancel renames nothing back onto another disk.
+- A moved catalog's location markers are all written or none.
+- A move's request answers `409` for a database that cannot be written.
 - **What was made in the old place since the move began** is taken across inside the same journal,
   in phase `removing`: the move is not `done` before it is. A file the new place has differently
   stays in the old one and is named in `kept`.
@@ -922,7 +995,9 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   nothing is deleted. The journal keeps the manifest, so that old copies are listed when their disk
   is seen again; none goes by itself. Before the switch, Discard is the way out.
 - **A part file.** One the move wrote goes with its source's Resume or Discard. One no move wrote
-  stops the move, which names it (`leftover`); the person removes it by typing its name.
+  stops the move, which names it (`leftover`); the person removes it by typing its name. A part
+  file a move left on a disk that was away is listed with the old copies, and removed while the file
+  it was copying is there.
 - **Late files** are counted into `files_total` and `bytes_total` when listed (`late_files`), and
   are renamed, not copied, where the move itself renamed.
 - A folder that cannot be read refuses the move, naming it.
@@ -1623,6 +1698,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home, several catalogs and the layout of storage locations built; no route changes a location and nothing moves |
 | [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
 | [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; built |
+| [ADR-0007](ADR-0007-forgetting-a-location.md) | A location whose disk is gone for good is forgotten, not moved | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -1656,6 +1732,8 @@ ADR (no RFC) once the first build confirms it:
   layout, `catalog.json`, the marker and the `503` for a disk that is not connected (ADR-0006).
 - **2026-12-25.** The engine API gains a phone's results page: `GET /projects/{id}/phone` and
   `/phone/{product}`, with light copies kept with the caches.
+- **2026-12-25.** A location whose disk is gone can be forgotten (ADR-0007); unfinished uploads
+  expire in words and a refusal names them; a file that fails twice no longer holds its import.
 - **2026-12-25.** The server API gains members, invitations and per-member isolation (RFC-0021
   sections 1 and 2), removal that deletes a member's data, and schema 5.
 - **2026-12-24.** RFC-0022's build, as far as it goes: the Studio's gate, route table, limits, names
@@ -1698,3 +1776,5 @@ ADR (no RFC) once the first build confirms it:
   (`keep`); `datasheet/full` is 14 and names the server and nodes.
 - **2026-12-25.** Every photograph placed by the images alone is guarded, and the camera step has a
   `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).
+- **2026-12-25.** The gap list and the advice speak to the person capturing: `text.label`,
+  `text.short`, `place` on a gap and `short` on an advice item.

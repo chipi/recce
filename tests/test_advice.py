@@ -33,7 +33,8 @@ def test_gaps_left_out_of_the_list_still_count():
     gaps = {"gaps": [{"kind": "not_seen"}], "left_out": {"not_seen": 40, "far": 2}}
     out = advice.advise({"cameras": cams}, gaps, kind="drone")
     assert [i["id"] for i in out["items"]] == ["edges"]
-    assert out["items"][0]["title"].startswith("41 places") and "flight" in out["items"][0]["do"]
+    item = out["items"][0]
+    assert item["title"].startswith("Fly wider: 41 places") and "Fly a line" in item["do"]
 
 
 def test_without_depth_it_is_a_camera_and_tracking_advice_is_left_out():

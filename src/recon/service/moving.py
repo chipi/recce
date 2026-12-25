@@ -21,7 +21,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from recon.project import Project, inventory, layout, library, mounts, moves
+from recon.project import Project, forgotten, inventory, layout, library, mounts, moves
 from recon.project.moves import Move, MoveRefused, Pair, durable_write
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import home
@@ -122,6 +122,8 @@ class Host:
     busy: Callable[[Path], str | None]
     stop: Callable[[Path, str], None]  # closes the catalog's projects
     reopen: Callable[[str], None]
+    working: Callable[[Path], str | None]  # a thread at work in the catalog's files
+    close: Callable[[Path], None]  # closes the previews alone: uploads go on
 
 
 def _is_there(path: Path) -> bool:
@@ -368,11 +370,15 @@ def _markers_point_at(catalog: Path) -> bool:
     )
 
 
-def _write_markers(at: Path, catalog: Path) -> None:
+def _write_markers(at: Path, catalog: Path, *, every: bool = True) -> None:
     """A confirmed move gives the catalog's locations its new path (ADR-0006). `layout.adopt`
     cannot: the old folder still holds catalog.json until the removal."""
     config = layout.read_config(at)
-    for location in set(config.locations.values()):
+    locations = sorted(set(config.locations.values()))
+    away = [at for at in locations if layout._owner(config.uid, at) is None]
+    if away and every:
+        raise MoveRefused(f"the folder {away[0]} is not connected: no marker was changed")
+    for location in [at for at in locations if at not in away]:
         durable_write(
             location / config.uid / layout.MARKER, layout._marker_bytes(config.uid, catalog)
         )
@@ -425,6 +431,7 @@ class Moves:
         self._threads: dict[str, threading.Thread] = {}
         self._of: dict[str, str] = {}  # running move id -> catalog id
         self._preparing: set[str] = set()  # catalogs a move is being made ready for
+        self._returning: set[str] = set()  # catalogs files are being brought back into
 
     # What a person asks
 
@@ -510,6 +517,11 @@ class Moves:
                 return f"{new} is not empty"
             if spec.kind != CATALOG and any(n != uid for n in names):
                 return f"{new} is not empty: choose an empty folder, or make a new one"
+            if any(str(new) == e["path"] for e in forgotten.waiting(spec.catalog.path)):
+                return (
+                    f"{new} holds files from before it was forgotten: bring them back or leave"
+                    " them first"
+                )
             if uid and (new / uid).exists():
                 owner = layout._owner(uid, new)
                 if owner is not None and not home.same_folder(owner, spec.catalog.path):
@@ -530,6 +542,8 @@ class Moves:
             return "another move is running"
         if self.open_of(spec.catalog.id):
             return "a move of this catalog was interrupted: resume or discard it first"
+        if spec.catalog.id in self._returning:
+            return "files are being brought back into this catalog"
         return self.host.busy(spec.catalog.path)
 
     def check(self, spec: Spec) -> dict:
@@ -633,6 +647,7 @@ class Moves:
             "catalog": spec.catalog.id,
             "kind": spec.kind,
             "catalog_path": str(catalog),
+            "uid": uid,
             "old": None if spec.old is None else str(spec.old),
             "new": None if spec.new is None else str(spec.new),
             "source": str(spec.old or where),
@@ -732,8 +747,11 @@ class Moves:
                     self.quiet.block(folder, move.id, why)
                 else:
                     self.quiet.release(folder)
-            self._running.pop(move.id, None)
-            self.host.reopen(subject["catalog"])
+            # Said to run until the Studio is ready for the next press.
+            try:
+                self.host.reopen(subject["catalog"])
+            finally:
+                self._running.pop(move.id, None)
 
     @staticmethod
     def _half(status: dict) -> bool:
@@ -763,7 +781,7 @@ class Moves:
             return
         catalog = Path(subject["catalog_path"])
         config = layout.read_config(catalog)
-        if old in config.locations.values():
+        if config.uid is None or old in config.locations.values():
             return
         tree = old / config.uid
         if layout._owner(config.uid, old) != catalog.resolve():
@@ -848,7 +866,10 @@ class Moves:
 
     def _actions(self, journal: dict, switched: bool, missing: list[str]) -> list[str]:
         """What would be accepted now of a move that stands still."""
-        others = any(t.is_alive() for t in self._threads.values())
+        # Its own thread, winding down, does not stand in its way.
+        others = any(
+            t.is_alive() for move_id, t in list(self._threads.items()) if move_id != journal["id"]
+        )
         out = [] if others else ["resume"]
         if not switched and self._discard_refusal(journal) is None:
             return [*out, "discard"]
@@ -859,15 +880,53 @@ class Moves:
         move = Move.open(self.journals, journal["id"], **self._callbacks(subject, hashed=False))
         return move.discard_refusal(gone_ok=self._old_place_there(subject))
 
+    def half_done(self, catalog_id: str) -> bool:
+        """Whether a move of the catalog left files renamed away from where it looks."""
+        return any(
+            journal["subject"]["catalog"] == catalog_id and self._half(journal)
+            for journal in moves.open_moves(self.journals)
+        )
+
     def forget(self, catalog_id: str) -> None:
-        """Close the moves of a catalog whose folder is gone, so that it can leave the list."""
+        """For a catalog that left the list with its folder gone. A half-renamed move stays
+        open, for `adopt_moves` when the folder is added again; the others are closed, with
+        nothing of theirs offered as spare."""
         with self._lock:
             for journal in moves.open_moves(self.journals):
-                if journal["subject"]["catalog"] == catalog_id:
+                if journal["subject"]["catalog"] != catalog_id:
+                    continue
+                if not self._half(journal):
                     callbacks = self._callbacks(journal["subject"], hashed=False)
                     Move.open(self.journals, journal["id"], **callbacks).forget()
-                    for folder in self._folders(journal["subject"]):
-                        self.quiet.release(folder)
+                for folder in self._folders(journal["subject"]):
+                    self.quiet.release(folder)
+
+    def adopt_moves(self) -> None:
+        """Gives the open moves of catalogs no longer listed to the same catalog, listed again
+        under a new id: known by its uid, or by its folder."""
+        with self._lock:
+            listed = self.catalogs.all()
+            ids = {c.id for c in listed}
+            for journal in moves.open_moves(self.journals):
+                subject = journal["subject"]
+                if subject["catalog"] in ids:
+                    continue
+                for catalog in listed:
+                    path = str(catalog.path)
+                    ends = {subject["catalog_path"]}
+                    if subject["kind"] == CATALOG:
+                        ends.add(subject["new"])
+                    same = path in ends
+                    if not same and subject.get("uid") and subject["kind"] != CATALOG:
+                        same = layout._uid_at(catalog.path) == subject["uid"]
+                    if not same:
+                        continue
+                    moved = {"catalog": catalog.id}
+                    if subject["kind"] != CATALOG:
+                        moved["catalog_path"] = path
+                    callbacks = self._callbacks(subject | moved, hashed=False)
+                    Move.open(self.journals, journal["id"], **callbacks).rebind(moved)
+                    break
 
     def open_of(self, catalog_id: str) -> dict | None:
         """The catalog's running or unfinished move."""
@@ -880,16 +939,20 @@ class Moves:
         return None
 
     def open_folders(self) -> list[Path]:
+        """What moves of listed catalogs use; one waiting for its catalog holds no folder."""
+        listed = {c.id for c in self.catalogs.all()}
         return [
             Path(pair[end])
             for journal in moves.open_moves(self.journals)
+            if journal.get("subject", {}).get("catalog") in listed
             for pair in journal["pairs"]
             for end in ("source", "target")
         ]
 
     def running(self, *catalog_ids: str) -> bool:
         """Whether a move of one of them runs or is being made ready."""
-        return any(c in catalog_ids for c in list(self._preparing)) or any(
+        held = [*self._preparing, *self._returning]
+        return any(c in catalog_ids for c in held) or any(
             self._of.get(move_id) in catalog_ids for move_id in list(self._running)
         )
 
@@ -925,6 +988,8 @@ class Moves:
 
     def resume(self, move_id: str) -> dict:
         with self._lock:
+            if move_id not in self._running and (own := self._threads.get(move_id)):
+                own.join(5)
             if any(t.is_alive() for t in self._threads.values()):
                 raise MoveError(409, "a move is running")
             journal = self._unfinished(move_id)
@@ -971,7 +1036,8 @@ class Moves:
                 done = move.discard(gone_ok=self._old_place_there(subject))
                 if done and subject["kind"] == CATALOG and folder.is_dir():
                     with contextlib.suppress(OSError):
-                        _write_markers(folder, folder)
+                        # Back to the folder that stays, on every disk that is there.
+                        _write_markers(folder, folder, every=False)
             finally:
                 for held in folders:
                     self.quiet.release(held)
@@ -1001,6 +1067,57 @@ class Moves:
         return config.uid is not None and layout._owner(config.uid, old) is not None
 
     # A disk that is gone for good
+
+    def projects_of(self, catalog: Path) -> list[tuple[Project, bool]]:
+        """Every project of a catalog, with whether it is in the trash."""
+        return [(Project(f), f.parent != catalog) for f in project_folders(catalog)]
+
+    def forget_location(self, catalog_id: str, kind: str, confirm: str, check: bool) -> dict:
+        """Stops using a location whose disk is not there: nothing is moved."""
+        if kind not in layout.KINDS:
+            raise MoveError(422, "a location is originals, results or caches")
+        with self._lock, self._readying(catalog_id):
+            folder = self.catalogs.get(catalog_id).path
+            if self.open_of(catalog_id):
+                raise MoveError(409, "a move of this catalog is not over: resume or discard it")
+            if catalog_id in self._returning:
+                raise MoveError(409, "files are being brought back into this catalog")
+            tree = next((t for t in layout.trees(folder) if kind in t.kinds), None)
+            if tree is None or tree.state != "missing":
+                raise MoveError(409, "only a folder that is not connected can be forgotten")
+            if tree.path.is_dir():
+                why = f"{tree.path} is there and only its marker is not: nothing is forgotten"
+                raise MoveError(409, why)
+            if check:
+                return forgotten.preview(self.projects_of(folder), kind, tree.path.parent)
+            if confirm != self.catalogs.get(catalog_id).name:
+                raise MoveError(409, "type the catalog's name, as it is shown")
+            self.quiet.block(folder, "forget", "the catalog's storage is being changed")
+            try:
+                if not self.quiet.wait_idle(folder, DRAIN_WAIT_S):
+                    why = "a request is still being answered in this catalog: try again"
+                    raise MoveError(409, why)
+                if why := self.host.working(folder):
+                    raise MoveError(409, why)
+                self.host.close(folder)
+                said = forgotten.forget(folder, kind, self.projects_of(folder))
+            finally:
+                self.quiet.release(folder)
+        self.host.reopen(catalog_id)
+        return said
+
+    @contextlib.contextmanager
+    def returning(self, catalog_id: str) -> Iterator[Path]:
+        """Held while files are brought back: no move, removal or second copy starts."""
+        with self._lock:
+            catalog = self.catalogs.get(catalog_id)
+            if self.open_of(catalog_id) or catalog_id in self._returning:
+                raise MoveError(409, "a move or another copy is running in this catalog")
+            self._returning.add(catalog_id)
+        try:
+            yield catalog.path
+        finally:
+            self._returning.discard(catalog_id)
 
     def _switched(self, subject: dict) -> bool:
         return self._callbacks(subject, hashed=False)["is_switched"]()
@@ -1034,6 +1151,9 @@ class Moves:
                     if layout._owner(config.uid, location) is None
                 ]
             return out
+        if not (catalog / layout.CONFIG).is_file():
+            # Without it no location can be asked for: the folder is what is missing.
+            return [(catalog, catalog)]
         uid = layout.read_config(catalog).uid
         for end in (subject["old"], subject["new"]):
             if end is None:
@@ -1094,9 +1214,40 @@ class Moves:
                 _inside(catalog.path, spare) or _inside(spare, catalog.path)
                 for catalog in self.catalogs.all()
             )
-        config = layout.read_config(self.catalogs.get(subject["catalog"]).path)
+        catalog = self.catalogs.get(subject["catalog"]).path
+        # An absent catalog.json reads as "every location is inside the projects".
+        if not (catalog / layout.CONFIG).is_file():
+            return True
+        config = layout.read_config(catalog)
         spare = None if subject[end] is None else Path(subject[end])
+        # What waits on a forgotten disk is wanted back, not spare.
+        if any(subject[end] == e["path"] for e in forgotten.waiting(catalog)):
+            return True
         return config.locations.get(subject["kind"]) == spare
+
+    def _carried(self, catalog_id: str, since: str) -> Callable[[Path], Path]:
+        """Where a path inside the catalog's folder is after the catalog moves that followed."""
+        later = []
+        for path in self.journals.glob("*.json"):
+            try:
+                journal = json.loads(path.read_bytes())
+                subject = journal["subject"]
+                if (subject["catalog"], subject["kind"], journal["phase"]) == (
+                    catalog_id,
+                    CATALOG,
+                    "done",
+                ) and journal["started"] >= since:
+                    later.append((journal["started"], Path(subject["old"]), Path(subject["new"])))
+            except (OSError, ValueError, KeyError):
+                continue
+
+        def now(path: Path) -> Path:
+            for _, old, new in sorted(later):
+                if path.is_relative_to(old) and not os.path.lexists(path):
+                    path = new / path.relative_to(old)
+            return path
+
+        return now
 
     def old_copies(self, catalog_id: str) -> list[dict]:
         """What closed moves of the catalog left that can be seen now and was not acted on."""
@@ -1112,12 +1263,17 @@ class Moves:
                     or journal.get("stranded")
                     or journal.get("kept")
                     or journal.get("strays")
+                    or journal.get("left")
                 ):
                     continue
                 move, subject = self._closed(journal["id"])
                 in_use = self._in_use_again(subject, _spare(journal))
                 removable = [] if in_use else move.old_copies()
-                stayed = move.stayed()
+                # Once the old place is in use again its files are simply the catalog's.
+                stayed = move.stayed(
+                    left=not self._in_use_again(subject, "abandoned"),
+                    now=self._carried(catalog_id, journal["started"]),
+                )
             except (MoveError, OSError, ValueError, KeyError, layout.LocationError):
                 continue
             abandoned = _spare(journal) == "abandoned"
@@ -1161,9 +1317,23 @@ class Moves:
                 raise MoveError(409, "that folder is in use again: nothing in it is a spare copy")
             return move.remove_old_copies()
 
-    def keep_old_copies(self, move_id: str) -> None:
+    def keep_old_copies(self, move_id: str, cause: str | None = None) -> None:
+        """Stops listing one line of the move, the files left as they were ("kept") or its spare
+        copies; without `cause`, both."""
         with self._lock:
-            self._closed(move_id)[0].keep_old_copies()
+            move, subject = self._closed(move_id)
+            if cause is None:
+                move.keep_old_copies()
+                return
+            in_use = self._in_use_again(subject, _spare(move.status()))
+            if cause == "kept":
+                journal = move.status()
+                left = not self._in_use_again(subject, "abandoned")
+                now = self._carried(subject["catalog"], journal["started"])
+                paths = move.stayed(left=left, now=now)
+            else:
+                paths = [] if in_use else [path for path, _, _ in move.old_copies()]
+            move.keep_old_copies([str(p) for p in paths])
 
     # A part file no move wrote
 

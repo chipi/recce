@@ -5,7 +5,7 @@
   import { api, type LocationKind, type Move, type MoveCheck, type Target } from './api.ts';
   import { reason } from './catalogs.ts';
   import { loadCatalogs } from './catalogs.svelte.ts';
-  import { abandonedText, canAbandon, canCancel, canDiscard, canResume, checkText, fileName, isOver, kindLabel, missingText, phaseText, progressShare, progressText, stuck, timeLeft, type StuckMove } from './storage.ts';
+  import { pollEvery, abandonedText, canAbandon, canCancel, canDiscard, canResume, checkText, fileName, isOver, kindLabel, missingText, phaseText, progressShare, progressText, stuck, timeLeft, type StuckMove } from './storage.ts';
   import FolderPicker from './FolderPicker.svelte';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -89,11 +89,14 @@
     });
 
   onMount(() => {
+    let turn = 0;
     const timer = setInterval(async () => {
-      if (!move || !move.running || busy) return;
+      const every = move && pollEvery(move);
+      if (!move || !every || busy || ++turn % every) return;
+      const ran = move.running;
       try {
         move = await api.move(move.id);
-        if (!move.running) await loadCatalogs();
+        if (ran && !move.running) await loadCatalogs();
       } catch (e) {
         error = reason(e);
       }

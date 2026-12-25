@@ -12,7 +12,7 @@
   import Icon from '#lib/Icon.svelte';
   import Viewer from '#lib/phone/Viewer.svelte';
   import {
-    firstShown, fullLabel, madeWords, megabytes, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
+    firstShown, fullLabel, lightLabel, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
     type Offer, type PhoneSummary, type ProductId
   } from '#lib/phone/results.ts';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
@@ -45,10 +45,12 @@
   let full = $state<Partial<Record<ProductId, boolean>>>({});
   let loading = $state('');
   let failure = $state('');
+  // The product whose light copy the Studio could not make: its full file is offered.
+  let refused = $state.raw<Offer | null>(null);
 
   const thumbs = $derived(thumbCache(id, 4));
   const products = $derived(summary ? offers(summary) : []);
-  const line = $derived(summaryLine(sheet, sized, summary?.photographs));
+  const line = $derived(summaryLine(sheet, sized, summary?.photographs, summary?.line));
   const warnings = $derived(summary ? warningLines(summary) : []);
   const rows = $derived(unplacedRows(summary?.photographs));
   const list = $derived(sheet ? stamps(sheet, sized) : []);
@@ -62,7 +64,15 @@
   async function light(offer: Offer, progress: Progress, signal: AbortSignal) {
     const have = kept.get(offer.id);
     if (have) return have;
-    const res = await fetch(`${API_BASE}/projects/${id}/phone/${offer.id}`, { headers: authHeaders(), signal });
+    let res: Response;
+    for (;;) {
+      res = await fetch(`${API_BASE}/projects/${id}/phone/${offer.id}`, { headers: authHeaders(), signal });
+      if (res.status !== 202) break;
+      // Being made: asked again, or the Studio stops making it.
+      loading = 'Preparing a light copy…';
+      await new Promise((r) => setTimeout(r, 2000));
+      signal.throwIfAborted();
+    }
     if (!res.ok) {
       const said = await res.json().then((j) => String(j.detail ?? '')).catch(() => '');
       throw new ApiError(res.status, said || res.statusText);
@@ -83,13 +93,14 @@
     const { signal } = abort;
     wanted = offer.id;
     failure = '';
+    refused = null;
     const what = noun(offer.id);
     const progress: Progress = (received, total) => {
       if (mine !== turn) return;
       loading = total ? `Loading the ${what} · ${Math.round(received / 1e6)} of ${megabytes(total)}` : `Loading the ${what} · ${megabytes(received)}`;
     };
     const asFull = original || !!full[offer.id];
-    loading = asFull || offer.bytes || kept.has(offer.id) ? `Loading the ${what}` : `Preparing the ${what} for the phone`;
+    loading = asFull || offer.bytes || kept.has(offer.id) ? `Loading the ${what}` : 'Preparing a light copy…';
     try {
       await viewer!.show(offer.id, `${offer.id}:${asFull}`, async () => {
         const buf = asFull && offer.path ? await api.file(id, offer.path, signal, progress) : await light(offer, progress, signal);
@@ -102,7 +113,9 @@
       full[offer.id] = asFull;
     } catch (e) {
       if (mine !== turn || signal.aborted) return;
-      failure = `The ${what} did not load: ${(e as Error).message}`;
+      const uncopied = !asFull && e instanceof ApiError && e.status === 422;
+      failure = uncopied ? refusedWords((e as Error).message) : `The ${what} did not load: ${(e as Error).message}`;
+      if (uncopied && offer.path) refused = offer;
     }
     if (mine === turn) loading = '';
   }
@@ -182,8 +195,10 @@
         </button>
       {/if}
 
-      {#if current && !full[current.id] && current.path && open === 'closed' && !loading}
-        <button class="full" onclick={() => load(current, true)}><Icon of={DownloadSimple} />{fullLabel(current)}</button>
+      {#if refused}
+        <button class="full" onclick={() => load(refused!, true)}><Icon of={DownloadSimple} />{fullLabel(refused)}</button>
+      {:else if current && !full[current.id]}
+        <button class="full" disabled={!current.path || !!loading} onclick={() => load(current, true)}><Icon of={DownloadSimple} />{lightLabel(current)}</button>
       {/if}
 
       {#if open === 'summary'}
@@ -248,7 +263,8 @@
   small { color: var(--text-dim); font-size: 13px; }
   .warn, .warnrow { color: var(--warn-ink); display: flex; gap: var(--sp-2); align-items: flex-start; }
   .warn { min-height: 32px; align-items: center; }
-  .full, .row { min-height: 44px; color: var(--accent-ink); }
+  .full, .row { min-height: 44px; color: var(--accent-ink); flex: none; }
+  .full:disabled { opacity: .6; }
   .more { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
   .more > * { flex: none; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }

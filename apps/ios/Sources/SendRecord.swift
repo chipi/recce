@@ -462,7 +462,9 @@ struct SendRecord: Codable, Equatable {
             + "Open Recce to prepare the rest."
     }
 
-    /// The one line on the start screen.
+    var state: SendState { SendState(projectID: projectID, projectName: projectName, line: startLine) }
+
+    /// The one line on the projects and project screens.
     var startLine: String {
         isDone ? report.headline(project: projectName) : "Sending \(sent) of \(total) to \(projectName)"
     }

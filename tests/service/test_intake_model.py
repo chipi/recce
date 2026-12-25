@@ -70,6 +70,7 @@ class World:
     def __init__(self, root: Path, rng: random.Random, patch) -> None:
         self.root, self.rng, self.patch = root, rng, patch
         self.release = threading.Event()
+        self.before = set(threading.enumerate())
         self.reached = threading.Event()
         self.frozen: set[threading.Thread] = set()
         self.armed: tuple | None = None
@@ -81,6 +82,8 @@ class World:
         self.finished: list[tuple[str, dict]] = []
         self.steps: list[str] = []
         self.deleted_project = False
+        # Uploads nobody finishes: folder -> {staged file: sha256}, until their sender deletes.
+        self.unfinished: dict[Path, dict[str, str]] = {}
         for owner, name in {(o, n) for o, n, _ in HOOKS}:
             self._hook(owner, name)
         self.start()
@@ -181,6 +184,9 @@ class World:
         self.release.set()
         for thread in self.threads:
             thread.join(5)
+        for thread in set(threading.enumerate()) - self.before:
+            if thread.name.startswith("import-"):  # none runs on into the next sequence
+                thread.join(5)
         for client in reversed(self.clients):
             try:
                 client.__exit__(None, None, None)
@@ -310,6 +316,37 @@ class World:
             got = self.client.post(url)
             assert got.status_code == 200 and got.json()["items"] == answer["items"], got.text
 
+    def leave_unfinished(self) -> None:
+        """An upload is left unfinished, time passes; its sender sometimes takes it back."""
+        files = self.pick()
+        base = f"{API}/projects/{self.project}/uploads"
+        made = self.client.post(base, json={})
+        if made.status_code != 200:
+            return
+        upload_id = made.json()["run_id"]
+        url = f"{base}/{upload_id}"
+        for index, name in enumerate(files, 1):
+            got = self.client.post(
+                f"{url}/files", files={"file": (name, files[name])}, data={"index": index}
+            )
+            assert got.status_code == 200, got.text
+        [folder] = (self.root / "projects" / ".uploads").glob(upload_id)
+        self.unfinished[folder] = {p.name: digest(p.read_bytes()) for p in folder.iterdir()}
+        self.steps.append(f"  left unfinished {upload_id}: {list(files)}")
+        if self.rng.random() < 0.6:
+            self.restart()
+        then = time.time() - self.rng.choice((0.5, 3, 8, 40)) * 24 * 3600
+        for path in [*folder.iterdir(), folder]:
+            os.utime(path, (then, then))
+        self.app.state.count_expired()
+        self.client.get(f"{API}/storage").raise_for_status()
+        if self.rng.random() < 0.3:
+            gone = self.rng.choice(sorted(self.unfinished))
+            got = self.client.delete(f"{base}/{gone.name}")
+            self.steps.append(f"  sender deletes {gone.name}: {got.status_code}")
+            assert got.status_code == 200, got.text
+            del self.unfinished[gone]
+
     # what has to stay true
 
     def intact(self) -> dict[str, list[Path]]:
@@ -321,6 +358,12 @@ class World:
 
     def check(self) -> None:
         intact = self.intact()
+        # 6. an unfinished upload goes only at the person's or its sender's word
+        for folder, files in self.unfinished.items():
+            for name, sha in files.items():
+                path = folder / name
+                whole = path.is_file() and digest(path.read_bytes()) == sha
+                assert whole or sha in self.destroyed, f"{folder.name}/{name} is gone"
         # 1. nothing held or kept is gone
         for sha, name in self.promised.items():
             assert sha in intact or sha in self.destroyed, f"{name} is nowhere"
@@ -374,7 +417,7 @@ class World:
             (self.upload, 8), (self.folder, 2), (self.fill_the_disk, 2), (self.restart, 2),
             (self.kill_worker, 1), (self.damage, 2), (self.finish_importing, 4),
             (self.cancel, 1), (self.delete_run, 2), (self.delete_project, 1),
-            (self.other_catalog, 1), (self.repeat_finish, 1),
+            (self.other_catalog, 1), (self.repeat_finish, 1), (self.leave_unfinished, 3),
         ]  # fmt: skip
         calls, weights = zip(*steps, strict=True)
         for _ in range(count):

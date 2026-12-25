@@ -26,6 +26,8 @@ export type PhotoRow = PhotoKey & {
   relaxed?: boolean;
   /** Why a person should look at it: a damaged file (of any of its files) before a held one. */
   attention: string | null;
+  /** The forgotten folder its image was on: it is shown greyed. */
+  missing_from?: string;
   thumb: string;
   thumb_large: string;
   /** How far the thumbnail is turned, clockwise, to stand up: a phone's pixels are as its sensor read them. */

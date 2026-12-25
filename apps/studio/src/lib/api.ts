@@ -200,7 +200,7 @@ export type ModelExportReport = {
 
 /** What to change in the next capture (recon.advice). */
 export type CaptureKind = 'phone' | 'drone' | 'diver' | 'camera';
-export type AdviceItem = { id: string; priority: number; title: string; do: string; why: string; evidence?: Record<string, unknown> };
+export type AdviceItem = { id: string; priority: number; short?: string; title: string; do: string; why: string; evidence?: Record<string, unknown> };
 export type Advice = { kind: CaptureKind; summary: string; items: AdviceItem[]; photos: number };
 
 /** A catalog of projects (ADR-0004); the figures are null while measured or when the folder is missing. */
@@ -220,7 +220,29 @@ export type Location = {
   /** The path a "moved" folder's marker still names. */
   owner?: string;
 };
-export type StagingItem = { id: string; kind: 'upload' | 'unimported' | 'pending' | 'video' | 'export' | 'leftover'; name: string; bytes: number; at: string };
+export type StagingItem = {
+  id: string;
+  kind: 'upload' | 'unimported' | 'pending' | 'video' | 'export' | 'leftover';
+  name: string;
+  bytes: number;
+  at: string;
+  /** An unfinished upload nothing was sent to for over a week. */
+  expired?: boolean;
+  idle_days?: number;
+};
+/** A forgotten folder that is connected again and holds files the catalog lacks. */
+export type Returned = { id: string; kind: LocationKind; path: string; at: string; files: number; bytes: number; differs: string[]; differ: number };
+/** What a forgotten folder held, as the catalog knows it. */
+export type Forgotten = {
+  kind: LocationKind;
+  path: string;
+  files: number;
+  bytes: number;
+  photographs: number;
+  reconstructions: number;
+  projects: { id: string; name: string; trashed: boolean; files: number; bytes: number; photographs: number; names: string[]; reconstructions: number }[];
+};
+export type BroughtBack = { copied: number; bytes: number; differs: string[]; failed: string[] };
 export type Move = {
   id: string;
   catalog: string;
@@ -257,6 +279,7 @@ export type StorageView = {
     parts: CatalogParts | null;
     locations?: Record<LocationKind, Location>;
     staging?: { bytes: number; items: StagingItem[] };
+    forgotten?: Returned[];
   };
   move?: Move | null;
 };
@@ -353,7 +376,7 @@ export interface Gap {
   severity?: { level: string; score?: number; basis?: string };
   region?: { shape: string; centre: Vec3; radius: number; units?: string };
   evidence?: { points?: number; photos?: string[]; ring?: { bins: number; seen: number[] } };
-  text?: { title?: string; where?: string; instruction?: string; why?: string };
+  text?: { label?: string; short?: string; title?: string; where?: string; instruction?: string; why?: string };
 }
 
 export interface GapsDoc {
@@ -594,6 +617,8 @@ export type PermissionState = 'allowed' | 'refused' | 'not_answered';
 
 export interface ProjectDetail extends ProjectRow {
   runs: RunRow[];
+  /** Reconstructions that went with a forgotten folder. */
+  lost?: { id: string; kind: string; created_at: string; was_on: string }[];
   history: { at: string; who: string | null; what: string }[];
 }
 
@@ -682,8 +707,8 @@ export const api = {
   openCatalog: (id: string) => request<CatalogsView>(`/catalogs/${enc(id)}/open`, { method: 'POST' }),
   renameCatalog: (id: string, name: string) => send(`/catalogs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   /** Takes it off the list; with `confirm` (its name) its folder is deleted too. */
-  removeCatalog: (id: string, confirm?: string) =>
-    send(`/catalogs/${enc(id)}${confirm === undefined ? '' : `?delete_files=true&confirm=${enc(confirm)}`}`, { method: 'DELETE' }),
+  removeCatalog: (id: string, confirm?: string, giveUpMove?: boolean) =>
+    send(`/catalogs/${enc(id)}${confirm !== undefined ? `?delete_files=true&confirm=${enc(confirm)}` : giveUpMove ? '?give_up_move=true' : ''}`, { method: 'DELETE' }),
   storage: (signal?: AbortSignal) => request<StorageView>('/storage', { signal }),
   storageOf: (id: string) => request<StorageView>(`/storage?catalog=${enc(id)}`),
   /** `to` null: back inside each project. */
@@ -691,6 +716,14 @@ export const api = {
   startMove: (id: string, kind: LocationKind, to: Target | null) => request<Move>(locationUrl(id, kind), moveInit(kind, to, false)),
   adoptLocation: (id: string, kind: LocationKind, confirm: string) =>
     request<Location>(`${locationUrl(id, kind)}/adopt`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  forgetCheck: (id: string, kind: LocationKind) =>
+    request<Forgotten>(`${locationUrl(id, kind)}/forget`, { method: 'POST', body: JSON.stringify({ check: true }) }),
+  forgetLocation: (id: string, kind: LocationKind, confirm: string) =>
+    request<Forgotten>(`${locationUrl(id, kind)}/forget`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  bringBack: (id: string, entry: string) =>
+    request<BroughtBack>(`/catalogs/${enc(id)}/forgotten/${enc(entry)}/bring-back`, { method: 'POST' }),
+  leaveForgotten: (id: string, entry: string) =>
+    request<{ left: string }>(`/catalogs/${enc(id)}/forgotten/${enc(entry)}/leave`, { method: 'POST' }),
   deletePreview: (id: string) => request<DeletePreview>(`/catalogs/${enc(id)}/delete-preview`),
   move: (id: string) => request<Move>(`/moves/${enc(id)}`),
   cancelMove: (id: string) => request<Move>(`/moves/${enc(id)}/cancel`, { method: 'POST' }),

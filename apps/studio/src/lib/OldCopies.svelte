@@ -56,7 +56,7 @@
     </div>
     <span class="acts">
       {#if item.removable}<button class="btn" onclick={() => ((typed = ''), (error = ''), (asking = item))}>Remove…</button>{/if}
-      <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move)))}>Keep</button>
+      <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move, item.cause)))}>Keep</button>
     </span>
   </div>
 {/each}

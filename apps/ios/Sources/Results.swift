@@ -8,19 +8,6 @@ enum ResultsEntry: Equatable {
     init(_ project: ProjectSummary) { self = project.hasFullPass == true ? .open : .noFullPass }
 }
 
-struct ResultsLabel: View {
-    let entry: ResultsEntry
-
-    var body: some View {
-        // Not a Label: a list gives a label's icon a column of its own, far from its word.
-        HStack(spacing: 6) {
-            Image(systemName: "cube.transparent")
-            Text(entry == .open ? "Results" : "No full pass yet")
-        }
-        .opacity(entry == .open ? 1 : 0.5)
-    }
-}
-
 /// The paired Studio as the web view sees it: its results pages, and nothing else of it or of anywhere.
 struct ResultsSite: Equatable {
     let scheme: String
@@ -58,6 +45,20 @@ struct ResultsSite: Equatable {
               (url.port == (scheme == "https" ? 443 : 80) ? nil : url.port) == port else { return false }
         let path = url.standardized.path
         return path.hasPrefix("/phone/") || path.hasPrefix("/api/v1/")
+    }
+
+    /// Whether the page shown is no longer one of the phone's. The navigation delegate is not asked
+    /// when a page's script changes the address, so the view's address is watched.
+    func leftPhonePages(_ url: URL) -> Bool {
+        !(allows(url) && url.standardized.path.hasPrefix("/phone/"))
+    }
+
+    /// Calls `left` when the view's address is no longer a phone page's, however it was changed.
+    func watch(_ web: WKWebView, left: @escaping () -> Void) -> NSKeyValueObservation {
+        web.observe(\.url, options: [.new]) { _, change in
+            guard let url = change.newValue ?? nil, leftPhonePages(url) else { return }
+            DispatchQueue.main.async(execute: left)
+        }
     }
 
     /// Puts the phone's token where the Studio's pages look for it, before any of their scripts run.
@@ -148,6 +149,8 @@ private struct ResultsWeb: UIViewRepresentable {
         #if DEBUG
         web.isInspectable = true
         #endif
+        let page = url
+        context.coordinator.addressWatch = site.watch(web) { [weak web] in web?.load(URLRequest(url: page)) }
         web.load(URLRequest(url: url))
         return web
     }
@@ -155,6 +158,7 @@ private struct ResultsWeb: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.addressWatch = nil
         uiView.stopLoading()
         uiView.navigationDelegate = nil
     }
@@ -164,6 +168,7 @@ private struct ResultsWeb: UIViewRepresentable {
         private let failed: (String) -> Void
         private let gone: () -> Void
         private var told = false
+        var addressWatch: NSKeyValueObservation?
 
         init(site: ResultsSite, failed: @escaping (String) -> Void, gone: @escaping () -> Void) {
             self.site = site

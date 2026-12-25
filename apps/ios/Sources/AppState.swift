@@ -5,7 +5,8 @@ import UIKit
 struct RunState: Codable, Equatable {
     var projectID: String
     var projectName: String
-    var runID: String
+    /// Nil until the first photograph: only then is the run made at the Studio.
+    var runID: String?
     var nextIndex = 1
     var acknowledged: [String] = []  // read only from saves before RunRecord, which now keeps the list
     var firstIntrinsics: IntrinsicsRecord?
@@ -29,6 +30,8 @@ final class AppState: ObservableObject {
         /// Photographs still on the phone when the run ended; the queue sends them and then ends the run.
         let sending: Int
         let gaps: [GapItem]
+        /// Where the phone was at End, for the floor map.
+        var you: Standing? = nil
     }
 
     @Published var stage: Stage = .splash
@@ -38,6 +41,13 @@ final class AppState: ObservableObject {
     @Published private(set) var advice: Advice?
     /// Capturing the gaps of the run just ended: the capture screen guides to one gap at a time.
     @Published var guided = false
+    /// The gap the guide shows first, when one was asked for.
+    private(set) var wantedGap: String?
+    /// While the run is being made at the Studio; End waits for the answer, so no empty run is left.
+    @Published private(set) var openingRun = false
+    private var opening = RunOpening()
+    /// The runs begun in this ARKit world. A relaunch starts another, so a resumed run is not one.
+    private(set) var runsInThisWorld: Set<String> = []
     let live = LiveRun()
     /// One ARKit session for the app's life: a gap run continues the world of the run that found the gaps,
     /// so the Studio's gap centres land where they are. A relaunch starts a new world.
@@ -46,6 +56,14 @@ final class AppState: ObservableObject {
     @Published var address: String
     @Published var studioName: String?
     @Published var projects: [ProjectSummary] = []
+    /// The open project over the list of projects; kept across launches.
+    @Published var path: [String] = OpenProject.restored() {
+        didSet { OpenProject.save(path) }
+    }
+    /// Why the last read of the Studio's projects failed; nil while it answers.
+    @Published private(set) var unreachable: String?
+    private let recents = RecentProjects()
+    private let listCache = ProjectListCache()
     /// The catalog the Studio has open, as last read; nil from a Studio without catalogs.
     @Published private(set) var catalog: OpenCatalog?
     /// Says that the Studio opened another catalog, until the next action.
@@ -84,14 +102,26 @@ final class AppState: ObservableObject {
         queue.openCatalog(catalog?.id)  // the one a later read is compared with
         queue.load(client: token == nil ? nil : client)
         guard token != nil else { return }
+        projects = listCache.load(in: scope)
         afterSplash = .start
-        if let saved, let client {
+        if let saved, let runID = saved.runID, let client {
             run = saved
             afterSplash = .capture
-            queue.resume(runID: saved.runID)
-            live.start(client: client, projectID: saved.projectID, runID: saved.runID)
+            queue.resume(runID: runID)
+            live.start(client: client, projectID: saved.projectID, runID: runID)
         }
         followCatalog()
+    }
+
+    var scope: ProjectScope { ProjectScope(studio: studioName ?? "", catalog: catalog?.id ?? "") }
+
+    var recentProjects: [ProjectSummary] { RecentProjects.row(projects, opened: recents.ids(in: scope)) }
+
+    /// Opens a project's screen; capture and uploads then go into it.
+    func enter(_ project: ProjectSummary) {
+        choose(project)
+        recents.opened(project.id, in: scope)
+        path = [project.id]
     }
 
     var client: StudioClient? {
@@ -106,7 +136,8 @@ final class AppState: ObservableObject {
     }
 
     private func persist() {
-        if let run, let data = try? JSONEncoder().encode(run) {
+        // A capture with nothing taken is not one to come back to.
+        if let run, run.runID != nil, let data = try? JSONEncoder().encode(run) {
             UserDefaults.standard.set(data, forKey: Prefs.runKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Prefs.runKey)
@@ -216,13 +247,15 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Prefs.projectKey) }
     }
 
-    /// Starts a run in the chosen project, or in a new one named for today when none is chosen.
-    func startCapture(guided: Bool = false) async {
+    /// Opens the capture screen for the chosen project, or for a new one named for today when none is chosen.
+    func startCapture(guided: Bool = false, gap: String? = nil) async {
         catalogNotice = nil
+        message = nil
         await holdingCatalog {
             guard let project = await projectForPhotographs() else { return }
             self.guided = guided
-            await startRun(in: project, withDepth: CaptureController.depthSupported)
+            wantedGap = gap
+            beginCapture(in: project, withDepth: CaptureController.depthSupported)
         }
     }
 
@@ -230,7 +263,7 @@ final class AppState: ObservableObject {
     func projectForPhotographs(workflow: String? = nil) async -> ProjectSummary? {
         if project == nil, let client {
             await attempt {
-                let name = "Capture " + Date().formatted(.dateTime.year().month().day().hour().minute())
+                let name = ProjectName.forToday()
                 let id = try await client.createProject(name: name, workflow: workflow)
                 choose(ProjectSummary(id: id, name: name, photoCount: 0))
             }
@@ -248,7 +281,11 @@ final class AppState: ObservableObject {
         let previous = lastSync
         let next = Task {
             _ = await previous?.result
-            try await readCatalog()
+            let asked = token
+            do { try await readCatalog() } catch {
+                if asked == token { unreachable = error.localizedDescription }
+                throw error
+            }
         }
         lastSync = next
         try await next.value
@@ -259,6 +296,7 @@ final class AppState: ObservableObject {
         let applies = hold.mayApply(capturing: run != nil)
         let open = try await client.catalogs()
         guard client.base == self.client?.base, client.token == token else { return }
+        unreachable = nil
         // Told even while the reload waits: a change is when the upload queue tries held runs again.
         queue.openCatalog(open?.id)
         guard applies else { return }
@@ -268,6 +306,9 @@ final class AppState: ObservableObject {
         let was = catalog
         setCatalog(open)
         projects = list
+        listCache.save(list, in: scope)
+        let kept = OpenProject.kept(path, listed: list.map(\.id))
+        if kept != path { path = kept }
         if OpenCatalog.dropsProject(project?.id, was: was?.id, now: open?.id, listed: list.map(\.id)) {
             forgetProject()
         } else if let now = list.first(where: { $0.id == project?.id }) {
@@ -323,10 +364,12 @@ final class AppState: ObservableObject {
         setCatalog(nil)
         catalogNotice = nil
         projects = []
+        unreachable = nil
     }
 
     private func forgetProject() {
         project = nil
+        path = []
         UserDefaults.standard.removeObject(forKey: Prefs.projectKey)
     }
 
@@ -335,6 +378,7 @@ final class AppState: ObservableObject {
         Sends.coordinator.discard()
         catalogEvents?.cancel()
         forgetCatalog()
+        path = []
         Keychain.delete()
         token = nil
         stage = .pair
@@ -344,38 +388,59 @@ final class AppState: ObservableObject {
         await attempt { try await syncCatalog() }
     }
 
-    func createProject(named name: String) async {
-        guard let client else { return }
+    /// The new project's id; nil when the Studio did not make it.
+    func createProject(named name: String) async -> String? {
+        guard let client else { return nil }
         catalogNotice = nil
+        var made: String?
         await attempt {
-            _ = try await client.createProject(name: name)
+            made = try await client.createProject(name: name)
             try await syncCatalog()
         }
+        return made
     }
 
-    func startRun(in project: ProjectSummary, withDepth: Bool) async {
+    private func beginCapture(in project: ProjectSummary, withDepth: Bool) {
         guard let client else { return }
+        opening = RunOpening()
+        run = RunState(projectID: project.id, projectName: project.name, withDepth: withDepth)
+        persist()
+        capture.newRun(keepCoverage: guided)
+        live.start(client: client, projectID: project.id, runID: nil)
+        stage = .capture
+    }
+
+    /// The run the next photograph goes into, made at the Studio if there is none yet.
+    func openRun() async throws -> String {
+        guard let wanted = run, let client else { throw StudioError.transport("no capture is running") }
+        if let id = wanted.runID { return id }
         let lastKnown = catalog
-        await attempt {
-            let made = try await client.startRun(
-                projectID: project.id, device: UIDevice.current.name, header: RunHeader(withDepth: withDepth))
-            let id = made.runId, into = made.catalog ?? lastKnown
-            run = RunState(projectID: project.id, projectName: project.name, runID: id, withDepth: withDepth)
-            persist()
-            queue.begin(RunRecord(projectID: project.id, projectName: project.name, runID: id, startedAt: Date(),
-                                  catalogID: into?.id, catalogName: into?.name))
-            capture.newRun(keepCoverage: guided)
-            live.start(client: client, projectID: project.id, runID: id)
-            stage = .capture
+        let opening = self.opening
+        openingRun = true
+        defer { openingRun = false }
+        let made = try await opening.open {
+            try await client.startRun(projectID: wanted.projectID, device: UIDevice.current.name,
+                                      header: RunHeader(withDepth: wanted.withDepth))
         }
+        guard opening === self.opening, var now = run else { throw StudioError.transport("no capture is running") }
+        if let id = now.runID { return id }
+        now.runID = made.runId
+        runsInThisWorld.insert(made.runId)
+        run = now
+        persist()
+        let into = made.catalog ?? lastKnown
+        queue.begin(RunRecord(projectID: now.projectID, projectName: now.projectName, runID: made.runId,
+                              startedAt: Date(), catalogID: into?.id, catalogName: into?.name))
+        live.began(made.runId)
+        return made.runId
     }
 
     /// Builds before RunRecord kept the run in UserDefaults and left one folder per run: give the active run a
     /// record, and remove every other folder without one. Its photographs cannot be sent (nothing says which
     /// project they belong to), and they would fill the phone unseen.
     private static func migrate(_ saved: RunState?) {
-        if let saved, RunRecord.load(runID: saved.runID) == nil {
-            RunRecord(projectID: saved.projectID, projectName: saved.projectName, runID: saved.runID, startedAt: Date(),
+        if let saved, let runID = saved.runID, RunRecord.load(runID: runID) == nil {
+            RunRecord(projectID: saved.projectID, projectName: saved.projectName, runID: runID, startedAt: Date(),
                       acknowledged: saved.acknowledged, firstIntrinsics: saved.firstIntrinsics).save()
         }
         let fm = FileManager.default
@@ -384,7 +449,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func makeSummary(_ r: RunState) -> RunSummary {
+    private func makeSummary(_ r: RunState, runID: String) -> RunSummary {
         var held: [String: Int] = [:]
         var confirmed = 0, placed = 0
         for s in live.status.values {
@@ -395,8 +460,8 @@ final class AppState: ObservableObject {
             case .sent: break
             }
         }
-        return RunSummary(projectID: r.projectID, projectName: r.projectName, runID: r.runID,
-                          taken: r.nextIndex - 1, reached: queue.record(r.runID)?.acknowledged.count ?? queue.sent,
+        return RunSummary(projectID: r.projectID, projectName: r.projectName, runID: runID,
+                          taken: r.nextIndex - 1, reached: queue.record(runID)?.acknowledged.count ?? queue.sent,
                           confirmed: confirmed, placed: placed, held: held, sending: queue.waiting, gaps: live.gaps)
     }
 
@@ -423,8 +488,8 @@ final class AppState: ObservableObject {
     }
 
     func noteIntrinsics(_ k: IntrinsicsRecord) {
-        guard let current = run else { return }
-        queue.noteIntrinsics(k, runID: current.runID)
+        guard let runID = run?.runID else { return }
+        queue.noteIntrinsics(k, runID: runID)
     }
 
     /// Ends the run on the phone at once: the queue sends what is left and then ends it at the Studio, with
@@ -432,13 +497,30 @@ final class AppState: ObservableObject {
     /// says so.
     func endRun(dropUnsent: Bool) async {
         guard let current = run else { return }
-        if dropUnsent { queue.dropWaiting(runID: current.runID) }
-        summary = makeSummary(current)
-        queue.end(runID: current.runID)
+        guard let runID = current.runID else { return leaveEmptyCapture() }
+        if dropUnsent { queue.dropWaiting(runID: runID) }
+        summary = makeSummary(current, runID: runID)
+        summary?.you = capture.standing
+        queue.end(runID: runID)
         run = nil
         persist()
         guided = false
         stage = .end
         applyOwedCatalog()
     }
+
+    /// Nothing was taken, so the Studio has no run and there is no report: back to where the capture was
+    /// opened from, which is the last run's report or the project.
+    private func leaveEmptyCapture() {
+        live.stop()
+        run = nil
+        persist()
+        guided = false
+        stage = Self.stageAfterEmptyCapture(hasReport: summary != nil)
+        applyOwedCatalog()
+    }
+
+    func isInRoom(_ gap: GapItem) -> Bool { GapGeometry.isInRoom(gap, runsOfThisWorld: runsInThisWorld) }
+
+    nonisolated static func stageAfterEmptyCapture(hasReport: Bool) -> Stage { hasReport ? .end : .start }
 }

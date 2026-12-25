@@ -131,10 +131,13 @@ project, and the whole pipeline runs with a workflow behind it.
 | Change a location, and move what is there to it, safely (copy, verify, switch, then remove) | open |
 | Separate locations for what differs in size and speed: originals (large, written once), renditions and other caches (large, can be made again: a fast scratch disk), reconstructions and products (large), the catalog and settings (small: a fast and backed-up disk), upload staging, exports | open: design first |
 | The engine that moves a catalog or one of its locations: copy, read back, switch, then remove the old copy, with a journal that resumes or discards after a crash at any step; where a disk is mounted and whether it is local | built (`project/moves.py`, `project/mounts.py`; a crash tried at 101 steps); open: the routes that change a location and move its files, Settings, a real second disk |
-| Clean up abandoned uploads in staging | open |
+| Clean up abandoned uploads in staging | built: listed, expired after 7 days, cleared by the person or deleted by their sender; open: the phone app shows `unfinished_uploads` |
 | Catalogs, phase A ([ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md), [the contract](plan-catalogs-2026-12-24.md)): the Studio home, several catalogs with one open, Settings with sizes and free space, the phone following the Studio's open catalog | done; open: seen on a real phone, and the phone app against a real Studio after a switch |
 | Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | the layout built (`project/layout.py`, `catalog.json`, [ADR-0006](../adr/ADR-0006-where-a-catalogs-parts-live.md)); open: the routes, the moves, the UI, a real second disk and a network share |
 | End a run from the Studio: a run that never ends (a lost phone, an import cut off) blocks removing its catalog | open |
+| A catalog whose disk is gone for good takes no capture | built: "Stop using this folder" ([ADR-0007](../adr/ADR-0007-forgetting-a-location.md)); open: seen with a real disk |
+| A file that fails at every "Finish importing" holds its import | built: set aside after two |
+| Third review of storage moves (3 majors, 6 minors) | fixed with a test each; the storage model covers late files, disks pulled, swapped, read-only and full |
 | A workflow that cannot be deleted while a catalog's disk is away: the Studio UI offers no "delete anyway" | open |
 | A paired phone's token may still delete projects and workflows; only catalog changes need the Studio's own token | done: delete, export, import, rename, archive, full passes, shares, develop presets, workflows, the server, nodes and pairing need the Studio's own token ([review](review-2026-12-24.md), H3) |
 | The home lock on Windows (no `fcntl`) | open |
@@ -351,4 +354,9 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | A photograph's body is kept on the phone until the finish answer, as a video's is | open |
 | Two tests that fail under a loaded machine and pass alone (the Library listing in 2 s; the hungry stage's memory stop on macOS) | open: find the cause |
 | The new build on the server, both Studios and the nodes; a pass on each | open |
-
+| The phone's projects-first arrangement (owner, 2026-12-25): Projects with Recent and cards with pictures; a project with its results, Capture, Photographs, Video and what the phone holds | built; checked in the simulator against a test Studio; open: a real phone (capture and back, a send in progress, the swipe back, VoiceOver) |
+| The gap list and the advice in a photographer's words: action first, the scene's terms, numbers apart, a `short` line (owner, 2026-12-25: not clear where to go) | built in the engine, the Studio and the phone app; open: seen on a real capture by the owner |
+| Capture guidance after the owner's first phone run (2026-12-25): the NEXT line whole, labelled arrows, the "i" sheet, no empty runs, "This run" apart from the project, gaps shown on a floor map, in the room and on their photographs | built; checked by unit tests and, without a camera, in the simulator; open: the markers, arrows and live map on the real phone |
+| The Studio sends each gap a `short` instruction of about 34 characters, and words a stored gap list again when it is read | built; open: a real phone |
+| A gap's marker is its sphere, and the place to stand is worked out on the phone from the photograph that saw it: a gap's boundary points and a suggested viewpoint (`viewpoints` is empty) would place both better | open |
+| A phone cannot delete a run (`DELETE …/runs/{id}` is the owner's): the empty run of 2026-12-25 19:25Z stays until it is deleted in the Studio | open: the owner |

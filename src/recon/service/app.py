@@ -19,6 +19,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from urllib.parse import urljoin
@@ -51,6 +52,7 @@ from recon.project import (
     Project,
     ProjectError,
     ProjectStore,
+    forgotten,
     imported,
     inventory,
     layout,
@@ -158,12 +160,77 @@ BROKEN_OFF = "the import broke off: import it again from {}"
 # How long until an import that could not be taken up (a move, a disk, another Studio) is tried
 # again.
 RETRY_S = 30.0
+# How long a shutdown waits for the imports that are running.
+SHUTDOWN_WAIT_S = 10.0
 STOPPED_TWICE = "reading it stopped the Studio twice: it was not read again"
 STAGED_CHANGED = "the staged copy changed: it is not what was received"
 
 
+# What says nothing about the file that was being stored: it is tried again however often.
+_PASSING = (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.ENODEV, errno.ENXIO, errno.ESTALE)
+
+
+def _passing(exc: Exception) -> bool:
+    if isinstance(exc, OSError):
+        return exc.errno in _PASSING
+    return isinstance(exc, LocationError | sqlite3.OperationalError)
+
+
+def _failed_again(record: dict, name: str) -> int:
+    entry = next(f for f in record["files"] if f["file"] == name)
+    entry["failures"] = entry.get("failures", 0) + 1
+    return entry["failures"]
+
+
 def _after_file(path: Path) -> None:
     """Called between the files of an import; a test stops one here."""
+
+
+def _refuse_forgotten(project: Project) -> None:
+    """A pass does not quietly go on without the photographs of a forgotten folder."""
+    gone = inventory.gone(project, forgotten.GONE)
+    if not gone:
+        return
+    kept = {(p["run"], p["id"]) for p in project.photos() if p["flag"] != "rejected"}
+    lacking = {
+        (run, photo): folder
+        for (run, photo, role), folder in gone.items()
+        if role == "image" and (run, photo) in kept
+    }
+    if lacking:
+        folders = ", ".join(sorted(set(lacking.values())))
+        many = "1 photograph" if len(lacking) == 1 else f"{len(lacking)} photographs"
+        raise HTTPException(
+            409,
+            f"{many} of this project cannot be read, missing since {folders} was forgotten:"
+            " add them again from a card, or reject them",
+        )
+
+
+def _say_was_on(project: Project, found: dict) -> None:
+    """The missing files of a check that went with a forgotten folder, said to have."""
+    gone = inventory.gone(project, forgotten.GONE)
+    for entry in found["missing"]:
+        if was_on := gone.get((entry["run"], entry["id"], entry["role"])):
+            entry["was_on"] = was_on
+
+
+class UploadRoomError(HTTPException):
+    """A sender's staged files do not all fit: which of its unfinished uploads hold the room."""
+
+    def __init__(self, held: list[dict], sender: str) -> None:
+        detail = "the Studio's disk is too full for this upload"
+        total = sum(u["bytes"] for u in held)
+        if held:
+            many = "1 unfinished upload" if len(held) == 1 else f"{len(held)} unfinished uploads"
+            holds = "holds" if len(held) == 1 else "hold"
+            detail += f": {many} from this {sender} {holds} {_size_words(total)}"
+        super().__init__(507, detail)
+        self.said = {"detail": detail, "unfinished_bytes": total, "unfinished_uploads": held}
+
+
+def _size_words(size: int) -> str:
+    return f"{size / 1e9:.1f} GB" if size >= 1e8 else f"{size / 1e6:.1f} MB"
 
 
 class _Tally:
@@ -1099,6 +1166,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     moves = Moves(catalogs, places, quiet, projects_dir, move_checkpoint)
     moves.recover()  # before any catalog is opened
     store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
+    moves.adopt_moves()
     presets = develop_api.PresetStore(catalogs.home)
     workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
     # A hostile file must not take the Studio with it.
@@ -1128,6 +1196,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # The catalogs this Studio imports into, and whether it is shutting down.
     locks = pending.Locks()
     closing = threading.Event()
+    # The threads importing now; `killed` is a test's stand-in for a process that is gone.
+    imports: list[threading.Thread] = []
+    killed = threading.Event()
     # (project, run) still open when its catalog was left: a capture finishes where it started.
     carried: dict[tuple[str, str], Path] = {}
     studio_bus = EventBus()
@@ -1143,8 +1214,30 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield
         finally:
             closing.set()
-            locks.release()
+            await run_in_threadpool(leave_catalogs)
             spool.stop()
+
+    def importing_still() -> bool:
+        me = threading.current_thread()
+        return any(t.is_alive() and t is not me for t in list(imports))
+
+    def leave_catalogs() -> None:
+        """Waits for the imports that are running, as long as a shutdown may. A catalog is let
+        go only when none writes into it: else the lock stays until the import ends, or the
+        process does, and no second Studio takes up what this one is still doing."""
+        if killed.is_set():
+            return
+        deadline = time.monotonic() + SHUTDOWN_WAIT_S
+        for thread in list(imports):
+            thread.join(max(deadline - time.monotonic(), 0))
+        if not importing_still():
+            locks.release()
+
+    def start_import(name: str, args: tuple) -> None:
+        thread = threading.Thread(target=_import_thread, args=args, name=name, daemon=True)
+        imports[:] = [t for t in imports if t.is_alive()]
+        imports.append(thread)
+        thread.start()
 
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
     app.state.places = places
@@ -1168,6 +1261,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     async def unsafe_name(_: Request, exc: UnsafeNameError) -> JSONResponse:
         log.warning("refused a name or a stored path: %s", exc)
         return JSONResponse({"detail": "no such file in the project"}, 404)
+
+    @app.exception_handler(UploadRoomError)
+    async def no_room(_: Request, exc: UploadRoomError) -> JSONResponse:
+        return JSONResponse(exc.said, exc.status_code)
 
     @app.exception_handler(LocationError)
     async def not_connected(_: Request, exc: LocationError) -> JSONResponse:
@@ -1196,7 +1293,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app.state.drain = drain
     # What the system does to a killed Studio, for the tests that leave one frozen.
-    app.state.die = lambda: (closing.set(), locks.release())
+    app.state.die = lambda: (killed.set(), closing.set(), locks.release())
     app.state.runtime = runtime
     app.state.runtimes = runtimes
     app.state.bus = bus
@@ -1321,6 +1418,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def project_detail(project_id: str) -> dict:
         project = project_of(project_id)
         detail = project.detail()
+        if lost := forgotten.lost_of(project):
+            detail["lost"] = lost
         if (rt := runtimes.get(str(project.path))) is not None:
             detail["preview_stale"] = rt.stale(library.rejected_keys(project))
         else:
@@ -1802,7 +1901,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except Exception as exc:
             # One photograph that cannot be stored does not end the import.
             log.exception("importing %s into %s failed", path, run_id)
-            return "failed", ("missing", f"could not be stored: {exc}"[:300])
+            outcome = "blocked" if _passing(exc) else "failed"
+            return outcome, ("missing", f"could not be stored: {exc}"[:300])
         finally:
             if staged is not None:
                 pending.reading(staged, None)
@@ -1810,6 +1910,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             why = reasons.get(name, "not a photograph that can be read")
             return outcome, ("rejected", why)
         return outcome, (sha, k is not None)
+
+    def _weighed(
+        project: Project, record: dict | None, path: Path, outcome: str, said: tuple
+    ) -> tuple[str, tuple]:
+        """A staged file that has failed as often as one may is set aside with its reason, so
+        that the import can end. The decision is on disk before the file moves."""
+        if outcome == "blocked":  # not the file's doing: not counted
+            return "failed", said
+        if outcome != "failed" or record is None:
+            return outcome, said
+        times = _failed_again(record, path.name)
+        if times < pending.MOST_ATTEMPTS:
+            return "failed", said
+        why = f"{times} attempts failed: {said[1]}"[:300]
+        record["rejected"][path.name] = why
+        pending.save(project, record)
+        return "unreadable", ("rejected", why)
 
     def _close_import(
         project: Project,
@@ -1893,6 +2010,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 expected.get(path),
             )  # fmt: skip
             outcome, extra_of = _twin(path, outcome, extra_of, expected, counted)
+            outcome, extra_of = _weighed(project, record, path, outcome, extra_of)
             if outcome in listed:
                 tally.lost(outcome, path, *extra_of)
                 return False
@@ -1953,6 +2071,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             except Exception:
                 log.exception("ending the import run %s failed", run_id)
 
+    def _give_up_on_clip(
+        project: Project, record: dict | None, run_id: str, job: videos.Job, state: str
+    ) -> str:
+        """As `_give_up_on`, for a video that could be read and not imported."""
+        staged = record is not None and job.key is None and job.path.is_file()
+        if state != "failed" or not staged:
+            return state
+        said = project.run(run_id)["header"].get("import", {}).get("video", {})
+        why = str(said.get("reason") or "")
+        if "disk is too full" in why or "No space left" in why:
+            return state
+        if _failed_again(record, job.path.name) < pending.MOST_ATTEMPTS:
+            return state
+        record["rejected"][job.path.name] = why or "the video could not be imported"
+        pending.save(project, record)
+        return "refused"
+
     def _import_thread(
         project: Project,
         rt: ProjectRuntime,
@@ -1987,6 +2122,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                         _close_runs(project, rt, [run_id])
                 for run_id, job in clips:
                     state = _import_clip(project, rt, run_id, job, known, refused)
+                    state = _give_up_on_clip(project, record, run_id, job, state)
                     failed += _clip_failed(project, run_id, job, state, owner)
                     stopped += state == "cancelled"
                     if run_id != every[-1]:
@@ -2009,6 +2145,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             _close_runs(project, rt, every)
         if record is not None:
             recover_imports()  # the next one of this project that broke off, one at a time
+        if closing.is_set() and not killed.is_set() and not importing_still():
+            locks.release()  # the shutdown did not wait for this one
 
     # Imports a quit or a crash left open.
 
@@ -2152,12 +2290,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _receipt(project, record, answer)
         refused = pending.kept_out(project, record)
         done = (record["extra"], staging, None, refused, clips, statuses, rejected)
-        threading.Thread(
-            target=_import_thread,
-            args=(project, rt, runs, names, *done, record),
-            name=f"import-{record['id']}",
-            daemon=True,
-        ).start()
+        start_import(f"import-{record['id']}", (project, rt, runs, names, *done, record))
         return answer
 
     def _keep_refused(
@@ -2206,6 +2339,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """Takes up every import a quit or a crash left: an upload's is finished from its staged
         copies, any other open run of an import is ended as broken off. A catalog a move is
         not over in, or that another Studio has, is left alone and looked at again later."""
+        if closing.is_set():  # a Studio that is shutting down begins nothing
+            return
         waiting = False
         for catalog in catalogs.all():
             try:
@@ -2457,12 +2592,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     _note_import(project, answer[0]["run_id"], unstored)
                 base = Path(origin["folder"]) if "folder" in origin else None
                 done = (extra or {}, None, base, refused or set(), jobs, {}, {}, None)
-                threading.Thread(
-                    target=_import_thread,
-                    args=(project, rt, made, names, *done),
-                    name=f"import-{answer[0]['run_id']}",
-                    daemon=True,
-                ).start()
+                start_import(f"import-{answer[0]['run_id']}", (project, rt, made, names, *done))
         except BaseException:
             rt.import_lock.release()
             raise
@@ -2543,8 +2673,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     headers={"Retry-After": "60"},
                 )
             folder.mkdir(parents=True)
+            pending.note_sender(folder, owner_of, project.id)
             uploads[upload_id] = {
-                "owner": owner_of, "touched": time.monotonic(), "bytes": 0,
+                "owner": owner_of, "studios": auth.is_launch(bearer(request)),
+                "touched": time.monotonic(), "bytes": 0,
                 "project": project.id, "path": project.path, "folder": folder, "workflow": chosen,
                 "device": body.device.strip()[:60] or "upload", "count": count,
                 # By the phone's index, else by name and content: a retry counts once.
@@ -2613,6 +2745,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         entry = owned_upload(project_id, upload_id, request)
         return take_upload(entry, file, index, sha256, True)
 
+    def unfinished_of(owner_of: str, but: Path | None = None) -> list[dict]:
+        """A sender's uploads that hold files and that nothing has taken up, in every catalog
+        whose staging can be seen."""
+        found = []
+        for catalog in catalogs.all():
+            shared = layout.of_catalog(catalog.path)
+            try:
+                if catalog.path.is_dir() and shared.available("caches"):
+                    staging = shared.where(".uploads")
+                    found += pending.unfinished_of(staging, catalog.path, owner_of)
+            except LocationError:
+                continue
+        return [u for u in found if u["folder"] != but]
+
+    def holding(owner_of: str, but: Path, studios: bool) -> UploadRoomError:
+        held = [
+            {k: v for k, v in u.items() if k != "folder"}
+            | {"at": datetime.fromtimestamp(u["at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for u in unfinished_of(owner_of, but)
+            if u["bytes"]
+        ]
+        return UploadRoomError(held, "browser" if studios else "phone")
+
     def reserve(entry: dict, size: int) -> int:
         """Room for one more file of an upload, and its number there."""
         # The import copies what is staged, so all of it has to fit again.
@@ -2633,8 +2788,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             # Every upload of this sender has to fit again when it is imported, beside what of
             # theirs is set aside.
             staged = sum(u["bytes"] for u in uploads.values() if u["owner"] == entry["owner"])
-            if staged + aside + size > free - limits.FREE_RESERVE_BYTES:
-                raise HTTPException(507, "the Studio's disk is too full for this upload")
+            full = staged + aside + size > free - limits.FREE_RESERVE_BYTES
+        if full:  # outside the lock: it looks through the disk
+            raise holding(entry["owner"], entry["folder"], entry["studios"])
+        with uploads_lock:
+            if entry["closed"]:
+                raise closed()
             entry["touched"] = time.monotonic()
             if len(entry["files"]) >= MAX_IMPORT_PHOTOS:
                 raise HTTPException(422, f"an upload holds at most {MAX_IMPORT_PHOTOS} photographs")
@@ -2914,7 +3073,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         owner_of = hashlib.sha256(str(bearer(request)).encode()).hexdigest()
         with uploads_lock:
             entry = uploads.get(upload_id)
-        if entry is None or entry["project"] != project_id or entry["owner"] != owner_of:
+        if entry is None:  # one from before a restart, or that a move dropped
+            return cancel_left(project_id, upload_id, owner_of)
+        if entry["project"] != project_id or entry["owner"] != owner_of:
             raise HTTPException(404, "no such upload")
         with entry["finishing"]:
             with uploads_lock:
@@ -2922,7 +3083,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     raise HTTPException(404, "no such upload")
                 entry["cancelled"] = True
             shutil.rmtree(entry["folder"], ignore_errors=True)
+            pending.forget_sender(entry["folder"])
         return {"ok": True}
+
+    def cancel_left(project_id: str, upload_id: str, owner_of: str) -> dict:
+        """The sender's own word on an upload nothing else will finish."""
+        with switch_lock:
+            for found in unfinished_of(owner_of):
+                if (found["upload_id"], found["project_id"]) == (upload_id, project_id):
+                    shutil.rmtree(found["folder"])
+                    pending.forget_sender(found["folder"])
+                    return {"ok": True}
+        raise HTTPException(404, "no such upload")
 
     # What arrived whole (RFC-0022 section 3), and whether it still is.
 
@@ -2983,6 +3155,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             try:
                 found = inventory.verify_files(project, progress)
                 inventory.record_verification(project, found)
+                _say_was_on(project, found)
                 if aside := pending.check_set_aside(project):
                     found["set_aside"] = aside
                 bad = len(found["mismatch"]) + len(found["missing"])
@@ -3096,7 +3269,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     break_off(project, run_id)
             pending.remove(project, upload_id)
             if staging.is_dir() and not [
-                p for p in staging.iterdir() if p.suffix != ".part" and p.name != ".reading"
+                p
+                for p in staging.iterdir()
+                if p.suffix != ".part" and p.name not in pending.OWN_FILES
             ]:
                 shutil.rmtree(staging)
             project.log(f"put aside the unfinished import {upload_id}")
@@ -3498,6 +3673,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, "a job is already running for this project")
         project.layout.require("originals")
         project.layout.require("results", write=True)
+        _refuse_forgotten(project)
         ref = dict(project.workflow)
         add = list(dict.fromkeys(body.add or []))
         if unknown := [s for s in add if s not in products_mod.ADDABLE]:
@@ -3865,15 +4041,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 log.exception("resuming unfinished jobs failed")
             studio_bus.publish("studio", "catalog_opened", open_catalog_id())
 
-    def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> dict:
+    def remove_catalog(
+        catalog_id: str, delete_files: bool, confirm: str, give_up_move: bool = False
+    ) -> dict:
         with switch_lock:
             folder = catalogs.get(catalog_id).path
+            stuck = False
             if moves.running(catalog_id) or moves.open_of(catalog_id):
                 # A catalog whose folder is gone may leave the list: nothing of it is touched.
                 if moves.running(catalog_id) or delete_files or folder.is_dir():
                     why = "a move of this catalog is not over: resume or discard it first"
                     raise CatalogError(why)
-                moves.forget(catalog_id)
+                if moves.half_done(catalog_id) and not give_up_move:
+                    raise CatalogError(
+                        "a move of this catalog renamed some files and did not finish: connect"
+                        " its disk first, or confirm giving it up"
+                    )
+                stuck = True
             with runtimes_lock:
                 inside = {k: rt for k, rt in runtimes.items() if rt.project.path.parent == folder}
             if delete_files and any(rt.import_lock.locked() for rt in inside.values()):
@@ -3882,6 +4066,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 check_idle(folder, delete_files)
             locks.release(folder)
             gone = catalogs.remove(catalog_id, delete_files, confirm)
+            if stuck:  # after every refusal: a catalog that stays keeps its move
+                moves.forget(catalog_id)
             if not delete_files:
                 return gone
             with runtimes_lock:
@@ -3928,13 +4114,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if upload_id := params.get("upload_id"):
             with uploads_lock:
                 held = uploads.get(upload_id)
-            path = held["path"] if held else forgotten.get(upload_id)
+            path = held["path"] if held else dropped.get(upload_id)
         else:
             path = carried.get((params.get("project_id"), params.get("run_id")))
         return None if path is None else path.parent
 
     # Idle uploads a move forgot: a late file of one is told to wait while the move runs.
-    forgotten: dict[str, Path] = {}
+    dropped: dict[str, Path] = {}
 
     def loaded(catalog: Path) -> list[ProjectRuntime]:
         with runtimes_lock:
@@ -3945,8 +4131,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with uploads_lock:
             return {i for i, u in uploads.items() if u["touched"] > since}
 
-    def move_busy(folder: Path) -> str | None:
-        """What runs in a catalog that a move must wait for, or None."""
+    def working(folder: Path) -> str | None:
+        """A thread at work in a catalog's files, or None."""
         if any(same_folder(root, folder) for root in archiving):
             return "an archive is being imported"
         if any(t.endswith("export") for t in quiet.answering(folder)):
@@ -3957,9 +4143,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 return f"the stored files of {project.name} are being checked"
             if rt is not None and rt.import_lock.locked():
                 return f"an import is running for {project.name}"
-            if project.running_job() or any(
-                c.project.path == project.path for c in list(running.values())
-            ):
+            if any(c.project.path == project.path for c in list(running.values())):
+                return f"a full pass is running for {project.name}"
+        return None
+
+    def move_busy(folder: Path) -> str | None:
+        """What runs or is open in a catalog that a move must wait for, or None."""
+        if why := working(folder):
+            return why
+        for project in ProjectStore(folder, create=False).list():
+            if project.running_job():
                 return f"a full pass is running for {project.name}"
             if still_open := project.open_runs():
                 return f"the run {still_open[0]} of {project.name} has not ended"
@@ -3970,12 +4163,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     return "an upload into this catalog is not finished"
         return None
 
-    def move_stop(folder: Path, move_id: str) -> None:
-        """Closes what holds files of a catalog open: its previews and its idle uploads."""
-        locks.release(folder)
-        for path, thread in list(closing_now):
-            if inside(folder, path):
-                thread.join()
+    def close_projects(folder: Path) -> None:
         for rt in loaded(folder):
             rt.drain()  # outside the lock: a preview worker may want it
             with library._lock(rt.project):  # also the trash's
@@ -3984,15 +4172,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     pool.shutdown(wait=True)
             with runtimes_lock:
                 runtimes.pop(str(rt.project.path), None)
+        gc.collect()  # the preview's databases close with their objects
+
+    def move_stop(folder: Path, move_id: str) -> None:
+        """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        locks.release(folder)
+        for path, thread in list(closing_now):
+            if inside(folder, path):
+                thread.join()
+        close_projects(folder)
         with uploads_lock:
             # Idle: their staging stays, listed for the person to clear.
             for upload_id in [i for i, u in uploads.items() if inside(folder, u["path"])]:
-                forgotten[upload_id] = uploads.pop(upload_id)["path"]
+                dropped[upload_id] = uploads.pop(upload_id)["path"]
         shared = layout.of_catalog(folder)
         if shared.available("caches", write=True):
             shutil.rmtree(shared.where(".uploads/tmp"), ignore_errors=True)
         spool.point()
-        gc.collect()  # the preview's databases close with their objects
         if folder == store.root:  # other pages learn that it is moving
             studio_bus.publish("studio", "catalog_opened", open_catalog_id())
 
@@ -4024,7 +4220,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             uploads.pop(upload_id)
             return True
 
-    moves.host = Host(busy=move_busy, stop=move_stop, reopen=move_reopen)
+    moves.host = Host(
+        busy=move_busy,
+        stop=move_stop,
+        reopen=move_reopen,
+        working=working,
+        close=close_projects,
+    )
     staging = storage_api.Staging(
         live_uploads=live_uploads,
         importing=lambda folder: any(rt.import_lock.locked() for rt in loaded(folder)),
@@ -4068,6 +4270,46 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     if ui_dir is not None:
         mount_ui(app, ui_dir)
 
+    def count_expired() -> None:
+        """One line to the owner when expired uploads pile up, at most once a week."""
+        expired = []
+        for catalog in catalogs.all():
+            try:
+                if not quiet.blocked(catalog.path):
+                    listed = storage_api.abandoned(catalog.path, staging)
+                    expired += [i for i in listed if i.get("expired")]
+            except (OSError, LocationError):
+                log.warning("%s cannot be counted", catalog.path, exc_info=True)
+        total = sum(i["bytes"] for i in expired)
+        if total <= limits.EXPIRED_NOTICE_BYTES:
+            return
+        stamp = catalogs.home / "expired-notice.json"
+        try:
+            last = float(json.loads(stamp.read_bytes())["at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            last = 0.0
+        if clock() - last < limits.EXPIRED_NOTICE_EVERY_S:
+            return
+        many = "1 upload" if len(expired) == 1 else f"{len(expired)} uploads"
+        notices.add(
+            "uploads_expired",
+            "warning",
+            f"Uploads that never finished hold {_size_words(total)}",
+            f"{many} idle for over {limits.UPLOAD_EXPIRY_S // 86400} days. Settings lists what"
+            " is left over; nothing is removed by itself.",
+            "/settings",
+        )
+        atomic_write(stamp, json.dumps({"at": clock()}).encode())
+
+    def count_daily(stop: threading.Event) -> None:
+        wait = 3600.0
+        while not stop.wait(wait):
+            wait = 24 * 3600.0
+            try:
+                count_expired()
+            except Exception:
+                log.exception("counting the expired uploads failed")
+
     # Render nodes going offline or coming back become notices while a server is linked.
     app.state.notices = notices
     app.state.watched_nodes = links.watched_nodes
@@ -4076,6 +4318,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         target=watch_nodes, args=(notices, links.watched_nodes, app.state.node_watch_stop),
         name="node-watch", daemon=True,
     ).start()  # fmt: skip
+    app.state.count_expired = count_expired
+    threading.Thread(target=count_daily, args=(closing,), name="expired-count", daemon=True).start()
 
     # A Studio that restarts mid-pass follows its unfinished jobs again through the server they
     # were sent to; one it cannot follow fails with the reason instead of showing "running".

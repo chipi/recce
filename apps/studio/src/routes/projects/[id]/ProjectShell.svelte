@@ -5,6 +5,7 @@
   import { ProjectInfo, projectTabs, provideProject } from '#lib/projectContext.svelte.ts';
   import { api } from '#lib/api.ts';
   import { NO_FILTER } from '#lib/library.ts';
+  import { lostText } from '#lib/storage.ts';
 
   let { id, children }: { id: string; children: Snippet } = $props();
   // The layout's {#key} makes a new shell for a new id; this one keeps its own.
@@ -30,4 +31,13 @@
   });
 </script>
 
+{#if info.detail?.lost?.length}
+  <ul class="lost" aria-label="Reconstructions that are lost">
+    {#each lostText(info.detail.lost) as line}<li>{line}</li>{/each}
+  </ul>
+{/if}
 {@render children()}
+
+<style>
+  .lost { list-style: none; margin: 0; padding: var(--sp-2) var(--sp-4); color: var(--warn-ink); font-size: var(--fs-sm); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+</style>

@@ -54,6 +54,24 @@ class LeftoverError(MoveRefused):
         self.path = path
 
 
+ENDS = ("source", "target")
+_KEEPS_CTIME = (
+    "apfs",
+    "hfs",
+    "ext2",
+    "ext3",
+    "ext4",
+    "btrfs",
+    "xfs",
+    "zfs",
+    "f2fs",
+    "tmpfs",
+    "overlay",
+)
+# Files the Studio and the system write for themselves.
+_OWN = ("studio.lock", ".DS_Store")
+
+
 class _CancelledError(Exception):
     pass
 
@@ -275,7 +293,10 @@ def _walk(root: Path, relative: str, dirs: list[dict], files: list[dict]) -> Non
     elif stat.S_ISREG(found.st_mode):
         if path.name.endswith(PART):
             raise LeftoverError(path)
-        files.append({"rel": relative, "size": found.st_size, "mtime_ns": found.st_mtime_ns})
+        files.append(
+            {"rel": relative, "size": found.st_size, "mtime_ns": found.st_mtime_ns}
+            | {"ctime_ns": found.st_ctime_ns}
+        )
     else:
         raise MoveRefused(f"{path} is not a file or a folder; a move cannot take it")
 
@@ -598,6 +619,8 @@ class Move:
                     "relpaths": None if p.relpaths is None else list(p.relpaths),
                     "source_mount": _mount_point(p.source, table),
                     "target_mount": _mount_point(p.target, table),
+                    "source_anchor": str(_nearest(p.source)),
+                    "target_anchor": str(_nearest(p.target)),
                 }
                 for p in pairs
             ],
@@ -917,29 +940,49 @@ class Move:
             seen = _lstat(here / key[1])
             if entry and _is_file(seen) and seen.st_size == entry["size"]:
                 out.append((here / key[1], there / key[1], entry))
-        return out
+        for index, relative in self._journal.get("stranded", []):
+            pair = self.pairs[index]
+            part = pair.target / (relative + PART)
+            if _is_file(seen := _lstat(part)):
+                entry = {"size": seen.st_size, "sha256": None, "part": True}
+                out.append((part, pair.source / relative, entry))
+        hidden = set(self._journal.get("hidden", []))
+        return [found for found in out if str(found[0]) not in hidden]
 
-    def stayed(self) -> list[Path]:
+    def stayed(self, *, left: bool = True, now: Callable[[Path], Path] = Path) -> list[Path]:
         """The files a closed move left where they were, or could not account for."""
         if _is_open(self._journal) or self._journal.get("dismissed"):
             return []
         named = [k["path"] for k in self._journal.get("kept", [])] + self._journal.get("strays", [])
+        if left:  # what was written into the old place after the last look into it
+            named += [p for p in self._journal.get("left", []) if Path(p).name not in _OWN]
+        if left and self._journal["phase"] == "abandoned":
+            # Given up with a disk away: what is new in the old place is seen when it is back.
+            named += self._not_taken(lambda path: False)[0]
         removable = {path for path, _, _ in self.old_copies()}
         found: list[Path] = []
-        for path in map(Path, dict.fromkeys(named)):
+        for path in map(now, map(Path, dict.fromkeys(named))):
             # A project's folder renamed across is named as one: its files are what stayed.
             if path.is_dir() and not path.is_symlink():
                 found += sorted(p for p in path.rglob("*") if p.is_file())[:_LISTED]
             elif _is_file(_lstat(path)):
                 found.append(path)
-        return [p for p in dict.fromkeys(found) if p not in removable]
+        hidden = set(self._journal.get("hidden", []))
+        return [p for p in dict.fromkeys(found) if p not in removable and str(p) not in hidden]
 
     def remove_old_copies(self) -> dict:
         """Remove each copy not in use that is still what was copied, and whose counterpart is."""
         removed = size = kept = 0
         with self._working():
             for path, other, entry in self.old_copies():
-                if (
+                if entry.get("part"):
+                    # Never finished: it goes while the file it was a copy of is there.
+                    if _is_file(_lstat(other)):
+                        path.unlink()
+                        removed, size = removed + 1, size + entry["size"]
+                    else:
+                        kept += 1
+                elif (
                     entry["sha256"]
                     and _reads_back(path, entry["sha256"])
                     and _reads_back(other, entry["sha256"])
@@ -952,24 +995,37 @@ class Move:
             self._remove_empty()
         return {"removed": removed, "bytes": size, "kept": kept}
 
-    def keep_old_copies(self) -> None:
+    def keep_old_copies(self, paths: Sequence[str] | None = None) -> None:
+        """Stops listing what the closed move left: all of it, or only `paths`."""
         with self._working():
-            self._set(dismissed=True)
+            if paths is None:
+                self._set(dismissed=True)
+            else:
+                held = self._journal.get("hidden", [])
+                self._set(hidden=list(dict.fromkeys([*held, *paths])))
             self._save()
 
     def forget(self) -> None:
         """Close an open move of a catalog that is gone and is taken off the list; nothing is
-        touched."""
+        touched, and nothing of it is offered as spare: which place the catalog uses is not
+        known."""
         with self._working():
             if _is_open(self._journal):
-                self._phase("abandoned", forgotten=True)
+                self._phase("abandoned", forgotten=True, dismissed=True)
+
+    def rebind(self, changed: dict) -> None:
+        """The catalog this move is of is listed under another id or folder now."""
+        with self._working():
+            self._set(subject=self._journal["subject"] | changed)
+            self._save()
 
     def _not_taken(self, away: Callable[[Path], bool]) -> tuple[list[str], bool]:
         """The late files still in the old place, and whether there may be ones not seen."""
         listed = {self.pairs[i].source / r for i, r in self._files}
         late, unlisted = [], any(away(p.source) for p in self.pairs)
         try:
-            for pair in _resolve(self._late() if self._late else []):
+            # The listed folders too: a project's old folder is no project once its record went.
+            for pair in [*self.pairs, *_resolve(self._late() if self._late else [])]:
                 files: list[dict] = []
                 for relative in pair.relpaths or ():
                     if _lstat(pair.source / relative) is not None:
@@ -977,7 +1033,7 @@ class Move:
                 late += [str(pair.source / f["rel"]) for f in files]
         except (OSError, MoveRefused):
             unlisted = True
-        return [p for p in late if Path(p) not in listed], unlisted
+        return [p for p in dict.fromkeys(late) if Path(p) not in listed], unlisted
 
     def _note_leftover(self, exc: Exception) -> None:
         if isinstance(exc, LeftoverError):
@@ -993,6 +1049,7 @@ class Move:
             else:
                 self._copy_all(again=again)
             self._stop_if_cancelled()
+            self._check_mounts()
             self._enter_switching()
         except _CancelledError:
             self._give_up("cancelled", None)
@@ -1151,6 +1208,11 @@ class Move:
         while _lstat(folder) is None:
             missing.append(folder)
             folder = folder.parent
+        # What was there when the move began is a disk or a folder of a person's: a disk that
+        # was pulled is not made again as a folder on the system's.
+        anchors = {p.get(f"{end}_anchor") for p in self._journal["pairs"] for end in ENDS}
+        if gone := next((path for path in missing if str(path) in anchors), None):
+            raise MoveRefused(f"{gone} is gone: is its disk connected?")
         for path in reversed(missing):
             self._made.add(str(path))
             self._append({"t": "made", "path": str(path)})
@@ -1304,6 +1366,7 @@ class Move:
     def _undo(self) -> None:
         """Remove what this journal wrote, and put back what it renamed."""
         if self._moving:
+            self._check_mounts()
             self._rename_back()
         away = self._away("target")
         self._set(stranded=sorted([i, r] for i, r in self._claims if i in away))
@@ -1418,6 +1481,13 @@ class Move:
             _flush_drive(self.journal_dir / f"{self.id}.json")
             self._phase("removing", kept=[], left=[])
             if self._journal["mode"] == "copy":
+                table = mounts.mount_table()
+                self._keeps_ctime = {
+                    i
+                    for i, p in enumerate(self.pairs)
+                    if mounts.match_mount(os.path.realpath(p.source), table)["fs_type"]
+                    in _KEEPS_CTIME
+                }
                 self._apply_folder_modes()
                 for key in sorted(self._files):
                     self._remove_one(key)
@@ -1435,6 +1505,12 @@ class Move:
             with contextlib.suppress(OSError):
                 os.chmod(self.pairs[index].target / relative, entry["mode"])
 
+    def _touched(self, index: int, found: os.stat_result, entry: dict) -> bool:
+        """Whether the file may have been written to though its size and time are as they were:
+        only reading it again tells. The time of its last change cannot be set back, where the
+        filesystem keeps one."""
+        return index not in self._keeps_ctime or found.st_ctime_ns != entry.get("ctime_ns")
+
     def _remove_one(self, key: tuple[int, str]) -> None:
         index, relative = key
         entry, pair = self._files[key], self.pairs[index]
@@ -1451,6 +1527,8 @@ class Move:
             entry["size"],
             entry["mtime_ns"],
         ):
+            why = "it changed after it was copied"
+        elif self._touched(index, found, entry) and _hash_from_disk(source) != entry["sha256"]:
             why = "it changed after it was copied"
         elif not _is_file(new) or new.st_size != entry["size"]:
             why = "the new copy is not as it was written"
@@ -1605,17 +1683,25 @@ class Move:
                 os.rmdir(folder)  # only an empty one goes
 
     def _list_left(self) -> None:
-        for pair in self.pairs:
+        """What is in the old place now, under what was moved and under what was made there
+        meanwhile."""
+        late: list[Pair] = []
+        with contextlib.suppress(OSError, MoveRefused):
+            late = _resolve(self._late()) if self._late else []
+        found: dict[str, None] = {}
+        for pair in [*self.pairs, *late]:
             for relative in pair.relpaths if pair.relpaths is not None else ("",):
                 path = pair.source / relative
                 if _lstat(path) is None:
                     continue
                 if not path.is_dir():
-                    self._note("left", str(path))
+                    found[str(path)] = None
                     continue
                 for folder, _, names in os.walk(path):
                     for name in sorted(names):
-                        self._note("left", os.path.join(folder, name))
+                        found[os.path.join(folder, name)] = None
+        for path in found:
+            self._note("left", path)
 
     def _summary(self) -> str:
         journal = self._journal

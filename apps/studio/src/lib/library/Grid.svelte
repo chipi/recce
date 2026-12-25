@@ -107,7 +107,7 @@
       {const on = $derived(!!p && isSelected(lib.selection, keyOf(p)))}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
-        class={['cell', on && 'on', p?.flag === 'rejected' && 'rejected']}
+        class={['cell', on && 'on', p?.flag === 'rejected' && 'rejected', p?.missing_from && 'gone']}
         role="option"
         data-i={i}
         tabindex={i === lib.focus ? 0 : -1}
@@ -163,7 +163,8 @@
   .row { position: absolute; left: 4px; bottom: 4px; right: 4px; display: flex; gap: 3px; flex-wrap: wrap; }
   .why { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); padding: 2px 6px; background: var(--bg-label); color: var(--warn-ink); font-size: var(--fs-xs); text-align: center; overflow-wrap: anywhere; display: none; }
   .why.err { color: var(--error-ink); }
-  .cell:hover .why, .cell:focus-visible .why { display: block; }
+  .cell:hover .why, .cell:focus-visible .why, .cell.gone .why { display: block; }
+  .cell.gone .pic { opacity: .25; filter: grayscale(1); }
   .said { display: block; line-height: 14px; font-size: var(--fs-xs); color: var(--warn-ink); text-align: center; overflow-wrap: anywhere; }
   .name { display: block; height: 20px; line-height: 20px; font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 </style>

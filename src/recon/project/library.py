@@ -21,9 +21,10 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from recon import develop, photo_reason
+from recon.capture_set import sha256_file
 from recon.project import imported, inventory, placement
 from recon.project.layout import LocationError, kind_of
-from recon.project.store import Project, atomic_write, flush
+from recon.project.store import Project, atomic_write, flush, now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
 log = logging.getLogger("recon.project")
@@ -60,6 +61,11 @@ _BAD = (
     " order by i.status = 'rejected', i.role != 'image', i.role desc limit 1)"
 )
 _ATTENTION = f"({_HELD} is not null or {_BAD} is not null)"
+# The folder a photograph's file was on, when that folder was forgotten.
+_GONE = (
+    f"(select substr(i.reason, 8) from inventory i where {_ITS}"  # noqa: S608
+    " and i.role = 'image' and i.status = 'missing' and i.reason like 'was on %' limit 1)"
+)
 _FILE = {"image": "the image", "depth": "the depth map", "confidence": "the confidence map"}
 _WRONG = {"mismatch": "does not match", "missing": "is missing", "rejected": "was refused"}
 _FROM = (
@@ -154,8 +160,10 @@ def _where(filters: dict) -> tuple[str, list]:
     return (" where " + " and ".join(clauses) if clauses else ""), args
 
 
-def _attention(bad: str | None, held: str | None) -> str | None:
+def _attention(bad: str | None, held: str | None, gone: str | None = None) -> str | None:
     """Why a person should look at a photograph: a damaged file before a held one."""
+    if gone is not None:
+        return f"missing: was on {gone}"
     if bad is not None:
         role, _, status = bad.partition(" ")
         return f"{_FILE.get(role, role)} {_WRONG[status]}"
@@ -177,13 +185,15 @@ def _row(r: sqlite3.Row) -> dict:
         "status": r["status"],
         "has_depth": r["depth_file"] is not None,
         "placed": None if r["placed"] is None else bool(r["placed"]),
-        "attention": _attention(r["bad"], r["held"]),
+        "attention": _attention(r["bad"], r["held"], r["gone"]),
+        **({"missing_from": r["gone"]} if r["gone"] else {}),
     }
 
 
 _SELECT = (
     "select p.run, p.id, p.name, p.taken, p.width, p.height, p.format, p.bytes, p.flag,"
-    f" p.depth_file, pl.placed, {_HELD} as held, {_STATUS} as status, {_BAD} as bad"
+    f" p.depth_file, pl.placed, {_HELD} as held, {_STATUS} as status, {_BAD} as bad,"
+    f" {_GONE} as gone"
 )
 
 
@@ -499,9 +509,11 @@ def _entry(
     record = json.loads(row["record"])
     files, size = [], 0
     named = (record.get("file"), row["depth_file"], row["confidence_file"])
+    # A file on a forgotten disk is listed all the same: brought back, it is wanted here.
+    forgot = any(str(i.get("reason") or "").startswith("was on ") for i in items)
     for relative in filter(None, named):
         path = project.stored(run, relative)
-        if path is None or not path.is_file():
+        if path is None or not (path.is_file() or forgot):
             continue
         files.append([f"runs/{run}/{relative}", f"{run}/{relative}"])
         size += _size(path)
@@ -871,20 +883,47 @@ def gather_set_aside(project: Project) -> bool:
     found = [p for p in project.path.glob("runs/*/unreadable/*") if p.is_file()]
     if found and not project.layout.available("originals", write=True):
         return False
+    done = True
     for path in found:
-        there = project.originals_dir(path.parent.parent.name) / "unreadable" / path.name
-        if not there.exists():
-            there.parent.mkdir(parents=True, exist_ok=True)
-            part = there.with_name(there.name + ".part")
-            shutil.copy2(path, part)
-            flush(part)
-            os.replace(part, there)
-            flush(there.parent)
-        if filecmp.cmp(path, there, shallow=False):
-            path.unlink()
-        else:
-            log.warning("%s differs from %s: both are kept", path, there)
-    return True
+        try:
+            _gather(project, path)
+        except OSError:  # a full or unwritable disk: the project opens, the file stays
+            log.warning("%s cannot be taken to the photographs", path, exc_info=True)
+            done = False
+    return done
+
+
+def _gather(project: Project, path: Path) -> None:
+    run = path.parent.parent.name
+    there = project.originals_dir(run) / "unreadable" / path.name
+    differs = there.exists() and not filecmp.cmp(path, there, shallow=False)
+    if differs:
+        there = there.with_name(f"{path.stem}-{sha256_file(path)[:8]}{path.suffix}")
+    if not there.exists():
+        there.parent.mkdir(parents=True, exist_ok=True)
+        part = there.with_name(there.name + ".part")
+        shutil.copy2(path, part)
+        flush(part)
+        os.replace(part, there)
+        flush(there.parent)
+    if not filecmp.cmp(path, there, shallow=False):
+        log.warning("%s differs from %s: both are kept", path, there)
+        return
+    if differs:
+        _list_set_aside(project, run, there, path.name)
+    path.unlink()
+
+
+def _list_set_aside(project: Project, run: str, path: Path, name: str) -> None:
+    relative = f"unreadable/{path.name}"
+    with project.db(durable_commit=True) as conn:
+        conn.execute("delete from set_aside where run_id = ? and file = ?", (run, relative))
+        conn.execute(
+            "insert into set_aside (run_id, file, name, sha256, bytes, reason, owner, at)"
+            " values (?, ?, ?, ?, ?, ?, ?, ?)",
+            (run, relative, name, sha256_file(path), path.stat().st_size,
+             "another file of this name was already set aside", None, now_iso()),
+        )  # fmt: skip
 
 
 def repair(project: Project) -> bool:

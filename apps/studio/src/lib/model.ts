@@ -15,14 +15,14 @@ export const isConfirmed = (c: Camera) => c.confirmed ?? c.registered;
 
 /** Each kind asks for a different thing on site, so pins and cards are coloured by kind. */
 export const GAP_KINDS: Record<string, string> = {
-  not_seen: 'Not seen yet: go there',
-  no_depth: 'No depth back: glass, dark or glossy',
-  few_photos: 'Seen by one photo only',
-  grazing: 'Seen only at a steep angle',
-  far: 'Seen only from far away',
-  pose_disagreement: 'Photos and tracking disagree',
-  photo_not_joined: 'Photo did not join',
-  thin_angle: 'Seen from too narrow an angle'
+  not_seen: 'Hidden side',
+  no_depth: 'Shiny spot',
+  few_photos: 'Few photos',
+  grazing: 'Slanted view',
+  far: 'Too far',
+  pose_disagreement: 'Misplaced',
+  photo_not_joined: 'Not used',
+  thin_angle: 'One side'
 };
 
 export const gapLabel = (kind: string) => GAP_KINDS[kind] ?? kind.replaceAll('_', ' ');

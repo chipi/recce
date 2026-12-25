@@ -146,6 +146,11 @@ final class SendCoordinator: ObservableObject {
         return (kept.count, kept.reduce(0) { $0 + store.bytes(of: $1) })
     }
 
+    func keptVideos(projectID: String) -> (count: Int, bytes: Int64) {
+        let kept = store.copies().filter { $0.projectID == projectID && !isSendingCopy($0) }
+        return (kept.count, kept.reduce(0) { $0 + store.bytes(of: $1) })
+    }
+
     func deleteKeptVideos() {
         store.removeCopies { !isSendingCopy($0) }
     }

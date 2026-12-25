@@ -1,6 +1,6 @@
 // What Settings' storage rows and the move dialog compute (ADR-0004, ADR-0006), as plain
 // functions tested under node.
-import type { Disk, Location, LocationKind, Move, MoveCheck, StagingItem } from './api.ts';
+import type { BroughtBack, Disk, Forgotten, Location, LocationKind, Move, MoveCheck, Returned, StagingItem } from './api.ts';
 import { request } from './api.ts';
 import { formatBytes } from './catalogs.ts';
 
@@ -27,8 +27,9 @@ function stateText(row: Location): string {
   return row.state === 'read_only' ? `${disk}, read only` : disk;
 }
 
-export function actionFor(row: Location): 'change' | 'confirm' | null {
+export function actionFor(row: Location, kind?: LocationKind): 'change' | 'confirm' | 'forget' | null {
   if (row.state === 'moved') return 'confirm';
+  if (row.state === 'missing' && kind && kind !== 'catalog') return 'forget';
   return row.state === 'ok' ? 'change' : null;
 }
 
@@ -122,7 +123,73 @@ const STAGED: Record<StagingItem['kind'], string> = {
 /** What "Clear" may remove: an unfinished import is finished, never cleared. */
 export const clearable = (items: StagingItem[]) => items.filter((i) => i.kind !== 'pending');
 
-export const stagingText = (item: StagingItem) => STAGED[item.kind];
+export const stagingText = (item: StagingItem) =>
+  item.expired ? `${STAGED[item.kind]}: expired, idle ${many(item.idle_days ?? 0, 'day')}` : STAGED[item.kind];
+
+export const expired = (items: StagingItem[]) => items.filter((i) => i.expired);
+
+export function clearExpiredText(items: StagingItem[]): string {
+  const old = expired(items);
+  return `Clear expired (${old.length}, ${formatBytes(old.reduce((sum, i) => sum + i.bytes, 0))})`;
+}
+
+// A folder whose disk is gone for good.
+
+/** What stops being available, in sentences. */
+export function forgetText(f: Forgotten): string[] {
+  const on = `on ${f.path}`;
+  const back = 'If the disk returns, this page offers to bring them back.';
+  if (f.kind === 'originals') {
+    if (!f.files) return [`The catalog knows of no photograph ${on}. New captures and imports are kept inside each project.`];
+    return [
+      `${many(f.photographs, 'photograph')} ${on} can no longer be opened, developed or used by a full pass (${many(f.files, 'file')} in all, any depth maps and videos included).`,
+      'Their entries stay in the Library, marked missing. Adding the same photographs again from a card repairs them; depth maps are not on a card.',
+      `New captures and imports are kept inside each project. ${back}`
+    ];
+  }
+  if (f.kind === 'results') {
+    return [
+      f.reconstructions
+        ? `${many(f.reconstructions, 'reconstruction')} ${on} are listed as lost: no model, report or export of them can be opened.`
+        : `The catalog knows of no reconstruction ${on}.`,
+      `A new pass can be made, and is kept inside the project. ${back}`
+    ];
+  }
+  const staged = `${many(f.files, 'file')} of unfinished imports were staged ${on}. They cannot be imported until the disk returns and they are brought back.`;
+  return [
+    'Previews, thumbnails and developed copies are made again: nothing of them is lost.',
+    ...(f.files ? [staged] : []),
+    'Uploads that never finished and old exports there are not brought back.'
+  ];
+}
+
+/** A project's reconstructions that went with a forgotten folder, a line per folder. */
+export function lostText(lost: { kind: string; was_on: string }[]): string[] {
+  const by = new Map<string, number>();
+  for (const l of lost) by.set(l.was_on, (by.get(l.was_on) ?? 0) + 1);
+  return [...by].map(([path, n]) => `${many(n, 'reconstruction')} lost with ${path}`);
+}
+
+export function returnedText(r: Returned): string {
+  const held = `Files of this catalog on ${r.path}, from before it was forgotten: ${many(r.files, 'file')}, ${formatBytes(r.bytes)}`;
+  return r.differ ? `${held}. ${many(r.differ, 'file')} here differ and are left as they are` : held;
+}
+
+export function broughtText(b: BroughtBack): string {
+  const out = [`Copied ${many(b.copied, 'file')}, ${formatBytes(b.bytes)}.`];
+  if (b.differs.length) out.push(`Not copied, a different file is there: ${b.differs.join(', ')}.`);
+  if (b.failed.length) out.push(`Not copied, unreadable or changed on that disk: ${b.failed.join(', ')}.`);
+  return out.join(' ');
+}
+
+export const asksToGiveUp = (refusal: string) => refusal.includes('confirm giving it up');
+
+/** How often the move dialog asks again, in its 700 ms turns: a move that stands still may get its
+ * disk back, and with it other buttons. */
+export function pollEvery(move: Move): number | null {
+  if (isOver(move)) return null;
+  return move.running ? 1 : 5;
+}
 
 export function newFolderError(name: string): string {
   const n = name.trim();
@@ -212,6 +279,7 @@ export const stuck = {
   oldCopies: (catalog: string) => request<{ items: OldCopies[] }>(`/catalogs/${id(catalog)}/old-copies`),
   removeOld: (move: string, confirm: string) =>
     post<{ removed: number; bytes: number; kept: number }>(`/moves/${id(move)}/old-copies/remove`, { confirm }),
-  keepOld: (move: string) => post<unknown>(`/moves/${id(move)}/old-copies/keep`),
+  /** One line of the move: the other stays listed. */
+  keepOld: (move: string, cause: OldCopies['cause']) => post<unknown>(`/moves/${id(move)}/old-copies/keep`, { cause }),
   removeLeftover: (catalog: string, path: string, confirm: string) => post<unknown>(`/catalogs/${id(catalog)}/leftover`, { path, confirm })
 };

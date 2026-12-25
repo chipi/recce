@@ -40,7 +40,7 @@ from PIL import Image, ImageOps
 from recon import develop, limits, pointcloud
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
-from recon.service import pass_cameras, renditions
+from recon.service import pass_cameras, phone_copies, renditions
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
@@ -934,6 +934,7 @@ def _store_outputs(
         _json_bytes(datasheet) if described else datasheet_bytes
     )
     project.set_reconstruction_status(rec_id, "done")
+    phone_copies.after_pass(project, folder, datasheet)
     if job_id is not None:
         with project.db() as conn:
             omitted = inventory.counts(inventory.items(conn, ("job",), job_id))["omitted"]

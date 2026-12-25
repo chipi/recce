@@ -5,7 +5,7 @@
   import { defaultPath, diskText, formatBytes, reason, stillMeasuring, usedShare } from './catalogs.ts';
   import MoveDialog from './MoveDialog.svelte';
   import StorageRows from './StorageRows.svelte';
-  import { moveMark } from './storage.ts';
+  import { asksToGiveUp, moveMark } from './storage.ts';
   import { catalogs, loadCatalogs, openCatalog } from './catalogs.svelte.ts';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -31,7 +31,7 @@
   let path = $state('');
   let createError = $state('');
   let creating = $state(false);
-  let dialog = $state<{ kind: 'rename' | 'remove' | 'delete'; c: Catalog; value: string; error: string; busy: boolean } | null>(null);
+  let dialog = $state<{ kind: 'rename' | 'remove' | 'delete'; c: Catalog; value: string; error: string; busy: boolean; giveUp?: boolean } | null>(null);
 
   const list = $derived(catalogs.view?.catalogs ?? []);
   // Figures of the catalog that was open before are not shown under the new one.
@@ -115,11 +115,13 @@
     d.error = '';
     try {
       if (d.kind === 'rename') await api.renameCatalog(d.c.id, d.value.trim());
-      else await api.removeCatalog(d.c.id, d.kind === 'delete' ? d.value : undefined);
+      else await api.removeCatalog(d.c.id, d.kind === 'delete' ? d.value : undefined, d.giveUp);
       dialog = null;
       await refresh();
     } catch (err) {
       d.error = reason(err);
+      // A half-finished move is given up only at a second press, after the reason is read.
+      d.giveUp = d.kind === 'remove' && asksToGiveUp(d.error);
       d.busy = false;
     }
   }
@@ -251,7 +253,7 @@
       <div class="acts end">
         <button class="btn" type="button" onclick={() => (dialog = null)}>Cancel</button>
         <button class={['btn', dialog.kind === 'delete' ? 'danger' : 'primary']} type="submit" disabled={blocked}>
-          {dialog.kind === 'rename' ? 'Rename' : dialog.kind === 'remove' ? 'Remove' : 'Delete the files'}
+          {dialog.kind === 'rename' ? 'Rename' : dialog.kind === 'remove' ? (dialog.giveUp ? 'Give up the move and remove' : 'Remove') : 'Delete the files'}
         </button>
       </div>
     </form>

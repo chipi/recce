@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from recon import limits
-from recon.project import layout, mounts
+from recon.project import forgotten, layout, mounts
 from recon.service import home, pending
 from recon.service.home import Catalog, Catalogs
 from recon.service.moving import CATALOG, MoveError, Moves
@@ -79,6 +80,15 @@ class ConfirmBody(BaseModel):
     confirm: str
 
 
+class KeepBody(BaseModel):
+    cause: str | None = None
+
+
+class ForgetBody(BaseModel):
+    confirm: str = ""
+    check: bool = False
+
+
 class LeftoverBody(BaseModel):
     path: str
     confirm: str
@@ -96,6 +106,8 @@ def move_errors() -> Iterator[None]:
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(422, f"{exc.filename}: {exc.strerror}") from exc
+    except sqlite3.OperationalError as exc:  # a full or read-only disk under a database
+        raise HTTPException(409, f"a database of the catalog cannot be written: {exc}") from exc
 
 
 def start_move(moves: Moves, catalog_id: str, kind: str, to: Target | None, check: bool):
@@ -223,13 +235,20 @@ def abandoned(catalog: Path, studio: Staging) -> list[dict]:
             newest = _newest(path) if there else time.time()
             at = datetime.fromtimestamp(newest, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             size = home._size(path) if there else 0
-            out.append(
-                {"id": item, "kind": kind, "name": path.name, "bytes": size, "at": at}
-                | {"path": path}
-            )
+            row = {"id": item, "kind": kind, "name": path.name, "bytes": size, "at": at}
+            idle = time.time() - newest
+            if kind == "upload" and idle > limits.UPLOAD_EXPIRY_S:
+                row |= {"expired": True, "idle_days": int(idle // 86400)}
+            out.append(row | {"path": path})
         except OSError:  # gone since it was listed
             continue
-    return out
+    return sorted(out, key=lambda i: not i.get("expired"))
+
+
+def forgotten_view(catalog: Path, moves: Moves) -> list[dict]:
+    if not catalog.is_dir() or not forgotten.waiting(catalog):
+        return []
+    return forgotten.returned(catalog, moves.projects_of(catalog))
 
 
 def staging_view(catalog: Path, studio: Staging) -> dict:
@@ -249,6 +268,7 @@ def clear(catalog: Path, studio: Staging, ids: list[str]) -> dict:
                 continue
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
+                pending.forget_sender(path)
             else:
                 path.unlink()
             removed, size = removed + 1, size + item["bytes"]
@@ -288,6 +308,30 @@ def add_routes(  # noqa: C901 - a route table
                 raise HTTPException(409, "confirm with the old path as it is shown")
             layout.adopt(catalog.path, kind)
             return location_rows(catalog, None)[kind]
+
+    @router.post("/catalogs/{catalog_id}/locations/{kind}/forget", dependencies=owner)
+    def location_forget(catalog_id: str, kind: str, body: ForgetBody) -> dict:
+        with move_errors():
+            return moves.forget_location(catalog_id, kind, body.confirm, body.check)
+
+    @router.post("/catalogs/{catalog_id}/forgotten/{entry}/bring-back", dependencies=owner)
+    def forgotten_bring_back(catalog_id: str, entry: str) -> dict:
+        with move_errors(), moves.returning(catalog_id) as folder:
+            try:
+                return forgotten.bring_back(folder, entry, moves.projects_of(folder))
+            except KeyError:
+                raise HTTPException(404, "there is nothing to bring back from there") from None
+            except forgotten.NoRoomError as exc:
+                raise HTTPException(507, str(exc)) from exc
+
+    @router.post("/catalogs/{catalog_id}/forgotten/{entry}/leave", dependencies=owner)
+    def forgotten_leave(catalog_id: str, entry: str) -> dict:
+        with move_errors(), moves.returning(catalog_id) as folder:
+            try:
+                forgotten.leave(folder, entry)
+            except KeyError:
+                raise HTTPException(404, "there is nothing forgotten by that name") from None
+            return {"left": entry}
 
     @router.get("/catalogs/{catalog_id}/delete-preview", dependencies=owner)
     def delete_preview(catalog_id: str) -> dict:
@@ -334,9 +378,9 @@ def add_routes(  # noqa: C901 - a route table
             return moves.remove_old_copies(move_id, body.confirm)
 
     @router.post("/moves/{move_id}/old-copies/keep", dependencies=owner)
-    def old_copies_keep(move_id: str) -> dict:
+    def old_copies_keep(move_id: str, body: KeepBody | None = None) -> dict:
         with move_errors():
-            moves.keep_old_copies(move_id)
+            moves.keep_old_copies(move_id, body.cause if body else None)
             return {"kept": move_id}
 
     @router.post("/catalogs/{catalog_id}/leftover", dependencies=owner)
@@ -377,6 +421,7 @@ __all__ = [
     "CatalogPatch",
     "Staging",
     "add_routes",
+    "forgotten_view",
     "location_rows",
     "move_errors",
     "staging_view",

@@ -55,11 +55,14 @@ class Stop:
 
     def __init__(self) -> None:
         self.release, self.reached, self.armed = threading.Event(), threading.Event(), True
+        # An import left running by an earlier test is not the one a test waits for.
+        self.before, self.frozen = set(threading.enumerate()), None
 
     def here(self) -> None:
-        if not self.armed or self.release.is_set():
+        thread = threading.current_thread()
+        if not self.armed or self.release.is_set() or thread in self.before:
             return
-        self.armed = False
+        self.armed, self.frozen = False, thread
         self.reached.set()
         self.release.wait(60)
         raise SystemExit
@@ -90,6 +93,9 @@ def stop(monkeypatch):
     yield at
     for point in made:
         point.release.set()
+    for point in made:  # nothing of this test runs on into the next
+        if point.frozen is not None and point.frozen.name.startswith("import-"):
+            point.frozen.join(10)
 
 
 @contextlib.contextmanager
@@ -801,3 +807,87 @@ def test_a_worker_whose_folder_went_is_started_again(tmp_path, no_tmpdir):
     assert decode.call(importing.read_header, path)
     [second] = (tmp_path / "scratch").iterdir()
     assert second.name != first.name
+
+
+# shutting down while an import runs (found through a test that saw another test's import)
+
+
+def import_threads() -> set[threading.Thread]:
+    return {t for t in threading.enumerate() if t.name.startswith("import-")}
+
+
+def slow_store(monkeypatch, seconds: float) -> None:
+    real = app_mod.store_upload
+
+    def store(*args, **kw):
+        time.sleep(seconds)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(app_mod, "store_upload", store)
+
+
+def test_a_studio_that_shuts_down_lets_its_import_finish(tmp_path, monkeypatch):
+    slow_store(monkeypatch, 0.5)
+    before = import_threads()
+    app = make_app(tmp_path)
+    with TestClient(app, headers=AUTH) as client:
+        project = new_project(client)
+        send_all(client, project, {"a.jpg": shot(1), "b.jpg": shot(2)})
+    assert not import_threads() - before, "still importing after the shutdown"
+    assert stored(app, project) == {sha(shot(1)), sha(shot(2))}
+
+
+def test_a_shutdown_that_cannot_wait_keeps_the_catalog_its_own(tmp_path, stop, monkeypatch):
+    monkeypatch.setattr(app_mod, "SHUTDOWN_WAIT_S", 0.2, raising=False)
+    point = stop(app_mod, "store_upload")
+    first = make_app(tmp_path)
+    with TestClient(first, headers=AUTH) as client:
+        project = new_project(client)
+        send_all(client, project, {"a.jpg": shot(1)})
+        point.wait()
+    # Its import is still running: another Studio must not take the same record up.
+    second = make_app(tmp_path)
+    with TestClient(second, headers=AUTH):
+        time.sleep(0.5)
+        assert stored(second, project) == set()
+    point.release.set()
+
+
+def test_a_shutdown_starts_no_further_import(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_mod, "SHUTDOWN_WAIT_S", 10.0, raising=False)
+    slow_store(monkeypatch, 1.5)
+    app = make_app(tmp_path)
+    with TestClient(app, headers=AUTH) as client:
+        project = new_project(client)
+        send_all(client, project, {"a.jpg": shot(1)})
+        held = app.state.store.get(project)
+        [record] = pending.of_project(held)
+        other = json.loads(json.dumps(record))
+        other["id"], other["staging"] = "upl-zzzzzz", ".uploads/upl-zzzzzz"
+        other["runs"][0].update(run_id=None, made=False)
+        folder = held.catalog_layout.where(".uploads/upl-zzzzzz")
+        folder.mkdir()
+        for entry in other["files"]:
+            (folder / entry["file"]).write_bytes(shot(2))
+            entry["sha256"], entry["bytes"] = sha(shot(2)), len(shot(2))
+        pending.save(held, other)
+    time.sleep(5)  # long enough for a second import, had one begun
+    assert sha(shot(2)) not in stored(app, project), "begun after the shutdown"
+    assert [r["id"] for r in pending.of_project(held)] == ["upl-zzzzzz"]
+
+
+def test_a_stop_is_not_tripped_by_an_import_left_from_elsewhere(monkeypatch, stop):
+    called = threading.Event()
+
+    class Owner:
+        @staticmethod
+        def call():
+            called.set()
+
+    go = threading.Event()
+    left_over_thread = threading.Thread(target=lambda: (go.wait(5), Owner.call()), daemon=True)
+    left_over_thread.start()
+    point = stop(Owner, "call")
+    go.set()
+    left_over_thread.join(5)
+    assert called.is_set() and not point.reached.is_set()

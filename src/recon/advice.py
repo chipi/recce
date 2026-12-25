@@ -20,55 +20,199 @@ MIN_RUN = 3
 # The middle half of the camera heights within this: the capture stayed at one height.
 ONE_HEIGHT_IQR_M = 0.3
 
-_PHRASES = {
+# The next capture of each kind, in a title: "3 things to do differently on your next dive".
+_NEXT = {"phone": "walk", "drone": "flight", "diver": "dive", "camera": "shoot"}
+
+# finding -> kind -> (short, title, do, why). `short` is the line for a narrow strip; `title` says
+# what to do; `do` how; `why` what goes wrong in the result otherwise. A kind a finding says
+# nothing to is left out of it.
+_WORDS = {
     "unmatched": {
-        "phone": "Walk that stretch again slowly, keeping something with texture in view (an edge,"
-        " an object, a picture); add light if it was dark.",
-        "drone": "Fly that stretch again slower or lower, with more overlap between frames.",
-        "diver": "Swim that stretch again slower and closer to the subject, strobes on, so each"
-        " frame holds texture.",
-        "camera": "Shoot that stretch again with smaller steps, keeping texture in frame, and a"
-        " faster shutter against blur.",
+        "phone": (
+            "Walk that stretch again, slowly",
+            "Retake {photos}: they fit nowhere",
+            "Walk that stretch again slowly, with an edge, an object or a picture in view. Add"
+            " light if it was dark.",
+            "Blank, dark or blurred shots may add nothing to the model.",
+        ),
+        "drone": (
+            "Fly that stretch again, lower",
+            "Retake {photos}: they fit nowhere",
+            "Fly that stretch again, slower or lower, so each frame overlaps the next more.",
+            "Frames with nothing to tell them apart may add nothing to the model.",
+        ),
+        "diver": (
+            "Swim that stretch again, closer",
+            "Retake {photos}: they fit nowhere",
+            "Swim that stretch again, slower and closer, strobes on, with detail in every frame.",
+            "Open water, darkness and blur may add nothing to the model.",
+        ),
+        "camera": (
+            "Shoot that stretch again, slowly",
+            "Retake {photos}: they fit nowhere",
+            "Shoot that stretch again in smaller steps, with detail in frame and a faster shutter"
+            " against blur.",
+            "Blank, dark or blurred shots may add nothing to the model.",
+        ),
     },
     "overlap": {
-        "phone": "Turn and walk more slowly: each frame should share about two thirds with the"
-        " one before.",
-        "drone": "Raise the overlap: about 80% along the flight line and 70% between lines.",
-        "diver": "Slow the kicks: each frame should share about two thirds with the one before.",
-        "camera": "Take smaller steps between shots: about two thirds overlap.",
+        kind: (
+            short,
+            "Overlap more: {photos} fit poorly",
+            do,
+            "Parts that only these photos show can come out wrong.",
+        )
+        for kind, short, do in (
+            (
+                "phone",
+                "Turn and walk more slowly",
+                "Turn and walk slowly, so each photo shows about two thirds of the one before.",
+            ),
+            (
+                "drone",
+                "Fly with more overlap",
+                "Overlap frames by about 80% along the flight line and 70% between lines.",
+            ),
+            (
+                "diver",
+                "Slow your fin kicks",
+                "Slow the kicks, so each frame shows about two thirds of the one before.",
+            ),
+            (
+                "camera",
+                "Take smaller steps",
+                "Take smaller steps, so each photo shows about two thirds of the one before.",
+            ),
+        )
     },
     "height": {
-        "phone": "Walk it again at a second height: once at knee height, once with the phone"
-        " above your head, tilted down.",
-        "drone": "Fly a second pass at another altitude, or an oblique ring around tall objects.",
-        "diver": "Add a pass at another depth along the subject, or a ring around it.",
-        "camera": "Shoot a second round from another height.",
+        kind: (short, title, do, "Tops and undersides will have holes or look blurred.")
+        for kind, short, title, do in (
+            (
+                "phone",
+                "Shoot again, lower and higher",
+                "Go round again, lower and higher",
+                "Walk it again at knee height, and again with the phone above your head, tilted"
+                " down.",
+            ),
+            (
+                "drone",
+                "Fly again at another height",
+                "Fly a second pass at another height",
+                "Fly a second pass higher or lower, or ring tall objects with the camera angled.",
+            ),
+            (
+                "diver",
+                "Swim again at another depth",
+                "Swim a second pass at another depth",
+                "Swim a second pass higher or lower along the subject, or circle it.",
+            ),
+            (
+                "camera",
+                "Shoot again from another height",
+                "Shoot a second round higher or lower",
+                "Go round the subject once more, from higher or lower than the first time.",
+            ),
+        )
     },
     "edges": {
-        "phone": "Point the phone past the open edges from within 2 m, so the surface continues.",
-        "drone": "Extend the flight past the edges of the area, by a line or two.",
-        "diver": "Extend the passes past the edges of the subject.",
-        "camera": "Shoot past the open edges, from close enough to see what lies beyond.",
+        kind: (short, title, do, "What is hidden there will be a hole in the model.")
+        for kind, short, title, do in (
+            (
+                "phone",
+                "Shoot behind things, up close",
+                "Look behind things: {places} with a hidden side",
+                "Go round to the far side of each and shoot it from within 2 m.",
+            ),
+            (
+                "drone",
+                "Fly past the edges of the area",
+                "Fly wider: {places} with a hidden side",
+                "Fly a line or two past the edges of the area.",
+            ),
+            (
+                "diver",
+                "Swim past the subject's edges",
+                "Swim round: {places} with a hidden side",
+                "Carry each pass past the edges of the subject and round its far side.",
+            ),
+            (
+                "camera",
+                "Shoot behind things, up close",
+                "Look behind things: {places} with a hidden side",
+                "Go round to the far side of each and shoot it from close up.",
+            ),
+        )
     },
     "far": {
-        "phone": "Move closer to parts seen only from afar: within 2 m.",
-        "drone": "Fly lower over parts seen only from high up.",
-        "diver": "Get closer: water swallows colour and detail within a few metres.",
-        "camera": "Move closer to parts seen only from afar.",
+        "phone": (
+            "Get closer: within 2 m",
+            "Get closer: {places} shot from too far",
+            "Move within 2 m of them and take 2 photos of each.",
+            "These will look blurred and rough.",
+        ),
+        "drone": (
+            "Fly lower",
+            "Fly lower: {places} shot from too high",
+            "Fly a second, lower pass over them.",
+            "These will look blurred and rough.",
+        ),
+        "diver": (
+            "Get closer to the subject",
+            "Swim closer: {places} shot from too far",
+            "Swim closer and take 2 frames of each.",
+            "Further off, water takes the colour and the detail.",
+        ),
+        "camera": (
+            "Move closer",
+            "Get closer: {places} shot from too far",
+            "Move closer and take 2 photos of each.",
+            "These will look blurred and rough.",
+        ),
     },
     "few": {
-        "phone": "Give parts seen once a second look, a step to either side.",
-        "drone": "Add a crossing line over parts seen in one line only.",
-        "diver": "Pass parts seen once a second time, from the side.",
-        "camera": "Shoot parts seen once again, a step to either side.",
+        kind: (short, title, do, "With one photo only, these can come out wrong.")
+        for kind, short, title, do in (
+            (
+                "phone",
+                "Shoot twice, a step apart",
+                "Shoot twice: {places} in one photo only",
+                "Take a second photo of each, from a step to either side.",
+            ),
+            (
+                "drone",
+                "Add a crossing flight line",
+                "Fly across: {places} in one photo only",
+                "Fly a line across the first ones.",
+            ),
+            (
+                "diver",
+                "Make a second pass from the side",
+                "Pass again: {places} in one photo only",
+                "Pass each a second time, a fin kick to either side.",
+            ),
+            (
+                "camera",
+                "Shoot twice, a step apart",
+                "Shoot twice: {places} in one photo only",
+                "Take a second photo of each, from a step to either side.",
+            ),
+        )
     },
+    # Only a phone and a drone record where each photograph was taken.
     "tracking": {
-        "phone": "Move steadily and keep the camera uncovered: the phone's tracking slipped on"
-        " some frames.",
-        "drone": "Check the GPS and IMU lock before the flight: some positions disagree with the"
-        " images.",
-        "diver": "",
-        "camera": "",
+        "phone": (
+            "Hold steady, keep the lens clear",
+            "Move steadily: {photos} may be misplaced",
+            "Walk that stretch again slowly, with your fingers off the lens.",
+            "Edges there can come out doubled or blurred.",
+        ),
+        "drone": (
+            "Wait for GPS lock first",
+            "Check GPS lock: {photos} may be misplaced",
+            "Check the GPS and IMU lock before the next flight, then fly that stretch again.",
+            "Edges there can come out doubled or blurred.",
+        ),
     },
 }
 
@@ -96,8 +240,12 @@ def guess_kind(snapshot: dict) -> str:
     return "camera"
 
 
-# Each finding: (id, priority, title, why, evidence), before the kind's own wording is added.
-Finding = tuple[str, int, str, str, dict]
+# Each finding: (id, priority, what its title names, evidence), before the kind's words are added.
+Finding = tuple[str, int, dict[str, str], dict]
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 def _from_photographs(cams: list[dict], held: list[dict]) -> list[Finding]:
@@ -107,24 +255,17 @@ def _from_photographs(cams: list[dict], held: list[dict]) -> list[Finding]:
     runs = _runs([n for h in unmatched if (n := _number(h["photo_id"])) is not None])
     if runs:
         spans = ", ".join(f"{a} to {b}" for a, b in runs[:5])
-        out.append(("unmatched", 1, f"Photographs {spans} matched nothing",
-                    "Blank surfaces, darkness and blur give the matcher nothing to hold; those"
-                    " frames add nothing to the model.",
-                    {"runs": [list(r) for r in runs], "photos": len(unmatched)}))  # fmt: skip
+        evidence = {"runs": [list(r) for r in runs], "photos": len(unmatched)}
+        out.append(("unmatched", 1, {"photos": f"photos {spans}"}, evidence))
     few = sum(1 for h in held if h.get("reason") == "too_few_tracks")
     if few / total > 0.15:
-        out.append(("overlap", 2, f"{few} of {total} photographs share too little with the others",
-                    "A photograph needs several points in common with its neighbours to be"
-                    " placed and checked.",
-                    {"photos": few, "share": round(few / total, 2)}))  # fmt: skip
+        named = {"photos": f"{few} of {total} photos"}
+        out.append(("overlap", 2, named, {"photos": few, "share": round(few / total, 2)}))
     heights = [c["position"]["z"] for c in cams if c.get("position")]
     if len(heights) >= 8:
         q = statistics.quantiles(heights, n=4)
         if q[2] - q[0] < ONE_HEIGHT_IQR_M:
-            out.append(("height", 2, "The capture stayed at about one height",
-                        "Seen from one height, tops and undersides are missing, and a splat is"
-                        " sharp only near where the camera stood.",
-                        {"middle_half_m": round(q[2] - q[0], 2)}))  # fmt: skip
+            out.append(("height", 2, {}, {"middle_half_m": round(q[2] - q[0], 2)}))
     return out
 
 
@@ -136,28 +277,24 @@ def gap_counts(gaps: dict) -> dict[str, int]:
     return counts
 
 
-# Gap kind -> (advice id, priority, at least this many to report, title, why)
+# Gap kind -> (advice id, priority, at least this many to report)
 _GAP_RULES = {
-    "not_seen": ("edges", 2, 10, "{n} places where the surface stops",
-                 "Nothing looked past those edges from near enough."),
-    "far": ("far", 3, 5, "{n} parts seen only from far away",
-            "Depth and detail fall off with distance."),
-    "few_photos": ("few", 3, 5, "{n} parts seen by one photograph only",
-                   "A part seen once cannot be checked."),
-}  # fmt: skip
+    "not_seen": ("edges", 2, 10),
+    "far": ("far", 3, 5),
+    "few_photos": ("few", 3, 5),
+}
 
 
 def _from_gaps(counts: dict[str, int], cams: list[dict], held: list[dict]) -> list[Finding]:
     out: list[Finding] = []
-    for kind_, (key, priority, least, title, why) in _GAP_RULES.items():
+    for kind_, (key, priority, least) in _GAP_RULES.items():
         n = counts.get(kind_, 0)
         if n >= least:
-            out.append((key, priority, title.format(n=n), why, {"gaps": n}))
+            out.append((key, priority, {"places": _count(n, "place", "places")}, {"gaps": n}))
     disagree = sum(1 for h in held if h.get("reason") == "disagrees_with_device")
     if disagree / max(len(cams), 1) > 0.03 or counts.get("pose_disagreement", 0) >= 3:
-        out.append(("tracking", 2, f"{disagree} photographs disagree with the device's position",
-                    "The device's position and the images do not agree there; those frames are"
-                    " held.", {"photos": disagree}))  # fmt: skip
+        named = {"photos": _count(disagree, "photo", "photos")}
+        out.append(("tracking", 2, named, {"photos": disagree}))
     return out
 
 
@@ -167,16 +304,27 @@ def advise(snapshot: dict, gaps: dict, kind: str | None = None) -> dict:
     held = snapshot.get("held") or []
     counts = gap_counts(gaps)
     findings = _from_photographs(cams, held) + _from_gaps(counts, cams, held)
-    items = [
-        {"id": key, "priority": prio, "title": title, "do": _PHRASES[key][kind], "why": why,
-         "evidence": evidence}
-        for key, prio, title, why, evidence in findings
-        if _PHRASES[key][kind]
-    ]  # fmt: skip
+    items = []
+    for key, prio, named, evidence in findings:
+        if kind not in _WORDS[key]:
+            continue
+        short, title, do, why = _WORDS[key][kind]
+        items.append(
+            {
+                "id": key,
+                "priority": prio,
+                "short": short,
+                "title": title.format(**named),
+                "do": do,
+                "why": why,
+                "evidence": evidence,
+            }
+        )
     items.sort(key=lambda i: i["priority"])
+    things = _count(len(items), "thing", "things")
     summary = (
-        f"{len(items)} things to change in the next {kind} capture; the first matters most."
+        f"{things} to do differently on your next {_NEXT[kind]}. Start with the first."
         if items
-        else "Nothing to change: the capture covers what was in view."
+        else "Nothing to change: what you photographed is covered."
     )
     return {"kind": kind, "summary": summary, "items": items, "photos": len(cams)}

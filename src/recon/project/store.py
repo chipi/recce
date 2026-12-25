@@ -753,6 +753,8 @@ class Project:
         if status:
             sql += " and status = ?"
             args.append(status)
+        else:
+            sql += " and status is not 'lost'"
         with self.db() as conn:
             row = conn.execute(sql + " order by rowid desc limit 1", args).fetchone()
         if row is None:

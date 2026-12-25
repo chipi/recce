@@ -1,8 +1,8 @@
 <script lang="ts">
   // A catalog's four locations and the staging nothing came of (ADR-0006).
-  import { api, type Location, type LocationKind, type StorageView } from './api.ts';
+  import { api, type Forgotten, type Location, type LocationKind, type Returned, type StorageView } from './api.ts';
   import { formatBytes, reason, usedShare } from './catalogs.ts';
-  import { actionFor, clearable, KINDS, roomText, stagingText, totalText, whereText } from './storage.ts';
+  import { actionFor, broughtText, clearable, clearExpiredText, expired, forgetText, KINDS, kindLabel, returnedText, roomText, stagingText, totalText, whereText } from './storage.ts';
   import Icon from './Icon.svelte';
   import OldCopies from './OldCopies.svelte';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
@@ -27,7 +27,15 @@
   const icons = { catalog: Archive, originals: Images, results: Cube, caches: Lightning };
   const catalog = $derived(storage.catalog);
   const items = $derived(catalog.staging?.items ?? []);
-  let confirming = $state<{ kind: 'adopt'; row: Location; of: LocationKind } | { kind: 'clear'; ids: string[] } | null>(null);
+  const returned = $derived(catalog.forgotten ?? []);
+  let confirming = $state<
+    | { kind: 'adopt'; row: Location; of: LocationKind }
+    | { kind: 'clear'; ids: string[] }
+    | { kind: 'forget'; of: LocationKind; said: Forgotten }
+    | null
+  >(null);
+  let typed = $state('');
+  let told = $state('');
   let error = $state('');
   let busy = $state(false);
 
@@ -44,6 +52,31 @@
     }
   }
 
+  async function askForget(of: LocationKind) {
+    error = '';
+    typed = '';
+    try {
+      confirming = { kind: 'forget', of, said: await api.forgetCheck(catalog.id, of) };
+    } catch (e) {
+      error = reason(e);
+    }
+  }
+
+  async function takeBack(r: Returned, leave = false) {
+    busy = true;
+    error = '';
+    told = '';
+    try {
+      if (leave) await api.leaveForgotten(catalog.id, r.id);
+      else told = broughtText(await api.bringBack(catalog.id, r.id));
+      await onrefresh();
+    } catch (e) {
+      error = reason(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function confirm() {
     const c = confirming;
     if (!c) return;
@@ -51,6 +84,7 @@
     error = '';
     try {
       if (c.kind === 'adopt') await api.adoptLocation(catalog.id, c.of, c.row.owner ?? '');
+      else if (c.kind === 'forget') await api.forgetLocation(catalog.id, c.of, typed);
       else await api.clearStaging(catalog.id, c.ids);
       confirming = null;
       await onrefresh();
@@ -67,7 +101,7 @@
   <ul class="rows" aria-label="Where {catalog.name} is kept">
     {#each KINDS as k (k.id)}
       {const row = $derived(catalog.locations![k.id])}
-      {const action = $derived(actionFor(row))}
+      {const action = $derived(actionFor(row, k.id))}
       <li>
         <span class="kind"><Icon of={icons[k.id]} />{k.label}</span>
         <div class="at">
@@ -89,12 +123,25 @@
             <button class="btn" aria-label="Change where {k.label.toLowerCase()} is" onclick={() => onchange(k.id, row)}><Icon of={Pencil} />Change…</button>
           {:else if action === 'confirm'}
             <button class="btn" onclick={() => ((error = ''), (confirming = { kind: 'adopt', row, of: k.id }))}><Icon of={Check} />Confirm it is this catalog…</button>
+          {:else if action === 'forget'}
+            <button class="btn" aria-label="Stop using the {k.label.toLowerCase()} folder" onclick={() => askForget(k.id)}>Stop using this folder…</button>
           {/if}
         </span>
       </li>
     {/each}
   </ul>
   <p class="note">The catalog's databases, and the results, stay on a local disk.</p>
+  {#each returned as r (r.id)}
+    <div class="returned">
+      <p><b>{kindLabel(r.kind)}.</b> {returnedText(r)}.</p>
+      <span class="two">
+        {#if r.files}<button class="btn" disabled={busy} onclick={() => takeBack(r)}>Bring them back</button>{/if}
+        <button class="btn" disabled={busy} title="Stop listing them; the files stay on that disk" onclick={() => takeBack(r, true)}>Leave them</button>
+      </span>
+    </div>
+  {/each}
+  {#if told}<p class="note" role="status">{told}</p>{/if}
+  {#if error && !confirming && !items.length}<p class="err" role="alert">{error}</p>{/if}
   <OldCopies {catalog} at={storage} />
 {/if}
 
@@ -103,6 +150,9 @@
     <div class="head">
       <b>Left over</b>
       <span>{totalText(items)}</span>
+      {#if expired(items).length}
+        <button class="btn first" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: expired(items).map((i) => i.id) }))}><Icon of={Broom} />{clearExpiredText(items)}…</button>
+      {/if}
       {#if clearable(items).length}
         <button class="btn" onclick={() => ((error = ''), (confirming = { kind: 'clear', ids: clearable(items).map((i) => i.id) }))}><Icon of={Broom} />Clear all…</button>
       {/if}
@@ -135,6 +185,24 @@
         <h3 id="storage-confirm">Confirm it is this catalog</h3>
         <p>This folder belongs to a catalog that was at <span class="mono">{confirming.row.owner}</span>.</p>
         <p>Confirm only if <b>{catalog.name}</b> is that catalog, moved. A copy must not take the original's folder.</p>
+      {:else if confirming.kind === 'forget'}
+        <h3 id="storage-confirm">Stop using this folder</h3>
+        <p>Use this only when the disk is gone for good: <span class="mono">{confirming.said.path}</span>. Nothing is moved and nothing is deleted.</p>
+        {#each forgetText(confirming.said) as line}<p>{line}</p>{/each}
+        {#if confirming.said.projects.length}
+          <ul class="lost">
+            {#each confirming.said.projects as p (p.id)}
+              <li>
+                <b>{p.name}</b>{p.trashed ? ' (in the trash)' : ''}:
+                {p.reconstructions ? `${p.reconstructions} reconstructions` : `${p.files} files, ${formatBytes(p.bytes)}`}
+                {#if p.names.length}<span class="mono faint">{p.names.slice(0, 5).join(', ')}{p.photographs > 5 ? `, and ${p.photographs - 5} more` : ''}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <label><span>Type the catalog's name, <b>{catalog.name}</b></span>
+          <input class="field" bind:value={typed} autocomplete="off" />
+        </label>
       {:else}
         <h3 id="storage-confirm">Delete what is left over</h3>
         <p>{totalText(clearing)}. This cannot be undone.</p>
@@ -145,7 +213,7 @@
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="acts">
         <button class="btn" onclick={() => (confirming = null)}>Cancel</button>
-        <button class={['btn', confirming.kind === 'clear' ? 'danger' : 'primary']} disabled={busy} onclick={confirm}>{confirming.kind === 'clear' ? 'Delete' : 'Confirm'}</button>
+        <button class={['btn', confirming.kind === 'adopt' ? 'primary' : 'danger']} disabled={busy || (confirming.kind === 'forget' && typed !== catalog.name)} onclick={confirm}>{confirming.kind === 'clear' ? 'Delete' : confirming.kind === 'forget' ? 'Stop using it' : 'Confirm'}</button>
       </div>
     </div>
   </dialog>
@@ -170,6 +238,11 @@
   .staging { display: grid; gap: var(--sp-2); }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
   .head .btn { margin-left: auto; }
+  .head .btn.first + .btn { margin-left: 0; }
+  .returned { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  .returned p { min-width: 0; flex: 1 1 20rem; }
+  .lost { display: grid; gap: var(--sp-1); max-height: 30vh; overflow: auto; }
+  label { display: grid; gap: var(--sp-1); }
   .staging li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-3); align-items: center; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
   .what { display: grid; min-width: 0; overflow-wrap: anywhere; }
   .two { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }

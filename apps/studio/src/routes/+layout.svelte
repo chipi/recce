@@ -31,6 +31,7 @@
   import Banner from '#lib/ui/Banner.svelte';
   import { untrack } from 'svelte';
   import { fitted } from '#lib/fit.ts';
+  import { isBare } from '#lib/phone/results.ts';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
   import Broadcast from 'phosphor-svelte/lib/BroadcastIcon';
   import ChartBar from 'phosphor-svelte/lib/ChartBarIcon';
@@ -50,7 +51,7 @@
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const path = $derived(page.url.pathname);
   // The phone's pages have none of the Studio's bars, and read nothing a paired phone is refused.
-  const bare = $derived(path.startsWith('/phone/'));
+  const bare = $derived(isBare(path));
   const sizeChip = $derived(frame.chips[0]);
 
   const globalCommands: Command[] = [
@@ -130,6 +131,7 @@
   });
 
   function onKey(e: KeyboardEvent) {
+    if (bare) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (paletteOpen) paletteOpen = false;
@@ -268,7 +270,7 @@
 </div>
 {/if}
 
-{#if paletteOpen}
+{#if paletteOpen && !bare}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="palette" onclick={(e) => e.target === e.currentTarget && (paletteOpen = false)}>
     <div class="box" role="dialog" aria-label="Commands">

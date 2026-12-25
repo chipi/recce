@@ -438,6 +438,25 @@ final class UploadQueue: ObservableObject {
         }
     }
 
+    /// Per project, what its runs still hold, oldest run's project first.
+    func waitingByProject() -> [PhoneWaiting] {
+        var out: [PhoneWaiting] = []
+        for r in records.values.sorted(by: { $0.startedAt < $1.startedAt }) {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: QueuedPhoto.root(runID: r.runID).path)) ?? []
+            let waiting = items.filter { $0.runID == r.runID }.count
+            let rejected = names.filter { $0.hasSuffix(".rejected") }.count
+            let damaged = names.filter { $0.hasSuffix(".damaged") }.count
+            guard waiting + rejected + damaged > 0 else { continue }
+            let at = out.firstIndex { $0.projectID == r.projectID }
+                ?? { out.append(PhoneWaiting(projectID: r.projectID, projectName: r.projectName)); return out.count - 1 }()
+            out[at].waiting += waiting
+            out[at].rejected += rejected
+            out[at].damaged += damaged
+            out[at].held = out[at].held ?? heldNote(runID: r.runID)
+        }
+        return out
+    }
+
     func stop() {
         task?.cancel()
         task = nil

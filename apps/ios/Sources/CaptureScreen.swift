@@ -36,6 +36,21 @@ struct CaptureView: View {
     @State private var photoMode = false
     @State private var recStart = Date()
     @State private var showDebug = false
+    @State private var legend = false
+    /// The gap whose whole text is open under the NEXT line.
+    @State private var opened: String?
+    /// The Studio's first advice, for the NEXT line while there is no gap.
+    @State private var advice: Advice.Item?
+    /// The cameras the Studio has placed: where a gap was seen from.
+    @State private var preview: PreviewData?
+    /// The preview's points from above, thinned once, not at every redraw of the map.
+    @State private var footprint: [CGPoint] = []
+    @StateObject private var markers = GapMarkers()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("floorMap") private var mapOn = false
+    @AppStorage("floorMapLarge") private var mapLarge = false
+    @AppStorage("floorMapHeadingUp") private var headingUp = true
+    @State private var stripBottom: CGFloat = 52
     @State private var ending = false
     @State private var keyShown = false
     @State private var keyToken = UUID()
@@ -59,34 +74,59 @@ struct CaptureView: View {
                     .ignoresSafeArea().allowsHitTesting(false)
             }
             if !capture.supported {
-            } else if app.guided {
-                GuideOverlay(guide: guide, holder: holder).ignoresSafeArea()
             } else {
-                UnseenArrow(veil: capture.veil, holder: holder).ignoresSafeArea()
-                level
-                reticle
+                if !app.guided {
+                    UnseenArrow(veil: capture.veil, holder: holder).ignoresSafeArea()
+                    level
+                    reticle
+                }
+                GapOverlay(guide: guide, holder: holder, markers: markers, below: stripBottom, inRoom: app.isInRoom)
+                    .ignoresSafeArea()
             }
             VStack(spacing: 10) {
-                topBar
-                hintLine
+                VStack(spacing: 10) {
+                    topBar.dynamicTypeSize(...Self.largestControlType)
+                    hintLine
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("capture")).maxY } action: { stripBottom = $0 }
                 Spacer()
                 if app.guided { guideCard } else { countsBar }
-                dock
+                dock.dynamicTypeSize(...Self.largestControlType)
             }
             .padding(.horizontal, 12)
             .foregroundStyle(.white)
+            if mapOn { floorMap }
             if showDebug { debugPanel }
         }
+        .coordinateSpace(name: "capture")
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             capture.bind(app)
             capture.start()
             showKey(for: 8)
-            if app.guided { guide.begin(with: live.gaps) }
+            guide.begin(with: live.gaps, first: app.wantedGap, placed: app.isInRoom)
+            #if DEBUG
+            debugArguments()
+            #endif
         }
         .onDisappear { capture.pause() }
         .onChange(of: live.newlyHeld) { _, _ in capture.heldByStudio(live.takeHeld()) }
-        .onChange(of: live.gaps) { _, gaps in if app.guided { guide.update(gaps) } }
+        .onChange(of: live.gaps) { _, gaps in guide.update(gaps) }
+        // Read again when the run is made, the gaps change, or ten more photographs are in.
+        .task(id: "\(app.run?.runID ?? "") \(capture.taken / 10) \(live.gaps.map(\.id))") {
+            guard let client = app.client, let project = app.run?.projectID,
+                  let got = try? await client.previewData(projectID: project) else { return }
+            preview = got
+            footprint = TopDownMap.footprint(got.points?.xyz ?? [], most: 600)
+        }
+        .task { await driveMarkers() }
+        .task(id: "\(guide.gaps.isEmpty) \(capture.taken / 10)") {
+            guard !app.guided, guide.gaps.isEmpty, let client = app.client, let project = app.run?.projectID else {
+                advice = nil
+                return
+            }
+            if let got = try? await client.advice(projectID: project) { advice = got.items.first { $0.short != nil } }
+        }
         .alert(capture.note ?? "", isPresented: Binding(get: { capture.note != nil }, set: { if !$0 { capture.note = nil } })) {
             Button("OK") { capture.note = nil }
         }
@@ -94,9 +134,67 @@ struct CaptureView: View {
 
     // MARK: Parts
 
+    private static let largestControlType = DynamicTypeSize.large
+
+    /// Where to stand for a gap: toward the photograph that saw it from nearest.
+    private func stand(_ gap: GapItem) -> SIMD3<Float>? {
+        guard let centre = gap.centre, let preview,
+              let seer = GapGeometry.camera(for: gap, among: preview.cameras),
+              let at = seer.centre, let from = GapItem.arkit(fromStudio: [at.x, at.y, at.z]) else { return nil }
+        return GapGeometry.stand(gap: centre, seenFrom: from, floor: preview.floorZ.map(Float.init))
+    }
+
+    /// Ten times a second: the labels' distances, the ring's fill and the path to it. The objects themselves
+    /// are anchored in the scene and drawn by it.
+    private func driveMarkers() async {
+        while !Task.isCancelled {
+            if let view = holder.view, let frame = view.session.currentFrame {
+                if markers.root.parent == nil { view.scene.rootNode.addChildNode(markers.root) }
+                let target = guide.target.flatMap { app.isInRoom($0) ? $0 : nil }
+                markers.update(gap: target, closed: guide.closed, place: target.flatMap(stand),
+                               camera: frame.camera.transform, reduceMotion: reduceMotion)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        markers.clear()
+    }
+
+    private func mapContent() -> LiveMapContent {
+        var earlier: [[CGPoint]] = []
+        var floor: [CGPoint] = []
+        if let preview {
+            // Only what was photographed in this world lies where "you" are.
+            let ours = preview.cameras.filter { app.runsInThisWorld.contains($0.runId) && $0.runId != app.run?.runID }
+            earlier = Dictionary(grouping: ours.sorted { $0.photoId < $1.photoId }, by: \.runId).values
+                .map { $0.compactMap { c in c.centre.map { CGPoint(x: $0.x, y: $0.y) } } }
+            if preview.cameras.allSatisfy({ app.runsInThisWorld.contains($0.runId) }) { floor = footprint }
+        }
+        return LiveMapContent(footprint: floor, earlier: earlier, track: capture.track,
+                              gaps: LiveMapContent.marks(guide.gaps, target: guide.target?.id, closed: guide.closed,
+                                                         inRoom: app.isInRoom),
+                              you: capture.standing)
+    }
+
+    private var floorMap: some View {
+        GeometryReader { geo in
+            if let frame = MiniMapLayout.frame(screen: geo.size, stripBottom: stripBottom, expanded: mapLarge) {
+                LiveMapView(content: mapContent, large: frame.width > MiniMapLayout.inset,
+                            tap: { mapLarge.toggle() }, headingUp: $headingUp)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            }
+        }
+    }
+
+    private var closeButton: some View {
+        Button { endRun() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }.glass(circle: true)
+            .disabled(app.openingRun)
+            .accessibilityLabel("End")
+    }
+
     private var topBar: some View {
         HStack(spacing: 8) {
-            Button { endRun() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }.glass(circle: true)
+            closeButton
             HStack(spacing: 8) {
                 Circle().fill(!capture.supported || capture.limited ? Ink.warn : Ink.truth).frame(width: 7, height: 7)
                 Text(capture.limited ? capture.trackingText : "TRK")
@@ -112,30 +210,65 @@ struct CaptureView: View {
             .font(.caption.monospaced().weight(.semibold))
             .lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 12).frame(maxWidth: .infinity).frame(height: 36).glass()
-            Button { showDebug.toggle() } label: { Text("i").font(.callout.monospaced().weight(.bold)).frame(width: 36, height: 36) }
-                .glass(circle: true)
+            Button { mapOn.toggle() } label: {
+                Image(systemName: mapOn ? "map.fill" : "map").font(.footnote.weight(.bold)).frame(width: 36, height: 36)
+            }
+            .glass(circle: true)
+            .accessibilityLabel(mapOn ? "Hide the floor map" : "Show the floor map")
+            Button { if showDebug { showDebug = false } else { legend = true } } label: {
+                Text("i").font(.callout.monospaced().weight(.bold)).frame(width: 36, height: 36)
+            }
+            .glass(circle: true)
+            .accessibilityLabel("What is on this screen")
         }
+        .sheet(isPresented: $legend) { CaptureLegend { showDebug = true } }
     }
 
     /// One line under the top bar: "Slower", else that the run is held, else the height hint, else the
     /// Studio's next gap.
     @ViewBuilder private var hintLine: some View {
-        let gap = app.guided ? nil : live.gaps.first
+        // The gap the pin and the map show: one state, so the three never disagree.
+        let gap = app.guided ? nil : guide.target ?? guide.gaps.first
         let held = capture.hint == .slower ? nil : queue.heldCurrent
-        if capture.hint != nil || held != nil || gap != nil {
-            HStack(spacing: 8) {
-                if let held {
-                    Text(held).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn).minimumScaleFactor(0.75)
-                } else if let hint = capture.hint {
-                    Text(hint.text).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
-                } else if let gap {
-                    Text("NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2).foregroundStyle(Ink.new)
-                    Text(gap.title).font(.footnote.weight(.semibold))
+        // With no gap to point at, the advice's own few words.
+        let tip = app.guided || gap != nil ? nil : advice
+        if capture.hint != nil || held != nil || gap != nil || tip != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let held {
+                        Text(held).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
+                    } else if let hint = capture.hint {
+                        Text(hint.text).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
+                    } else if let gap {
+                        let done = guide.closed && gap.id == guide.target?.id
+                        Text(done ? "CLOSED" : "NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2)
+                            .foregroundStyle(done ? Ink.truth : Ink.new)
+                        Text(gap.short).font(.footnote.weight(.semibold))
+                    } else if let tip, let short = tip.short {
+                        Text("NEXT").font(.caption2.monospaced().weight(.semibold)).tracking(2).foregroundStyle(Ink.new)
+                        Text(short).font(.footnote.weight(.semibold))
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                if held == nil, capture.hint == nil, let gap, opened == gap.id {
+                    let lines = gap.lines
+                    // The strip's own words are not said twice.
+                    if lines.title != gap.short { Text(lines.title).font(.footnote.weight(.semibold)) }
+                    if let what = lines.instruction { Text(what).font(.footnote) }
+                    if let place = lines.place { Text(place).font(.caption).foregroundStyle(.white.opacity(0.75)) }
+                    if let why = lines.why { Text(why).font(.caption).foregroundStyle(.white.opacity(0.75)) }
+                }
+                if held == nil, capture.hint == nil, let tip, opened == tip.id {
+                    Text(tip.title).font(.footnote.weight(.semibold))
+                    Text(tip.do).font(.footnote)
+                    Text(tip.why).font(.caption).foregroundStyle(.white.opacity(0.75))
+                }
             }
-            .lineLimit(1)
-            .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity).glass()
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.ultraThinMaterial.opacity(0.85), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+            .onTapGesture { if let id = gap?.id ?? tip?.id { opened = opened == id ? nil : id } }
         }
     }
 
@@ -276,8 +409,19 @@ struct CaptureView: View {
                     .padding(.horizontal, 12).frame(height: 26).background(.black.opacity(0.35), in: Capsule())
             }
             if let g = guide.target {
-                Text(g.title).font(.subheadline.weight(.semibold))
-                if let i = g.instruction { Text(i).font(.footnote).foregroundStyle(Ink.dim) }
+                if !app.isInRoom(g) {
+                    Text("No marker in the room for this one: find it by the picture.")
+                        .font(.footnote).foregroundStyle(Ink.warn).fixedSize(horizontal: false, vertical: true)
+                    if let centre = g.studioCentre, let preview, let project = app.run?.projectID,
+                       let camera = GapGeometry.camera(for: g, among: preview.cameras) {
+                        GapPicture(projectID: project, camera: camera, centre: centre, radius: Double(g.radius), height: 120)
+                    }
+                }
+                Text(g.tag.uppercased()).font(.caption2.monospaced()).tracking(1.5).foregroundStyle(Ink.warn)
+                Text(g.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if let i = g.lines.instruction {
+                    Text(i).font(.footnote).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("No open gap has a place in the room.").font(.subheadline.weight(.semibold))
             }
@@ -306,6 +450,7 @@ struct CaptureView: View {
                 shutter
                 Spacer()
                 Button { endRun() } label: { Text("End").font(.subheadline.weight(.bold)).frame(width: 64, height: 40) }.glass()
+                    .disabled(app.openingRun)
             }
             .padding(.horizontal, 16)
         }
@@ -325,7 +470,8 @@ struct CaptureView: View {
             }
         } label: {
             ZStack {
-                Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
+                Circle().stroke(markers.inPosition ? Ink.truth : .white, lineWidth: markers.inPosition ? 6 : 4)
+                    .frame(width: 78, height: 78)
                 RoundedRectangle(cornerRadius: recording ? 12 : 31)
                     .fill(photoMode ? Color.white : Color(red: 1, green: 0.27, blue: 0.23))
                     .frame(width: recording ? 56 : 62, height: recording ? 40 : 62)
@@ -340,6 +486,7 @@ struct CaptureView: View {
             }
         }
         .accessibilityLabel(photoMode ? "Shutter" : recording ? "Stop video" : "Video")
+        .accessibilityValue(markers.inPosition ? "In position for the gap" : "")
     }
 
     private var debugPanel: some View {
@@ -370,6 +517,22 @@ struct CaptureView: View {
         .foregroundStyle(.white)
         .onTapGesture { showDebug = false }
     }
+
+    #if DEBUG
+    /// For simulator checks: `-legend` opens the "i" sheet, `-openNext` the whole text of the NEXT line and
+    /// `-endCapture` ends the capture after six seconds.
+    private func debugArguments() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-legend") { legend = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if args.contains("-openNext") { opened = live.gaps.first?.id }
+            guard args.contains("-endCapture") else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            endRun()
+        }
+    }
+    #endif
 
     /// End never waits: the queue sends what is left and ends the run at the Studio by itself.
     private func endRun() {
@@ -406,13 +569,23 @@ final class GapGuide: ObservableObject {
     @Published private(set) var done = 0
     private var skipped: Set<String> = []
     private var latest: [GapItem] = []
+    /// The Studio's open gaps as the guide has them: the strip, the pin and the map all read from here.
+    var gaps: [GapItem] { latest }
     /// Whether the room's mesh lies between the phone and the gap; tested a few times a second, not per frame.
     var blocked = false
     var blockedAt: TimeInterval = 0
 
-    func begin(with gaps: [GapItem]) { latest = gaps; skipped = []; done = 0; pick(gaps) }
+    private var wanted: String?
+    private var placed: (GapItem) -> Bool = { _ in true }
+
+    func begin(with gaps: [GapItem], first: String? = nil, placed: @escaping (GapItem) -> Bool = { _ in true }) {
+        objectWillChange.send()
+        latest = gaps; skipped = []; done = 0; wanted = first; self.placed = placed
+        pick(gaps)
+    }
 
     func update(_ gaps: [GapItem]) {
+        objectWillChange.send()
         latest = gaps
         guard let t = target, !closed else { if target == nil { pick(gaps) }; return }
         if !gaps.contains(where: { $0.id == t.id }) {
@@ -433,68 +606,77 @@ final class GapGuide: ObservableObject {
     }
 
     private func pick(_ gaps: [GapItem]) {
-        target = gaps.first { $0.centre != nil && !skipped.contains($0.id) }
+        let open = gaps.filter { $0.centre != nil && !skipped.contains($0.id) }
+        target = open.first { $0.id == wanted } ?? open.first(where: placed) ?? open.first
         blocked = false
     }
 }
 
-/// The target gap in the room: a disc of its real size, pulsing, with its distance; dashed when the room's
-/// mesh lies between the phone and it; an edge chevron when it is off screen.
-struct GuideOverlay: View {
+/// The gap's words and distance. In view they stand on the pin's leader; out of view they sit by a double
+/// chevron at the screen's edge, so it is not taken for the triangle that means "not shot".
+struct GapOverlay: View {
     @ObservedObject var guide: GapGuide
     let holder: ARViewHolder
+    let markers: GapMarkers
+    /// Where the NEXT strip ends, in the safe area: the label stays under it.
+    let below: CGFloat
+    let inRoom: (GapItem) -> Bool
 
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
             Canvas { gc, size in
-                guard let g = guide.target, let c = g.centre, let view = holder.view,
+                guard !guide.closed, let g = guide.target, inRoom(g), let c = g.centre, let view = holder.view,
                       let frame = view.session.currentFrame else { return }
                 let camT = frame.camera.transform
                 let cam = SIMD3<Float>(camT.columns.3.x, camT.columns.3.y, camT.columns.3.z)
-                let dist = simd_distance(cam, c)
-                let local = camT.inverse * SIMD4<Float>(c, 1)
-                let inFront = local.z < 0
+                let inFront = (camT.inverse * SIMD4<Float>(c, 1)).z < 0
                 let p = view.projectPoint(SCNVector3(c.x, c.y, c.z))
                 let pt = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
-                let colour = guide.closed ? Ink.truth : Ink.new
-                let t = ctx.date.timeIntervalSinceReferenceDate
                 let margin: CGFloat = 40
                 if inFront, pt.x > margin, pt.x < size.width - margin, pt.y > 140, pt.y < size.height - 260 {
-                    let fy = CGFloat(frame.camera.intrinsics[1][1])
-                    let scale = size.height / CGFloat(frame.camera.imageResolution.width)
-                    let r = min(150, max(18, CGFloat(g.radius) * fy / CGFloat(max(0.2, dist)) * scale))
-                    if t - guide.blockedAt > 0.3 {
-                        guide.blockedAt = t
-                        let hits = view.scene.rootNode.hitTestWithSegment(from: SCNVector3(cam.x, cam.y, cam.z),
-                                                                          to: SCNVector3(c.x, c.y, c.z), options: nil)
-                        guide.blocked = hits.contains { simd_distance(SIMD3($0.worldCoordinates), cam) < dist - max(0.25, g.radius) }
-                    }
-                    let blocked = !guide.closed && guide.blocked
-                    let disc = Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: 2 * r, height: 2 * r))
-                    gc.fill(disc, with: .color(colour.opacity(0.16)))
-                    let pulse = guide.closed ? 1 : 0.6 + 0.4 * sin(t * 6)
-                    gc.stroke(disc, with: .color(colour.opacity(pulse)),
-                              style: StrokeStyle(lineWidth: 2.5, dash: blocked ? [6, 6] : []))
-                    let label = guide.closed ? "Closed" : blocked ? String(format: "%.1f m · behind something", dist) : String(format: "%.1f m", dist)
-                    gc.draw(Text(label).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.white),
-                            at: CGPoint(x: pt.x, y: pt.y + r + 16))
-                } else {
-                    var dx = pt.x - size.width / 2, dy = pt.y - size.height / 2
-                    if !inFront { dx = -dx; dy = -dy; if abs(dx) < 1 { dx = 1 } }
-                    let a = atan2(dy, dx)
-                    let k = min((size.width / 2 - margin) / max(1e-3, abs(cos(a))), (size.height / 2 - 200) / max(1e-3, abs(sin(a))))
-                    let e = CGPoint(x: size.width / 2 + cos(a) * k, y: size.height / 2 + sin(a) * k)
-                    var tri = Path()
-                    tri.move(to: CGPoint(x: 14, y: 0)); tri.addLine(to: CGPoint(x: -8, y: -11))
-                    tri.addLine(to: CGPoint(x: -3, y: 0)); tri.addLine(to: CGPoint(x: -8, y: 11)); tri.closeSubpath()
-                    gc.fill(tri.applying(CGAffineTransform(rotationAngle: a)).applying(CGAffineTransform(translationX: e.x, y: e.y)),
-                            with: .color(colour))
-                    gc.draw(Text(String(format: "%.1f m", dist)).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.white),
-                            at: CGPoint(x: e.x - cos(a) * 32, y: e.y - sin(a) * 32))
+                    guard let a = markers.labelAnchor else { return }
+                    let q = view.projectPoint(SCNVector3(a.x, a.y, a.z))
+                    let words = resolved(g, distance: simd_distance(cam, c), in: gc, size: size)
+                    let at = GapGeometry.labelAbove(CGPoint(x: CGFloat(q.x), y: CGFloat(q.y)), label: words.box,
+                                                    width: size.width, top: below + 70, bottom: size.height - 240)
+                    plate(words, at: at, border: markers.inPosition ? Ink.truth : Ink.warn, in: gc)
+                    return
                 }
+                let e = GapGeometry.edge(toward: pt, behind: !inFront, in: size, inset: CGSize(width: margin, height: 200))
+                var chevrons = Path()
+                for x in [CGFloat(-9), 4] {
+                    chevrons.move(to: CGPoint(x: x, y: -11)); chevrons.addLine(to: CGPoint(x: x + 9, y: 0))
+                    chevrons.addLine(to: CGPoint(x: x, y: 11))
+                }
+                let placed = chevrons.applying(CGAffineTransform(rotationAngle: e.angle))
+                    .applying(CGAffineTransform(translationX: e.point.x, y: e.point.y))
+                let round = { (width: CGFloat) in StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
+                gc.stroke(placed, with: .color(.black.opacity(0.5)), style: round(8))
+                gc.stroke(placed, with: .color(Ink.warn), style: round(5))
+                let words = resolved(g, distance: simd_distance(cam, c), in: gc, size: size)
+                let at = GapGeometry.labelCentre(arrow: e.point, angle: e.angle, label: words.box, in: size)
+                plate(words, at: at, border: Ink.warn, in: gc)
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func resolved(_ gap: GapItem, distance: Float, in gc: GraphicsContext, size: CGSize)
+        -> (text: GraphicsContext.ResolvedText, box: CGSize) {
+        let text = gc.resolve(Text(ArrowWords.gap(gap, distance: distance)).font(.footnote.weight(.semibold))
+            .foregroundColor(.white))
+        let fits = text.measure(in: CGSize(width: ArrowLabelLayout.widest(in: size.width), height: size.height))
+        return (text, CGSize(width: fits.width + 20, height: fits.height + 12))
+    }
+
+    private func plate(_ words: (text: GraphicsContext.ResolvedText, box: CGSize), at: CGPoint, border: Color,
+                       in gc: GraphicsContext) {
+        let rect = CGRect(x: at.x - words.box.width / 2, y: at.y - words.box.height / 2,
+                          width: words.box.width, height: words.box.height)
+        let shape = Path(roundedRect: rect, cornerRadius: 12)
+        gc.fill(shape, with: .color(.black.opacity(0.72)))
+        gc.stroke(shape, with: .color(border.opacity(0.8)), lineWidth: 1.5)
+        gc.draw(words.text, in: rect.insetBy(dx: 10, dy: 6))
     }
 }
 
@@ -539,6 +721,13 @@ struct UnseenArrow: View {
                         .shadow(color: .black.opacity(0.5), radius: 1)
                         .rotationEffect(.radians(a))
                         .position(x: e.x - dx * 34, y: e.y - dy * 34)
+                    ArrowLabelLayout(arrow: CGPoint(x: e.x - dx * 34, y: e.y - dy * 34), angle: a) {
+                        Text(ArrowWords.unseen).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+                    }
                 }
             }
             .animation(.easeOut(duration: 0.4), value: angle)

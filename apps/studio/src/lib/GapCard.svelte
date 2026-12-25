@@ -1,6 +1,6 @@
 <script lang="ts">
-  // A gap as a field shot card (RC-05 section 7.4): number, kind and priority, then Stand, Shoot,
-  // Why and Seen, then what to do with it.
+  // A gap as a field shot card (RC-05 section 7.4): number, tag and priority, what to do, then
+  // Shoot, Why, the measured place in small print and Seen.
   import type { Camera, Gap } from './api.ts';
   import { gapLabel, gapVar, uprightTurn } from './model.ts';
   import { lazyThumb, type ThumbCache } from './thumbs.ts';
@@ -35,21 +35,23 @@
   const high = $derived(level === 'major' || level === 'critical');
   const ring = $derived(gap.evidence?.ring);
   const sides = $derived(ring ? ring.seen.filter((s) => s > 0).length : 0);
-  const kindLabel = $derived(gapLabel(gap.kind));
+  const kindLabel = $derived(gap.text?.label ?? gapLabel(gap.kind));
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <article class={['card', selected && 'sel']} style:--kind={gapVar(gap.kind)} onclick={onselect} aria-label="Gap {n}: {gap.text?.title ?? kindLabel}">
   <header>
     <span class="num">{n}</span>
-    <span class="kind">{gap.kind.replaceAll('_', ' ')}</span>
+    <span class="kind">{kindLabel}</span>
     <span class={['sev', !high && 'low']}>{level}</span>
   </header>
   <h3>{gap.text?.title ?? kindLabel}</h3>
   <ul class="facts">
+    {#if gap.text?.instruction}<li><i>Shoot</i><span>{gap.text.instruction}</span></li>{/if}
+    {#if gap.text?.why}<li><i>Why</i><span class="dim">{gap.text.why}</span></li>{/if}
     {#if stand || gap.text?.where}
       <li class="stand">
-        <i>Stand</i>
+        <i>Where</i>
         <span>
           {#if stand}
             <button
@@ -62,15 +64,10 @@
               aria-label="Show photo {stand.cam.photo_id}"
             ></button>
           {/if}
-          <span>
-            {#if stand && !gap.text?.where?.includes(stand.cam.photo_id)}<b>{stand.cam.photo_id}</b>{/if}
-            {#if gap.text?.where}<span class="dim">{gap.text.where}</span>{:else if stand}<span class="dim">{stand.distance.toFixed(1)} m from the gap</span>{/if}
-          </span>
+          <span class="where">{gap.text?.where ?? (stand ? `${stand.distance.toFixed(1)} m from ${stand.cam.photo_id}` : '')}</span>
         </span>
       </li>
     {/if}
-    {#if gap.text?.instruction}<li><i>Shoot</i><span>{gap.text.instruction}</span></li>{/if}
-    {#if gap.text?.why}<li><i>Why</i><span class="dim">{gap.text.why}</span></li>{/if}
     {#if ring}
       <li>
         <i>Seen</i>
@@ -135,8 +132,7 @@
     letter-spacing: .05em; padding-top: 2px;
   }
   .stand > span { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
-  .stand > span > span { display: grid; gap: 2px; min-width: 0; }
-  .stand b { font: 500 var(--fs-sm) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where { font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
   .thumb {
     width: 72px; aspect-ratio: 4/3; border-radius: var(--r-1); padding: 0; cursor: zoom-in;
     background: var(--bg-field) center/cover no-repeat; border: 1px solid var(--border);

@@ -52,8 +52,19 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
     var archived: Bool? = nil
     var tags: [String]? = nil
     var hasFullPass: Bool? = nil
+    /// The share of the photographs the latest full pass placed.
+    var placedShare: Double? = nil
+    /// When the Studio took the project's picture; nil when there is none.
+    var thumbnail: String? = nil
+    /// The newest photograph, the picture of a project that has none of its own.
+    var latestPhoto: PhotoRef? = nil
 
-    /// Most recently changed first, archived ones left out: what the picker offers first.
+    struct PhotoRef: Codable, Hashable {
+        let runId: String
+        let photoId: String
+    }
+
+    /// Most recently changed first, archived ones left out.
     static func recent(_ all: [ProjectSummary], count: Int = 4) -> [ProjectSummary] {
         Array(all.filter { $0.archived != true }
             .sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
@@ -181,10 +192,10 @@ struct StudioClient {
         return d
     }()
 
-    private func send(_ path: String, method: String = "POST", body: Data? = nil, file: URL? = nil,
+    private func send(_ path: String, query: [URLQueryItem] = [], method: String = "POST", body: Data? = nil, file: URL? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 30,
                       damaged: Set<String> = []) async throws -> Data {
-        let (status, data) = try await exchange(path, method: method, body: body, file: file,
+        let (status, data) = try await exchange(path, query: query, method: method, body: body, file: file,
                                                 contentType: contentType, timeout: timeout)
         guard (200..<300).contains(status) else {
             throw Self.failure(status: status, data: data, damaged: damaged)
@@ -314,6 +325,47 @@ struct StudioClient {
         try json([ProjectSummary].self, try await send("projects", method: "GET"))
     }
 
+    func thumbnail(projectID: String) async throws -> Data {
+        try await send("projects/\(projectID)/thumbnail", method: "GET")
+    }
+
+    /// The Studio's small JPEG of one photograph.
+    func thumb(projectID: String, photo: ProjectSummary.PhotoRef, size: Int? = nil) async throws -> Data {
+        let query = size.map { [URLQueryItem(name: "size", value: String($0))] } ?? []
+        return try await send("projects/\(projectID)/thumbs/\(photo.runId)/\(photo.photoId)", query: query,
+                              method: "GET")
+    }
+
+    func previewData(projectID: String) async throws -> PreviewData {
+        try json(PreviewData.self, try await preview(projectID: projectID))
+    }
+
+    /// The open gaps, the worst first, as the capture screen orders them.
+    func gapList(projectID: String) async throws -> [GapItem] {
+        let list = try JSONSerialization.jsonObject(with: try await gaps(projectID: projectID)) as? [String: Any]
+        return ((list?["gaps"] as? [[String: Any]]) ?? []).compactMap(GapItem.init(json:)).sorted { $0.score > $1.score }
+    }
+
+    /// The project's picture as the Studio's card shows it: its own, else its newest photograph.
+    func picture(of project: ProjectSummary) async throws -> Data {
+        if project.thumbnail == nil, let photo = project.latestPhoto {
+            return try await thumb(projectID: project.id, photo: photo)
+        }
+        return try await thumbnail(projectID: project.id)
+    }
+
+    func detail(projectID: String) async throws -> ProjectDetail {
+        try json(ProjectDetail.self, try await send("projects/\(projectID)", method: "GET"))
+    }
+
+    func phoneSummary(projectID: String) async throws -> PhoneSummary {
+        try json(PhoneSummary.self, try await send("projects/\(projectID)/phone", method: "GET"))
+    }
+
+    func size(projectID: String) async throws -> SizeState {
+        try json(SizeState.self, try await send("projects/\(projectID)/scale", method: "GET"))
+    }
+
     func createProject(name: String, workflow: String? = nil) async throws -> String {
         var object: [String: Any] = ["name": name]
         if let workflow { object["workflow"] = ["id": workflow] }
@@ -325,7 +377,8 @@ struct StudioClient {
     func startRun(projectID: String, device: String, header: RunHeader) async throws -> StartedRun {
         let manifest = try JSONSerialization.jsonObject(with: CaptureConvert.encodeJSON(header))
         let body = try jsonBody(["kind": "capture_set", "device": device, "manifest": manifest])
-        let data = try await send("projects/\(projectID)/runs", body: body, contentType: "application/json")
+        let data = try await send("projects/\(projectID)/runs", body: body, contentType: "application/json",
+                                  timeout: 8)
         return try json(StartedRun.self, data)
     }
 
@@ -459,6 +512,8 @@ struct Advice: Decodable, Equatable {
     struct Item: Decodable, Equatable, Identifiable {
         let id: String
         let priority: Int
+        /// The line for a narrow strip; a newer Studio's.
+        let short: String?
         let title: String
         let `do`: String
         let why: String

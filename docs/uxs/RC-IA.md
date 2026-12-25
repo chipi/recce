@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.7 · 2026-12-25
+> Status · v0.10 · 2026-12-25
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -36,7 +36,7 @@ model" card.
 | §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones |
 | §surfaces/nodes | Render nodes | `/nodes` | Built: [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
-| §surfaces/phone-capture | The phone app: pair, projects, capture, add photographs, settings | `apps/ios/` | Built |
+| §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
 | §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
@@ -50,7 +50,8 @@ A project's photographs in one grid (§surfaces/library).
   and search; "Needs attention" (held by the preview, or a damaged file), with its count; "Not
   placed" (left out of the latest full pass's model), with its count, while there are any; a search
   by name; sorted by time taken, name or run; a thumbnail size, with or without names. A cell
-  carries a badge for each of the two.
+  carries a badge for each of the two. A photograph whose folder was forgotten is greyed, with
+  "missing: was on <path>" on it.
 - **Cull:** rejecting marks a photograph and removes nothing; a full pass leaves it out, and so
   does a preview built afterwards. Restore
   takes the mark off, and Undo follows each change.
@@ -124,12 +125,40 @@ under 80%, which opens the Library on those photographs. A stage's warning stand
 on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
 its latest pass placed under 80%.
 
+## The phone app
+
+Two levels, projects first. A paired phone opens on **Projects**, or in the project the person was
+in; a capture in progress opens first.
+
+| Surface | What it holds |
+|---|---|
+| Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
+| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; "89% placed" after a full pass, with a warn mark under 80% |
+| New project | A name of at most 30 characters; left empty, the project is named for today |
+| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, date and "View results", or "No full pass yet. Start one in the Studio."); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held |
+
+The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+**Capturing.** The NEXT strip names one gap in the Studio's few words; a tap opens all of it. The
+gap stands in the room as a frame with its distance, with a ring on the floor to stand in; out of
+view, a double chevron at the edge points to it, labelled, and a triangle labelled "Turn here ·
+not shot" points to the unphotographed. A floor map can be switched on: you, your path and the
+gaps, as a corner inset or wide under the strip, north up or following you. "i" explains every
+element. A gap from before the app was last started has no marker in the room; its photograph
+stands for it.
+
+**The end of a run** says "This run" over its counts and "The project so far" over the advice
+(what to do first, then what was found, then why) and the gaps: a floor map with numbered dots,
+and under it the chosen gap's card with the photograph it was seen in, the place outlined, and
+"Show me". A capture with nothing taken has no end screen. The end of a run returns to its
+project. While the Studio does not answer, the cards read earlier show greyed, the
+pairing action is offered and nothing starts.
+
 ## A project's results on the phone
 
 At a site the question is whether the pass gave what the person came for.
 
-- **The app.** Each project in the list, and the chosen project on the start screen, has
-  **Results** (an icon and the word), greyed as **No full pass yet** until there is one. It opens
+- **The app.** A project with a full pass has **View results** on its screen. It opens
   full screen with **Close**, the project's name and **Reload**. The screen stays awake. On low
   memory the results are unloaded and the screen says so.
 - **The view.** The model fills the screen. One finger orbits, two pan and pinch, **Fit** or a
@@ -137,9 +166,28 @@ At a site the question is whether the pass gave what the person came for.
 - **The sheet.** The switch **Model · Points · Splat** holds what the pass has; a product still
   being made or failed stays in it and says so. Under it: "139 of 155 photographs placed · size
   unknown" and the pass's date, the first warning (out of date, a failed or skipped extra), and
-  **Load the full splat · 387 MB** for the product shown. A tap opens what the model is fit for,
+  **Light copy · load the full splat, 387 MB** for the product shown. A copy not made yet reads
+  **Preparing a light copy…**; one that cannot be made says why and offers the full file. A tap opens what the model is fit for,
   in the Report's words, and **Not placed: 16**, each photograph with its one sentence.
 - **Without a full pass** the page says so, with the preview's count, and nothing else.
+
+## Words that guide a capture
+
+The gap list, the advice and every line over the camera are read by a photographer in the middle of
+a shoot, often under water.
+
+- **Action first.** A title and a short line start with a verb and say what to do: "Shoot behind
+  this from two sides", not what the model lacks.
+- **The scene's terms.** The reason is what the person sees wrong in the result: "What is behind
+  this edge will be a hole." No word for the solver or the model: no surface that stops, no device
+  position, no angle of rays, nothing held, registered or triangulated.
+- **Numbers apart.** Distances, heights and lengths stand on a line of their own, small, or give way
+  to the photograph they are measured from. A number belongs in an instruction only when it is the
+  instruction: "Get closer: within 2 m".
+- **How many and from where**, concretely: "2 more photos, one from a step to the left and one from
+  a step to the right of where photo 19 was taken." A numbered photograph is "photo 19", never its
+  file name.
+- **The same tags everywhere.** The Studio and the phone show the tag the engine sends.
 
 ## Servers
 
@@ -178,7 +226,18 @@ While the open catalog moves, Projects and project pages say so. The catalog's m
 
 Under the rows, **Left over** lists abandoned staging with what each is, its size and date, and
 **Clear**; nothing is cleared by itself. Deleting a catalog's files lists every folder with its
-size before the name is typed.
+size before the name is typed. An upload nothing was sent to for 7 days reads "expired, idle N days",
+stands first, and **Clear expired (N, M GB)** removes those after a confirmation. Nothing is cleared
+by itself; past 1 GB of them a notification says so, at most once a week.
+
+A row whose disk is not connected offers **Stop using this folder...**. The dialog says that nothing
+is moved or deleted, what can no longer be opened, per project with counts, sizes and file names, what
+repairs it, and asks for the catalog's name. A forgotten disk seen again is listed under the rows as
+"Files of this catalog on <path>, from before it was forgotten: N files, M GB" with **Bring them
+back** and **Leave them**.
+
+Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
+**Give up the move and remove**.
 
 ## Topbar patterns
 
@@ -218,7 +277,8 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 
 ## Navigation
 
-- From Projects a person opens a project, creates one, or opens pairing or settings.
+- From Projects a person opens a project, creates one, or opens pairing or settings. On the phone a
+  project is pushed over Projects, with the system's back gesture.
 - Inside a project the tabs move between pages; the scene's selection and the timeline's cursor
   belong to the Live page and reset elsewhere.
 - Every action on a page is a verb in the command palette (Cmd+K or Ctrl+K). The palette lists the
@@ -294,6 +354,8 @@ hint goes in the control's title, not in a sentence beside it.
 | The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |
 | What of the first setup is done or skipped | The Studio's home, `first_run.json` | |
 | The phone's Studio token | The phone's Keychain | |
+| The phone's open project, the projects opened on it (per Studio and catalog) and the last list read | The phone's `UserDefaults` | `openProject`, `recentProjects`, `cachedProjects` |
+| The projects' pictures on the phone | The phone's Caches, `Recce/thumbnails` | |
 | The Library's view: thumbnail size (`size`), names shown (`names`), the key hint (`hint`) | Browser `localStorage` | `recce.studio.library` |
 | A project's content | The project folder and its catalog | RC-03 §3 |
 
@@ -333,6 +395,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.10, 2026-12-25.** The words that guide a capture.
+- **v0.9, 2026-12-25.** The phone app's two levels: Projects and a project.
 - **v0.8, 2026-12-25.** A project's results on the phone.
 - **v0.7, 2026-12-25.** The setup after the first start.
 - **v0.6, 2026-12-25.** Several linked servers: Settings, Render nodes and the workflow editor;

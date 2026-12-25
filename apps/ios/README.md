@@ -13,14 +13,41 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 |---|---|
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
-| Start | Capture first: the paired Studio and the project above the button. No project chosen starts one named for today |
+| Projects | The paired app's home: the Studio chip, Recent, every project as a card with its picture, search, New project (no name: named for today), and a line for work the phone holds |
+| Project | The picture, the counts, Results, Capture · Photographs · Video, and what the phone holds of this project |
 | Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
 | Add video | Sends one or more videos the same way; the Studio takes the frames |
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and a debug panel |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
-| End of run | What reached the Studio, how it placed the photographs, why it held the rest, the open gaps |
+| End of run | This run: what reached the Studio, how it placed the photographs, why it held the rest. The project so far: its advice and the open gaps, on a floor map with the chosen gap's card, its photograph outlined and "Show me" |
 | Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
-| Results | A project's finished full pass, from the project list or the start screen: the Studio's page for a phone, full screen |
+| Results | A project's finished full pass, from its screen: the Studio's page for a phone, full screen |
+
+**Projects first** (`Sources/ProjectsScreen.swift`, `Sources/ProjectScreen.swift`, and what they say in
+`Sources/Projects.swift`). Opening a project chooses it for capture and uploads. The app keeps the open project
+and returns to it after a relaunch; a capture in progress comes first. Recent is the projects opened on this
+phone, per Studio and catalog. A card's picture is `GET /projects/{id}/thumbnail`, kept in memory and in Caches
+until the project or the picture changes. A project's header also reads `GET /projects/{id}`, and its Results
+`GET /projects/{id}/phone` and `/scale`. While the Studio does not answer, the list read last is shown greyed
+and nothing starts.
+
+**A run is made at the first photograph** (`AppState.openRun`, `RunOpening`). A capture that ends with nothing
+taken leaves no run at the Studio and shows no report: it returns to where it was opened from. End waits while
+the run is being made.
+
+**Guidance to a gap** reads one state (`GapGuide`), so the NEXT strip, the marker in the room and the floor map
+change together.
+
+- The marker (`Sources/GapMarkers.swift`) is SceneKit objects in the AR view: corner brackets of the gap's
+  sphere with a leader to a label (the Studio's `short`, else its title, and the distance), a ring
+  on the floor toward the photograph that saw the gap, which fills as the phone gets there, and chevrons to it.
+  Each is drawn a second time without the depth test, faintly, so the room's mesh fades it and does not hide it.
+  Reduce Motion stops the breathing and the easing.
+- A gap gets a marker and a place on the live map only when every run that saw it was begun since the app
+  started: ARKit starts a new world at each launch, and the Studio puts each run at its own device poses. The
+  app saves no ARWorldMap, so an earlier launch is not relocalised. Its picture and its card stay.
+- The floor map (`Sources/LiveMap.swift`) is off until its button is pressed: a corner inset, or wide under the
+  NEXT strip, between the strip and the aim box; north up or following the heading; redrawn ten times a second.
 
 **Video and Photo.** Video, the default, keeps frames from ARKit's video stream (1920 × 1440 on an iPhone 15
 Pro, silent, with the same pose and depth): one each time the phone has moved 15 cm or turned 10 degrees since
@@ -84,9 +111,9 @@ Each is handed to the uploader at once (`Sources/SendCoordinator.swift`, `Source
 **The send record** (`Sources/SendRecord.swift`) is in `Application Support/Recce/send/`: `record.json` (project,
 upload, each file's state, size, hash, and for library photographs the identifier and the content types the
 picker offered), `bookmarks.json`, `bodies/` and `thumbs/`. It is written as the send goes, so a relaunch
-carries on from it, and the sheet and the start screen show it. One send at a time. A send that has ended is
+carries on from it, and the sheet, Projects and the project show it. One send at a time. A send that has ended is
 forgotten once its result has been seen (its record stays as `last.json` until the next one), and after seven
-days at the latest. A send of videos stays on the start screen while the Studio takes their frames; a new send
+days at the latest. A send of videos stays on those screens while the Studio takes their frames; a new send
 replaces it, and the video copies stay.
 
 **The sending screen** (`Sources/Mosaic.swift`) is a count in a ring, the rate and the time left from the last
@@ -137,7 +164,7 @@ gap's centre is in the Studio's world, ARKit's turned z up, so the app turns it 
 
 **The catalog follows the Studio** (`Sources/Catalogs.swift`, ADR-0004). The app reads `GET /catalogs` when it
 pairs, comes to the front and before it lists projects, and follows `GET /events` for `catalog_opened`. The open
-catalog's name heads the project list and sits beside the Studio's address; the phone never switches catalogs. A
+catalog's name is in the Studio chip on Projects; the phone never switches catalogs. A
 chosen project that the new catalog does not list is cleared. While a capture runs or an upload is being opened,
 the reload waits. A Studio without `/catalogs` shows no catalog.
 
@@ -245,11 +272,14 @@ xcodebuild -project Recce.xcodeproj -scheme Recce -destination 'platform=iOS Sim
 
 **Debug-only launch arguments**, for the simulator: `-pairURL '<recce://pair?…>'` pairs without the system's
 prompt; `-holdSplash` keeps the splash; `-captureIn <project id>` (or `new`) skips the splash and starts a
-run; `-addPhotographs` opens that sheet from the start screen; `-showProjects` opens the project list and
-`-showResults` the first project's results; `-sendFolder <dir>` sends that folder's
+run; `-addPhotographs` opens that sheet; `-showProjects` shows Projects, `-openProject <id>` one project,
+`-search <text>` the search, `-newProject` that sheet and `-showResults` the first results; `-sendFolder <dir>` sends that folder's
 files to the chosen project; `-replay <dir> -autoRecord` feeds a recorded run (RC-M8's `export_capture.py` output: `events.jsonl` and
 `thumbs/`) through the app's own queue, with each pose turned back into ARKit's convention and the intrinsics
 scaled to the thumbnail (`Sources/ReplayFeeder.swift`); `-endRun` ends the restored run once its queue is empty.
+On the capture screen `-legend` opens the "i" sheet, `-openNext` the NEXT line's whole text and `-endCapture`
+ends the capture after six seconds, and `-endBottom` opens its report at the end. `GAP_RENDER_DIR` (as `TEST_RUNNER_GAP_RENDER_DIR` for `xcodebuild test`)
+makes a test draw the gap markers off screen into that folder.
 
 The simulator has no camera and no ARKit world tracking: the app builds and its screens run there, but the
 capture screen shows "ARKit world tracking is not available".
@@ -342,5 +372,7 @@ These need a real device and are checked on the first run:
   locked, its length and picture on the tile, a card reader's videos through Files, and the frames count from a
   real Studio;
 - the two hints' thresholds;
+- the gap markers on the LiDAR mesh (place, occlusion, size, the floor ring, haptics), the arrows at the edge,
+  the floor map while walking, and what they cost in frame rate;
 - Results on a device: the three products' load time and frame rate, the touch gestures, memory with a large
   splat at full quality, and the pinned certificate over Wi-Fi or the tailnet (checked in the simulator only).

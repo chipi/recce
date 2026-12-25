@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, configureAuth, type Location, type Move } from '../src/lib/api.ts';
-import { actionFor, canCancel, canDiscard, checkText, isOver, moveMark, newFolderError, phaseText, progressShare, progressText, roomText, timeLeft, totalText, whereText, clearable, stagingText } from '../src/lib/storage.ts';
+import { actionFor, canCancel, canDiscard, checkText, isOver, moveMark, newFolderError, phaseText, progressShare, progressText, roomText, timeLeft, totalText, whereText, clearable, stagingText, clearExpiredText, forgetText, lostText, returnedText, pollEvery, asksToGiveUp } from '../src/lib/storage.ts';
 
 const row: Location = { path: '/d', default: false, state: 'ok', local: true, disk_name: 'd', disk: null, bytes: 1 };
 const move: Move = {
@@ -87,4 +87,29 @@ test('an unfinished import is offered to finish, never to clear', () => {
   ];
   assert.deepEqual(clearable(items).map((i) => i.id), ['b']);
   assert.equal(stagingText(items[0]), 'An import that did not finish');
+});
+
+test('a missing folder can be forgotten, never the catalog, and says what stops', () => {
+  assert.equal(actionFor({ ...row, state: 'missing' }, 'originals'), 'forget');
+  assert.equal(actionFor({ ...row, state: 'missing' }, 'catalog'), null);
+  const held = { path: '/d', files: 9, bytes: 1, photographs: 3, reconstructions: 0, projects: [] };
+  assert.match(forgetText({ ...held, kind: 'originals' })[0], /^3 photographs on \/d can no longer/);
+  assert.match(forgetText({ ...held, kind: 'results', reconstructions: 2 })[0], /^2 reconstructions on \/d are listed as lost/);
+  assert.match(forgetText({ ...held, kind: 'caches', files: 0 })[0], /made again/);
+  assert.deepEqual(lostText([{ kind: 'full', was_on: '/d' }, { kind: 'preview', was_on: '/d' }]), ['2 reconstructions lost with /d']);
+  const back = { id: 'f', kind: 'originals' as const, path: '/d', at: '', files: 2, bytes: 3e9, differs: [], differ: 0 };
+  assert.equal(returnedText(back), 'Files of this catalog on /d, from before it was forgotten: 2 files, 3 GB');
+});
+
+test('expired uploads are said to be, and offered to be cleared together', () => {
+  const old = { id: 'a', kind: 'upload' as const, name: 'upl-a', bytes: 2e9, at: '', expired: true, idle_days: 8 };
+  assert.equal(stagingText(old), 'Upload that never finished: expired, idle 8 days');
+  assert.equal(clearExpiredText([old, { ...old, id: 'b', expired: false }]), 'Clear expired (1, 2 GB)');
+});
+
+test('a move that stands still is still asked about, and one that is over is not', () => {
+  assert.equal(pollEvery(move), 1);
+  assert.equal(pollEvery({ ...move, running: false, phase: 'failed' }), 5);
+  assert.equal(pollEvery({ ...move, running: false, phase: 'done' }), null);
+  assert.ok(asksToGiveUp('... or confirm giving it up'));
 });

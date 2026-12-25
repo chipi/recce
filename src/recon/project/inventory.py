@@ -198,6 +198,71 @@ def verify_files(
     return result
 
 
+def mark_gone(project, places: list[tuple], reason: str) -> None:
+    """The files at `places`, (run, id, role, sha256), are missing for the `reason` given; what
+    each was before is kept for when it is whole again."""
+    with project.db(durable_commit=True) as conn:
+        headers = dict(conn.execute("select id, header from runs").fetchall())
+        for run, item_id, role, sha in places:
+            done = conn.execute(
+                "update inventory set was = case when status in ('missing', 'mismatch')"
+                " then was else status end, status = 'missing', reason = ?, at = ?"
+                " where scope != 'job' and scope_id = ? and item_id = ? and role = ?",
+                (reason, _now(), run, item_id, role),
+            )
+            if done.rowcount == 0:
+                scope = "import" if '"import"' in (headers.get(run) or "") else "run"
+                put(conn, scope, run, [row(item_id, role, "missing", sha, reason=reason)])
+
+
+def gone(project, prefix: str) -> dict[tuple[str, str, str], str]:
+    """(run, id, role) of the files missing since a folder was forgotten: the folder."""
+    with project.db() as conn:
+        found = conn.execute(
+            "select scope_id, item_id, role, reason from inventory where status = 'missing'"
+            " and substr(reason, 1, ?) = ?",
+            (len(prefix), prefix),
+        ).fetchall()
+    return {(r[0], r[1], r[2]): r[3][len(prefix) :] for r in found}
+
+
+def gone_of(project, reason: str) -> set[tuple[str, str, str]]:
+    with project.db() as conn:
+        found = conn.execute(
+            "select scope_id, item_id, role from inventory where status = 'missing' and reason = ?",
+            (reason,),
+        )
+        return {tuple(r) for r in found.fetchall()}
+
+
+def found_again(project, reason: str) -> None:
+    """Those missing for `reason` whose files are there again are as they were."""
+    wanted = gone_of(project, reason)
+
+    def whole(run: str, relative: str, sha: str | None) -> bool:
+        path = project.stored(run, relative)
+        return path is not None and path.is_file() and (sha is None or sha256_file(path) == sha)
+
+    there = {
+        (photo["run"], photo["id"], role)
+        for photo in project.photos()
+        for role, relative, sha in photo_files(photo)
+        if (photo["run"], photo["id"], role) in wanted and whole(photo["run"], relative, sha)
+    } | {
+        (video["run"], video["id"], "video")
+        for video in video_files(project)
+        if (video["run"], video["id"], "video") in wanted
+        and whole(video["run"], video["file"], video["sha256"])
+    }
+    with project.db(durable_commit=True) as conn:
+        conn.executemany(
+            "update inventory set status = coalesce(was, 'verified'), was = null, reason = null"
+            " where scope_id = ? and item_id = ? and role = ? and status = 'missing'"
+            " and reason = ?",
+            [(*key, reason) for key in there],
+        )
+
+
 def record_verification(project, result: dict) -> None:
     """The verdict of `verify_files`, in each run's inventory."""
     bad = {(e["run"], e["id"], e["role"]): ("missing", None) for e in result["missing"]}
@@ -224,9 +289,11 @@ def record_verification(project, result: dict) -> None:
             done = conn.execute(
                 # What it was before it was found damaged: a repair gives it no better standing.
                 "update inventory set was = case when status in ('missing', 'mismatch')"
-                " then was else status end, status = ?, reason = ?, at = ?"
+                # A check knows less than what made it missing: that reason stays.
+                " then was else status end, status = ?, reason = case when ? = 'missing'"
+                " and reason like 'was on %' then reason else ? end, at = ?"
                 " where scope_id = ? and item_id = ? and role = ?",
-                (status, reason, _now(), run, item_id, role),
+                (status, status, reason, _now(), run, item_id, role),
             )
             if done.rowcount == 0:
                 scope = "import" if '"import"' in (headers.get(run) or "") else "run"

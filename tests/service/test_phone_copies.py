@@ -3,6 +3,11 @@ products and the summary the page reads."""
 
 import io
 import json
+import os
+import subprocess
+import sys
+import threading
+import time
 import zipfile
 
 import numpy as np
@@ -15,6 +20,7 @@ from svc_helpers import AUTH, HEADER, make_app, upload
 from recon import pointcloud
 from recon.service import phone_copies
 from recon.service.auth import ROUTES
+from recon.stages import external
 
 API = "/api/v1"
 
@@ -185,6 +191,17 @@ def finished_pass(app, pid, kinds=("mesh", "points", "splat"), **sheet):
     return project, rec, folder
 
 
+def fetched(client, pid, product, headers=None):
+    """The answer once the copy is no longer being made."""
+    deadline = time.monotonic() + 60
+    while True:
+        answer = client.get(f"{API}/projects/{pid}/phone/{product}", headers=headers)
+        if answer.status_code != 202:
+            return answer
+        assert answer.json() == {"state": "making"} and time.monotonic() < deadline
+        time.sleep(0.05)
+
+
 def phone_token(client) -> dict:
     code = client.post(f"{API}/pairing/start").json()["code"]
     token = client.post(f"{API}/pair", json={"code": code, "client_name": "p"}).json()["token"]
@@ -213,7 +230,7 @@ def test_a_phone_reads_the_light_copies_made_once_and_kept_with_the_caches(studi
     originals = sorted(p.name for p in (folder / "products").iterdir())
 
     for product in ("mesh", "points", "splat"):
-        first = client.get(f"{API}/projects/{pid}/phone/{product}", headers=phone)
+        first = fetched(client, pid, product, phone)
         assert first.status_code == 200, first.text
         assert int(first.headers["x-recce-bytes"]) == len(first.content)
         assert int(first.headers["x-recce-full-bytes"]) > 0
@@ -222,7 +239,7 @@ def test_a_phone_reads_the_light_copies_made_once_and_kept_with_the_caches(studi
 
     cache = project.layout.where(f"recce/renditions/phone/{rec}")
     assert project.layout.logical(cache).startswith("recce/renditions/")
-    assert len(list(cache.iterdir())) == 3
+    assert len(list(cache.iterdir())) == 6  # each with its size
     assert sorted(p.name for p in (folder / "products").iterdir()) == originals
 
     after = client.get(f"{API}/projects/{pid}/phone", headers=phone).json()
@@ -239,9 +256,9 @@ def test_a_new_pass_drops_the_copies_of_the_one_before(studio):
     client, app = studio
     pid = new_project(client, app)
     project, _, _ = finished_pass(app, pid, kinds=("points",))
-    assert client.get(f"{API}/projects/{pid}/phone/points").status_code == 200
+    assert fetched(client, pid, "points").status_code == 200
     _, second, _ = finished_pass(app, pid, kinds=("points",))
-    assert client.get(f"{API}/projects/{pid}/phone/points").status_code == 200
+    assert fetched(client, pid, "points").status_code == 200
     held = project.layout.where("recce/renditions/phone")
     assert [p.name for p in held.iterdir()] == [second]
 
@@ -281,15 +298,15 @@ def test_a_product_that_cannot_be_read_says_so(studio):
     pid = new_project(client, app)
     _, _, folder = finished_pass(app, pid, kinds=("splat",))
     (folder / "products/splat.ply").write_bytes(b"not a splat")
-    answer = client.get(f"{API}/projects/{pid}/phone/splat")
-    assert answer.status_code == 422 and "light copy" in answer.json()["detail"]
+    answer = fetched(client, pid, "splat")
+    assert answer.status_code == 422 and answer.json()["detail"] == "not a PLY"
 
 
 def test_a_project_with_light_copies_exports_and_imports_again(studio, tmp_path):
     client, app = studio
     pid = new_project(client, app)
     finished_pass(app, pid, kinds=("points",))
-    assert client.get(f"{API}/projects/{pid}/phone/points").status_code == 200
+    assert fetched(client, pid, "points").status_code == 200
     archive = client.get(f"{API}/projects/{pid}/export")
     assert archive.status_code == 200, archive.text
     with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
@@ -301,3 +318,185 @@ def test_a_project_with_light_copies_exports_and_imports_again(studio, tmp_path)
             files={"file": ("p.zip", archive.content, "application/zip")},
         )
         assert answer.status_code == 200, answer.text
+
+
+@pytest.fixture(autouse=True)
+def forgotten():
+    phone_copies._making.clear()
+    phone_copies._failed.clear()
+
+
+class Children:
+    """A stand-in for `child.run` that holds each child until let go."""
+
+    def __init__(self, monkeypatch, fail: str = "") -> None:
+        self.go, self.fail = threading.Event(), fail
+        self.started, self.stopped, self.running, self.most = [], [], 0, 0
+        monkeypatch.setattr(phone_copies.child, "run", self.run)
+
+    def run(self, stage, inputs, params, work, *, stop, measured, **_):
+        self.started.append(params["kind"])
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            while not self.go.wait(0.02):
+                measured(0)
+                if stop.is_set():
+                    self.stopped.append(params["kind"])
+                    raise external.StoppedError
+            if self.fail:
+                raise phone_copies.child.StageError(self.fail)
+            (work / "out").write_bytes(b"made " + params["kind"].encode())
+            return {"out": work / "out"}
+        finally:
+            self.running -= 1
+
+
+def until(condition) -> None:
+    deadline = time.monotonic() + 30
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+def test_two_children_at_once_and_one_nobody_asks_about_is_stopped(studio, monkeypatch):
+    client, app = studio
+    pid = new_project(client, app)
+    finished_pass(app, pid)
+    children = Children(monkeypatch)
+    monkeypatch.setattr(phone_copies, "_ANSWER_WITHIN_S", 0.05)
+    for product in ("mesh", "points", "splat"):
+        assert client.get(f"{API}/projects/{pid}/phone/{product}").status_code == 202
+    until(lambda: children.running == 2)
+    assert len(children.started) == 2
+    time.sleep(0.3)  # all three were last asked about longer ago than the limit set now
+    monkeypatch.setattr(phone_copies, "_ABANDON_S", 0.1)
+    until(lambda: not any(not j.done.is_set() for j in phone_copies._making.values()))
+    assert children.most == 2 and sorted(children.stopped) == sorted(children.started)
+    assert len(children.started) == 2  # the third gave up while it waited
+    assert not phone_copies._failed
+
+    monkeypatch.setattr(phone_copies, "_ABANDON_S", 15.0)
+    children.go.set()
+    assert fetched(client, pid, "splat").content == b"made splat"
+
+
+def test_a_copy_that_failed_is_not_made_again(studio, monkeypatch):
+    client, app = studio
+    pid = new_project(client, app)
+    _, _, folder = finished_pass(app, pid, kinds=("points",))
+    children = Children(monkeypatch, fail="the stage ran out")
+    children.go.set()
+    for _ in range(3):
+        answer = fetched(client, pid, "points")
+        assert answer.status_code == 422 and answer.json()["detail"] == "the stage ran out"
+    assert children.started == ["points"]
+    with (folder / "products/points.ply").open("ab") as fh:
+        fh.write(b"another file")
+    assert fetched(client, pid, "points").status_code == 422
+    assert children.started == ["points", "points"]
+
+
+def test_a_cut_short_or_empty_copy_is_made_again(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    project, rec, _ = finished_pass(app, pid, kinds=("points",))
+    whole = fetched(client, pid, "points").content
+    held = next(project.layout.where(f"recce/renditions/phone/{rec}").glob("*.ply"))
+    for spoiled in (whole[:-7], b""):
+        held.write_bytes(spoiled)
+        listed = client.get(f"{API}/projects/{pid}/phone").json()["products"]
+        assert listed[0]["bytes"] is None
+        assert fetched(client, pid, "points").content == whole
+
+
+def test_what_a_killed_studio_left_is_removed_and_nothing_of_a_live_one(
+    studio, tmp_path, monkeypatch
+):
+    client, app = studio
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    dead = tmp_path / f"recce-phone-{gone.pid}-x"
+    alive = tmp_path / f"recce-phone-{os.getpid()}-x"
+    dead.mkdir()
+    alive.mkdir()
+    phone_copies._sweep_staging()
+    assert not dead.exists() and alive.exists()
+
+    pid = new_project(client, app)
+    project, rec, _ = finished_pass(app, pid, kinds=("points",))
+    left = project.layout.where(f"recce/renditions/phone/{rec}")
+    (left / ".making-old").mkdir(parents=True)
+    assert fetched(client, pid, "points").status_code == 200
+    assert not (left / ".making-old").exists()
+
+
+def test_a_pass_that_comes_home_has_its_copies_made(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    project, _, folder = finished_pass(app, pid)
+    sheet = json.loads((folder / "datasheet.json").read_text())
+    phone_copies.after_pass(project, folder, sheet)
+    listed = client.get(f"{API}/projects/{pid}/phone").json()["products"]
+    assert [p["id"] for p in listed] == ["mesh", "points", "splat"]
+    assert all(p["bytes"] for p in listed)
+
+
+def test_copies_that_cannot_be_made_do_not_fail_the_pass(studio, monkeypatch):
+    client, app = studio
+    pid = new_project(client, app)
+    project, _, folder = finished_pass(app, pid)
+    sheet = json.loads((folder / "datasheet.json").read_text())
+    children = Children(monkeypatch, fail="no")
+    children.go.set()
+    phone_copies.after_pass(project, folder, sheet)
+    assert len(children.started) == 3
+
+    def broken(*_):
+        raise RuntimeError("anything at all")
+
+    monkeypatch.setattr(phone_copies, "_sources", broken)
+    phone_copies.after_pass(project, folder, sheet)
+
+
+# A LiDAR pass as the workflow `iphone` stores it: fused at the phone's poses, no camera model,
+# and so no cameras brought home.
+LIDAR = {
+    "registration": {"photos": 102, "registered": 102},
+    "scale": {"state": "metric-from-priors"},
+    "mesh": {
+        "poses": "prior",
+        "bbox_min": [-3.7, -3.5, -0.1],
+        "bbox_max": [3.7, 3.5, 3.0],
+        "unit": "m",
+    },
+}
+
+
+def lidar_pass(client, app, sheet) -> dict:
+    pid = new_project(client, app)
+    _, _, folder = finished_pass(app, pid, kinds=("mesh",), **sheet)
+    (folder / "cameras.json").unlink()
+    return client.get(f"{API}/projects/{pid}/phone").json()
+
+
+def test_a_pass_at_the_phones_poses_is_summed_up_from_its_datasheet(studio):
+    got = lidar_pass(*studio, LIDAR)
+    assert got["photographs"] is None
+    assert got["line"] == (
+        "102 of 102 photographs used · positions from the phone · about 7.4 \u00d7 7.0 \u00d7 3.1 m"
+    )
+
+
+def test_a_size_that_is_not_in_metres_is_not_given(studio):
+    got = lidar_pass(*studio, LIDAR | {"scale": {"state": "arbitrary"}})
+    assert got["line"] == "102 of 102 photographs used · positions from the phone · size unknown"
+
+
+def test_a_photographs_pass_keeps_its_own_line(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    finished_pass(app, pid, kinds=("mesh",))
+    got = client.get(f"{API}/projects/{pid}/phone").json()
+    assert got["photographs"]["placed"] == 1 and got["line"] is None
