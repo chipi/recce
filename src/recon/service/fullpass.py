@@ -32,11 +32,13 @@ from PIL import Image, ImageOps
 
 from recon import develop, limits, pointcloud
 from recon.project import Project, inventory, library
+from recon.project.layout import LocationError
 from recon.service import pass_cameras, renditions
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.share import mesh_extension
 from recon.stages import camera_meta
+from recon.tlspin import server_client
 
 log = logging.getLogger("recon.service")
 
@@ -83,8 +85,10 @@ class JobCancelledError(Exception):
     """The job was cancelled: here the thread stops, and nothing has failed."""
 
 
-def default_client_factory(server: str, token: str) -> httpx.Client:
-    return httpx.Client(
+def default_client_factory(server: str, token: str, pin: str = "") -> httpx.Client:
+    return server_client(
+        server,
+        pin,
         base_url=server.rstrip("/") + "/server/v1/",
         headers={"Authorization": f"Bearer {token}"},
         timeout=httpx.Timeout(60.0, connect=10.0),
@@ -253,6 +257,8 @@ def _working_image(project: Project, photo: dict, long_side: int, look: bool = F
             developed = renditions.rendition_path(project, run, pid, "look", long_side)
         else:
             developed = renditions.developed_path(project, run, pid, long_side=long_side)
+    except LocationError:  # a disk that is away stops the pass; no photograph is left out
+        raise
     except Exception as exc:  # LibRaw's errors have no common base with OSError
         log.exception("no rendition of %s/%s", run, pid)
         why = f"no rendition of it could be made: {exc.__class__.__name__}"
@@ -714,7 +720,7 @@ def _describe(
             result["points"] = (base / "points.ply").as_posix()
             changed = True
     if previous := asked.get("previous"):
-        was = project.path / "recce" / "reconstructions" / previous
+        was = project.layout.where(f"recce/reconstructions/{previous}")
         for kind, name in extras_mod.carry_over(was, folder, datasheet).items():
             result[kind] = (base / name).as_posix()
             changed = True

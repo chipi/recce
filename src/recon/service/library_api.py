@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from recon.project import Project, ProjectError, library
+from recon.project.layout import LocationError
 from recon.service.importing import capture_time, iso
 from recon.service.photo_info import photo_info
 from recon.service.runtime import ProjectRuntime
@@ -188,7 +189,10 @@ def add_routes(  # noqa: C901 - a route table in one closure
         except library.UnknownPhotoError as exc:
             raise HTTPException(404, str(exc)) from exc
         row = with_thumb(project, found["row"])
-        path = project.stored(run_id, found["file"])
+        try:
+            path = project.stored(run_id, found["file"])
+        except LocationError:  # the row is still worth showing
+            path = None
         info = {}
         if path is not None and path.is_file():
             try:

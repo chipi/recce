@@ -53,12 +53,17 @@ def _project_named(named: str, catalog: Path | None):
 
 def _verify(args: argparse.Namespace) -> int:
     from recon.project import inventory
+    from recon.project.layout import LocationError
 
     project = _project_named(args.project, args.catalog)
     if project is None:
         print(f"recon: no project {args.project}", file=sys.stderr)
         return 2
-    found = inventory.verify_files(project)
+    try:
+        found = inventory.verify_files(project)
+    except LocationError as exc:
+        print(f"recon: {exc}", file=sys.stderr)
+        return 2
     inventory.record_verification(project, found)
     print(json.dumps(found, indent=2))
     return 1 if found["mismatch"] or found["missing"] else 0

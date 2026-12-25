@@ -8,7 +8,10 @@
 # The node installs exactly that build, offline, checked file by file. The Render nodes page gives:
 #
 #   curl -fsSL [--insecure --pinnedpubkey sha256//...] https://<studio>/install/agent.sh \
-#     | sh -s -- <server> <pairing code> [--name NAME] [--max-memory-gb N] [--threads N] ...
+#     | sh -s -- <server> <pairing code> [--pin sha256/...] [--name NAME] [--max-memory-gb N] ...
+#
+# A server that serves TLS is named https:// and its line ends with `--pin sha256/...`, the key the
+# node holds it to. A Recce server serves this script too, with its own address and pin.
 #
 # Every option after the code goes to `recon agent pair`. The install goes to
 # ~/.local/share/recce-agent, built beside it and swapped in only when complete; settings stay in

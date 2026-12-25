@@ -15,6 +15,8 @@
   let editing = $state(false);
   let address = $state('');
   let token = $state('');
+  let pin = $state('');
+  const overTls = $derived(address.trim().startsWith('https://'));
   let busy = $state(false);
 
   const linked = $derived(!!link?.server);
@@ -38,8 +40,9 @@
     e.preventDefault();
     busy = true;
     try {
-      link = await api.saveServer(address.trim(), token.trim());
+      link = await api.saveServer(address.trim(), token.trim(), overTls ? pin.trim() : '');
       token = '';
+      pin = '';
       editing = false;
       await load();
     } catch (err) {
@@ -74,6 +77,7 @@
             <span class={['state', link.reachable ? 'ok' : 'bad']}>{link.reachable ? 'answering' : 'not answering'}</span>
           </p>
           <p class="mono path">{link.server}</p>
+          {#if link.server?.startsWith('http://')}<p class="note">The connection to this server is not encrypted by Recce.</p>{/if}
           {#if !link.reachable && link.error}<p class="err">{link.error}</p>{/if}
           {#if nodes}
             <p class="facts">
@@ -97,8 +101,9 @@
 
     {#if editing || (link && !linked)}
       <form class="row" onsubmit={save}>
-        <label class="field grow">Address<input class="input mono" placeholder="http://host:port" bind:value={address} required /></label>
+        <label class="field grow">Address<input class="input mono" placeholder="https://host:port" bind:value={address} required /></label>
         <label class="field grow">Token<input class="input mono" type="password" placeholder="the server's token" bind:value={token} required /></label>
+        {#if overTls}<label class="field grow">Certificate pin<input class="input mono" placeholder="sha256/…, as the server prints it" bind:value={pin} /></label>{/if}
         <button class="btn primary" type="submit" disabled={busy || !address.trim() || !token.trim()}>Link</button>
         {#if editing}<button class="btn" type="button" onclick={() => (editing = false)}>Cancel</button>{/if}
       </form>
@@ -110,7 +115,7 @@
       </div>
       {#if refused}<p class="err" role="alert">{refused}</p>{/if}
     {/if}
-    <p class="note">The Studio keeps the address and the token; every browser of this Studio uses the same server.</p>
+    <p class="note">The Studio keeps the address, the token and the certificate pin; every browser of this Studio uses the same server.</p>
   </div>
 </section>
 

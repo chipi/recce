@@ -17,6 +17,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
 from recon.project import Project, ProjectError, library
+from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
 from recon.service import renditions
@@ -93,7 +94,11 @@ class ProjectRuntime:
             mark: dict = {}
             if not renditions.from_phone(photo):
                 mark["upright"] = True
-                path = self.project.stored(key[0], photo["record"].get("file") or "")
+                try:
+                    path = self.project.stored(key[0], photo["record"].get("file") or "")
+                except LocationError:  # asked again when the disk is back
+                    cam.update(mark)
+                    return
                 if path is not None and (turn := renditions.exif_turn(path)):
                     mark["turn"] = turn
             self._marks[key] = mark
@@ -176,7 +181,7 @@ class ProjectRuntime:
                 if self._claim(run_id, photo_id):
                     # Checked, then given as the Studio names it: the folder is read off it.
                     if self.project.stored(run_id, f"images/{photo_id}") is not None:
-                        path = self.project.run_dir(run_id) / "images" / photo_id
+                        path = self.project.originals_dir(run_id) / "images" / photo_id
                         convention = runs[run_id]["pose_convention"]
                         self._feed(path, photo["record"], run_id, convention).result()
                 self._replay_progress = (done, total)
@@ -274,6 +279,15 @@ class ProjectRuntime:
         if mine:
             self._feed(image_path, record, run_id, convention)
 
+    def _hold(self, run_id: str, photo_id: str, exc: Exception) -> None:
+        # A disk that is away says nothing about the photograph: nothing is recorded.
+        if isinstance(exc, LocationError):
+            return
+        try:
+            self.project.hold_photo(run_id, photo_id, PREVIEW_ERROR)
+        except Exception:  # the catalog failing too must not hide the event
+            log.exception("could not record %s as held", photo_id)
+
     def _feed(self, image_path: Path, record: dict, run_id: str, convention: dict | None):
         received = time.monotonic()
         photo_id = image_path.name
@@ -282,10 +296,7 @@ class ProjectRuntime:
         def held(exc: Exception) -> None:
             log.exception("preview failed for %s", photo_id)
             self.states[run_id, photo_id] = ("held", PREVIEW_ERROR)
-            try:
-                self.project.hold_photo(run_id, photo_id, PREVIEW_ERROR)
-            except Exception:  # the catalog failing too must not hide the event
-                log.exception("could not record %s as held", photo_id)
+            self._hold(run_id, photo_id, exc)
             self.publish(
                 "photo_held",
                 {
@@ -298,6 +309,7 @@ class ProjectRuntime:
 
         def place() -> None:
             try:
+                self.project.layout.require("results", write=True)
                 meta = make_meta(record, photo_id, run_id, run_dir, convention)
                 session = self._ensure_session()
                 # RAW, or a group with a recipe: the preview reads the rendition at its own size.
@@ -442,6 +454,7 @@ class ProjectRuntime:
     def _persist(self, session: PreviewLike) -> None:
         if self._rec_dir is None:
             return
+        self.project.layout.require("results", write=True)
         files = {
             "preview.json": session.snapshot,
             "gaps.json": session.gaps,
@@ -477,7 +490,7 @@ class ProjectRuntime:
         rec = self._rec_dir or self.project.latest_reconstruction("preview")
         if rec is None:
             return rel
-        return (Path(rec) / rel).relative_to(self.project.path).as_posix()
+        return self.project.layout.logical(Path(rec) / rel)
 
     def snapshot(self) -> dict:
         snap = self._read(lambda s: s.snapshot(), "preview.json") or empty_snapshot()
@@ -510,6 +523,8 @@ class ProjectRuntime:
 
     def full_datasheet(self) -> dict | None:
         rec = self.project.latest_reconstruction("full", status="done")
+        if rec is not None:
+            self.project.layout.require("results")
         if rec is not None and (rec / "datasheet.json").is_file():
             sheet = json.loads((rec / "datasheet.json").read_text())
             products = [p for p in sheet.get("products") or [] if isinstance(p, dict)]
@@ -523,10 +538,10 @@ class ProjectRuntime:
                         continue
                     target = rec / str(product[key])
                     if target.is_file():
-                        product[path] = target.relative_to(self.project.path).as_posix()
+                        product[path] = self.project.layout.logical(target)
             if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
                 for mesh in sorted((rec / "products").glob("mesh.*")):
-                    rel = mesh.relative_to(self.project.path).as_posix()
+                    rel = self.project.layout.logical(mesh)
                     products.append({"kind": "mesh", "file": f"products/{mesh.name}", "path": rel})
                     break
             textured = rec / "products" / "mesh_textured.glb"
@@ -535,7 +550,7 @@ class ProjectRuntime:
                     {
                         "kind": "mesh_textured",
                         "file": "products/mesh_textured.glb",
-                        "path": textured.relative_to(self.project.path).as_posix(),
+                        "path": self.project.layout.logical(textured),
                     }
                 )
             sheet["products"] = products

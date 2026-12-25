@@ -659,7 +659,7 @@ export const api = {
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
   serverLink: (signal?: AbortSignal) => request<ServerLink>('/server', { signal }),
-  saveServer: (server: string, token: string) => request<ServerLink>('/server', json({ server, token })),
+  saveServer: (server: string, token: string, pin = '') => request<ServerLink>('/server', json({ server, token, pin })),
   forgetServer: () => request<ServerLink>('/server', { method: 'DELETE' }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
   nodeAction: (id: string, action: 'pause' | 'resume') => request<unknown>(`/nodes/${id}/${action}`, { method: 'POST' }),

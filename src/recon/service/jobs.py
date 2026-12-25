@@ -14,6 +14,7 @@ from recon.service.fullpass import (
 )
 from recon.service.notices import Notices
 from recon.service.runtime import ProjectRuntime
+from recon.tlspin import same_server
 
 log = logging.getLogger("recon.service")
 
@@ -99,7 +100,7 @@ def cancel(
     keeps running it."""
     job_id = job["job_id"]
     link = (control.server, control.token) if control else None
-    if link is None and saved is not None and saved["server"] == job["server"]:
+    if link is None and saved is not None and same_server(job["server"], saved["server"]):
         link = (saved["server"], saved["token"])
     server_job = project.server_job(job_id)
     if server_job is None and control is not None:

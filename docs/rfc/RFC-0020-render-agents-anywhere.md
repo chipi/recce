@@ -92,9 +92,11 @@ tools only as external processes), and the owner's rule that shared machines are
    key). The script checks every file against the manifest, unpacks the Python, installs the
    wheels offline into `~/.local/share/recce-agent` (built beside the old install and swapped in
    when complete; a package with no build for the platform is skipped and named), pairs, and
-   installs and restarts the service. The Recce server serves the same files, without a pin since
-   it speaks plain HTTP, for a node on a private network that reaches the server but not the
-   Studio. Pairing again replaces the node's old pairing. Each node reports its build, and the
+   installs and restarts the service. The Recce server serves the same files for a node that reaches
+   the server but not the Studio: over TLS with its own pin in the line, over plain HTTP (a server
+   without TLS) for a private network only. The line for a TLS server ends with `--pin
+   sha256/<base64>`, which the node keeps and holds the server to
+   ([RC-TA](../adr/RC-TA.md#tls-and-the-pin)). Pairing again replaces the node's old pairing. Each node reports its build, and the
    page flags a node whose build differs from the Studio's. Builds are CPU builds; GPU builds of
    COLMAP (NVIDIA on Linux x86-64) are a later choice in the installer.
 

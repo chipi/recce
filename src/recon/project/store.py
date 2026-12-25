@@ -22,11 +22,11 @@ import zlib
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from recon import limits
 from recon.capture_set import sha256_file
-from recon.project import imported, inventory, measure
+from recon.project import imported, inventory, layout, measure
 from recon.project.archive import unpack
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -196,6 +196,20 @@ class MissingCatalogError(ProjectError):
     """The projects folder is not there; nothing is made in its place."""
 
 
+def _add_columns(conn: sqlite3.Connection) -> None:
+    for table, columns in _ADDED_COLUMNS.items():
+        have = {r["name"] for r in conn.execute(f"pragma table_info({table})")}
+        for name, decl in columns.items():
+            if name in have:
+                continue
+            try:
+                conn.execute(f"alter table {table} add column {name} {decl}")
+            except sqlite3.OperationalError as exc:
+                # Another process opened the same catalog and added it first.
+                if "duplicate column" not in str(exc):
+                    raise
+
+
 class Project:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -209,6 +223,8 @@ class Project:
         self.archived: bool = bool(meta.get("archived", False))
         self.workflow: dict = workflow_ref(meta.get("workflow"))
         self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
+        self.layout = layout.of_project(path, self.id)
+        self.catalog_layout = layout.of_catalog(self.layout.catalog)
         self._lock = threading.Lock()
         self._migrate()
 
@@ -262,17 +278,7 @@ class Project:
             if key in _migrated:
                 return
             with self.db() as conn:
-                for table, columns in _ADDED_COLUMNS.items():
-                    have = {r["name"] for r in conn.execute(f"pragma table_info({table})")}
-                    for name, decl in columns.items():
-                        if name in have:
-                            continue
-                        try:
-                            conn.execute(f"alter table {table} add column {name} {decl}")
-                        except sqlite3.OperationalError as exc:
-                            # Another process opened the same catalog and added it first.
-                            if "duplicate column" not in str(exc):
-                                raise
+                _add_columns(conn)
                 conn.executescript(inventory.SCHEMA + measure.SCHEMA)
                 if "source_frame" not in {
                     r["name"] for r in conn.execute("pragma table_info(inventory)")
@@ -281,13 +287,17 @@ class Project:
                 imported.migrate(conn)
                 for fill in _FILL_COLUMNS:
                     conn.execute(fill)
-            from recon.project import library  # it is built on this module
+            if self._repair():  # else a location is not connected: tried again at the next open
+                _migrated.add(key)
 
-            library.repair(self)
-            # A marker only: a project that cannot be written to still opens.
-            with contextlib.suppress(OSError):
-                self._raise_schema()
-            _migrated.add(key)
+    def _repair(self) -> bool:
+        from recon.project import library  # it is built on this module
+
+        repaired = library.repair(self)
+        # A marker only: a project that cannot be written to still opens.
+        with contextlib.suppress(OSError):
+            self._raise_schema()
+        return repaired
 
     def summary(self) -> dict:
         return {
@@ -454,7 +464,10 @@ class Project:
     def create_run(self, kind: str, device: str | None, header: dict) -> str:
         """`header` is the run's manifest header; its `pose_convention` is already normalised."""
         run_id = new_id("run")
-        (self.runs_dir / run_id / "images").mkdir(parents=True)
+        self.layout.require("originals", write=True)
+        images = self.originals_dir(run_id) / "images"
+        images.mkdir(parents=True)
+        self.run_dir(run_id).mkdir(parents=True, exist_ok=True)
         with self.db() as conn:
             conn.execute(
                 "insert into runs (id, folder, kind, device, started_at, pose_convention, header)"
@@ -516,11 +529,28 @@ class Project:
     def run_dir(self, run_id: str) -> Path:
         return self.runs_dir / safe_name(run_id, what="run id")
 
+    def originals_dir(self, run_id: str) -> Path:
+        """The run's folder where its photographs, maps and video are; `run_dir` holds its
+        records."""
+        name = safe_name(run_id, what="run id")
+        return self.layout.root("originals") / "runs" / name
+
+    def run_file(self, run_id: str, relative: str, write: bool = False) -> Path:
+        """A file a run's records name; UnsafeNameError when it is not inside the run's folder,
+        LocationError when its disk is not there."""
+        run = f"runs/{safe_name(run_id, what='run id')}"
+        kind = "catalog"
+        with contextlib.suppress(UnsafeNameError):  # refused below, by the same rule as ever
+            kind = layout.kind_of(f"{run}/{relative}")
+        self.layout.require(kind, write)
+        return resolve_within(self.layout.root(kind) / run, relative)
+
     def stored(self, run_id: str, relative: str) -> Path | None:
         """A file a run's records name, ready to open; None, and a line in the log, when it is
-        not inside the run's folder: whoever asks takes it for missing."""
+        not inside the run's folder: whoever asks takes it for missing. LocationError when its
+        disk is not there, which is not the same as a missing file."""
         try:
-            return resolve_within(self.run_dir(run_id), relative)
+            return self.run_file(run_id, relative)
         except UnsafeNameError as exc:
             log.warning("%s run %r: a stored file is taken for missing: %s", self.id, run_id, exc)
             return None
@@ -574,7 +604,8 @@ class Project:
         hash showed; `read_back` compares the copy with `sha256` before it counts. `source` is the
         video's sha256 and the frame's index of a photograph taken from a video."""
         name = f"{idx:06d}.{ext}"
-        rdir = self.run_dir(run_id)
+        self.layout.require("originals", write=True)
+        rdir = self.originals_dir(run_id)
         files = {"image": (f"images/{name}", image)}
         for role, data in (("depth", depth), ("confidence", confidence)):
             if data is not None:
@@ -585,11 +616,7 @@ class Project:
             write_original(rdir / relative, data)
         if read_back:
             self._read_back(rdir, files, hashes)
-        # The folders too: a new name is not on disk until its folder is.
-        for folder in {(rdir / relative).parent for relative, _ in files.values()}:
-            flush(folder)
-        flush(rdir)
-        flush(self.runs_dir)
+        self._flush_folders(run_id, [relative for relative, _ in files.values()])
         depth_file = files["depth"][0] if "depth" in files else None
         conf_file = files["confidence"][0] if "confidence" in files else None
         ours = (
@@ -662,6 +689,14 @@ class Project:
         self.write_images_json(run_id)
         return {"photo_id": name, "path": rdir / "images" / name, "record": rec}
 
+    def _flush_folders(self, run_id: str, relatives: list[str]) -> None:
+        """The folders too: a new name is not on disk until its folder is."""
+        rdir, records = self.originals_dir(run_id), self.run_dir(run_id)
+        made = [(rdir / relative).parent for relative in relatives]
+        above = rdir.parents[1:3] if rdir != records else []  # the project's and the catalog's
+        for folder in dict.fromkeys((*made, rdir, rdir.parent, records, self.runs_dir, *above)):
+            flush(folder)
+
     @staticmethod
     def _read_back(rdir: Path, files: dict, hashes: dict[str, str]) -> None:
         wrong = [r for r, (path, _) in files.items() if sha256_file(rdir / path) != hashes[r]]
@@ -689,7 +724,8 @@ class Project:
 
     def new_reconstruction(self, kind: str, recipe: str | None = None) -> tuple[str, Path]:
         rec_id = new_id("rec")
-        folder = self.recce_dir / "reconstructions" / rec_id
+        self.layout.require("results", write=True)
+        folder = self.layout.where(f"recce/reconstructions/{rec_id}")
         folder.mkdir(parents=True)
         with self.db() as conn:
             conn.execute(
@@ -714,11 +750,12 @@ class Project:
         if row is None:
             return None
         try:
-            resolve_within(self.path, row["folder"])
+            root = self.layout.root(layout.kind_of(row["folder"]))
+            resolve_within(root, row["folder"])
         except UnsafeNameError as exc:
             log.warning("%s: a %s reconstruction is taken for missing: %s", self.id, kind, exc)
             return None
-        return self.path / row["folder"]
+        return root / row["folder"]
 
     # jobs and shares
 
@@ -924,25 +961,25 @@ class ProjectStore:
         reconstructions (which a full pass can make again). Paths inside start at the project's
         folder name."""
         project = self.get(project_id)
+        kinds = ["originals", "caches"] + (["results"] if results else [])
         # Renditions are caches the recipes make again.
-        skip = {project.recce_dir / "renditions", project.path / ".trash"}
-        if not results:
-            skip.add(project.recce_dir / "reconstructions")
-        home = project.path.resolve()
+        skip = ["recce/renditions", ".trash"] + ([] if results else ["recce/reconstructions"])
+        held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
-            for path in sorted(project.path.rglob("*")):
-                if path.is_dir() or any(s in path.parents for s in skip):
+            for relative in sorted(held, key=PurePosixPath):
+                path = held[relative]
+                if any(relative.startswith(f"{s}/") for s in skip):
                     continue
                 if path.name.endswith(("-wal", "-shm")):
                     continue  # the catalog is copied whole below, checkpointed
+                home = project.layout.root(layout.kind_of(relative)).resolve()
                 if home not in path.resolve().parents:
                     log.warning("not exported, it links out of the project: %s", path)
                     continue
-                arc = Path(project.path.name) / path.relative_to(project.path)
                 if path == project.catalog_path:
                     with project.db() as conn:
                         conn.execute("pragma wal_checkpoint(truncate)")
-                z.write(path, arc.as_posix())
+                z.write(path, f"{project.path.name}/{relative}")
         return out
 
     def _check_there(self) -> None:
@@ -954,22 +991,27 @@ class ProjectStore:
         that one already; the folder name gets a suffix if it is taken. Checked before it is
         installed (recon.project.archive): a failing one leaves nothing behind."""
         self._check_there()
+        shared = layout.of_catalog(self.root)
+        for kind in layout.KINDS:
+            shared.require(kind, write=True)
         staging = self.root / f".importing-{new_id('imp')}"
+        # Each location's files are unpacked there, so nothing crosses disks afterwards.
+        apart = {kind: root / staging.name for kind, root in shared.external().items()}
         staging.mkdir()
         try:
-            folder = unpack(archive, staging)
+            folder = unpack(archive, staging, apart)
             # No export holds a trash; its listings would be carried out when the project opens.
-            shutil.rmtree(folder / ".trash", ignore_errors=True)
+            for held in (folder, *apart.values()):
+                shutil.rmtree(held / ".trash", ignore_errors=True)
             meta_path = folder / "recce" / "project.json"
             meta = json.loads(meta_path.read_text())
-            if any(p.id == meta["id"] for p in self.list()):
+            # A project in the trash still has its files in the locations, under its id.
+            if any(p.id == meta["id"] for p in self.list()) or any(
+                (root / meta["id"]).exists() for root in shared.external().values()
+            ):
                 meta["id"] = new_id("prj")
             meta_path.write_text(json.dumps(meta, indent=2))
-            with self._lock:
-                target = self.root / folder.name
-                if target.exists():
-                    target = self.root / f"{folder.name}-{meta['id'][4:]}"
-                folder.rename(target)
+            target = self._install(folder, apart, meta["id"])
         except OSError as exc:
             if exc.errno == errno.ENOSPC:
                 raise
@@ -977,10 +1019,30 @@ class ProjectStore:
         except _ARCHIVE_FAULTS as exc:
             raise ProjectError(f"the archive is refused: {exc}") from exc
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            for held in (staging, *apart.values()):
+                shutil.rmtree(held, ignore_errors=True)
         project = Project(target)
         project.log(f"imported from an export as {project.id}")
         return project
+
+    def _install(self, folder: Path, apart: dict[str, Path], project_id: str) -> Path:
+        """An unpacked project into place, its files in other locations first: list() never
+        sees a project whose files have not arrived."""
+        with self._lock:
+            target = self.root / folder.name
+            if target.exists():
+                target = self.root / f"{folder.name}-{project_id[4:]}"
+            moved: list[Path] = []
+            try:
+                for held in dict.fromkeys(apart.values()):
+                    if held.is_dir():
+                        moved.append(held.rename(held.parent / project_id))
+                folder.rename(target)
+            except OSError:
+                for held in moved:
+                    shutil.rmtree(held, ignore_errors=True)
+                raise
+        return target
 
     def create(self, name: str, workflow: dict | None = None) -> Project:
         name = name.strip()

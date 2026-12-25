@@ -1,6 +1,6 @@
 """`recon agent run|pair|install|uninstall` (RFC-0020).
 
-    recon agent pair http://server:8711 123456 --max-memory-gb 6 --threads 4
+    recon agent pair https://server:8711 123456 --pin sha256/... --max-memory-gb 6
     recon agent install --start
     recon agent run                      # what the service runs; reads agent.toml
 
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx
 
+from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
 from .capabilities import probe
 from .runner import Agent, default_cache_dir, mismatch
@@ -53,6 +54,19 @@ def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.S
     return s
 
 
+def _client(server: str, pin: str, token: str) -> httpx.Client:
+    try:
+        return server_client(
+            server,
+            pin,
+            base_url=server.rstrip("/"),
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=httpx.Timeout(30.0, read=120.0),
+        )
+    except ValueError as exc:
+        sys.exit(f"{exc}: pair this node again")
+
+
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
@@ -69,11 +83,7 @@ def run(s: settings_mod.Settings) -> None:
     if s.docker_context:
         os.environ["DOCKER_CONTEXT"] = s.docker_context  # the docker CLI reads it
     machine = probe(s.max_memory_gb)
-    client = httpx.Client(
-        base_url=s.server.rstrip("/"),
-        headers={"Authorization": f"Bearer {s.token}"},
-        timeout=httpx.Timeout(30.0, read=120.0),
-    )
+    client = _client(s.server, s.pin, s.token)
     logging.getLogger("recon.agent").info("machine %s", machine)
     agent = Agent(
         client,
@@ -89,19 +99,30 @@ def run(s: settings_mod.Settings) -> None:
 def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
     name = s.name or platform.node() or socket.gethostname()
     body = {"code": code, "client_name": name}
-    if s.token and s.server == server.rstrip("/"):
+    server = server.rstrip("/")
+    try:
+        pin = normal_pin(s.pin) if s.pin else ""
+        client = server_client(server, pin, timeout=30)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    if s.token and same_server(s.server, server):
         body["replaces"] = s.token  # paired before: this pairing replaces that one
-    # Asked before pairing: pairing retires the old token, and a server this agent cannot work
-    # with must not cost the node the pairing it has.
-    health = httpx.get(server.rstrip("/") + "/server/v1/health", timeout=30)
-    if health.status_code != 200:
-        sys.exit(f"the server does not answer: HTTP {health.status_code}")
-    if why := mismatch(health.json().get("protocol")):
-        sys.exit(why)
-    r = httpx.post(server.rstrip("/") + "/server/v1/pair", json=body, timeout=30)
+    with client as http:
+        try:
+            # Asked before pairing: pairing retires the old token, and a server this agent cannot
+            # work with must not cost the node the pairing it has.
+            health = http.get(server + "/server/v1/health")
+            if health.status_code != 200:
+                sys.exit(f"the server does not answer: HTTP {health.status_code}")
+            if why := mismatch(health.json().get("protocol")):
+                sys.exit(why)
+            r = http.post(server + "/server/v1/pair", json=body)
+        except httpx.HTTPError as exc:
+            hint = "" if pin or not server.startswith("https:") else " (its own certificate: --pin)"
+            sys.exit(f"cannot reach {server}: {exc}{hint}")
     if r.status_code != 200:
         sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")
-    s.server, s.token, s.name = server.rstrip("/"), r.json()["token"], name
+    s.server, s.token, s.name, s.pin = server, r.json()["token"], name, pin
     return settings_mod.save(s)
 
 
@@ -136,12 +157,9 @@ def main(argv: list[str] | None = None) -> None:
         old.add_argument("--cache", type=Path)
         old.add_argument("--name")
         old.add_argument("--poll", type=float, default=2.0)
+        old.add_argument("--pin", default="", help="the server's certificate pin")
         a = old.parse_args(argv)
-        client = httpx.Client(
-            base_url=a.server.rstrip("/"),
-            headers={"Authorization": f"Bearer {a.token}"},
-            timeout=httpx.Timeout(30.0, read=120.0),
-        )
+        client = _client(a.server, a.pin, a.token)
         Agent(client, a.cache, a.name, a.poll).loop()
         return
 
@@ -152,6 +170,7 @@ def main(argv: list[str] | None = None) -> None:
     pr = sub.add_parser("pair", help="pair with a server using the code it shows")
     pr.add_argument("server")
     pr.add_argument("code")
+    pr.add_argument("--pin", default="", help="the server's certificate pin, sha256/...")
     _limits(pr)
     ins = sub.add_parser("install", help="write the service file that keeps the agent running")
     ins.add_argument("--start", action="store_true", help="also start it now")
@@ -164,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "run":
         run(_apply(stored, args))
     elif args.command == "pair":
+        stored.pin = args.pin  # the pin belongs to this pairing, never to the one before
         print(f"paired; settings in {pair(args.server, args.code, _apply(stored, args))}")
     elif args.command == "install":
         s = _apply(stored, args)

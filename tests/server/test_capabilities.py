@@ -1,5 +1,7 @@
 """What a machine can run (recon.agent.capabilities, RFC-0020 step 1)."""
 
+from contextlib import nullcontext
+
 from recon.agent import capabilities
 
 
@@ -105,11 +107,7 @@ def test_pairing_stores_the_token_and_the_owners_limits(tmp_path, monkeypatch, c
     server = TestClient(create_app(ServerConfig(root=tmp_path / "s"), clock))
     code = server.post("/server/v1/pairing/start").json()["code"]
 
-    def post(url, timeout=None, **kw):  # the test client takes no timeout
-        return server.post(url, **kw)
-
-    monkeypatch.setattr(cli.httpx, "post", post)
-    monkeypatch.setattr(cli.httpx, "get", lambda url, **kw: server.get(url))
+    monkeypatch.setattr(cli, "server_client", lambda *a, **kw: nullcontext(server))
     monkeypatch.setenv("RECCE_AGENT_CONFIG", str(tmp_path / "agent.toml"))
     stored = settings.Settings(max_memory_gb=6, stages=["datasheet/full"], name="dgx")
     path = cli.pair("http://testserver", code, stored)

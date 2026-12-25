@@ -11,6 +11,7 @@ so an interrupted move runs again.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
+from recon.project import layout
 from recon.project.store import atomic_write, projects_root, workflow_ref
 
 MAX_NAME_CHARS = 200
@@ -29,7 +31,7 @@ _OWN_FILES = ("tokens.json", "server.json", "notices.jsonl", "marker-sheets")
 _OWN_FOLDERS = ("tls", "workflows", "develop-presets")
 # What a catalog folder holds beside its projects. `imports` is where `recon studio` keeps card
 # copies when the catalog is ~/Recce; it is never deleted with the catalog.
-_DELETABLE = (".trash", ".exports", ".uploads", ".studio", ".DS_Store")
+_DELETABLE = (".trash", ".exports", ".uploads", ".studio", ".DS_Store", layout.CONFIG)
 _STAGING = (".creating-", ".importing-")
 _KEPT = ("imports",)
 
@@ -327,9 +329,11 @@ class Catalogs:
             if any(e.name not in _KEPT and not _deletable(e) for e in folder.iterdir()):
                 raise CatalogError(f"{folder} is not empty and not a catalog")
 
-    def remove(self, catalog_id: str, delete_files: bool = False, confirm: str = "") -> None:
+    def remove(self, catalog_id: str, delete_files: bool = False, confirm: str = "") -> dict:
         """Takes a catalog off the list; with `delete_files`, also deletes what is the
-        catalog's in its folder, and the folder when nothing else is left there."""
+        catalog's in its folder, and the folder when nothing else is left there, and its trees
+        in other locations. Answers with what was deleted there and what was left behind."""
+        gone: dict[str, list[dict]] = {"deleted": [], "left_behind": []}
         with self._lock:
             data = self._load()
             entry = self._find(data, catalog_id)
@@ -345,12 +349,60 @@ class Catalogs:
                     e is not entry and _within(Path(e["path"]), folder) for e in data["catalogs"]
                 ):
                     raise CatalogError(f"{folder} holds another catalog")
+                trees = self._trees(data, entry, folder, gone)
                 try:
+                    for tree in trees:
+                        shutil.rmtree(tree)
                     _delete(folder)
                 except OSError as exc:
                     raise CatalogError(f"{folder} could not be deleted: {exc}") from exc
             data["catalogs"].remove(entry)
             self._save(data)
+        return gone
+
+    def _trees(self, data: dict, entry: dict, folder: Path, gone: dict) -> list[Path]:
+        """The catalog's own folders in other locations, listed with their sizes before any
+        goes. One that is another catalog's, or whose disk is away, is left and said so."""
+        try:
+            found = layout.trees(folder)
+            uid = layout.read_config(folder).uid
+        except layout.LocationError as exc:
+            raise CatalogError(str(exc)) from exc
+        others = [Path(e["path"]) for e in data["catalogs"] if e is not entry]
+        shared = any(_uid_at(other) == uid for other in others) if uid else False
+        out = []
+        for tree in found:
+            why = None
+            if tree.state == "missing":
+                why = "not connected"
+            elif tree.state == "copy" or shared:
+                why = "another copy of this catalog uses it"
+            elif tree.state == "moved":
+                why = f"it belongs to a catalog that was at {tree.owner}"
+            elif any(_within(p, tree.path) for p in (self.home, folder, *others)):
+                why = "it holds a catalog or the Studio's home"
+            if why:
+                gone["left_behind"].append({"path": str(tree.path), "why": why})
+                continue
+            gone["deleted"].append({"path": str(tree.path), "bytes": _bytes(tree.path)})
+            out.append(tree.path)
+        return out
+
+
+def _uid_at(catalog: Path) -> str | None:
+    try:
+        return layout.read_config(catalog).uid
+    except layout.LocationError:
+        return None
+
+
+def _bytes(folder: Path) -> int:
+    total = 0
+    for where, _, files in os.walk(folder):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(where, name)).st_size
+    return total
 
 
 def _delete(folder: Path) -> None:

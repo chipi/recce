@@ -20,7 +20,7 @@ from recon import develop, limits
 from recon.develop import Recipe
 from recon.project import Project
 from recon.project.store import atomic_write
-from recon.safe import resolve_within, safe_name
+from recon.safe import safe_name
 
 KINDS = ("matching", "look")
 _ORIENTATION = 0x0112
@@ -106,7 +106,7 @@ def group(project: Project, run_id: str) -> tuple[str, Recipe, Recipe | None]:
 def original_path(project: Project, run_id: str, photo_id: str) -> Path:
     """A photograph's file; UnsafeNameError when it is not inside its run's folder."""
     name = safe_name(photo_id, what="photograph id")
-    return resolve_within(project.run_dir(run_id), f"images/{name}")
+    return project.run_file(run_id, f"images/{name}")
 
 
 def _is_developed(photo_id: str, matching: Recipe) -> bool:
@@ -145,9 +145,11 @@ def rendition_path(
         raise ValueError(f"the group {run_id} has no look")
     original = original_path(project, run_id, photo_id)
     name = recipe.key() + (f"-{long_side}" if long_side else "")
-    out = project.recce_dir / "renditions" / name / run_id / f"{Path(photo_id).stem}.jpg"
+    out = project.layout.where(f"recce/renditions/{name}/{run_id}/{Path(photo_id).stem}.jpg")
+    project.layout.require("caches")
     if out.is_file():
         return out
+    project.layout.require("caches", write=True)
     with lock_for(out):
         if not out.is_file():
             with _slots:
@@ -184,7 +186,7 @@ def _render(source: Path, recipe: Recipe, long_side: int | None, out: Path) -> N
 def stats(project: Project, run_id: str, recipe: Recipe) -> dict:
     """What a group's matching renditions take on disk."""
     key = recipe.key()
-    folder = project.recce_dir / "renditions"
+    folder = project.layout.where("recce/renditions")
     files = [*folder.glob(f"{key}/{run_id}/*.jpg"), *folder.glob(f"{key}-*/{run_id}/*.jpg")]
     return {
         "matching_mb": round(sum(f.stat().st_size for f in files) / 1e6, 3),
@@ -198,11 +200,13 @@ def prune(project: Project) -> None:
     for run_id in load_groups(project):
         _, matching, look = group(project, run_id)
         used |= {r.key() for r in (matching, look) if r is not None}
-    folder = project.recce_dir / "renditions"
+    if not project.layout.available("caches", write=True):
+        return  # pruned at a change made when the disk is there
+    folder = project.layout.where("recce/renditions")
     for made in folder.iterdir() if folder.is_dir() else ():
         if made.name.split("-")[0] not in used:
             shutil.rmtree(made, ignore_errors=True)
-    for thumb in project.recce_dir.glob("thumbs/*/*-*.jpg"):
+    for thumb in project.layout.where("recce/thumbs").glob("*/*-*.jpg"):
         if thumb.stem.rsplit("-", 1)[1] not in used:
             thumb.unlink(missing_ok=True)
 
@@ -222,7 +226,7 @@ def used_recipes(project: Project) -> dict[str, dict]:
 
 
 def record_provenance(project: Project, rec_id: str, used: dict) -> None:
-    path = project.recce_dir / "reconstructions" / rec_id / "datasheet.json"
+    path = project.layout.file(f"recce/reconstructions/{rec_id}/datasheet.json", write=True)
     sheet = json.loads(path.read_text())
     sheet.setdefault("provenance", {})["develop"] = used
     atomic_write(path, json.dumps(sheet).encode())

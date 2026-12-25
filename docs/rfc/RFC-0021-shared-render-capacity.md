@@ -230,7 +230,8 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
    reference, cache entry and share owned by a member, routes filtered by the caller. *Built
    (2026-12-25) with the invitation and member routes; a server invites once it has a certificate
    (1a).*
-1a. TLS on the server, pinned by nodes and Studios.
+1a. TLS on the server, pinned by nodes and Studios. *Built (2026-12-25):
+    [RC-TA](../adr/RC-TA.md#tls-and-the-pin).*
 2. Invitations (§2): made by the owner, redeemed once by a Studio; members listed and removed.
 3. The Studio: `Invite a Studio` and the member list on Render nodes; `Join with an invitation` in
    Settings; the member's switch for the owner's access.

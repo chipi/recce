@@ -23,6 +23,8 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from recon.tlspin import server_client
+
 from .tls import TlsIdentity
 
 
@@ -40,24 +42,33 @@ def manifest(dist: Path) -> dict | None:
         return None
 
 
-def server_build(server: str, timeout: float = 3.0) -> str | None:
+def server_build(server: str, pin: str = "", timeout: float = 3.0) -> str | None:
     """The agent build a Recce server serves, if any: a node that reaches the server but not the
     Studio installs from there."""
     try:
-        r = httpx.get(server.rstrip("/") + "/install/agent/manifest.json", timeout=timeout)
+        with server_client(server, pin, timeout=timeout) as client:
+            r = client.get(server.rstrip("/") + "/install/agent/manifest.json")
         return r.json().get("build") if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return None
 
 
+def curl_form(pin: str) -> str:
+    """curl's --pinnedpubkey form of a pin ("sha256/<b64>" becomes "sha256//<b64>")."""
+    return "sha256//" + pin.split("/", 1)[1] if pin else ""
+
+
 def curl_pin(tls: TlsIdentity | None) -> str:
-    """curl's --pinnedpubkey form of the Studio's pin ("sha256/<b64>" becomes "sha256//<b64>")."""
-    return "sha256//" + tls.pin.split("/", 1)[1] if tls else ""
+    return curl_form(tls.pin) if tls else ""
 
 
-def install_line(studio: str, pin: str, server: str, code: str, name: str = "") -> str:
+def install_line(
+    studio: str, pin: str, server: str, code: str, name: str = "", server_pin: str = ""
+) -> str:
+    """`pin` checks the download (curl's form); `server_pin` is what the node pairs with."""
     curl = "curl -fsSL" + (f" --insecure --pinnedpubkey {pin}" if pin else "")
     tail = f" --name {shlex.quote(name)}" if name else ""
+    tail += f" --pin {shlex.quote(server_pin)}" if server_pin else ""
     script = shlex.quote(f"{studio}/install/agent.sh")
     return f"{curl} {script} | sh -s -- {shlex.quote(server)} {code}{tail}"
 

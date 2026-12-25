@@ -24,17 +24,22 @@ def name_of(stem: str, size: int, recipe: str | None) -> str:
     return f"{name}-{recipe}.jpg" if recipe else f"{name}.jpg"
 
 
-def make(source: Path, out: Path, size: int, upright: bool = False) -> None:
+def render(source: Path, size: int, upright: bool = False) -> bytes:
     """`upright` turns the pixels as the file's EXIF orientation says."""
+    limits.check_pixels(source, what="the photograph")
+    with Image.open(source) as im:
+        im.draft("RGB", (size, size))  # a JPEG is decoded no larger than needed
+        small = (ImageOps.exif_transpose(im) if upright else im).convert("RGB")
+    small.thumbnail((size, size))
+    buf = io.BytesIO()
+    small.save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def make(source: Path, out: Path, size: int, upright: bool = False) -> None:
     with _slots:
         if out.is_file():
             return
-        limits.check_pixels(source, what="the photograph")
-        with Image.open(source) as im:
-            im.draft("RGB", (size, size))  # a JPEG is decoded no larger than needed
-            small = (ImageOps.exif_transpose(im) if upright else im).convert("RGB")
-        small.thumbnail((size, size))
-        buf = io.BytesIO()
-        small.save(buf, "JPEG", quality=80)
+        made = render(source, size, upright)
         out.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(out, buf.getvalue())
+        atomic_write(out, made)

@@ -12,7 +12,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from cryptography import x509
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
@@ -31,6 +30,7 @@ from ..share.access import (
 )
 from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from ..stages import STAGES, ParamError, check_job_params
+from ..tlspin import TlsIdentity, cert_file_pin
 from .access import Guard, caller, declare
 from .config import ServerConfig
 from .coordinator import (
@@ -340,10 +340,7 @@ def _server_pin(cfg: ServerConfig) -> str | None:
         return None
     if cfg.tls_cert is None or cfg.tls_key is None or not cfg.tls_key.is_file():
         raise ValueError("TLS needs both a certificate and its key file")
-    # Here, not at the top: recon.service imports the whole Studio.
-    from ..service.tls import cert_pin
-
-    return cert_pin(x509.load_pem_x509_certificate(cfg.tls_cert.read_bytes()))
+    return cert_file_pin(cfg.tls_cert)
 
 
 def _share_settings(body: ShareBody, member_id: str, now: float) -> dict[str, Any]:
@@ -457,6 +454,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         store.remove,
     )
     pin = _server_pin(cfg)
+    scheme = "https" if pin else "http"
     coord.grant_stored_once(store.hashes)
     wrong_codes = FailureLimit(clock)
     pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
@@ -493,6 +491,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
             "features": ["members"],
+            "scheme": scheme,
+            "fingerprint": pin,
         }
 
     # Pairing: a code is shown on the server's own machine; exchanging it yields a bearer token.
@@ -507,8 +507,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         return {
             "code": code,
             "expires_in_s": cfg.pairing_ttl_s,
-            "fingerprint": None,
-            "scheme": "http",
+            "fingerprint": pin,
+            "scheme": scheme,
             "role": role,
         }
 
@@ -532,8 +532,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         return {
             "token": token,
             "server_name": cfg.server_name,
-            "fingerprint": None,
-            "scheme": "http",
+            "fingerprint": pin,
+            "scheme": scheme,
             "role": pairing["role"],
             "protocol": SERVER_PROTOCOL,
         }
@@ -1018,10 +1018,12 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         return end_member(member_id, confirm)
 
     # The agent build, for a node that reaches this server but not the Studio (RFC-0020, step 6).
-    # No pin here: the server speaks plain HTTP, so this is for a private network (a tailnet).
+    # Over plain HTTP the script carries no pin: that is for a private network (a tailnet).
+    # Here, not at the top: recon.service imports the whole Studio.
     from ..service import install
 
-    install.add_routes(app, cfg.agent_dist or install.default_dist(), None)
+    identity = TlsIdentity(cfg.tls_cert, cfg.tls_key, pin) if pin else None
+    install.add_routes(app, cfg.agent_dist or install.default_dist(), identity)
     for route in app.routes:
         if route.path.startswith("/install/"):
             declare(route.endpoint, "public")

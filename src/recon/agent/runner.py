@@ -22,6 +22,7 @@ from .. import SERVER_PROTOCOL, __version__
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
 from ..stages import RESTARTED, STAGES, Stage, external
 from ..stages import child as stage_child
+from ..tlspin import ServerIsTlsError
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
@@ -496,7 +497,7 @@ class Agent:
                 wait, down = self.poll_s, False
             except (httpx.HTTPError, ServerMismatchError) as exc:
                 if not down:
-                    if isinstance(exc, ServerMismatchError):
+                    if isinstance(exc, ServerMismatchError | ServerIsTlsError):
                         log.error("%s", exc)
                     else:
                         log.warning("server unreachable: %s; retrying with backoff", exc)

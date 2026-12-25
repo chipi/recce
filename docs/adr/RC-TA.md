@@ -53,7 +53,8 @@ Every contract below is live: the code answers it. Three Recce processes expose 
 | §contracts/server-api | Recce server | `/server/v1` | Bearer token per client, from its own pairing or invitation |
 | §contracts/share-gateway | Share gateway | `/s/{share_id}/` | None: the link is the capability |
 
-All three speak plain HTTP in E2E-1; TLS and mutual TLS are planned (RC-04 §3.1). Contract
+The Studio engine and the Recce server serve TLS with a certificate each makes, pinned by its
+[public key](#tls-and-the-pin); mutual TLS is planned (RC-04 §3.1). Contract
 numbers 2 to 4 keep the numbering of the build plan they were written in; contract 1, the preview
 engine's Python interface, is internal and stays in the
 [build plan](../wip/build-plan-e2e-2026-12-22.md) (a dated working note).
@@ -114,7 +115,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /catalogs` | `{"name", "path"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"}` | As `GET /catalogs` |
-| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; `409` for the open one, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
+| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
 | `GET /storage` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts": {"originals", "results", "caches", "catalog"}}}` for the open catalog; `bytes` and `parts` are null while they are counted or when the folder is missing |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
@@ -141,7 +142,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown; `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | `{"server": null}`, or `{"server", "reachable": false, "error"}`, or `{"server", "reachable": true, "name", "version", "warning"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
-| `POST /server` | `{"server", "token"}` | As `GET /server` |
+| `POST /server` | `{"server", "token", "pin"?}` | As `GET /server`; `pin` is the server's [certificate pin](#tls-and-the-pin), kept in `server.json`; `422` for a pin with an address that is not `https://`, or one that is not `sha256/<base64>` |
 | `DELETE /server` | | `{"server": null}` |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
 | `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
@@ -600,6 +601,33 @@ At true size 1:N the print is the model's own size times `factor * 1000 / N` mil
 **A missing catalog folder.** When the open catalog's folder is missing, `GET /projects`
 is empty and every write and single-project route answers `503`.
 
+**Where a project's files are** ([ADR-0006](ADR-0006-where-a-catalogs-parts-live.md)).
+Stored strings, API addresses and the databases name a file by its path
+in the project: the logical path. `recon.project.layout` turns it into a file.
+
+| Kind | Logical paths |
+|---|---|
+| originals | `runs/<run>/{images,depth,confidence,video}/**` |
+| results | `recce/reconstructions/**`, the point cloud's view copy included |
+| caches | `recce/{renditions,thumbs}/**`; the catalog's `.uploads/` (not `finished/`) and `.exports/` |
+| catalog | everything else: databases, run records, ledgers, `develop.json`, `thumbnail.jpg`, the receipts in `.uploads/finished/` |
+
+`<catalog>/catalog.json` is `{"uid", "locations": {"originals", "results", "caches"}}`, each an
+absolute folder or null for inside the projects. A location holds
+`<location>/<uid>/<project id>/<logical path>`, the catalog's shared folders at
+`<location>/<uid>/.uploads` and `.exports`, and the marker `<location>/<uid>/.recce-location.json`
+(`{"uid", "catalog"}`, the catalog's last path). A photograph in the trash stays in its kind's
+location, under `.trash/photos/<batch>/`. No route changes a location.
+
+A location without its marker is not connected: nothing is read or written there, and what needs
+it answers `503` with a sentence, for example `the photographs' disk is not connected: <path>`.
+Lists and project pages still answer. A photograph delete, restore or purge and the repair of a
+cut-off one wait for the disk; a thumbnail is made in memory while the caches cannot be written.
+A marker that names another path than the catalog's makes the location read-only: a copy of the
+catalog while the named folder still holds the same `uid`, else a catalog that was at that path and
+waits for the person's confirmation (`layout.adopt`, which no route calls yet). Opening a catalog
+never rewrites a marker; `layout.adopt` and a confirmed move do.
+
 **The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
 answers for the open catalog. Four routes also answer for a catalog left behind, so that work in
 progress finishes where it started: the photographs and the end of a run that was open at the
@@ -644,7 +672,43 @@ when they differ.
 
 Base `http://<host>:<port>/server/v1`, bearer token per client (the Studio's and each agent's).
 A node and an owner's Studio get theirs from a pairing code as in contract 2, a member's Studio
-from an [invitation](#members-and-isolation).
+from an [invitation](#members-and-isolation). A server that serves [TLS](#tls-and-the-pin) is
+`https://`.
+
+#### TLS and the pin
+
+`recon server` keeps a key and certificate in `<server data folder>/tls/` (EC P-256, the key mode
+600; SANs for `localhost`, `127.0.0.1`, `::1`, the hostname and the addresses it finds it listens
+on), serves HTTPS on its port and prints the pin at start. The code is the Studio's
+(`recon.tlspin`). Which way a server starts:
+
+| Data folder | Serves |
+|---|---|
+| New, or nobody paired with it | TLS |
+| Has a `tls/` folder | TLS |
+| Has pairings and no `tls/` folder | Plain HTTP, with a warning at start; `recon server tls --enable` (with `--dir` when it is not the default) makes the certificate and the next start serves TLS |
+| Any, started with `--no-tls` | Plain HTTP; invitations are refused |
+
+**What is pinned** is the SHA-256 of the certificate's public key (`sha256/<base64>`), not the
+certificate. A certificate reissued on the same key (near its 397 days, or for a new address set)
+is accepted and nothing pairs again; a new key is refused. A client checks the key inside the TLS
+handshake, so nothing of a request leaves before it matches. It checks neither the name nor the
+dates of a pinned certificate. `recon server pair-code` prints the pin with the code.
+
+| Who | Where the pin is kept | Without a pin |
+|---|---|---|
+| Render node | `pin` in `agent.toml`, from `recon agent pair ... --pin`; each pairing sets or clears it | `https://` needs a certificate a public authority signed |
+| Studio | `pin` in `server.json`, from `POST /server`; used for every request to that server, and for a job or share that recorded its `http://` address | The same |
+| Installer | `curl --insecure --pinnedpubkey sha256//<base64>` for the script and every file, only ever together | A server without TLS gives a plain `http://` line |
+
+A client with an `http://` address whose server answers TLS stops with "serves TLS now" and, from
+then on, asks before it sends. The first request after a server turns to TLS has already carried
+its token in the clear.
+
+**A forwarder on the server's machine makes remote callers look local** (`ssh -L`, `tailscale
+serve` in TCP mode), and a local caller of `POST /pairing/start` is the owner. A request with a
+`Forwarded`, `X-Forwarded-For` or `X-Real-IP` header is refused there, which a TCP forwarder adds
+none of: the pairing route must not be reachable through one.
 
 **Roles.** A pairing code carries a role, `node` (the default) or `studio`
 (`recon server pair-code --studio`), and the token has it. Jobs, nodes and shares take a `studio`
@@ -705,7 +769,7 @@ whoever runs a node or the server can read what is on the machine.
 
 | Method and path | Who | Body or query | Answer |
 |---|---|---|---|
-| `POST /invitations` | owner's Studio | `{"name", "address"}`: the `https` address the friend's Studio is to use, not a loopback one | `{"line": "recce-invite:v1:<address>:<code>:<pin>", "expires_at"}`, the line read from its ends since the address holds colons; `<pin>` is `sha256/<base64>` of the certificate's public key; `409` when the server has no certificate (`tls_cert` and `tls_key` in `server/config.py`); `422` for an unusable address |
+| `POST /invitations` | owner's Studio | `{"name", "address"}`: the `https` address the friend's Studio is to use, not a loopback one | `{"line": "recce-invite:v1:<address>:<code>:<pin>", "expires_at"}`, the line read from its ends since the address holds colons; `<pin>` is `sha256/<base64>` of the certificate's public key; `409` when the server has no certificate (it serves [plain HTTP](#tls-and-the-pin)); `422` for an unusable address |
 | `GET /invitations` | owner's Studio | | `[{"id", "name", "created_at", "expires_at", "used_at", "expired"}]`; the code is kept only as a hash |
 | `DELETE /invitations/{id}` | owner's Studio | | `{"ok": true}`; `404` |
 | `POST /invitations/redeem` | anyone | `{"code", "name"?}` | `{"token", "member_id", "server_name"}`; a code works once, for 24 hours; an unknown, used or expired one is `403` in the same words, `429` after 20 wrong ones in a minute; a valid code is never refused for that |
@@ -714,8 +778,7 @@ whoever runs a node or the server can read what is on the machine.
 | `POST /members/me/leave?confirm=<name>` | any Studio | | As `DELETE`; `409` for the owner |
 | `DELETE /members/{id}?confirm=<name>` | owner's Studio | | `{"removed": true, "jobs", "shares", "blobs", "bytes"}`; `409` without the member's name in `confirm`, and for the owner; `404` |
 
-A server does not serve TLS itself yet, so a certificate in its config serves only to make
-invitation lines.
+A server invites only while it serves [TLS](#tls-and-the-pin): the invitation's pin is that key's.
 
 **Removal deletes, and cannot be undone.** The member's tokens stop at once, its unfinished jobs are
 cancelled, its shares come down, and its jobs, cached results, grants and invitations are deleted.
@@ -837,9 +900,9 @@ under `/install/` (RFC-0020):
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /health` | | `{"ok": true, "name": "...", "version", "protocol"}`; no token |
-| `POST /pairing/start` | `{"role"?: "studio" or "node"}` | Only from the server's own machine (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint": null, "scheme": "http", "role"}` |
-| `POST /pair` | `{"code": "...", "client_name": "...", "replaces"?: "<old token>"}` | `{"token", "server_name", "fingerprint": null, "scheme": "http", "role", "protocol"}`; single use; a wrong code is `403`, and repeated wrong codes void the code; `replaces` ends the old pairing and keeps its pause |
+| `GET /health` | | `{"ok": true, "name": "...", "version", "protocol", "features", "scheme": "https" or "http", "fingerprint": "sha256/<base64>" or null}`; no token |
+| `POST /pairing/start` | `{"role"?: "studio" or "node"}` | Only from the server's own machine, and not [through a proxy](#tls-and-the-pin) (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint", "scheme", "role"}` |
+| `POST /pair` | `{"code": "...", "client_name": "...", "replaces"?: "<old token>"}` | `{"token", "server_name", "fingerprint", "scheme", "role", "protocol"}`; single use; a wrong code is `403`, and repeated wrong codes void the code; `replaces` ends the old pairing and keeps its pause |
 
 The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
 (a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
@@ -977,7 +1040,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
-| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. Mutual TLS and the server's TLS planned |
+| §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. The server (2026-12-25): the same, pinned by nodes, Studios and the installer. Mutual TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
@@ -1027,8 +1090,9 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0001](ADR-0001-preview-poses-from-the-device.md) | Preview poses come from the device where it has them | Accepted; confirmation rule superseded in part by ADR-0002 |
 | [ADR-0002](ADR-0002-confirm-per-photograph-by-triangulation.md) | Confirm each photograph by triangulation at its device pose | Accepted; its 4 px limit superseded by ADR-0003 |
 | [ADR-0003](ADR-0003-confirmation-limit-is-an-angle.md) | The confirmation limit is an angle, and skipped photographs are matched later | Accepted |
-| [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home and several catalogs built, storage locations not |
+| [ADR-0004](ADR-0004-catalogs-and-storage-locations.md) | Catalogs, and where a Studio keeps things | Accepted; the home, several catalogs and the layout of storage locations built; no route changes a location and nothing moves |
 | [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
+| [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; the layout and the move engine built, the routes and Settings not |
 
 ### Decisions awaiting an ADR
 
@@ -1055,6 +1119,8 @@ ADR (no RFC) once the first build confirms it:
   and the table of who may call what; folder import reads subfolders. The server API gains token
   roles, the protocol number, stage versions at registration and lease, the lease reaper and
   retryable failures.
+- **2026-12-25.** A catalog's originals, results and caches may each lie in another folder: the
+  layout, `catalog.json`, the marker and the `503` for a disk that is not connected (ADR-0006).
 - **2026-12-25.** The server API gains members, invitations and per-member isolation (RFC-0021
   sections 1 and 2), removal that deletes a member's data, and schema 5.
 - **2026-12-24.** RFC-0022's build, as far as it goes: the Studio's gate, route table, limits, names
@@ -1080,3 +1146,5 @@ ADR (no RFC) once the first build confirms it:
   cancelled; catalog schema 5.
 - **2026-12-25.** The dense point cloud is a product (`mesh/openmvs` 3, `points_ply`); extras no
   node can make are left out of a pass; `add` on the full pass route adds products to a pass.
+- **2026-12-25.** The server serves TLS and its clients pin its key: the pin in pairing and
+  install lines, `server.json` and `agent.toml`, and the refusal of a forwarded pairing request.

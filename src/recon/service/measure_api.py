@@ -176,7 +176,7 @@ class Scales:
             return str(snap.get("scale_state") or "arbitrary"), None, frame
         try:
             name = safe_name(rec, what="a reconstruction id")
-            folder = resolve_within(self.project.recce_dir / "reconstructions", name)
+            folder = resolve_within(self.project.layout.where("recce/reconstructions"), name)
         except UnsafeNameError:
             return "arbitrary", None, None
         sheet = _json(folder / "datasheet.json")
@@ -267,6 +267,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
 ) -> None:
     def scales(project_id: str) -> Scales:
         project = project_of(project_id)
+        project.layout.require("results")
         return Scales(project, runtime(project).snapshot)
 
     def known(found: Scales, rec: str) -> str:

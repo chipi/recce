@@ -7,6 +7,7 @@ project stays out."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from recon import limits, video
 from recon.capture_set import sha256_file
-from recon.project import Project, imported, inventory
+from recon.project import Project, imported, inventory, mounts
 from recon.project.store import flush
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import adding
@@ -168,6 +169,27 @@ def _file_name(name: str) -> str:
         return f"video{Path(name).suffix.lower()}"
 
 
+def _move(source: Path, target: Path) -> None:
+    """`os.replace`, or across disks a copy that is read back before the source goes."""
+    try:
+        os.replace(source, target)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    part = target.with_name(target.name + ".part")
+    try:
+        shutil.copyfile(source, part)
+        flush(part)
+        if sha256_file(part) != sha256_file(source):
+            raise OSError("the copy of the video reads back differently")
+        os.replace(part, target)
+        flush(target.parent)
+        source.unlink()
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def _bring_in(job: Job, target: Path, stop: threading.Event) -> str:
     """The video into the project at `target`; its sha256. A staged copy is moved, a folder's
     file is copied and read back."""
@@ -176,10 +198,12 @@ def _bring_in(job: Job, target: Path, stop: threading.Event) -> str:
     if size > limits.VIDEO_BYTES:
         raise video.VideoError("the video is larger than the most for one")
     moved = job.key is None
-    if not moved and size > shutil.disk_usage(target.parent).free - limits.FREE_RESERVE_BYTES:
+    # A staged copy on the originals' own disk takes no room to move.
+    stays = moved and mounts.same_device(job.path, target.parent)
+    if not stays and size > shutil.disk_usage(target.parent).free - limits.FREE_RESERVE_BYTES:
         raise video.VideoError("the disk is too full for this video")
     if moved:
-        os.replace(job.path, target)
+        _move(job.path, target)
     digest = hashlib.sha256()
     part = target.with_name(target.name + ".part")
     try:
@@ -273,12 +297,14 @@ def take(
     many could not be stored; `sources` gives each frame the video's sha256 and its index."""
     held = holdings(project)
     run = _Run(project, run_id, job, job.settings)
-    work = project.path.parent / ".uploads" / f"video-{run_id}"
-    target = project.run_dir(run_id) / "video" / _file_name(job.name)
+    work = project.catalog_layout.where(f".uploads/video-{run_id}")
+    target = project.originals_dir(run_id) / "video" / _file_name(job.name)
     try:
         if stop.is_set():
             raise external.StoppedError
         run.report()
+        project.layout.require("originals", write=True)
+        project.layout.require("caches", write=True)
         sha = _bring_in(job, target, stop)
         size = target.stat().st_size
         edge = imported.edge_sha256(target)
@@ -351,7 +377,7 @@ def _give_up(job: Job, target: Path, keep: bool) -> None:
     if not target.is_file():
         return
     if keep and job.key is None:
-        os.replace(target, job.path)
+        _move(target, job.path)
     else:
         target.unlink()
     if not any(target.parent.iterdir()):

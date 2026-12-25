@@ -6,6 +6,30 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 [cameras, scale, print](plan-cameras-scale-print-2026-12-24.md). Status: **open**, **doing**,
 **blocked** (with what it waits for), **asks** (waits for the owner's go).
 
+## Order of the larger items (owner, 2026-12-25)
+
+1. TLS on the server, pinned by nodes and Studios; the storage layout. *(doing)*
+2. Several servers in a Studio; invite, join, the member list; linking by a pairing code; a Studio
+   talks only to a server it is linked to.
+3. The server installed by itself, as a node is: its own package, one line that sets up the
+   service and prints the pin and the owner's pairing code, `recon server install`, `update` and
+   `status`; the Studio offers that line for another machine.
+4. A short setup after the first start (owner, 2026-12-25): where the catalog lives; then rendering:
+   join someone's server with an invitation, set up one's own (on this machine or another), or
+   go on without one; then nodes: make this machine a node, add another machine, or use the
+   server's; with the macOS permissions step in the same flow. Each step can be skipped and found
+   again in Settings.
+5. Storage in Settings: paths, free space, moving, clearing abandoned uploads.
+6. What the photographs alone can give: a matcher for low texture, filling blank areas, a reason
+   per photograph left out.
+7. Usage records and fair shares between members; privacy on shared nodes.
+8. AI pathways: the RFC, then MCP and the endpoint features.
+9. Stereo depth cameras.
+10. The first closing review.
+11. Large sets (1,000 to 20,000 photographs), after the review.
+
+Set aside: a camera attached by cable.
+
 ## Closing review
 
 | Item | Status |
@@ -64,7 +88,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Phone app: send photographs from the phone's library (ProRAW included) into a project, with a workflow | built; open: a ProRAW original and a send in the background seen to work on the owner's phone |
 | Phone app: send photographs from Files, so a card reader on the phone works (the files are never on the phone) | built; open: a card reader on the owner's phone |
 | Studio import: browse to a folder on the Studio's machine: local disk, a card in a reader | built: a folder browser over the home folder, cards, disks, network mounts, `~/Recce/imports` and `--import-from`, JPEG and RAW counts, only what is new, deleted photographs stay out; open: seen with a real card, RAW thumbnails on real camera files, macOS's permission questions on the owner's Mac |
-| Studio import: a camera attached by cable, found like a card | open (a camera does not mount as a disk; needs the system's camera access) |
+| Studio import: a camera attached by cable, found like a card | set aside (owner, 2026-12-25): no bundling of a camera tool this early; a card reader or the camera's disk mode is the way in |
 | Studio import: from the browser's own computer, when the Studio runs on another machine | built: drop or choose files and folders, sent a few at a time, with cancel and retry; open: tried in a browser against a Studio on another machine |
 | The capture queue goes on when the app leaves the front: it hands what is unsent to the background uploader and takes it back on return | built (12 tests with a stand-in transport); open: seen on the owner's phone, locked and with another app in front |
 | Phone feedback, a few and no clutter: warn on a blurred frame; ask for a second height during the walk | open |
@@ -79,10 +103,10 @@ project, and the whole pipeline runs with a workflow behind it.
 | Settings shows where things live (projects, originals, caches, exports) with the free space of each disk | open |
 | Change a location, and move what is there to it, safely (copy, verify, switch, then remove) | open |
 | Separate locations for what differs in size and speed: originals (large, written once), renditions and other caches (large, can be made again: a fast scratch disk), reconstructions and products (large), the catalog and settings (small: a fast and backed-up disk), upload staging, exports | open: design first |
-| The engine that moves a catalog or one of its locations: copy, read back, switch, then remove the old copy, with a journal that resumes or discards after a crash at any step; where a disk is mounted and whether it is local | built (`project/moves.py`, `project/mounts.py`; a crash tried at 101 steps); open: the layout that puts originals, results and caches elsewhere, the routes, Settings, a real second disk |
+| The engine that moves a catalog or one of its locations: copy, read back, switch, then remove the old copy, with a journal that resumes or discards after a crash at any step; where a disk is mounted and whether it is local | built (`project/moves.py`, `project/mounts.py`; a crash tried at 101 steps); open: the routes that change a location and move its files, Settings, a real second disk |
 | Clean up abandoned uploads in staging | open |
 | Catalogs, phase A ([ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md), [the contract](plan-catalogs-2026-12-24.md)): the Studio home, several catalogs with one open, Settings with sizes and free space, the phone following the Studio's open catalog | done; open: seen on a real phone, and the phone app against a real Studio after a switch |
-| Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | open |
+| Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | the layout built (`project/layout.py`, `catalog.json`, [ADR-0006](../adr/ADR-0006-where-a-catalogs-parts-live.md)); open: the routes, the moves, the UI, a real second disk and a network share |
 | End a run from the Studio: a run that never ends (a lost phone, an import cut off) blocks removing its catalog | open |
 | A workflow that cannot be deleted while a catalog's disk is away: the Studio UI offers no "delete anyway" | open |
 | A paired phone's token may still delete projects and workflows; only catalog changes need the Studio's own token | done: delete, export, import, rename, archive, full passes, shares, develop presets, workflows, the server, nodes and pairing need the Studio's own token ([review](review-2026-12-24.md), H3) |
@@ -167,9 +191,42 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. Open: TLS on the server pinned by nodes and Studios; several servers in a Studio and its pages; usage and fair shares; privacy on nodes |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. TLS on the server, pinned by nodes, Studios and the installer, is built and not yet switched on for the running setup (steps below). Open: several servers in a Studio and its pages; usage and fair shares; privacy on nodes |
 | A server hands a task only to a node whose version of that stage matches | done (tested; not yet shown on real nodes) |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
+
+### Switching the running server to TLS
+
+The dev server at `http://100.107.61.94:8791` (three nodes, two Studios) keeps serving plain HTTP
+until someone does this: its data folder has pairings and no `tls/`. Each command runs on the
+server's machine unless it says otherwise; `<dir>` is the server's data folder (`--dir` or
+`RECCE_SERVER_DIR` in its launchd plist, else `~/.cache/recce/server`).
+
+1. Let running jobs finish. In each node's `agent.toml` and each Studio's `server.json`, note the
+   token: steps 5 and 6 retire or reuse it.
+2. Run `make dist` beside each Studio that hands out install lines: an older build's agent does not
+   know `--pin`.
+3. Stop the nodes' services, so that none sends its token in the clear to the TLS server.
+4. `recon server tls --enable --dir <dir> --host <the address it listens on>`, note the pin it
+   prints, and restart the server's service. Its flags stay as they are. The start prints the same
+   pin.
+5. Studios. Each token has travelled over plain HTTP, so take a new one that retires the old:
+   `recon server pair-code --studio --port 8791 --dir <dir>`, then
+   `curl --insecure --pinnedpubkey 'sha256//<base64>' https://127.0.0.1:8791/server/v1/pair -H 'content-type: application/json' --data '{"code": "<code>", "client_name": "<Studio>", "replaces": "<old token>"}'`
+   (the pin with two slashes is curl's form). In that Studio, Settings, "Link another server":
+   `https://100.107.61.94:8791`, the new token and the pin.
+6. Nodes. In a Studio, Render nodes, "Get a pairing code", and run the line on each node: it
+   installs the current build, pairs with `--pin`, retires the old token and starts the service.
+   By hand: `recon agent pair https://100.107.61.94:8791 <code> --pin <pin>`, then
+   `recon agent install --start`.
+7. Render nodes shows three nodes; run one full pass.
+
+What breaks in between: after step 4 a Studio that has not done step 5 shows the server as not
+answering ("serves TLS now"), full passes and share removal fail, and a job running across the
+restart is followed only once the Studio is linked again and restarted. A node that was left
+running with the old build logs only "server unreachable" and sends its token on every retry until
+step 6. Links to shares are the gateway's and do not change. The way back is `--no-tls` on the
+server and the `http://` address, with no pin, in each Studio and node.
 
 ## From the reviews of 2026-12-24
 
@@ -188,7 +245,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | A measuring tool in the Studio's 3D view; scale from a typed distance between two clicked points, with a check when more than one is given; a print at true size 1:N; the size a person gave on the datasheet and on new shares | built; measuring tried on the Desk and Pipes meshes (a pick in under 4 ms on a million triangles); open: real touch, a physical print, the share viewer's card seen, named reference points reused across sessions |
 | Scale from markers states its uncertainty; several bars with one held back as a check | open |
 | An inventory and integrity check at every hop (phone to Studio, Studio to server, server to node), shown on the phone, in the Studio and in the datasheet: [the audit](review-2026-12-24.md) I2 to I12, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | done: built, with the Studio's inventory line on runs and jobs, a job's left-out list and Verify the originals; open: RFC-0022's closing evidence |
-| Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: H1 to H5 and H7 fixed, H8 part, H6 and H9 open |
+| Hostile payloads: [the audit](review-2026-12-24.md) H1 to H9 and its rules, designed in [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | doing: H1 to H7 and H9 fixed, H8 part |
 | A node runs every stage in a child process with a time limit and a memory limit; a stage out of memory goes to a roomier node at once and the agent stays up | built (RFC-0022 step 6, the stages); open: seen on the Linux nodes under their caps, the Studio's half |
 | A changed look redoes the camera stage: the look's undistorted images need a stage of their own | open |
 | The working size and the camera model as workflow settings | open |

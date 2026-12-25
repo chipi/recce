@@ -25,8 +25,7 @@ The definition documents of the next phase start with the
 The first end-to-end slice, E2E-1, is in the repository: the engine package `recon` (a Studio
 engine with the preview, a Recce server, a render agent, the share gateway), the Studio web UI
 (`apps/studio/`) and the iPhone capture app (`apps/ios/`). Its limits are listed in the technical
-architecture reference, "Components": plain HTTP with bearer tokens, no TLS, no Electron shell, no
-MCP server yet.
+architecture reference, "Components": no mutual TLS, no Electron shell, no MCP server yet.
 
 ## Read first
 

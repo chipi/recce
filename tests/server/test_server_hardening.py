@@ -567,11 +567,14 @@ def test_pairing_with_an_older_server_stops_before_the_old_pairing_is_retired(
     from recon.agent import settings
 
     posted = []
-    old = httpx.Client(
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True}))
-    )
-    monkeypatch.setattr(cli.httpx, "get", lambda url, **kw: old.get(url))
-    monkeypatch.setattr(cli.httpx, "post", lambda *a, **kw: posted.append(a))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posted.append(request.url)
+        return httpx.Response(200, json={"ok": True})
+
+    old = httpx.Client(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(cli, "server_client", lambda *a, **kw: old)
     monkeypatch.setenv("RECCE_AGENT_CONFIG", str(tmp_path / "agent.toml"))
     with pytest.raises(SystemExit, match="older"):
         cli.pair("http://s", "123456", settings.Settings(server="http://s", token="t"))  # noqa: S106

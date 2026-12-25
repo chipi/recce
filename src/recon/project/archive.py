@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 from recon import limits
-from recon.project import measure
+from recon.project import layout, measure
 from recon.safe import resolve_within, safe_name
 
 _CATALOG = "recce/catalog.sqlite3"
@@ -35,14 +35,22 @@ class ArchiveError(ValueError):
     """The archive is not one to install; the message says why."""
 
 
-def unpack(archive: Path, staging: Path) -> Path:
-    """The archive's one project folder, unpacked under `staging` and checked."""
+def unpack(archive: Path, staging: Path, apart: dict[str, Path] | None = None) -> Path:
+    """The archive's one project folder, unpacked under `staging` and checked. `apart` gives the
+    staging folders of the kinds that are kept outside their projects."""
+    apart = apart or {}
     with zipfile.ZipFile(archive) as z:
         members = z.infolist()
         top = _check_members(members)
-        _extract(z, members, staging, _check_sizes(members, staging))
+
+        def target(info: zipfile.ZipInfo) -> Path:
+            relative = info.filename.removesuffix("/").partition("/")[2]
+            kept = apart.get(layout.kind_of(relative)) if relative else None
+            return kept / relative if kept else staging / info.filename
+
+        _extract(z, members, target, _check_sizes(members, staging, target))
     folder = staging / top
-    _check_contents(folder)
+    _check_contents(folder, apart.get("results", folder))
     return folder
 
 
@@ -77,12 +85,24 @@ def _check_members(members: list[zipfile.ZipInfo]) -> str:
     return top
 
 
-def _check_sizes(members: list[zipfile.ZipInfo], staging: Path) -> int:
+def _existing(path: Path) -> Path:
+    while not path.exists():
+        path = path.parent
+    return path
+
+
+def _check_sizes(members: list[zipfile.ZipInfo], staging: Path, target) -> int:
     """The unpacked size the zip's directory declares, within the limits."""
     total = sum(i.file_size for i in members)
-    room = shutil.disk_usage(staging).free - limits.FREE_RESERVE_BYTES
-    if total > room:
-        raise ArchiveError(f"no room for the archive: it unpacks to {total / 1e9:.1f} GB")
+    on_disk: dict[int, tuple[Path, int]] = {}
+    for info in members:
+        kept = target(info)
+        there = staging if kept.is_relative_to(staging) else _existing(kept)
+        device = there.stat().st_dev
+        on_disk[device] = (there, on_disk.get(device, (there, 0))[1] + info.file_size)
+    for there, needed in on_disk.values():
+        if needed > shutil.disk_usage(there).free - limits.FREE_RESERVE_BYTES:
+            raise ArchiveError(f"no room for the archive: it unpacks to {total / 1e9:.1f} GB")
     packed = max(sum(i.compress_size for i in members), 1)
     if total > _RATIO_FLOOR and total > limits.ARCHIVE_RATIO * packed:
         raise ArchiveError(
@@ -91,10 +111,10 @@ def _check_sizes(members: list[zipfile.ZipInfo], staging: Path) -> int:
     return total
 
 
-def _extract(z: zipfile.ZipFile, members: list, staging: Path, budget: int) -> None:
+def _extract(z: zipfile.ZipFile, members: list, place, budget: int) -> None:
     written = 0
     for info in members:
-        target = staging / info.filename
+        target = place(info)
         if info.is_dir():
             target.mkdir(parents=True, exist_ok=True)
             continue
@@ -143,7 +163,7 @@ def _record(record: dict) -> None:
             _relative(record[key], key)
 
 
-def _check_contents(folder: Path) -> None:
+def _check_contents(folder: Path, results: Path) -> None:
     meta = _json(folder / "recce" / "project.json", "project.json")
     safe_name(meta.get("id"), what="the project's id", max_len=64)
     name, created = meta.get("name"), meta.get("created_at")
@@ -154,7 +174,7 @@ def _check_contents(folder: Path) -> None:
     if not all(isinstance(t, str) for t in _list(meta.get("tags") or [], "tags")):
         raise ArchiveError("tags are text")
     _check_catalog(folder)
-    _check_json_files(folder)
+    _check_json_files(folder, results)
 
 
 def _check_catalog(folder: Path) -> None:
@@ -254,7 +274,7 @@ def _check_job(folder: Path, j: dict) -> None:
             resolve_within(folder, value)
 
 
-def _check_json_files(folder: Path) -> None:
+def _check_json_files(folder: Path, results: Path) -> None:
     for path in folder.glob("runs/*/images.json"):
         for record in _list(_json(path, "images.json").get("images"), "images"):
             _record(_dict(record, "an images.json record"))
@@ -262,11 +282,11 @@ def _check_json_files(folder: Path) -> None:
     if develop.is_file():
         for run_id in _dict(_json(develop, "develop.json").get("groups"), "groups"):
             safe_name(run_id, what="a run id in develop.json")
-    for path in folder.glob("recce/reconstructions/*/datasheet.json"):
+    for path in results.glob("recce/reconstructions/*/datasheet.json"):
         for product in _list(_json(path, "datasheet.json").get("products") or [], "products"):
             if isinstance(product, dict) and product.get("file"):
                 resolve_within(path.parent, str(product["file"]))
-    for path in folder.glob("recce/reconstructions/*/preview.json"):
+    for path in results.glob("recce/reconstructions/*/preview.json"):
         surface = _json(path, "preview.json").get("surface")
         if surface:
             resolve_within(path.parent, str(_dict(surface, "surface").get("file")))

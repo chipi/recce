@@ -1,7 +1,8 @@
 """The agent's stored settings and its service files (RFC-0020, steps 2 to 4).
 
-`agent.toml` holds the server, the token from pairing and the owner's limits; it is written with
-mode 600 (on Windows under %LOCALAPPDATA%, which only the user can read). The service files run
+`agent.toml` holds the server, its certificate pin, the token from pairing and the owner's
+limits; it is written with mode 600 (on Windows under %LOCALAPPDATA%, which only the user can
+read). The service files run
 `recon agent run` with no arguments, so everything they need is in `agent.toml`.
 """
 
@@ -19,6 +20,7 @@ from pathlib import Path
 class Settings:
     server: str = ""
     token: str = ""
+    pin: str = ""  # the server's certificate key, "sha256/<base64>"; an https server's
     name: str = ""
     max_memory_gb: float | None = None
     threads: int | None = None

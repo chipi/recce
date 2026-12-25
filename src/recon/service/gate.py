@@ -15,6 +15,7 @@ from fastapi.routing import iter_route_contexts
 from starlette.routing import compile_path
 
 from recon import limits
+from recon.project import layout
 from recon.service.auth import ROUTES, Auth
 
 _API = "/api/"
@@ -67,7 +68,7 @@ class Gate:
             return limits.PHOTOGRAPH_BYTES + limits.MULTIPART_MARGIN_BYTES
         if template in (_ARCHIVE, _VIDEO):
             try:
-                free = shutil.disk_usage(self.catalog_root()).free
+                free = self._free(template)
             except OSError:  # its disk is out: the route says so, to a small body
                 return limits.JSON_BODY_BYTES
             room = max(free - limits.FREE_RESERVE_BYTES, 0)
@@ -77,6 +78,22 @@ class Gate:
         if template == _END:
             return LEDGER_BODY_BYTES
         return limits.JSON_BODY_BYTES
+
+    def _free(self, template: str) -> int:
+        """The room for a body that is staged with the caches and kept with the originals:
+        the smaller of the two disks. LocationError when one of them cannot be written."""
+        root = self.catalog_root()
+        found = [shutil.disk_usage(root).free]
+        shared = layout.of_catalog(root)
+        kinds = ["originals", "caches"] + (["results"] if template == _ARCHIVE else [])
+        for kind in kinds:
+            if shared.location(kind) is None:
+                continue
+            shared.require(kind, write=True)
+            found.append(shutil.disk_usage(shared.location(kind)).free)
+        if len(found) > 1 and all(shared.location(k) is not None for k in ("originals", "caches")):
+            found = found[1:]  # nothing of the body lands in the catalog's own folder
+        return min(found)
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
@@ -88,8 +105,12 @@ class Gate:
         # As Starlette routes it: without the prefix a proxy is served under.
         path = scope["path"].removeprefix(scope.get("root_path", "")) or "/"
         template = self._route(method, path)
-        cap = self._cap(template)
-        refusal = self._refusal(method, path, template, token)
+        unavailable = None
+        try:
+            cap = self._cap(template)
+        except layout.LocationError as exc:
+            cap, unavailable = limits.JSON_BODY_BYTES, (503, str(exc), {})
+        refusal = self._refusal(method, path, template, token) or unavailable
         declared = headers.get(b"content-length", b"")
         if refusal is None and declared.isdigit() and int(declared) > cap:
             refusal = 413, "the request body is too large", {}

@@ -271,8 +271,28 @@ def load(root: str | Path) -> CaptureSet:
         if Path(f.file).is_absolute() or ".." in Path(f.file).parts:
             raise CaptureSetError(f"image outside the set: {f.file}")
         if not (root / f.file).is_file():
+            _refuse_apart(root)
             raise CaptureSetError(f"image missing: {f.file}")
     return CaptureSet(root, manifest, cameras, frames, conv)
+
+
+def _refuse_apart(root: Path) -> None:
+    """Says so when `root` is a project's run folder whose photographs are kept elsewhere."""
+    from recon.project import layout  # the project package is built on this module
+
+    run = root.resolve()
+    project = run.parent.parent
+    if run.parent.name != "runs" or not (project / "recce" / "project.json").is_file():
+        return
+    try:
+        apart = layout.of_project(project, "").location("originals")
+    except layout.LocationError as exc:
+        raise CaptureSetError(str(exc)) from exc
+    if apart is not None:
+        raise CaptureSetError(
+            f"the photographs of this run are kept apart from it, under {apart}: export the"
+            " project, unpack the zip and name the run folder in it"
+        )
 
 
 def sha256_file(path: str | Path) -> str:

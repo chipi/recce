@@ -20,6 +20,8 @@
   let refused = $state('');
   let server = $state('');
   let token = $state('');
+  let pin = $state('');
+  const overTls = $derived(server.trim().startsWith('https://'));
   let pairing = $state<Awaited<ReturnType<typeof api.nodePairCode>> | null>(null);
   let copied = $state('');
   async function copy(line: string) {
@@ -57,7 +59,7 @@
   async function connect(e: Event) {
     e.preventDefault();
     try {
-      link = await api.saveServer(server.trim(), token.trim());
+      link = await api.saveServer(server.trim(), token.trim(), overTls ? pin.trim() : '');
       token = '';
       await refresh();
     } catch (err) {
@@ -109,8 +111,9 @@
     <Panel title="Recce server">
       <form class="form" onsubmit={connect}>
         <p class="note">The Studio sends full passes to one Recce server, which hands each stage to a node that can run it.</p>
-        <label class="field">Server address<input class="input mono" required placeholder="http://host:8711" bind:value={server} /></label>
+        <label class="field">Server address<input class="input mono" required placeholder="https://host:8711" bind:value={server} /></label>
         <label class="field">Server token<input class="input mono" type="password" required bind:value={token} /></label>
+        {#if overTls}<label class="field">Certificate pin<input class="input mono" placeholder="sha256/…, as the server prints it" bind:value={pin} /></label>{/if}
         <div class="acts"><button class="btn primary" type="submit">Connect</button></div>
       </form>
     </Panel>
@@ -122,6 +125,7 @@
       {#if !link.reachable}<span class="err">not answering{link.error ? `: ${link.error}` : ''}</span>{/if}
       <button class="btn small" onclick={() => guarded(api.forgetServer)}>Change</button>
     </div>
+    {#if link.server?.startsWith('http://')}<p class="note">The connection to this server is not encrypted by Recce.</p>{/if}
   {/if}
 
   {#if view}
@@ -208,7 +212,7 @@
         <p>Code <b class="mono code">{pairing.code}</b> <span class="faint">valid {Math.round(pairing.expires_in_s / 60)} min, once</span></p>
         {#if pairing.install.length}
           {#each pairing.install as i, k (i.studio)}
-            {#if i.via === 'server'}<p class="note">Or, for a node that reaches only the Recce server (a private network; no certificate pin):</p>
+            {#if i.via === 'server'}<p class="note">Or, for a node that reaches only the Recce server{pairing.server.startsWith('http://') ? ' (not encrypted by Recce: for a private network)' : ''}:</p>
             {:else if k === 1}<p class="note">Or, if the node reaches this Studio at another address:</p>{/if}
             <div class="line">
               <pre class="mono cmd">{i.line}</pre>

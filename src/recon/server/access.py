@@ -13,6 +13,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.routing import Match
 
+# What a proxy adds. A forwarder on this machine makes every caller look local, so a request that
+# says it was forwarded is not the owner's.
+FORWARDED = (b"forwarded", b"x-forwarded-for", b"x-real-ip")
 CALLERS = (
     "public",  # anyone who reaches the server
     "owner",  # loopback only: the server's own machine
@@ -103,7 +106,8 @@ class Guard:
             return None
         if rule.caller == "owner":
             client = scope.get("client")
-            if client and client[0] in LOOPBACK:
+            forwarded = any(name in FORWARDED for name, _ in scope["headers"])
+            if client and client[0] in LOOPBACK and not forwarded:
                 return None
             return 403, "pairing can only be started from the server's own machine"
         header = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")

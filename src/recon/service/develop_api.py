@@ -30,6 +30,7 @@ from recon import develop, develop_import, limits
 from recon import workflows as wf
 from recon.develop import Recipe
 from recon.project import Project, new_id
+from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError
 from recon.service import photo_info, renditions
@@ -278,6 +279,8 @@ def _luminances(project: Project, photos: list[dict]) -> dict[str, float]:
                     source = renditions.original_path(project, p["run"], p["id"])
                     limits.check_pixels(source, what="the photograph")
                     known[p["sha256"]] = develop.small_luminance(source)
+                except LocationError:  # a disk that is away is no unreadable photograph
+                    raise
                 except Exception:  # an unreadable photograph is no sample
                     log.warning("no luminance of %s/%s", p["run"], p["id"])
                     continue
@@ -325,6 +328,8 @@ def _color(project: Project, run_id: str, photo_id: str) -> tuple | None:
     """A photograph's colour matrix and as-shot multipliers, or None when there is no reading it."""
     try:
         return develop.camera_color(renditions.original_path(project, run_id, photo_id))
+    except LocationError:
+        raise
     except Exception:  # LibRaw's errors have no common base with OSError
         log.warning("no colour matrix of %s/%s", run_id, photo_id)
         return None

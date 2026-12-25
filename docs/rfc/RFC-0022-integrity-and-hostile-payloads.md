@@ -218,7 +218,7 @@ Built means in the tree with tests; the closing evidence below is a separate bar
 
 | Step | In the tree | Not in the tree |
 |---|---|---|
-| 1. Names, paths, limits, callers | `safe_name`, `resolve_within`, archive validation, key allow-lists, one limits module, the gate, a declared caller for every route on the Studio and the server | Limits per member; an installer offered only over TLS or a pin (§9): the server still serves it over plain HTTP |
+| 1. Names, paths, limits, callers | `safe_name`, `resolve_within`, archive validation, key allow-lists, one limits module, the gate, a declared caller for every route on the Studio and the server; the installer over the server's pinned connection (§9) | Limits per member; a server without TLS (`--no-tls`, or one with pairings from before TLS) still serves the installer over plain HTTP |
 | 2. The phone's ledger, sender hashes, durability | The ledger, verified deletes, damaged photographs kept, the end of a run reconciled, per-file hashes on staged uploads, a repeatable finish, flushed originals | |
 | 3. The inventory and `verify` | The table, the run and job routes, `POST .../verify`, `recon verify`, read-back on import, the check before a full pass; a photograph the person rejected is `omitted` from a full pass with `rejected by the person`, and a deleted one is `dropped` with `deleted by the person` | `verify` on a schedule |
 | 4. Declared inputs, outputs, the blob check | Job items and omissions, stage outputs and parameter ranges, replacement of a damaged blob, `recon server scrub`, the job's inventory, checked products | |

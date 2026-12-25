@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 
 from recon import develop
 from recon.project import imported, inventory, placement
+from recon.project.layout import LocationError, kind_of
 from recon.project.store import Project, atomic_write, flush
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -424,22 +425,48 @@ def _move(moves: Iterable[tuple[Path, Path]]) -> None:
         flush(folder)
 
 
-def _pairs(project: Project, folder: Path, batch: dict, entries: list[dict]):
-    """(path in the project, path in the batch) of every listed file, each checked to be inside."""
-    for entry in entries:
-        for here, there in entry["files"]:
-            yield resolve_within(project.path, here), resolve_within(folder, there)
+def _in_batch(project: Project, folder: Path, there: str, write: bool = False) -> Path:
+    """A batch's file, in the trash of the location its original is in; checked to be inside
+    the batch's folder there."""
+    kind = kind_of(f".trash/photos/{folder.name}/{there}")
+    project.layout.require(kind, write)
+    return resolve_within(project.layout.root(kind) / ".trash" / "photos" / folder.name, there)
+
+
+def _placed(project: Project, folder: Path, files: Iterable):
+    """(path in the project, path in the batch) of every listed file, each checked to be inside.
+    Cached files whose disk is not there stay where they are: they are made again."""
+    caches = project.layout.available("caches", write=True)
+    for here, there in files:
+        if kind_of(here) == "caches" and not caches:
+            continue
+        yield project.layout.file(here, write=True), _in_batch(project, folder, there, write=True)
+
+
+def _require(project: Project, batch: dict) -> None:
+    """Refuses before a row changes when the batch's photographs cannot be seen."""
+    listed = [*batch["photos"], batch["other"]]
+    if any(kind_of(here) == "originals" for e in listed for here, _ in e["files"]):
+        project.layout.require("originals", write=True)
+
+
+def _batch_trees(project: Project, folder: Path) -> list[Path]:
+    """The batch's folder, and those of its files kept in other locations."""
+    apart = dict.fromkeys(project.layout.external().values())
+    return [folder, *(root / ".trash" / "photos" / folder.name for root in apart)]
 
 
 def _cache_files(project: Project, run_id: str) -> dict[str, list[Path]]:
     """A run's renditions and thumbnails by the stem of the photograph they were made from."""
     found: dict[str, list[Path]] = {}
-    renditions = project.recce_dir / "renditions"
+    if not project.layout.available("caches", write=True):
+        return found
+    renditions = project.layout.where("recce/renditions")
     made = [p / run_id for p in renditions.iterdir()] if renditions.is_dir() else []
     for folder in made:
         for path in folder.glob("*.jpg"):
             found.setdefault(path.stem, []).append(path)
-    for path in (project.recce_dir / "thumbs" / run_id).glob("*.jpg"):
+    for path in project.layout.where(f"recce/thumbs/{run_id}").glob("*.jpg"):
         found.setdefault(path.stem.split("-")[0].split("_")[0], []).append(path)
     return found
 
@@ -463,12 +490,12 @@ def _entry(
         files.append([f"runs/{run}/{relative}", f"{run}/{relative}"])
         size += _size(path)
     for path in cache.get(PurePosixPath(photo_id).stem, []):
-        here = path.relative_to(project.path).as_posix()
-        parts = path.relative_to(project.recce_dir).parts
+        here = project.layout.logical(path)
+        parts = PurePosixPath(here).parts
         kept = (
             f"{run}/thumbs/{path.name}"
-            if parts[0] == "thumbs"
-            else f"{run}/renditions/{parts[1]}/{path.name}"
+            if parts[1] == "thumbs"
+            else f"{run}/renditions/{parts[2]}/{path.name}"
         )
         files.append([here, kept])
         size += _size(path)
@@ -514,6 +541,7 @@ def delete_run(project: Project, run_id: str) -> dict:
 
 
 def _delete(project: Project, rows: list[dict], whole_run: str | None) -> dict:
+    project.layout.require("originals", write=True)
     wanted = {(r["run"], r["id"]) for r in rows}
     run_ids = sorted({r["run"] for r in rows} | ({whole_run} if whole_run else set()))
     runs, priors, items = {}, {}, {}
@@ -544,12 +572,12 @@ def _delete(project: Project, rows: list[dict], whole_run: str | None) -> dict:
     ]
     others = []
     if whole_run is not None:
-        folder_of_run = project.run_dir(whole_run)
+        run_folder = f"runs/{safe_name(whole_run, what='run id')}"
         listed = {here for e in entries for here, _ in e["files"]}
-        for path in sorted(folder_of_run.rglob("*")):
-            here = path.relative_to(project.path).as_posix()
-            if path.is_file() and here not in listed:
-                there = f"{whole_run}/{path.relative_to(folder_of_run).as_posix()}"
+        found = dict(project.layout.walk(run_folder, kinds=("originals",)))
+        for here in sorted(found, key=PurePosixPath):
+            if here not in listed:
+                there = f"{whole_run}/{PurePosixPath(here).relative_to(run_folder)}"
                 others.append([here, there])
     folder = _new_folder(project)
     batch = {
@@ -561,26 +589,29 @@ def _delete(project: Project, rows: list[dict], whole_run: str | None) -> dict:
         "photos": entries,
         "other": {"files": others, "inventory": extra_items},
         "bytes": sum(e["bytes"] for e in entries)
-        + sum(_size(project.path / here) for here, _ in others),
+        + sum(_size(project.layout.where(here)) for here, _ in others),
     }
     _save(folder, batch)
     _finish_delete(project, folder, batch)
     return batch
 
 
-def _trashed_edge(folder: Path, entry: dict, record: dict) -> str | None:
+def _trashed_edge(project: Project, folder: Path, entry: dict, record: dict) -> str | None:
     """The edge hash of a deleted photograph, read where the trash now holds it."""
     original = f"runs/{entry['run']}/{record.get('file')}"
     there = next((there for here, there in entry["files"] if here == original), None)
     try:
-        return None if there is None else imported.edge_sha256(resolve_within(folder, there))
+        if there is None:
+            return None
+        return imported.edge_sha256(_in_batch(project, folder, there))
     except UnsafeNameError:
         return None
 
 
 def _finish_delete(project: Project, folder: Path, batch: dict) -> None:
     entries, other = batch["photos"], batch["other"]
-    _move(_pairs(project, folder, batch, [*entries, other]))
+    _require(project, batch)
+    _move(_placed(project, folder, [f for e in (*entries, other) for f in e["files"]]))
     whole_run = batch["run_removed"]
     with project.db(durable_commit=True) as conn:
         for entry in entries:
@@ -603,7 +634,7 @@ def _finish_delete(project: Project, folder: Path, batch: dict) -> None:
                 entry["row"]["sha256"],
                 entry["row"].get("name"),
                 entry["row"].get("bytes"),
-                _trashed_edge(folder, entry, record),
+                _trashed_edge(project, folder, entry, record),
             )
             hashes = {"image": entry["row"]["sha256"]} | {
                 role: record.get(f"{role}_sha256")
@@ -632,7 +663,10 @@ def _finish_delete(project: Project, folder: Path, batch: dict) -> None:
         if run != whole_run:
             project.write_images_json(run)
     if whole_run is not None:
-        _remove_empty(project.run_dir(whole_run))
+        for emptied in dict.fromkeys(
+            (project.run_dir(whole_run), project.originals_dir(whole_run))
+        ):
+            _remove_empty(emptied)
     batch["state"] = "done"
     _save(folder, batch)
 
@@ -670,6 +704,7 @@ def restore(project: Project, batch_id: str) -> dict:
     with _lock(project):
         folder = _folder_of(project, batch_id)
         batch = _load(folder)
+        _require(project, batch)
         if batch["state"] != "done":
             _finish(project, folder, batch)
             batch = _load(folder) if (folder / "batch.json").is_file() else None
@@ -698,7 +733,7 @@ def _number(project: Project, entries: list[dict]) -> None:
             taken[run] = {idx for idx, _, _ in project.photo_keys(run)}
         idx = row["idx"]
         names = [here for here, _ in entry["files"] if here.startswith("runs/")]
-        if idx in taken[run] or any((project.path / n).exists() for n in names):
+        if idx in taken[run] or any(project.layout.where(n).exists() for n in names):
             idx = max(taken[run] | {highest_culled_index(project, run)}, default=0) + 1
         taken[run].add(idx)
         suffix = PurePosixPath(entry["id"]).suffix
@@ -757,11 +792,11 @@ def _finish_restore(project: Project, folder: Path, batch: dict) -> None:
     moves = [m for _, _, files in returning for m in files]
     moves += batch["other"]["files"] if back_run else []
     needed = {e["run"] for e in coming} | ({removed} if back_run else set())
+    _require(project, batch)
     for run in needed:
-        (project.run_dir(run) / "images").mkdir(parents=True, exist_ok=True)
-    _move(
-        (resolve_within(folder, there), resolve_within(project.path, here)) for here, there in moves
-    )
+        (project.originals_dir(run) / "images").mkdir(parents=True, exist_ok=True)
+        project.run_dir(run).mkdir(parents=True, exist_ok=True)
+    _move((kept, here) for here, kept in _placed(project, folder, moves))
     with project.db(durable_commit=True) as conn:
         for run in needed:
             if not conn.execute("select 1 from runs where id = ?", (run,)).fetchone():
@@ -770,7 +805,8 @@ def _finish_restore(project: Project, folder: Path, batch: dict) -> None:
     for run in needed:
         project.write_images_json(run)
     if not staying:
-        shutil.rmtree(folder, ignore_errors=True)
+        for emptied in _batch_trees(project, folder):
+            shutil.rmtree(emptied, ignore_errors=True)
         return
     batch.update(state="done", photos=staying, bytes=sum(e["bytes"] for e in staying))
     batch.pop("coming")
@@ -779,12 +815,28 @@ def _finish_restore(project: Project, folder: Path, batch: dict) -> None:
     _save(folder, batch)
 
 
+def _kinds_of(folder: Path) -> set[str]:
+    """Where a batch's files are, as far as its listing can be read."""
+    try:
+        batch = _load(folder)
+        listed = [*batch["photos"], batch["other"]]
+        return {kind_of(here) for entry in listed for here, _ in entry["files"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
 def purge(project: Project, batch_id: str) -> int:
     """Remove a batch for good; the bytes of disk it freed."""
     with _lock(project):
         folder = _folder_of(project, batch_id)
-        freed = sum(_size(p) for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
-        shutil.rmtree(folder)
+        for kind in _kinds_of(folder):
+            project.layout.require(kind, write=True)
+        trees = [t for t in _batch_trees(project, folder) if t.is_dir()]
+        freed = sum(
+            _size(p) for t in trees for p in t.rglob("*") if p.is_file() and not p.is_symlink()
+        )
+        for tree in reversed(trees):  # the listing last
+            shutil.rmtree(tree)
     return freed
 
 
@@ -795,12 +847,17 @@ def _finish(project: Project, folder: Path, batch: dict) -> None:
         _finish_restore(project, folder, batch)
 
 
-def repair(project: Project) -> None:
-    """Finish every move that was cut off."""
+def repair(project: Project) -> bool:
+    """Finish every move that was cut off; False when one has to wait for a disk."""
+    done = True
     with _lock(project):
         for listing_file in sorted(_trash(project).glob("*/batch.json")):
             folder = listing_file.parent
             try:
                 _finish(project, folder, _load(folder))
+            except LocationError as exc:
+                log.warning("%s: a trash batch waits: %s", project.id, exc)
+                done = False
             except Exception:  # one bad batch must not stop the project opening
                 log.exception("%s: the trash batch %s is left unfinished", project.id, folder.name)
+    return done

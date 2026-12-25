@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from recon.project import layout
 from recon.service import home
 from recon.service.home import Catalog, Catalogs
 
@@ -53,7 +54,32 @@ def measure(folder: Path) -> dict[str, int]:
             except OSError:  # gone since it was listed
                 continue
             parts[_part((*rel, name))] += size
+    for tree in _trees(folder):
+        _measure_tree(tree, parts)
     return parts
+
+
+def _trees(folder: Path) -> list[Path]:
+    """The catalog's folders in other locations that are connected."""
+    try:
+        return [t.path for t in layout.trees(folder) if t.state != "missing"]
+    except layout.LocationError:
+        return []
+
+
+def _measure_tree(tree: Path, parts: dict[str, int]) -> None:
+    for where, _, files in os.walk(tree):
+        rel = Path(where).relative_to(tree).parts
+        for name in files:
+            if not rel:  # the location's marker
+                continue
+            try:
+                size = os.lstat(os.path.join(where, name)).st_size
+            except OSError:
+                continue
+            # `.uploads` and `.exports` are the catalog's; all else is under a project's id.
+            inside = (*rel, name) if rel[0].startswith(".") else (*rel[1:], name)
+            parts[layout.kind_of("/".join(inside))] += size
 
 
 class FolderSizes:
@@ -133,7 +159,7 @@ def add_routes(
     router: APIRouter,
     catalogs: Catalogs,
     open_catalog: Callable[[str], None],
-    remove_catalog: Callable[[str, bool, str], None],
+    remove_catalog: Callable[[str, bool, str], dict],
     owner_only: Callable[..., None],
 ) -> None:
     sizes = FolderSizes()
@@ -185,8 +211,9 @@ def add_routes(
     @router.delete("/catalogs/{catalog_id}", dependencies=owner)
     def catalog_remove(catalog_id: str, delete_files: bool = False, confirm: str = "") -> dict:
         with _catalog_errors():
-            remove_catalog(catalog_id, delete_files, confirm)
-            return listing()
+            gone = remove_catalog(catalog_id, delete_files, confirm)
+            # What was deleted outside the catalog's folder, and what could not be.
+            return listing() | {k: v for k, v in gone.items() if v}
 
     @router.get("/storage")
     def storage() -> dict:

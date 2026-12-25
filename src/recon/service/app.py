@@ -17,7 +17,7 @@ import time
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from functools import partial
 from pathlib import Path
 from urllib.parse import urljoin
@@ -51,11 +51,13 @@ from recon.project import (
     ProjectStore,
     imported,
     inventory,
+    layout,
     library,
     measure,
     new_id,
     placement,
 )
+from recon.project.layout import LocationError
 from recon.project.store import CopyMismatchError, atomic_write
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import (
@@ -119,6 +121,7 @@ from recon.service.preview_api import (
 from recon.service.runtime import ProjectRuntime
 from recon.service.thumbnails import LARGE_THUMB_PX, THUMB_PX
 from recon.service.tls import TlsIdentity
+from recon.tlspin import normal_pin, same_server
 
 try:  # HEIC needs the opener; PNG and JPEG do not
     import pi_heif
@@ -728,16 +731,18 @@ class SpoolOnCatalog:
             if not self._users:
                 return
             root = self._root()
-            folder = root / ".uploads" / "tmp"
             try:
+                shared = layout.of_catalog(root)
+                folder = shared.where(".uploads/tmp")
                 if not root.is_dir():  # its disk is out: the routes answer 503
                     raise FileNotFoundError(root)
+                shared.require("caches", write=True)
                 if folder not in self._cleaned:
                     shutil.rmtree(folder, ignore_errors=True)  # a killed Studio's leftovers
                     self._cleaned.add(folder)
                 folder.mkdir(parents=True, exist_ok=True)
                 tempfile.tempdir = str(folder)
-            except OSError:
+            except (OSError, LocationError):
                 log.warning("uploads cannot spool under %s", root, exc_info=True)
                 tempfile.tempdir = self._before
 
@@ -806,16 +811,27 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
-    places = Places(
-        roots, import_from or [], lambda: [catalogs.home, *(c.path for c in catalogs.all())]
-    )
+
+    def recce_folders() -> list[Path]:
+        found = [c.path for c in catalogs.all()]
+        for catalog in list(found):
+            with suppress(LocationError):  # an unreadable catalog.json: its routes say so
+                found += [tree.path for tree in layout.trees(catalog)]
+        return [catalogs.home, *found]
+
+    places = Places(roots, import_from or [], recce_folders)
     store = OpenStore(ProjectStore(catalogs.start(projects_dir).path, create=False))
     presets = develop_api.PresetStore(catalogs.home)
     workflows = wf.WorkflowStore(catalogs.home, presets=presets.own_ids)
     auth = Auth(catalogs.home / "tokens.json", launch_token, clock)
     bus = EventBus()
     factory = preview_factory or default_preview_factory
-    client_factory = server_client_factory or default_client_factory
+
+    def pinned_factory(server: str, token: str) -> httpx.Client:
+        url, pin = nodes_mod.linked(catalogs.home, server)
+        return default_client_factory(url, token, pin)
+
+    client_factory = server_client_factory or pinned_factory
     name = studio_name or socket.gethostname()
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
@@ -851,6 +867,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     async def unsafe_name(_: Request, exc: UnsafeNameError) -> JSONResponse:
         log.warning("refused a name or a stored path: %s", exc)
         return JSONResponse({"detail": "no such file in the project"}, 404)
+
+    @app.exception_handler(LocationError)
+    async def not_connected(_: Request, exc: LocationError) -> JSONResponse:
+        # 503, not a 4xx: the phone drops what a 4xx refuses, and this ends with the disk back.
+        return JSONResponse({"detail": str(exc)}, 503)
 
     @app.exception_handler(limits.LimitError)
     async def over_limit(_: Request, exc: limits.LimitError) -> JSONResponse:
@@ -1092,6 +1113,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no picture yet")
         return FileResponse(project.thumbnail_path, media_type="image/jpeg")
 
+    def _export_file(project: Project, name: str) -> Path:
+        shared = project.catalog_layout
+        shared.require("caches", write=True)
+        out = shared.where(f".exports/{name}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        return out
+
     # The model for other tools and for a printer (recon.export): a zip of the asked formats.
     model_files = {
         "mesh_textured": "mesh_textured.glb",
@@ -1115,6 +1143,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rec = project.latest_reconstruction("full", status="done")
         if rec is None:
             raise HTTPException(409, "an export needs a finished full pass")
+        project.layout.require("results")
         products = rec / "products"
         names = [product] if product else list(model_files)
         source = next(
@@ -1157,9 +1186,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         refused = (report.get("print") or {}).get("error")
         if refused and not any(f in (*model_export_mod.PLAIN, "points") for f in asked):
             raise HTTPException(422, f"no print file was made: {refused}")
-        out_dir = project.path.parent / ".exports"
-        out_dir.mkdir(exist_ok=True)
-        out = out_dir / f"{project.path.name}-model.zip"
+        out = _export_file(project, f"{project.path.name}-model.zip")
         if cloud is None:
             atomic_write(out, data)
         else:
@@ -1178,9 +1205,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}/export", dependencies=owner)
     def project_export(project_id: str, results: bool = True) -> FileResponse:
         project = project_of(project_id)
-        out_dir = project.path.parent / ".exports"
-        out_dir.mkdir(exist_ok=True)
-        out = out_dir / f"{project.path.name}.recce.zip"
+        out = _export_file(project, f"{project.path.name}.recce.zip")
         ProjectStore(project.path.parent).export(project.id, out, results=results)
         return FileResponse(out, media_type="application/zip", filename=out.name)
 
@@ -1188,8 +1213,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
         into = archive_begins()
         try:
-            tmp = into.root / ".exports" / f"upload-{new_id('imp')}.zip"
-            tmp.parent.mkdir(exist_ok=True)
+            shared = layout.of_catalog(into.root)
+            shared.require("caches", write=True)
+            tmp = shared.where(f".exports/upload-{new_id('imp')}.zip")
+            tmp.parent.mkdir(parents=True, exist_ok=True)
             try:
                 try:
                     with tmp.open("wb") as out:
@@ -1650,6 +1677,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def hold_import(project: Project) -> ProjectRuntime:
         """The project's one import, taken; whoever takes it releases it."""
+        project.layout.require("originals", write=True)
         with switch_lock:
             rt = runtime(project)
             if not rt.import_lock.acquire(blocking=False):
@@ -1886,7 +1914,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if count is not None and count > limits.PHOTOGRAPHS:
             raise HTTPException(422, f"an upload holds at most {limits.PHOTOGRAPHS} photographs")
         upload_id = new_id("upl")
-        folder = project.path.parent / ".uploads" / upload_id
+        project.layout.require("originals", write=True)
+        project.catalog_layout.require("caches", write=True)
+        folder = project.catalog_layout.where(f".uploads/{upload_id}")
         # The token's hash: whose upload it is, without keeping the token.
         owner_of = hashlib.sha256(str(bearer(request)).encode()).hexdigest()
         with uploads_lock:
@@ -1980,7 +2010,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if wrong := _not_taken(name, file.size, moving):
             raise refuse(*wrong)
         # The import copies what is staged, so all of it has to fit again.
-        room = shutil.disk_usage(entry["folder"]).free - limits.FREE_RESERVE_BYTES
+        shared = layout.of_catalog(entry["path"].parent)
+        shared.require("caches", write=True)
+        shared.require("originals", write=True)
+        free = shutil.disk_usage(entry["folder"]).free
+        if originals := shared.location("originals"):
+            free = min(free, shutil.disk_usage(originals).free)
+        room = free - limits.FREE_RESERVE_BYTES
         if entry["bytes"] + (file.size or 0) > room:
             raise HTTPException(507, "the Studio's disk is too full for this upload")
         with uploads_lock:
@@ -2191,6 +2227,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """One JSON answer, after however long the files take to read: blank space, which JSON
         allows before it, is sent meanwhile so that no client gives up on a silent socket."""
         project = project_of(project_id)
+        project.layout.require("originals")
         rt = runtime(project)
         key = str(project.path)
         with runtimes_lock:
@@ -2358,6 +2395,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     class ServerBody(BaseModel):
         server: str
         token: str
+        pin: str = ""
 
     def server_client() -> httpx.Client:
         saved = nodes_mod.load(catalogs.home)
@@ -2400,7 +2438,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def server_save(body: ServerBody) -> dict:
         if not body.server.startswith(("http://", "https://")):
             raise HTTPException(422, "server must be an http(s) URL")
-        nodes_mod.save(catalogs.home, body.server, body.token)
+        pin = ""
+        if body.pin.strip():
+            if not body.server.startswith("https://"):
+                raise HTTPException(422, "a certificate pin needs an https:// address")
+            try:
+                pin = normal_pin(body.pin)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        nodes_mod.save(catalogs.home, body.server, body.token, pin)
         return server_saved()
 
     @protected.delete("/server", dependencies=owner)
@@ -2428,8 +2474,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         saved = nodes_mod.load(catalogs.home)
         if saved is None:
             raise HTTPException(409, "no Recce server saved: add one on the Nodes page")
+        server_pin = saved.get("pin", "")
         try:
-            code = nodes_mod.pair_code(saved["server"])
+            code = nodes_mod.pair_code(saved["server"], server_pin)
         except nodes_mod.NoServerError as exc:
             raise HTTPException(409, str(exc)) from exc
         # The one line to run on the new node, per address this Studio answers on there.
@@ -2438,12 +2485,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         studios = [f"{scheme}://{h}:{used_port}" for h in phone_hosts_now()]
         built = install.manifest(agent_dist or install.default_dist())
         lines = [
-            {"studio": s, "line": install.install_line(s, pin, saved["server"], code["code"])}
+            {
+                "studio": s,
+                "line": install.install_line(
+                    s, pin, saved["server"], code["code"], server_pin=server_pin
+                ),
+            }
             for s in studios
         ]
         # The server hands out the same build to a node that reaches only its port.
-        if built and install.server_build(saved["server"]) == built.get("build"):
-            via = install.install_line(saved["server"], "", saved["server"], code["code"])
+        if built and install.server_build(saved["server"], server_pin) == built.get("build"):
+            via = install.install_line(
+                saved["server"],
+                install.curl_form(server_pin),
+                saved["server"],
+                code["code"],
+                server_pin=server_pin,
+            )
             lines.append({"studio": saved["server"], "line": via, "via": "server"})
         return {
             **code,
@@ -2489,6 +2547,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         mapped onto it."""
         project = project_of(project_id)
         rec = project.latest_reconstruction("full", status="done")
+        if rec is not None:
+            project.layout.require("results")
         if rec is None or not (rec / "datasheet.json").is_file():
             raise HTTPException(404, "no full pass yet")
         sheet = json.loads((rec / "datasheet.json").read_text())
@@ -2642,7 +2702,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             )
             _tell_warnings(notices, project, job_id)
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
-                ValueError) as exc:  # fmt: skip
+                ValueError, LocationError) as exc:  # fmt: skip
             if control.swallows(exc):
                 return
             log.warning("full pass %s failed: %r", job_id, exc)
@@ -2684,6 +2744,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, "every photograph of the project is rejected")
         if project.running_job():
             raise HTTPException(409, "a job is already running for this project")
+        project.layout.require("originals")
+        project.layout.require("results", write=True)
         ref = dict(project.workflow)
         add = list(dict.fromkeys(body.add or []))
         if unknown := [s for s in add if s not in products_mod.ADDABLE]:
@@ -2780,8 +2842,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def link_for(links: list[tuple[str, str]], server: str | None) -> tuple[str, str] | None:
         """The link to the server a share records; a share from before that goes to the first."""
-        wanted = (server or "").rstrip("/")
-        return next((x for x in links if not wanted or x[0].rstrip("/") == wanted), None)
+        return next((x for x in links if not server or same_server(server, x[0])), None)
 
     @protected.get("/projects/{project_id}/shares")
     def list_shares(project_id: str) -> list[dict]:
@@ -2855,6 +2916,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if server is None:
             raise HTTPException(409, "no Recce server known: run a full pass or send server")
         rec = project.latest_reconstruction("full", status="done")
+        if rec is not None:
+            project.layout.require("results")
         mesh = share_mod.share_mesh_path(rec / "products") if rec else None
         sheet = rt.full_datasheet()
         if rec is None or mesh is None or sheet is None:
@@ -2901,7 +2964,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @api.get(
         "/projects/{project_id}/thumbs/{run_id}/{photo_id}", dependencies=[Depends(require_auth)]
     )
-    def thumb(project_id: str, run_id: str, photo_id: str, size: int = THUMB_PX) -> FileResponse:
+    def thumb(project_id: str, run_id: str, photo_id: str, size: int = THUMB_PX) -> Response:
         """A small JPEG of one photograph; made on this machine at first request, cached."""
         if size not in (THUMB_PX, LARGE_THUMB_PX):
             raise HTTPException(422, f"a thumbnail is {THUMB_PX} or {LARGE_THUMB_PX} px")
@@ -2914,6 +2977,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             developed = renditions.developed_path(
                 project, run_id, photo_id, long_side=WORKING_LONG_SIDE
             )
+        except LocationError:
+            raise
         except Exception as exc:  # LibRaw's errors have no common base with OSError
             raise HTTPException(404, "the photograph cannot be read") from exc
         recipe = None if developed is None else developed.parent.parent.name.split("-")[0]
@@ -2922,8 +2987,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             project.photo(run_id, photo_id)
         )
         stem = Path(photo_id).stem + ("_up" if upright else "")
-        out = project.path / "recce" / "thumbs" / run_id / thumbnails.name_of(stem, size, recipe)
-        if not out.is_file():
+        named = f"recce/thumbs/{run_id}/{thumbnails.name_of(stem, size, recipe)}"
+        out = project.layout.where(named)
+        if not (project.layout.available("caches") and out.is_file()):
+            if not project.layout.available("caches", write=True):
+                # Made again for each request until the caches can be written.
+                made = thumbnails.render(source, size, upright)
+                fresh = {"Cache-Control": "no-cache"}
+                return Response(made, media_type="image/jpeg", headers=fresh)
             thumbnails.make(source, out, size, upright)
         # The address stays when the recipe changes, so a developed one is asked for again.
         headers = {"Cache-Control": "no-cache"} if developed else None
@@ -2932,9 +3003,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth)])
     def files(project_id: str, path: str):
         project = project_of(project_id)
-        target = (project.path / path).resolve()
-        allowed = (project.recce_dir / "reconstructions").resolve()
         # Only products leave this route: never originals, catalogs or notes.
+        if layout.kind_of(path) != "results":
+            raise HTTPException(404, "no such file")
+        project.layout.require("results")
+        target = project.layout.where(path).resolve()
+        allowed = project.layout.where("recce/reconstructions").resolve()
         try:
             rel = target.relative_to(allowed)
         except ValueError:
@@ -2998,7 +3072,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 log.exception("resuming unfinished jobs failed")
             studio_bus.publish("studio", "catalog_opened", open_catalog_id())
 
-    def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> None:
+    def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> dict:
         with switch_lock:
             folder = catalogs.get(catalog_id).path
             with runtimes_lock:
@@ -3007,13 +3081,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise CatalogError("an import is still running in this catalog")
             if catalog_id != catalogs.open_id:  # remove() refuses the open one itself
                 check_idle(folder, delete_files)
-            catalogs.remove(catalog_id, delete_files, confirm)
+            gone = catalogs.remove(catalog_id, delete_files, confirm)
             if not delete_files:
-                return
+                return gone
             with runtimes_lock:
                 for key, rt in inside.items():
                     runtimes.pop(key, None)
                     rt.shutdown()
+            return gone
 
     def check_idle(folder: Path, delete_files: bool) -> None:
         """Refuses while something may still be written into a catalog that was left."""
@@ -3075,7 +3150,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             for job in project.unfinished_jobs():
                 if job["kind"] != "full_pass" or job["job_id"] in running:
                     continue
-                if not job.get("server_job") or saved is None or saved["server"] != job["server"]:
+                if (
+                    not job.get("server_job")
+                    or saved is None
+                    or not same_server(job["server"], saved["server"])
+                ):
                     project.update_job(
                         job["job_id"], "failed", 0.0,
                         error="The Studio restarted and cannot follow this job ("
