@@ -249,9 +249,6 @@
 
   const bar = $derived(store.factor !== null ? scaleBar(metresPerPx * store.factor) : null);
 
-  $effect(() => {
-    if (scene) scene.measuring = measurer.tool.on;
-  });
   // The reconstruction of the model on screen: a point picked means that frame.
   const shownRec = $derived(
     meshPath
@@ -260,6 +257,14 @@
         : null
       : Measurer.shownIn(null, loadedSurface, store.scale?.current.preview ?? null)
   );
+  $effect(() => {
+    if (!scene) return;
+    scene.measuring = measurer.tool.on;
+    // Again when another model comes into view.
+    void shownRec;
+    void shownProduct;
+    if (measurer.tool.on) untrack(() => scene!.preparePicking());
+  });
   $effect(() => {
     const rec = shownRec;
     untrack(() => {

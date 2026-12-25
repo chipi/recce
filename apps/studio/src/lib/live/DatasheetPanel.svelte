@@ -2,10 +2,12 @@
   // The datasheet in short: the scale statement and the headline numbers; the rest is the Report.
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
+  import PlacementLine from '../PlacementLine.svelte';
+  import type { Placed } from '../placement.ts';
 
   let { store }: { store: ProjectStore } = $props();
   const sheet = $derived(store.datasheet);
-  const reg = $derived(sheet?.registration as { photos?: number; registered?: number } | undefined);
+  const reg = $derived(sheet?.registration as Placed | undefined);
   const mesh = $derived(sheet?.mesh as { triangles?: number; unit?: string } | undefined);
 </script>
 
@@ -17,6 +19,7 @@
       {#if mesh?.triangles}<dt>Mesh triangles</dt><dd>{mesh.triangles.toLocaleString()}</dd>{/if}
       {#if mesh?.unit}<dt>Units</dt><dd>{store.factor === null ? 'model units' : 'm'}</dd>{/if}
     </dl>
+    <PlacementLine project={store.id} registration={reg} />
   {:else}
     <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{store.scaleState}</span>.</p>
   {/if}

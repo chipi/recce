@@ -109,6 +109,7 @@ def test_the_list_says_what_each_photograph_is(client, filled):
         "held": None,
         "status": "unverified",
         "has_depth": True,
+        "placed": None,
         "attention": None,
         "thumb": f"{API}/projects/{pid}/thumbs/{run}/000001.png",
         "thumb_large": f"{API}/projects/{pid}/thumbs/{run}/000001.png?size=512",

@@ -42,6 +42,12 @@ test('placing a robot needs the photographs in one piece, and says unknown when 
   assert.equal(verdicts({ ...full, registration: { ...joined, components: 1 }, scale: { state: 'arbitrary' } }).localise, 'fail');
 });
 
+test('the pieces the pass reports count as the preview\'s components do', () => {
+  const joined = { photos: 40, registered: 39 };
+  assert.equal(verdicts({ ...full, registration: { ...joined, pieces: 3 } }).localise, 'fail');
+  assert.equal(verdicts({ ...full, registration: { ...joined, pieces: 1 } }).localise, 'pass');
+});
+
 test('every stamp states its requirement and its reason', () => {
   for (const s of stamps(full)) {
     assert.ok(s.requirement.length > 10, s.id);

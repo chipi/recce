@@ -10,6 +10,7 @@ import type { PointBuffer } from './reducer.ts';
 import { camKey, isConfirmed } from './model.ts';
 import { textureCorners } from './pass.ts';
 import { clipNear, isClick, pickSurface, type Pick, type Point2 } from './measure.ts';
+import { prepare } from './raycast.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const FOV = 50;
@@ -750,6 +751,11 @@ export class StudioScene {
 
   get measurable() {
     return this.pickable !== null;
+  }
+
+  /** Bins the model for picking, so the first click does not wait for it. */
+  preparePicking() {
+    if (this.pickable) prepare(this.pickable);
   }
 
   surfaceAt(clientX: number, clientY: number): Pick | null {

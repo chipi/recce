@@ -274,9 +274,14 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "12",
+            "13",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
+            # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on
+            # 2026-12-25, when it loaded the dense mesh whole (13 GB with four 8192 px textures).
+            # Measured the same day, meshes of 0.1 to 2 million triangles and up to eight such
+            # textures: a peak footprint under 0.1 GB. The rest is the agent around it.
+            memory_base_gb=0.5,
             outputs=("datasheet",),
             params={
                 "job_id": Param(str, by_server=True),

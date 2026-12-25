@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.4 · 2026-12-24
+> Status · v0.5 · 2026-12-25
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -45,8 +45,10 @@ model" card.
 A project's photographs in one grid (§surfaces/library).
 
 - **Show:** one run or all of them; All, Picks or Rejected, each with its count for the chosen run
-  and search; "Needs attention" (held by the preview, or a damaged file), with its count; a search
-  by name; sorted by time taken, name or run; a thumbnail size, with or without names.
+  and search; "Needs attention" (held by the preview, or a damaged file), with its count; "Not
+  placed" (left out of the latest full pass's model), with its count, while there are any; a search
+  by name; sorted by time taken, name or run; a thumbnail size, with or without names. A cell
+  carries a badge for each of the two.
 - **Cull:** rejecting marks a photograph and removes nothing; a full pass leaves it out, and so
   does a preview built afterwards. Restore
   takes the mark off, and Undo follows each change.
@@ -85,16 +87,53 @@ What the scene (§surfaces/live) shows follows what the project has.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface
   layer and no "Placed by the phone" count.
 
+### Measure
+
+The Measure button over the scene, or M, turns the tool on. Two clicks on the model draw a line
+with its length: metres where the size is known, model units where it is not. Esc drops a pending
+point, then puts the tool away. A point is picked on the mesh shown; on a splat, on the mesh loaded
+before it. Without a mesh the button is off and its title says why.
+
+The outliner holds two sections of the tool:
+
+- **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
+  "Set the size from this".
+- **Size:** what the size rests on and its uncertainty, the distances a person has given, each
+  removable, and, for a model that has a scale of its own, one choice between that and the
+  distances.
+
+### Export
+
+The inspector writes the model as files. For a print format one control chooses between "Fit to a
+size" (the longest side) and "True size 1:N" (1 to 10,000; 1, 10, 20, 50 and 100 offered). True
+size is off, with its reason, while the size is unknown. The sides the print will have, and how many
+pieces the bed cuts it into, are said before the export.
+
+## What a full pass left out
+
+Where a full pass placed fewer photographs than it was given, the Report and the datasheet panel
+say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured, error-coloured
+under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
+on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
+its latest pass placed under 80%.
+
 ## Topbar patterns
 
 The top bar is contextual, not a global menu of surfaces (RC-05 §5).
 
 | Anchor | Pattern | Holds |
 |---|---|---|
-| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Import, Library, Develop; below 1,440 px the icon alone, named by its tooltip), the state chips (run, preview or full pass, scale), the command palette, the theme, the Studio token |
+| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Import, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, the theme, the Studio token |
 | §topbar-patterns/projects | On Projects, Pair a phone, Render nodes, Workflows and Settings | These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, the theme, the Studio token |
 
 A 401 from the engine opens the token prompt on any page.
+
+**The project's bar gives way by measure.** The project's name and the scale chip are always
+whole, at every width from 390 px. A name is as long as a person made it, so the bar is measured
+(`apps/studio/src/lib/fit.ts`) and takes the first shape that holds everything whole: the other
+chips leave from the end; then the palette button loses its word, the tabs theirs (each keeps its
+name for assistive technology and its tooltip), and "Projects" becomes its icon; then the tabs and
+chips move to a second row, and at the last the name takes a row of its own and wraps.
 
 ## Navigation
 
@@ -122,7 +161,8 @@ sits beside it at `/api/v1` ([RC-TA](../adr/RC-TA.md#contracts)).
 
 ## Shell regions
 
-The persistent frame, from top to bottom (RC-05 §5): the top bar (48 px); the outliner (264 px),
+The persistent frame, from top to bottom (RC-05 §5): the top bar (48 px, taller where a project's
+bar takes more rows); the outliner (264 px),
 the scene and the inspector (300 px; 392 px wide when open); the timeline (176 px); the status bar
 (28 px). Below 1,280 px the outliner and inspector open as drawers over the scene; below 760 px
 they are sheets from the bottom.
@@ -210,6 +250,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.5, 2026-12-25.** The Measure tool, its key and its two sections; export at true size; what a
+  full pass left out, on the Report, the datasheet panel, the job's card, Projects and the Library;
+  the project's bar is fitted by measure, with nothing cut off.
 - **v0.4, 2026-12-24.** The Render nodes and Workflows pages and the menu on pages outside a
   project; QR pairing; the Live view's splat and camera-only behaviour and its stored layers.
 - **v0.3, 2026-12-24.** The Library tab of a project, its keys and stored view; tabs with icons;

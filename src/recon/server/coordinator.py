@@ -60,6 +60,13 @@ PRODUCTS = ("mesh_textured", "mesh", *DENSE_PRODUCTS)
 _TERMINAL = ("done", "failed", "cancelled")
 # How much of a failure's message the history repeats.
 _ENDING_CHARS = 200
+# The endings that mean the node died in the task: it restarted, or its lease lapsed.
+_LAPSED = "stopped answering"
+_DIED = (RESTARTED, _LAPSED)
+# The ending of a task its node would not start; it is no attempt.
+_REFUSED = "refused it: "
+# How long a task its node died in is kept for another node before that one may have it again.
+RETRY_GRACE_S = 60.0
 
 
 def recipe_stages(spec: dict) -> tuple[str, ...]:
@@ -291,6 +298,7 @@ class Coordinator:
                     and row["stage"] not in n["behind"]
                     and self._targeted(row, n["name"])
                     and (n["memory_gb"] is None or need <= n["memory_gb"])
+                    and not self._passed_over(row, n["name"], n["started_at"])
                 ]  # fmt: skip
                 entry = {"job_id": row["job_id"], "stage": row["stage"],
                          "waiting_s": round(self._clock() - row["created_at"], 1),
@@ -353,12 +361,26 @@ class Coordinator:
         backed = [a for a in aimed if set(json.loads(a["backends"])) & set(STAGES[stage].backends)]
         if not backed:
             return f"waiting: {stage} needs a backend that {names(aimed)} lacks"
+        return self._unfit(task, backed)
+
+    def _unfit(self, task: sqlite3.Row, backed: list[sqlite3.Row]) -> str | None:
+        """Why none of the nodes that could run the stage takes this task: its memory need, or
+        each of those with room refused it; None when one can."""
+        stage = task["stage"]
         need = self._need_gb(task)
-        if not any(a["memory_gb"] is None or need <= a["memory_gb"] for a in backed):
+        roomy = [a for a in backed if a["memory_gb"] is None or need <= a["memory_gb"]]
+        if not roomy:
+            if STAGES[stage].memory is None and not STAGES[stage].memory_per_photo_gb:
+                has = dict.fromkeys(f"{a['name']} has {a['memory_gb']:g}" for a in backed)
+                return f"waiting: no node has {need:g} GB for {stage}; {', '.join(has)}"
             photos, long_side = self._size_of(task)
             allowed = dict.fromkeys(f"{a['name']} allows {a['memory_gb']:g} GB" for a in backed)
             of = f"{photos} photographs" + (f" at {long_side} px" if long_side else "")
             return f"waiting: {stage} needs {need:g} GB for {of}; {', '.join(allowed)}"
+        refused = {a["name"]: self._refusal(task, a["name"], a["registered_at"]) for a in roomy}
+        if all(refused.values()):
+            said = (f"{name} refused {stage}: {why}" for name, why in refused.items())
+            return f"waiting: {', '.join(said)}"
         return None
 
     def _token_of(self, node_id: str) -> str | None:
@@ -673,6 +695,59 @@ class Coordinator:
         attempt = task["attempts"] + (task["state"] == "queued")
         return f"attempt {attempt}; before: {said}"
 
+    # where a task may go again
+
+    def _refusal(self, task: sqlite3.Row, name: str, registered_at: float) -> str | None:
+        """What the node said when it would not start the task; None when it did not, or has
+        registered again since (its limit may be another now)."""
+        row = self._db.execute(
+            "SELECT ending FROM attempts WHERE task_id=? AND node=? AND ended_at>=?"
+            " AND substr(ending, 1, ?)=? ORDER BY rowid DESC",
+            (task["task_id"], name, registered_at, len(_REFUSED), _REFUSED),
+        ).fetchone()
+        return row["ending"].removeprefix(_REFUSED) if row else None
+
+    def _deaths(self, task: sqlite3.Row) -> dict[str, list[float]]:
+        """When each node died in the task."""
+        found: dict[str, list[float]] = {}
+        for row in self._db.execute(
+            "SELECT node, ended_at FROM attempts"
+            " WHERE task_id=? AND ending IN (?,?) ORDER BY rowid",
+            (task["task_id"], *_DIED),
+        ):
+            found.setdefault(row["node"], []).append(row["ended_at"])
+        return found
+
+    def _could_take(self, task: sqlite3.Row, agent: sqlite3.Row) -> bool:
+        """Whether the node could be given the task, were it to ask now."""
+        stage = task["stage"]
+        return (
+            not agent["paused"]
+            and self._live(agent)
+            and stage in json.loads(agent["stages"])
+            and stage not in self._behind(agent)
+            and bool(set(json.loads(agent["backends"])) & set(STAGES[stage].backends))
+            and self._targeted(task, agent["name"])
+            and (agent["memory_gb"] is None or self._need_gb(task) <= agent["memory_gb"])
+            and not self._refusal(task, agent["name"], agent["registered_at"])
+        )
+
+    def _passed_over(self, task: sqlite3.Row, name: str, registered_at: float) -> bool:
+        """Whether the node is not to be given the task now: it refused it, or it died in it and
+        another node can take it (for good after twice, else for RETRY_GRACE_S)."""
+        if self._refusal(task, name, registered_at):
+            return True
+        deaths = self._deaths(task)
+        if name not in deaths:
+            return False
+        others = any(
+            a["name"] != name and len(deaths.get(a["name"], ())) < 2 and self._could_take(task, a)
+            for a in self._node_rows()
+        )
+        if not others:
+            return False
+        return len(deaths[name]) >= 2 or self._clock() - deaths[name][-1] < RETRY_GRACE_S
+
     # leases
 
     def _need_gb(self, row: sqlite3.Row) -> float:
@@ -707,10 +782,10 @@ class Coordinator:
                     (row["task_id"],),
                 )
             elif row["attempts"] >= self.max_attempts:
-                self._end_attempt(row["task_id"], "stopped answering")
+                self._end_attempt(row["task_id"], _LAPSED)
                 self._fail(row, f"lease lapsed {row['attempts']} times")
             else:
-                self._end_attempt(row["task_id"], "stopped answering")
+                self._end_attempt(row["task_id"], _LAPSED)
                 self._db.execute(
                     "UPDATE tasks SET state='queued', lease_expires=NULL WHERE task_id=?",
                     (row["task_id"],),
@@ -751,8 +826,11 @@ class Coordinator:
                     continue
                 if not self._targeted(row, agent["name"]):
                     continue
-                if memory is not None and self._need_gb(row) > memory:
+                need = self._need_gb(row)
+                if memory is not None and need > memory:
                     continue  # RFC-0020: never more than the agent's owner allows
+                if self._passed_over(row, agent["name"], agent["registered_at"]):
+                    continue
                 stage = STAGES[row["stage"]]
                 inputs, params = json.loads(row["inputs"]), json.loads(row["params"])
                 holders = [*json.loads(row["holders"] or "[]"), agent_id]
@@ -779,6 +857,7 @@ class Coordinator:
                     "lease_s": self.lease_s,
                     "cache_key": key,
                     "version": stage.version,
+                    "need_gb": need,  # the agent holds it to its own limit
                     "sized_outputs": True,  # this server reads `{name: {sha256, bytes}}`
                 }
         return None
@@ -900,18 +979,23 @@ class Coordinator:
         token_sha256: str | None = None,
         retryable: bool = False,
         caller_sha256: str | None = None,
+        not_this_node: bool = False,
     ) -> None:
         """A failure of the stage ends the job; a `retryable` one (the network, the node) puts
         the task back until its attempts are spent. A node that restarted has a new agent id:
-        it may give back what `caller_sha256`'s earlier registration holds."""
+        it may give back what `caller_sha256`'s earlier registration holds. `not_this_node`: the
+        node would not start it, which spends no attempt and keeps the task from that node."""
         with self._lock, self._db:
             if retryable and caller_sha256:
                 agent_id = self._earlier_self(task_id, agent_id, caller_sha256)
             row = self._mine(task_id, agent_id, token_sha256)
             self._require_held(row, agent_id)
             ending = error if error == RESTARTED else f"failed: {error}"[:_ENDING_CHARS]
+            if not_this_node:
+                ending = f"{_REFUSED}{error}"[:_ENDING_CHARS]
+                self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))
             self._end_attempt(task_id, ending)
-            if retryable and row["attempts"] < self.max_attempts:
+            if not_this_node or (retryable and row["attempts"] < self.max_attempts):
                 self._db.execute(
                     "UPDATE tasks SET state='queued', agent_id=NULL, lease_expires=NULL, error=?"
                     " WHERE task_id=?",

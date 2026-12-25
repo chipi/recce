@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import trimesh
 
 from recon.capture_set import YUP_TO_ZUP
 
-from . import memory
+from . import memory, mesh_size
 
 STATEMENTS = {
     "metric": "True size, in metres, from exact poses.",
@@ -26,7 +25,8 @@ STATEMENTS = {
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 # Below this share of its photographs placed, a pass says so before anything else.
@@ -40,18 +40,14 @@ _SOURCE_LIMIT = {
 }
 
 
-def _surface(inputs: dict[str, Path]) -> trimesh.Trimesh:
+def _surface(inputs: dict[str, Path]) -> mesh_size.Size:
     """The fused surface, or without depth the dense mesh, z-up as the stated frame is: the PLY
-    is already, a product GLB is y-up (recon.export). Cached inputs have no file extension, so
-    the format is named instead of guessed."""
+    is already, a product GLB is y-up (recon.export)."""
     if "mesh_ply" in inputs:
-        return trimesh.load(inputs["mesh_ply"], file_type="ply", process=False)
+        return mesh_size.of_ply(inputs["mesh_ply"])
     if "mesh_dense_glb" in inputs:
-        dense = trimesh.load(inputs["mesh_dense_glb"], file_type="glb", force="mesh")
-        turn = np.eye(4)
-        turn[:3, :3] = YUP_TO_ZUP
-        return dense.apply_transform(turn)
-    return trimesh.Trimesh()
+        return mesh_size.of_glb(inputs["mesh_dense_glb"], np.array(YUP_TO_ZUP))
+    return mesh_size.Size()
 
 
 def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str, list[str]]:
@@ -162,7 +158,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
     state, limits = _scale_and_limits(from_photos, sfm, snapshot)
     mesh = _surface(inputs)
-    verts = np.asarray(mesh.vertices) if len(mesh.vertices) else np.zeros((1, 3))
+    # A pass with no vertex at all has always stated one, at the origin.
+    low, high = (mesh.low, mesh.high) if mesh.vertices else (np.zeros(3), np.zeros(3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
     if from_photos and "images" in sfm:
@@ -178,10 +175,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         | ({"markers": sfm["markers"]} if sfm.get("markers") else {}),
         "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},
         "mesh": {
-            "vertices": len(verts),
-            "triangles": len(mesh.faces),
-            "bbox_min": verts.min(axis=0).round(4).tolist(),
-            "bbox_max": verts.max(axis=0).round(4).tolist(),
+            "vertices": mesh.vertices or 1,
+            "triangles": mesh.triangles,
+            "bbox_min": low.round(4).tolist(),
+            "bbox_max": high.round(4).tolist(),
             "unit": "m" if metric else "model units",
             "depth_maps": counts.get("depth_maps"),
             "poses": fusion.get("poses"),

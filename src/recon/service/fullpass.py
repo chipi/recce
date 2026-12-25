@@ -55,6 +55,8 @@ FUSION_PARAMS = {"min_confidence": 1}
 OMITTED_SHARE = 0.02
 # The most files a failure's message names.
 _NAMED = 10
+_MOST_SAID = 500
+_MOST_WARNINGS = 20
 # An output's name and the datasheet's kinds of product it may be.
 _PRODUCT_KINDS = {
     "mesh": ("mesh", "mesh_ply"),
@@ -520,13 +522,14 @@ def follow_job(
         job = resp.json()
         state = job.get("state", "running")
         progress = UPLOAD_SHARE + (1 - UPLOAD_SHARE) * float(job.get("progress") or 0.0)
-        stages = job.get("stages")
+        stages = _clean_stages(job.get("stages"))
         # Told before the verdict, so the last stage states reach the Studio on done and failed.
         if (state, progress, stages) != last:
             publish("running", progress, stages)
             last = (state, progress, stages)
         if state in ("done", "failed"):
             _confirm_inputs(project, client, server_job, job_id)
+            _record_warnings(project, job_id, job.get("warnings"))
         if state == "failed":
             raise ServerError(f"the server's job failed: {job.get('error') or 'no reason given'}")
         if state == "cancelled":
@@ -536,6 +539,36 @@ def follow_job(
         if time.monotonic() > deadline:
             raise ServerError("the server's job did not finish in time")
         time.sleep(poll_interval_s)
+
+
+def _said(text: object) -> str:
+    """A sentence from another machine: printable, and no longer than a person reads."""
+    if not isinstance(text, str):
+        return ""
+    return "".join(c for c in text if c.isprintable())[:_MOST_SAID]
+
+
+def _clean_stages(stages: object) -> list[dict] | None:
+    if not isinstance(stages, list):
+        return None
+    out = []
+    for stage in (s for s in stages if isinstance(s, dict)):
+        rest = {k: v for k, v in stage.items() if k != "warning"}
+        said = _said(stage.get("warning"))
+        out.append(rest | ({"warning": said} if said else {}))
+    return out
+
+
+def _record_warnings(project: Project, job_id: str | None, warnings: object) -> None:
+    """What the finished job says is short of its purpose, in the log and on the job's record."""
+    said = [t for t in map(_said, warnings if isinstance(warnings, list) else []) if t]
+    if not said:
+        return
+    said = said[:_MOST_WARNINGS]
+    for text in said:
+        project.log(f"full pass {job_id}: {text}")
+    if job_id is not None:
+        project.set_job_warnings(job_id, said)
 
 
 def _confirm_inputs(

@@ -31,6 +31,25 @@ def to_glb(mesh: bytes, suffix: str) -> bytes:
         raise MeshError(f"cannot convert the {suffix} mesh to GLB: {exc}") from exc
 
 
+def scale_sentence(found: dict, own: str) -> str | None:
+    """What a share's card says of the size, at the time of publishing, when its author gave a
+    distance: None leaves the datasheet's own statement. `found` is the Studio's effective scale,
+    `own` the model's statement. A viewer is not told it was measured: nobody here did."""
+    n = found.get("references") or 0
+    if not n:
+        return None
+    given = "a distance its author gave" if n == 1 else f"{n} distances its author gave"
+    if found["state"] != "from-reference":
+        apart = found.get("disagreement") or 0.0
+        return f"{own} Compared with {given}: they differ by {abs(apart) * 100:.1f}%."
+    said = f"Size from {given} (±{found['uncertainty'] * 100:.1f}%)"
+    if n == 1:
+        return f"{said}, not checked against another."
+    spread = found.get("agreement") or 0.0
+    word = "which agree within" if found.get("checked") else "which differ by up to"
+    return f"{said}, {word} {spread * 100:.1f}%."
+
+
 def about_card(datasheet: dict, photo_numbers: dict[str, int]) -> dict:
     """The About card's allow-listed fields; photo ids in `limits` become 'photo N'."""
     pattern = (

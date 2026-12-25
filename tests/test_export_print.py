@@ -222,3 +222,31 @@ def test_points_closer_than_a_printer_resolves_are_welded():
     piece = trimesh.Trimesh(doubled, faces, process=False)
     assert not piece.is_watertight  # the two points are one corner, 0.02 microns apart
     assert export.as_written(piece).is_watertight
+
+
+def _box_glb(extents) -> bytes:
+    return _node_glb(trimesh.creation.box(extents=extents))
+
+
+def test_a_print_at_true_size_takes_the_models_own_size_times_the_scale():
+    """A box 3 x 2 x 1 model units at 40 mm a unit is 120 x 80 x 40 mm, whatever `size_mm` says."""
+    spec = export.PrintSpec(size_mm=999, mm_per_unit=40, voxels=120, fill="enclosed")
+    data, report = export.export(_box_glb((3, 2, 1)), "m", ["stl"], spec)
+    voxel_mm = 120 / 120
+    assert _stl(data).extents == pytest.approx([120, 80, 40], abs=1.5 * voxel_mm)
+    assert report["print"]["true_size_mm"] == pytest.approx([120, 80, 40], abs=0.1)
+    assert report["print"]["size_mm"] == pytest.approx([120, 80, 40], abs=1.5 * voxel_mm)
+
+
+def test_a_true_size_print_larger_than_the_bed_is_cut_into_pieces_that_fit():
+    spec = export.PrintSpec(mm_per_unit=100, voxels=120, fill="enclosed", bed_mm=(160, 160, 160))
+    data, report = export.export(_box_glb((3, 1, 1)), "m", ["stl"], spec)
+    assert report["print"]["pieces"] == 2
+    assert np.all(_stl(data, "print/m-1.stl").extents <= 160)
+
+
+def test_a_bed_that_would_cut_a_print_into_hundreds_of_pieces_writes_none():
+    spec = export.PrintSpec(mm_per_unit=1000, voxels=64, fill="enclosed", bed_mm=(100, 100, 100))
+    data, report = export.export(_box_glb((3, 1, 1)), "m", ["stl"], spec)
+    assert "pieces" in report["print"]["error"]
+    assert not [n for n in _files(data).namelist() if n.endswith(".stl")]

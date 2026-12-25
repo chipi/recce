@@ -1,0 +1,63 @@
+"""Which photographs the latest finished full pass placed, read from what the Studio stored of it:
+the datasheet's list of what went in, and the cameras that came out."""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+from recon.project.store import Project
+
+
+def _document(path: Path) -> dict:
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _named(rows: object) -> set[tuple[str, str]]:
+    if not isinstance(rows, list):
+        return set()
+    return {
+        (r["run_id"], r["photo_id"])
+        for r in rows
+        if isinstance(r, dict)
+        and isinstance(r.get("run_id"), str)
+        and isinstance(r.get("photo_id"), str)
+    }
+
+
+@lru_cache(maxsize=8)
+def _read(folder: Path, stamps: tuple[int, int]) -> dict[tuple[str, str], bool]:
+    inputs = _document(folder / "datasheet.json").get("inputs")
+    sent = _named(inputs.get("photos")) if isinstance(inputs, dict) else set()
+    placed = _named(_document(folder / "cameras.json").get("cameras"))
+    return {name: name in placed for name in sent}
+
+
+def placed(project: Project) -> dict[tuple[str, str], bool]:
+    """(run, photograph) -> whether the pass placed it, for those it was given. Empty when there
+    is no pass, or it brought no cameras home."""
+    folder = project.latest_reconstruction("full", status="done")
+    if folder is None:
+        return {}
+    try:
+        stamps = tuple(
+            (folder / name).stat().st_mtime_ns for name in ("datasheet.json", "cameras.json")
+        )
+    except OSError:
+        return {}
+    return _read(folder, stamps)
+
+
+def share(project: Project) -> float | None:
+    """The datasheet's `registration.share` of the latest finished full pass."""
+    folder = project.latest_reconstruction("full", status="done")
+    if folder is None:
+        return None
+    found = _document(folder / "datasheet.json").get("registration")
+    value = found.get("share") if isinstance(found, dict) else None
+    return float(value) if type(value) in (int, float) and 0 <= value <= 1 else None

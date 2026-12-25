@@ -4,6 +4,8 @@
   import { api, type ModelExportReport } from '../api.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
+  import Segmented from '../ui/Segmented.svelte';
+  import { RATIOS, parseRatio, trueSize } from '../trueSize.ts';
   import Icon from '../Icon.svelte';
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
 
@@ -25,6 +27,8 @@
   let open = $state(false);
   let formats = $state<string[]>(['obj']);
   let size = $state(150);
+  let mode = $state<'fit' | 'true'>('fit');
+  let ratioText = $state('20');
   let fill = $state('shell');
   let wall = $state(2);
   let bed = $state('');
@@ -32,6 +36,14 @@
   let error = $state('');
   let report = $state<ModelExportReport | null>(null);
   const printing = $derived(formats.some((f) => f === 'stl' || f === '3mf'));
+  const NO_SIZE = 'The size is unknown: measure a known distance first.';
+  const known = $derived(store.factor !== null);
+  const trueMode = $derived(mode === 'true' && known);
+  const ratio = $derived(parseRatio(ratioText));
+  const preview = $derived(
+    trueMode ? trueSize(store.datasheet?.mesh as { bbox_min?: number[]; bbox_max?: number[] } | undefined, store.factor, ratio, bed, fill === 'shell' ? wall : 0) : null
+  );
+  const unready = $derived(printing && trueMode && (ratio === null || !!preview?.problem));
 
   function toggle(id: string) {
     formats = formats.includes(id) ? formats.filter((x) => x !== id) : [...formats, id];
@@ -42,7 +54,7 @@
     report = null;
     busy = true;
     try {
-      report = await api.modelExport(store.id, name, { formats, size_mm: size, fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
+      report = await api.modelExport(store.id, name, { formats, ...(printing && trueMode ? { scale_ratio: ratio! } : { size_mm: size }), fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
     } catch (err) {
       error = `No export: ${(err as Error).message}`;
     } finally {
@@ -66,7 +78,27 @@
           <label class="opt"><input type="checkbox" checked={formats.includes(f.id)} onchange={() => toggle(f.id)} /> <b>{f.label}</b> <span class="faint">{f.note}</span></label>
         {/each}
         {#if printing}
-          <label class="field">Longest side, mm<input class="input" type="number" min="10" max="2000" bind:value={size} /></label>
+          <Segmented
+            label="Print size"
+            options={[
+              { id: 'fit', label: 'Fit to a size', title: 'The longest side as you say' },
+              { id: 'true', label: 'True size 1:N', title: known ? 'The real size divided by N' : NO_SIZE, disabled: !known }
+            ]}
+            value={trueMode ? 'true' : 'fit'}
+            onchange={(id) => (mode = id as 'fit' | 'true')}
+          />
+          {#if !known}<p class="note">{NO_SIZE}</p>{/if}
+          {#if trueMode}
+            <label class="field">Scale 1:N
+              <input class="input" inputmode="numeric" list="print-ratios" bind:value={ratioText} aria-invalid={ratio === null} />
+              <datalist id="print-ratios">{#each RATIOS as n (n)}<option value={n}></option>{/each}</datalist>
+            </label>
+            {#if ratio === null}<p class="note err">A whole number from 1 to 10000.</p>{/if}
+            {#if preview}<p class="note dims" aria-live="polite">{preview.text}</p>{/if}
+            {#if preview?.problem}<p class="note err">{preview.problem}</p>{/if}
+          {:else}
+            <label class="field">Longest side, mm<input class="input" type="number" min="10" max="2000" bind:value={size} /></label>
+          {/if}
           <label class="field">Shape
             <select class="input" bind:value={fill}>
               {#each fills as f (f.id)}<option value={f.id}>{f.label}: {f.note}</option>{/each}
@@ -81,7 +113,7 @@
       </fieldset>
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Close</button>
-        <button class="btn primary" type="submit" disabled={busy || !formats.length}>{busy ? 'Preparing…' : 'Export'}</button>
+        <button class="btn primary" type="submit" disabled={busy || !formats.length || unready}>{busy ? 'Preparing…' : 'Export'}</button>
       </div>
       {#if busy && printing}<p class="note">Preparing a print takes about a minute.</p>{/if}
     </form>
@@ -91,7 +123,7 @@
   {/if}
   {#if report?.print}
     <p class="note">
-      Print: {report.print.size_mm.map((v) => Math.round(v)).join(' × ')} mm, {report.print.pieces} {report.print.pieces === 1 ? 'piece' : 'pieces'}, {report.print.volume_cm3} cm³,
+      Print{#if report.print.scale_ratio} at 1:{report.print.scale_ratio}{/if}: {report.print.size_mm.map((v) => Math.round(v)).join(' × ')} mm, {report.print.pieces} {report.print.pieces === 1 ? 'piece' : 'pieces'}, {report.print.volume_cm3} cm³,
       {report.print.watertight ? 'closed' : 'not closed'}{#if report.print.wall_mm_actual}, wall {report.print.wall_mm_actual} mm{/if}{#if report.print.connected_parts && report.print.connected_parts > 1}, {report.print.connected_parts} separate parts{/if}.
       {#if report.print.thinner_than_wall}Some parts are thinner than the wall and may not print.{/if}
       {#if report.print.error}<span class="err">No print file was written: {report.print.error}</span>{/if}

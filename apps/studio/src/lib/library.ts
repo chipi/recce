@@ -4,7 +4,7 @@
 export type Flag = 'rejected' | null;
 export type FlagFilter = 'all' | 'picks' | 'rejected';
 export type Sort = 'taken' | 'name' | 'run';
-export type Filter = { run: string | null; flag: FlagFilter; attention: boolean; q: string; sort: Sort };
+export type Filter = { run: string | null; flag: FlagFilter; attention: boolean; unplaced: boolean; q: string; sort: Sort };
 export type PhotoKey = { run_id: string; photo_id: string };
 
 export type PhotoRow = PhotoKey & {
@@ -18,6 +18,8 @@ export type PhotoRow = PhotoKey & {
   held: string | null;
   status: string | null;
   has_depth: boolean;
+  /** Whether the latest full pass placed it; null when the pass was not given it. */
+  placed?: boolean | null;
   /** Why a person should look at it: a damaged file (of any of its files) before a held one. */
   attention: string | null;
   thumb: string;
@@ -27,7 +29,7 @@ export type Counts = { all: number; rejected: number; held: number; damaged: num
 export type LibraryRun = { run_id: string; label: string; photos: number; rejected: number; started_at: string | null };
 /** The numbers beside the filters, for the run and search chosen. */
 export type Filtered = { all: number; rejected: number; picks: number; attention: number };
-export type PhotoList = { total: number; counts: Counts; filtered: Filtered; runs: LibraryRun[]; photos: PhotoRow[] };
+export type PhotoList = { total: number; counts: Counts; filtered: Filtered; unplaced?: number | null; runs: LibraryRun[]; photos: PhotoRow[] };
 export type FileInfo = {
   camera?: string | null;
   lens?: string | null;
@@ -44,13 +46,13 @@ export type PhotoDetail = PhotoRow & {
   inventory?: { role: string; status: string; sha256?: string | null; bytes?: number | null; at?: string }[];
   preview?: { state: 'placed' | 'confirmed' | 'held' | null; reason?: string } | null;
 };
-export type Select = { run?: string; flag?: 'rejected' | 'none'; status?: 'attention'; q?: string };
+export type Select = { run?: string; flag?: 'rejected' | 'none'; status?: 'attention' | 'unplaced'; q?: string };
 export type FlagBody = { flag: Flag } & ({ photos: PhotoKey[] } | { select: Select });
 export type TrashBatch = { id: string; at: string; photos: number; bytes: number };
 
 export const PAGE = 200;
 export const MAX_PAGE = 1000;
-export const NO_FILTER: Filter = { run: null, flag: 'all', attention: false, q: '', sort: 'taken' };
+export const NO_FILTER: Filter = { run: null, flag: 'all', attention: false, unplaced: false, q: '', sort: 'taken' };
 
 export const keyOf = (p: PhotoKey) => `${p.run_id}/${p.photo_id}`;
 /** Run ids hold no slash; a photograph's id is the rest. */
@@ -65,6 +67,7 @@ export function selectOf(f: Filter): Select {
   if (f.run) out.run = f.run;
   if (f.flag !== 'all') out.flag = f.flag === 'rejected' ? 'rejected' : 'none';
   if (f.attention) out.status = 'attention';
+  else if (f.unplaced) out.status = 'unplaced';
   if (f.q.trim()) out.q = f.q.trim();
   return out;
 }
@@ -73,14 +76,14 @@ export function photoQuery(f: Filter, offset = 0, limit = PAGE): string {
   return new URLSearchParams({ ...selectOf(f), offset: String(offset), limit: String(limit), sort: f.sort }).toString();
 }
 
-export const filtered = (f: Filter) => !!f.run || f.flag !== 'all' || f.attention || !!f.q.trim();
+export const filtered = (f: Filter) => !!f.run || f.flag !== 'all' || f.attention || f.unplaced || !!f.q.trim();
 
 /** Held by the preview rather than damaged on disk: the milder of the two badges. */
 export const heldOnly = (p: PhotoRow) => !!p.attention?.startsWith('held: ');
 
 /** A cell's badges in words, for the ones who do not see it. */
 export function describe(p: PhotoRow): string {
-  return [p.name, p.flag === 'rejected' && 'rejected', p.raw && 'RAW', p.has_depth && 'has depth', p.attention].filter(Boolean).join(', ');
+  return [p.name, p.flag === 'rejected' && 'rejected', p.raw && 'RAW', p.has_depth && 'has depth', p.placed === false && 'not placed by the full pass', p.attention].filter(Boolean).join(', ');
 }
 
 // Selection. `all` is everything the filter shows, loaded or not.

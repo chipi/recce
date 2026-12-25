@@ -93,6 +93,36 @@ def _sheet_scale(sheet: dict) -> tuple[str, float | None]:
     return str(found.get("state") or "arbitrary"), float(check) if usable else None
 
 
+# The datasheet stage's limit for a model from photographs alone says the size is unknown; once a
+# person has given it, that half of the sentence is no longer so.
+_UNSIZED = "the size is unknown until a known distance or a marker sets it, and "
+
+
+def sized_limits(limits: object) -> list[str]:
+    return [str(text).replace(_UNSIZED, "") for text in limits] if isinstance(limits, list) else []
+
+
+def presented(sheet: dict, found: dict) -> dict:
+    """A datasheet as the Studio shows it: the scale in force over the file's `scale`, the file's
+    own kept as `scale.model`. `found` is `Scales.effective` of the sheet's reconstruction."""
+    own = sheet.get("scale") if isinstance(sheet.get("scale"), dict) else {}
+    by_reference = found["state"] == "from-reference"
+    scale_block = {
+        **own,
+        "source": "reference" if by_reference else "model",
+        "factor": found["factor"],
+        "uncertainty": found["uncertainty"],
+        "model": own,
+    }
+    if found["references"]:
+        scale_block["statement"] = found["statement"]
+    out = {**sheet, "scale": scale_block}
+    if by_reference:
+        scale_block["state"] = found["state"]
+        out["limits"] = sized_limits(sheet.get("limits"))
+    return out
+
+
 class Scales:
     """The reconstructions of one project, their frames and their own scale."""
 

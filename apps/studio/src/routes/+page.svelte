@@ -7,6 +7,8 @@
   import { auth } from '#lib/auth.svelte.ts';
   import { lazyThumb, thumbCache, type ThumbCache } from '#lib/thumbs.ts';
   import { when } from '#lib/stats.ts';
+  import { placedLow } from '#lib/placement.ts';
+  import Warning from 'phosphor-svelte/lib/WarningIcon';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import { goto } from '$app/navigation';
@@ -268,6 +270,7 @@
         {#if p.tags?.length || p.has_full_pass || p.archived}
           <span class="badges">
             {#if p.has_full_pass}<span class="badge ok">full pass</span>{/if}
+            {#if placedLow(p.placed_share)}<span class="badge warn" title="The latest full pass placed {Math.round(p.placed_share! * 100)}% of the photographs"><Icon of={Warning} size={12} on />{Math.round(p.placed_share! * 100)}% placed</span>{/if}
             {#if p.archived}<span class="badge">archived</span>{/if}
             {#each p.tags ?? [] as t (t)}<span class="badge tag">{t}</span>{/each}
           </span>
@@ -339,6 +342,7 @@
   .badges { display: flex; flex-wrap: wrap; gap: 4px; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }
   .badge.ok { color: var(--truth-ink); border-color: var(--truth); }
+  .badge.warn { display: inline-flex; gap: 3px; align-items: center; color: var(--warn-ink); border-color: var(--warn); }
   .badge.tag { color: var(--accent-ink); }
   .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
   .dialog { position: fixed; z-index: 41; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, calc(100vw - 32px)); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); display: grid; gap: var(--sp-3); box-shadow: var(--shadow-pop); }

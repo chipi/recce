@@ -2,6 +2,8 @@
   // Library: every photograph of the project, to look through, cull, and act on.
   import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import MapPinLine from 'phosphor-svelte/lib/MapPinSimpleAreaIcon';
   import { api } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
@@ -76,7 +78,9 @@
   let follow = false;
 
   onMount(() => {
-    void lib.reload(lib.loaded);
+    // The Report and the datasheet panel link here for the photographs a full pass did not place.
+    if (page.url.searchParams.get('show') === 'unplaced') lib.setFilter({ ...NO_FILTER, sort: lib.filter.sort, unplaced: true });
+    else void lib.reload(lib.loaded);
     return () => {
       thumbs.dispose();
       clearTimeout(noticeTimer);
@@ -262,7 +266,7 @@
     try {
       const p = await api.photo(info.id, w.run, w.id);
       query = p.name;
-      lib.setFilter({ run: w.run, q: p.name, flag: 'all', attention: false });
+      lib.setFilter({ run: w.run, q: p.name, flag: 'all', attention: false, unplaced: false });
       detailOpen = true;
     } catch (e) {
       lib.error = plain(e);
@@ -323,8 +327,17 @@
 {#snippet flags()}
   <Segmented label="Show" options={flagOptions} value={lib.filter.flag} onchange={(id) => lib.setFilter({ flag: id as FlagFilter })} />
 {/snippet}
+{#snippet unplacedToggle()}
+  <!-- There while the latest full pass left some out. -->
+  {#if lib.unplaced || lib.filter.unplaced}
+    <button type="button" class={['btn', 'tog', lib.filter.unplaced && 'on']} aria-pressed={lib.filter.unplaced} title="Not placed by the full pass" aria-label="Not placed, {lib.unplaced ?? 0}" onclick={() => lib.setFilter({ unplaced: !lib.filter.unplaced, attention: false })}>
+      <Icon of={MapPinLine} on={lib.filter.unplaced} />{#if compact}<span>Not placed</span>{/if}<span class="mono warnink">{count(lib.unplaced ?? 0)}</span>
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet attentionToggle()}
-  <button type="button" class={['btn', 'tog', lib.filter.attention && 'on']} aria-pressed={lib.filter.attention} title="Needs attention: held by the preview, or a damaged file" aria-label="Needs attention, {attention}" onclick={() => lib.setFilter({ attention: !lib.filter.attention })}>
+  <button type="button" class={['btn', 'tog', lib.filter.attention && 'on']} aria-pressed={lib.filter.attention} title="Needs attention: held by the preview, or a damaged file" aria-label="Needs attention, {attention}" onclick={() => lib.setFilter({ attention: !lib.filter.attention, unplaced: false })}>
     <Icon of={Warning} on={lib.filter.attention} />{#if compact}<span>Needs attention</span>{/if}<span class={['mono', attention && 'warnink']}>{count(attention)}</span>
   </button>
 {/snippet}
@@ -368,6 +381,7 @@
       </Menu>
       <div class="seg">{@render flags()}</div>
       {@render attentionToggle()}
+      {@render unplacedToggle()}
       {@render searchField()}
       {@render sorter()}
       {@render view()}
@@ -496,7 +510,7 @@
 {#if sheet && compact}
   <Dialog title="Filters and view" sheet onclose={() => (sheet = false)}>
     {@render flags()}
-    <div class="sheetrow">{@render attentionToggle()}{@render sorter()}</div>
+    <div class="sheetrow">{@render attentionToggle()}{@render unplacedToggle()}{@render sorter()}</div>
     <div class="sheetrow">{@render view()}</div>
     {@render runsList(() => (sheet = false))}
   </Dialog>

@@ -20,7 +20,7 @@ def test_project_detail_and_library_rows(client, project, run):
     assert set(d) == {
         "id", "name", "created_at", "photo_count", "latest_photo", "runs", "history",
         "tags", "archived", "updated_at", "has_full_pass", "thumbnail", "workflow",
-        "rejected", "preview_stale", "picture_pinned", "scale",
+        "rejected", "preview_stale", "picture_pinned", "scale", "placed_share",
     }  # fmt: skip
     assert d["photo_count"] == 2 and d["latest_photo"] == {"run_id": run, "photo_id": "000002.png"}
     assert d["runs"][0]["run_id"] == run and d["runs"][0]["device"] == "test"
@@ -70,6 +70,7 @@ def test_jobs_list_and_stages(tmp_path):
         assert [j["job_id"] for j in listed] == [second["job_id"], job_id]
         assert set(listed[0]) == {
             "job_id", "kind", "state", "progress", "created_at", "server", "error", "stages",
+                "warnings",
         }  # fmt: skip
         assert listed[0]["kind"] == "full_pass"
 

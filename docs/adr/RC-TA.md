@@ -1,11 +1,12 @@
 # RC-TA: Technical architecture reference
 
-> Status · v0.1 · 2026-12-24
+> Status · v0.1 · 2026-12-25
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-04 Technical Architecture](../photogrammetry/concept/RC-04-technical-architecture.md) v0.5 ·
 > [RC-03 Data Catalog](../photogrammetry/concept/RC-03-data-catalog.md) · the code in `src/recon`, `apps/studio` and
 > `apps/ios` at the head of 2026-12-23; the integrity and protocol parts at commit e7b185b (2026-12-24);
-> the Library, a pass's cameras, the print form and the phone's sending at commit 4202e9a (2026-12-24)
+> the Library, a pass's cameras, the print form and the phone's sending at commit 4202e9a (2026-12-24);
+> measurements, scale, true-size export and what a pass left out after commit 5ca6bde (2026-12-25)
 > Anchors · §components/X · §contracts/X · §constraints · §stack · §map
 
 RC-TA says what is true about the architecture now: which components exist, what crosses between
@@ -128,8 +129,8 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/uploads/{upload_id}/finish?partial=` | | `{"run_id", "photos", "runs", "missing", "refused": [name], "items": [{"index", "name", "status", "reason"?}]}`, asked again for 24 hours and answered the same; the files are imported as a folder's are. `409` while fewer files than `count` have arrived or been refused, unless `partial=true`: `detail` is `{"message", "declared", "received", "missing", "missing_indices"}` (the last only when every file carried an `index`, at most 100); `422` when the upload holds no photograph; `503` with `Retry-After` while another import runs in the project |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq` |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction |
-| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`) with `report.json`, repeated in the `X-Recce-Export` header; `409` without a finished full pass; `422` for options out of range, and when only print formats are asked and no print file is made (it is not watertight) |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
+| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown; `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | `{"server": null}`, or `{"server", "reachable": false, "error"}`, or `{"server", "reachable": true, "name", "version", "warning"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token"}` | As `GET /server` |
 | `DELETE /server` | | `{"server": null}` |
@@ -140,14 +141,23 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"server"?: "http://...", "server_token"?: "...", "products"?}` | `{"job_id"}`; without a server in the body, the saved one; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `404` without a full pass; phones may read |
-| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages"}]`, newest first |
-| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts"}], "result": {...}}` |
+| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "error", "stages", "warnings"}]`, newest first; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
+| `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
 | `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); without a server in the body the saved or last used one; the Studio's own token only |
 | `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when the Studio has no token for it or the server does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first, with the token of the last full pass or of the saved server, so a restart does not strand a share; `409` when neither is that server, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
-| `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "runs", "photos"}`; phones may read |
+| `GET /projects/{id}/measurements` | | [`{"measurements", "current"}`](#measurements-and-scale); phones may read |
+| `POST /projects/{id}/measurements` | `{"reconstruction", "a", "b", "name"?, "pixel"?, "detail"?}` | `201` with the measurement; `404` for an unknown reconstruction; `409` past 2,000; `422` for points that are not three finite coordinates or are one point; the Studio's own token only |
+| `PATCH /projects/{id}/measurements/{mid}` | `{"name"?, "visible"?}` | The measurement; `404` for an unknown one; `422` for an empty name; the Studio's own token only |
+| `DELETE /projects/{id}/measurements/{mid}` | | `{"deleted"}`; `404` for an unknown one; the Studio's own token only |
+| `GET /projects/{id}/scale?reconstruction=` | | The [scale in force](#measurements-and-scale); phones may read |
+| `PUT /projects/{id}/scale` | `{"reconstruction", "trust": "model" or "reference"}` | As `GET`; the Studio's own token only |
+| `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"?, "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
+| `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
+| `DELETE /projects/{id}/scale-references/{rid}` | | Removes a distance; `404` for an unknown one; the Studio's own token only |
+| `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "unplaced", "runs", "photos"}`; phones may read |
 | `GET /projects/{id}/photos/{run_id}/{photo_id}` | | The list's row with `info` (the file's facts), `inventory` (its items) and `preview` (`{"state", "reason"}` or null); `404` for an unknown photograph; phones may read |
 | `GET /projects/{id}/thumbs/{run_id}/{photo_id}?size=` | | A JPEG with a long side of 192 px (the default) or 512 px; `422` for another size; phones may read |
 | `PATCH /projects/{id}/photos` | `{"photos": [{"run_id", "photo_id"}]}` or `{"select": {"run"?, "flag"?, "status"?, "q"?}}`, and `"flag": "rejected"` or null | `{"changed", "counts"}`; `422` unless exactly one of `photos` and `select` is given, for an unknown key in `select`, and past 50,000 photographs; `404` for an unknown photograph, and then nothing changes; the Studio's own token only |
@@ -350,11 +360,13 @@ folder; it is not yet imported into the project.
 on it, and the project's trash.
 
 **The list.** `run`, `flag` (`rejected` or `none`), `status` (an inventory status of the
-photograph's image, `held`, or `attention`) and `q` (part of the name, case-folded) filter it.
+photograph's image, `held`, `attention`, or `unplaced`) and `q` (part of the name, case-folded)
+filter it.
 `sort` is `taken` (the default; undated ones last), `name` or `run`; `limit` is 1 to 1,000 (200 by
 default). `total` counts what the filters match. `counts` is `{"all", "rejected", "held",
 "damaged"}` over the whole project; `filtered` is `{"all", "rejected", "picks", "attention"}` for
-the chosen `run` and `q`, the numbers beside the filters. `runs` is `[{"run_id", "label", "photos",
+the chosen `run` and `q`, the numbers beside the filters. `unplaced` is how many of the chosen `run`
+and `q` the latest finished full pass did not place, or null when nothing says. `runs` is `[{"run_id", "label", "photos",
 "rejected", "started_at"}]`. A row of `photos` is:
 
 | Field | Is |
@@ -362,6 +374,7 @@ the chosen `run` and `q`, the numbers beside the filters. `runs` is `[{"run_id",
 | `run_id`, `photo_id`, `name` | Which photograph, and the sender's name for it |
 | `taken`, `width`, `height`, `raw`, `bytes`, `has_depth` | Facts of the file; `taken` is null where unknown |
 | `flag` | `rejected` or null |
+| `placed` | Whether the latest finished full pass placed it; null for one it was not given |
 | `held` | Why the preview holds it, or null |
 | `status` | The image's inventory status, or null |
 | `attention` | Why a person looks at it: a damaged, missing or refused file before a held photograph; or null |
@@ -433,6 +446,35 @@ spread. A pass at the phone's poses is in the preview's frame, and `from_preview
 the 14 `pipes` RAW files the fit has scale 2.288 from 10 shared cameras and an RMS of 4.6% of the
 cameras' spread.
 
+**What a pass left out.** The photographs a pass was given are the datasheet's `inputs.photos`; the
+ones it placed are those in its `cameras.json` (`project/placement.py`). A pass without cameras
+says nothing, and `placed` is null. `GET /projects` gives each project `placed_share`, the latest
+pass's `registration.share`, or null.
+
+When a job ends, the Studio keeps its `warnings` on the job's record and in the project's history,
+and adds a `job_warning` notification for a finished one. They come from another machine: only
+text, printable, at most 20 of at most 500 characters.
+
+#### Measurements and scale
+
+`project/measure.py`, `project/scale.py` and `service/measure_api.py`. Points are in the frame of
+the reconstruction they were picked on, so each row names it; a preview at the phone's poses is
+named `preview`. A measurement is `{"id", "reconstruction", "frame", "a", "b", "name", "visible",
+"created_at", "pixel", "detail", "current", "length_units", "length_m", "uncertainty_m"}`, the last
+two null while the size is unknown.
+
+The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
+model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",
+"trust", "model_state", "checked", "statement", "current", "earlier"}`. A model already in metres
+keeps its own scale and the distances check it, unless the person trusts them; a model without a
+size takes theirs, with the state `from-reference`.
+
+Where the Studio serves a datasheet, `scale` is the file's block with `source` (`reference` or
+`model`), `factor`, `uncertainty` and `model` (the file's own block); a distance given replaces the
+`statement`, and for `from-reference` the `state`. The file is the engine's and is not changed. A
+share's card states the size as it stands when it is published, "from a distance its author gave";
+a share published before stays as it was.
+
 #### Print export
 
 A print (`stl`, `3mf`) is judged and written in the form the file holds (`export.as_written`):
@@ -441,6 +483,10 @@ that collapse go, and two triangles on the same three points cancel. A cut leave
 a print file tells apart; written as they are, a piece closed in memory is open for a slicer.
 `report.json`'s `print.watertight` speaks of the pieces in this form, and no print file is written
 when one is open.
+
+At true size 1:N the print is the model's own size times `factor * 1000 / N` millimetres a unit
+(`PrintSpec.mm_per_unit`), and `size_mm` is not read. `report.json`'s `print` then gives
+`scale_ratio` and `true_size_mm`, the model's sides; `size_mm` includes what a shell wall adds.
 
 **A missing catalog folder.** When the open catalog's folder is missing, `GET /projects`
 is empty and every write and single-project route answers `503`.
@@ -781,3 +827,6 @@ ADR (no RFC) once the first build confirms it:
   who may call them, the inventory scope `cull`, thumbnails in two sizes, the pinned project picture,
   catalog schema 3; a capture's status is as weak as its weakest file. A full pass's cameras and
   their frame; the form a print is judged and written in; the phone's background sending.
+- **2026-12-25.** Measurements, scale references and the scale in force, on the datasheet the Studio
+  serves and on a new share; prints at true size 1:N; a job's warnings on the Studio's record; the
+  photographs a full pass did not place (`status=unplaced`, `placed`, `placed_share`).

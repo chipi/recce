@@ -25,6 +25,8 @@ export class Library {
   runs = $state.raw<LibraryRun[]>([]);
   filtered = $state.raw<Filtered>({ all: 0, rejected: 0, picks: 0, attention: 0 });
   loaded = $state(false);
+  /** How many the latest full pass did not place; null when nothing says. */
+  unplaced = $state<number | null>(null);
   error = $state('');
   private pages = $state.raw(new Map<number, PhotoRow[]>());
   private asked = new Set<number>();
@@ -45,6 +47,7 @@ export class Library {
     this.counts = list.counts;
     this.runs = list.runs;
     this.filtered = list.filtered;
+    this.unplaced = list.unplaced ?? null;
   }
 
   /** Every row a filter matches, in pages as large as the Studio gives. */

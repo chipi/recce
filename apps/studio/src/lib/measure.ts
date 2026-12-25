@@ -1,6 +1,7 @@
 // Measuring in the 3D view, the parts with no page: how a length reads, where a click lands on
 // the surface, where its label stands, and what the tool does with a click and a key.
 import * as THREE from 'three';
+import { nearestHit } from './raycast.ts';
 import type { Vec3 } from './api.ts';
 
 /** A point on the surface, with what the scale's uncertainty is judged from (model units). */
@@ -105,11 +106,9 @@ export function pixelSize(distanceAway: number, fovDegrees: number, heightPx: nu
 /** Where the ray first meets the surface, seen from the sides that are drawn. No vertex snapping. */
 export function pickSurface(ray: THREE.Raycaster, root: THREE.Object3D, fov: number, heightPx: number): Pick | null {
   root.updateMatrixWorld(true);
-  const hit = ray.intersectObject(root, true)[0];
-  if (!hit?.face) return null;
-  const mesh = hit.object as THREE.Mesh;
-  const pos = mesh.geometry.getAttribute('position');
-  const [a, b, c] = [hit.face.a, hit.face.b, hit.face.c].map((i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+  const hit = nearestHit(ray, root);
+  if (!hit) return null;
+  const [a, b, c] = hit.corners;
   const p = hit.point;
   return {
     point: [p.x, p.y, p.z],

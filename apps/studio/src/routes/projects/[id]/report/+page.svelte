@@ -14,6 +14,7 @@
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
   import StampCard from '#lib/ui/Stamp.svelte';
+  import PlacementLine from '#lib/PlacementLine.svelte';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const info = projectInfo();
@@ -57,7 +58,7 @@
   const scaleState = $derived(sized?.state ?? sheet?.scale?.state ?? 'unknown');
   const statement = $derived(sized?.statement ?? sheet?.scale?.statement);
   const factor = $derived(sized ? sized.factor : isMetric(scaleState) ? 1 : null);
-  const reg = $derived(sheet?.registration as { photos?: number; registered?: number; components?: number; component_sizes?: number[] } | undefined);
+  const reg = $derived(sheet?.registration as { photos?: number; registered?: number; share?: number; pieces?: number; components?: number; component_sizes?: number[] } | undefined);
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
@@ -93,12 +94,13 @@
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
         <h2>{scaleShort(scaleState)}</h2>
         {#if statement}<p class="lead">{statement}</p>{/if}
+        <PlacementLine project={info.id} registration={reg} />
 
         <h3>What it holds</h3>
         <dl class="kv">
           {#if reg}
             <dt>Photographs joined</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>
-            {#if typeof reg.components === 'number'}<dt>Pieces</dt><dd>{reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
+            {#if typeof (reg.pieces ?? reg.components) === 'number'}<dt>Pieces</dt><dd>{reg.pieces ?? reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
           {/if}
           {#if mesh?.triangles}<dt>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
           {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}

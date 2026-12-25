@@ -26,6 +26,7 @@
   import { catalogs, followCatalogs } from '#lib/catalogs.svelte.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import { untrack } from 'svelte';
+  import { fitted } from '#lib/fit.ts';
   import Images from 'phosphor-svelte/lib/ImagesIcon';
   import Broadcast from 'phosphor-svelte/lib/BroadcastIcon';
   import ChartBar from 'phosphor-svelte/lib/ChartBarIcon';
@@ -44,6 +45,7 @@
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const path = $derived(page.url.pathname);
+  const sizeChip = $derived(frame.chips[0]);
 
   const globalCommands: Command[] = [
     { id: 'projects', label: 'Go to projects', run: () => goto('/') },
@@ -133,14 +135,16 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="shell">
-  <header class="top">
+  <header class="top" {@attach fitted}>
     <a class="brand" href="/" aria-label="Recce Studio, projects"><i></i><span>Recce</span></a>
     {#if frame.crumbs.length}<CatalogMenu />{/if}
-    <nav class={['crumbs', !frame.crumbs.length && 'menubar']} aria-label="Where you are">
+    <nav class={['crumbs', !frame.crumbs.length && 'menubar']} aria-label="Where you are" data-part={frame.crumbs.length ? 'name' : undefined}>
       {#if frame.crumbs.length}
         {#each frame.crumbs as c, i (i)}
           {#if i}<span class={['sep', i > 1 && 'more']}><Icon of={CaretRight} size={12} /></span>{/if}
-          {#if c.href}<a href={c.href} class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</a>{:else}<b class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</b>{/if}
+          {#if i === 0 && c.href}
+            <a href={c.href} class="home more" title={c.label}><span class="homeicon"><Icon of={Folders} /></span><span class="homeword">{c.label}</span></a>
+          {:else if c.href}<a href={c.href} class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</a>{:else}<b class={[c.mono && 'mono', i !== 1 && 'more']}>{c.label}</b>{/if}
         {/each}
       {:else}
         {#each nav as n, i (n.href)}
@@ -150,66 +154,72 @@
       {/if}
     </nav>
     {#if frame.tabs.length}
-      <nav class="tabs" aria-label="Project pages">
+      <nav class="tabs" aria-label="Project pages" data-part="pages">
         {#each frame.tabs as t (t.href)}<a href={t.href} class={[t.on && 'on']} aria-current={t.on ? 'page' : undefined} title={t.label}>{#if t.icon}<Icon of={tabIcons[t.icon]} size={14} on={t.on} />{/if}<span class="tablabel">{t.label}</span></a>{/each}
       </nav>
     {/if}
+    <!-- The first chip is the size's: always whole, on the row below if need be. -->
     {#if frame.chips.length}
-      <div class="chips">
-        {#each frame.chips as c (c.label)}
-          <span class={['chip', c.tone]} title={c.title}>{c.label} <b class={[c.text && 'text']}>{c.value}</b></span>
+      <div class="chips" data-part="state">
+        <span class={['chip', sizeChip.tone]} title={sizeChip.title}>{sizeChip.label} <b class={[sizeChip.text && 'text']}>{sizeChip.value}</b></span>
+      </div>
+      <div class="chips" data-part="state">
+        {#each frame.chips.slice(1) as c (c.label)}
+          <span class={['chip', c.tone]} title={c.title} data-extra>{c.label} <b class={[c.text && 'text']}>{c.value}</b></span>
         {/each}
       </div>
     {/if}
-    <div class="grow"></div>
-    <button class="iconbtn search" onclick={openPalette} aria-label="Commands">
-      <Icon of={MagnifyingGlass} /><span class="label">Commands</span><span class="kbd">{isMac ? '⌘K' : 'Ctrl K'}</span>
-    </button>
-    {#if frame.crumbs.length}
-      <a class="iconbtn pair" href="/pairing" aria-label="Pair a phone" title="Pair a phone"><Icon of={DeviceMobile} /></a>
-    {/if}
-    <Notifications />
-    <button
-      class="iconbtn"
-      onclick={() => setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}
-      aria-label={prefs.theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
-      title={prefs.theme === 'dark' ? 'Light theme' : 'Dark theme'}
-    >
-      <Icon of={prefs.theme === 'dark' ? Sun : Moon} />
-    </button>
-    <div class="tokwrap">
-      <button
-        class={['iconbtn', (!auth.token || auth.refused) && 'warn']}
-        onclick={() => (auth.prompt ? (auth.prompt = false) : openToken())}
-        aria-expanded={auth.prompt}
-        aria-label={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
-        title={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
-      >
-        <Icon of={Key} on={!!auth.token && !auth.refused} />
+    <div class="break" data-part="break"></div>
+    <div class="controls">
+      <button class="iconbtn search" onclick={openPalette} aria-label="Commands">
+        <Icon of={MagnifyingGlass} /><span class="label">Commands</span><span class="kbd">{isMac ? '⌘K' : 'Ctrl K'}</span>
       </button>
-      {#if auth.prompt}
-        <form
-          class="pop"
-          onsubmit={(e) => {
-            e.preventDefault();
-            setToken(draft.trim());
-          }}
-        >
-          <label class="field">Studio token
-            <!-- svelte-ignore a11y_autofocus -->
-            <input class="input mono" type="password" placeholder="paste a token" bind:value={draft} autofocus />
-          </label>
-          {#if auth.refused}
-            <p class="note err">The Studio refused the token it was given. Paste the one the engine printed when it started.</p>
-          {:else}
-            <p class="note">Until the Studio window gets its own token from the engine, paste one here. It stays in this browser.</p>
-          {/if}
-          <div class="acts">
-            <button class="btn small" type="button" onclick={() => (auth.prompt = false)}>Cancel</button>
-            <button class="btn small primary" type="submit">Save</button>
-          </div>
-        </form>
+      {#if frame.crumbs.length}
+        <a class="iconbtn pair" href="/pairing" aria-label="Pair a phone" title="Pair a phone"><Icon of={DeviceMobile} /></a>
       {/if}
+      <Notifications />
+      <button
+        class="iconbtn"
+        onclick={() => setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}
+        aria-label={prefs.theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
+        title={prefs.theme === 'dark' ? 'Light theme' : 'Dark theme'}
+      >
+        <Icon of={prefs.theme === 'dark' ? Sun : Moon} />
+      </button>
+      <div class="tokwrap">
+        <button
+          class={['iconbtn', (!auth.token || auth.refused) && 'warn']}
+          onclick={() => (auth.prompt ? (auth.prompt = false) : openToken())}
+          aria-expanded={auth.prompt}
+          aria-label={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
+          title={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
+        >
+          <Icon of={Key} on={!!auth.token && !auth.refused} />
+        </button>
+        {#if auth.prompt}
+          <form
+            class="pop"
+            onsubmit={(e) => {
+              e.preventDefault();
+              setToken(draft.trim());
+            }}
+          >
+            <label class="field">Studio token
+              <!-- svelte-ignore a11y_autofocus -->
+              <input class="input mono" type="password" placeholder="paste a token" bind:value={draft} autofocus />
+            </label>
+            {#if auth.refused}
+              <p class="note err">The Studio refused the token it was given. Paste the one the engine printed when it started.</p>
+            {:else}
+              <p class="note">Until the Studio window gets its own token from the engine, paste one here. It stays in this browser.</p>
+            {/if}
+            <div class="acts">
+              <button class="btn small" type="button" onclick={() => (auth.prompt = false)}>Cancel</button>
+              <button class="btn small primary" type="submit">Save</button>
+            </div>
+          </form>
+        {/if}
+      </div>
     </div>
   </header>
   <main>{@render children()}</main>
@@ -239,10 +249,10 @@
 {/if}
 
 <style>
-  .shell { display: grid; grid-template-rows: 48px minmax(0, 1fr); height: 100dvh; }
+  .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
   main { min-height: 0; overflow: auto; }
   .top {
-    display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); min-width: 0;
+    display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); padding: 0 var(--sp-4); min-width: 0; min-height: 48px;
     background: var(--bg-panel); border-bottom: 1px solid var(--border); position: relative; z-index: 5;
   }
   .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; letter-spacing: .02em; color: var(--text); flex: none; }
@@ -251,16 +261,15 @@
     width: 14px; height: 14px; border-radius: var(--r-1); display: block;
     background: conic-gradient(from 210deg, var(--accent), var(--new), var(--truth), var(--accent));
   }
-  .crumbs { display: flex; gap: var(--sp-2); align-items: center; color: var(--text-dim); white-space: nowrap; overflow: hidden; min-width: 0; flex: 0 0 auto; max-width: 34vw; }
+  .crumbs { display: flex; gap: var(--sp-2); align-items: center; color: var(--text-dim); white-space: nowrap; min-width: 0; flex: none; }
   /* The five pages keep their names whole; a narrow window shows their icons. */
-  .crumbs.menubar { max-width: none; flex: 0 1 auto; overflow-x: auto; }
+  .crumbs.menubar { flex: 0 1 auto; overflow-x: auto; }
   .crumbs a { color: var(--text-dim); }
   .crumbs a:hover { color: var(--text); text-decoration: none; }
-  .crumbs b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-  /* With the project's pages beside them the crumbs give way, the name ending in dots. */
-  .crumbs:has(~ .tabs) { flex-shrink: 1; }
-  .crumbs:has(~ .tabs) a { overflow: hidden; text-overflow: ellipsis; }
+  .crumbs b { color: var(--text); font-weight: 500; }
   .crumbs .sep { color: var(--text-faint); display: inline-flex; }
+  .crumbs .home { display: inline-flex; align-items: center; }
+  .homeicon { display: none; }
   .crumbs .nav { position: relative; display: inline-flex; align-items: center; gap: var(--sp-1); height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-2); }
   .crumbs .nav:hover { background: var(--bg-hover); }
   .crumbs .nav.on { color: var(--text); background: var(--bg-field); }
@@ -268,9 +277,11 @@
   .tabs a { position: relative; height: 24px; display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-dim); transition: background var(--dur-fast), color var(--dur-fast); }
   .tabs a:hover { color: var(--text); text-decoration: none; }
   .tabs a.on { background: var(--bg-raised); color: var(--text); box-shadow: var(--seg-shadow); }
-    /* Chips give way first: whole chips drop off the end, never half of one. */
-  .chips { display: flex; flex-wrap: wrap; height: 24px; gap: var(--sp-2); align-items: center; min-width: 0; overflow: hidden; flex: 0 1000 auto; }
-  .grow { flex: 1; }
+  .chips { display: flex; gap: var(--sp-2); align-items: center; flex: none; }
+  .chips .chip:global([hidden]) { display: none; }
+  .chips:not(:has(.chip:global(:not([hidden])))) { display: none; }
+  .break { display: none; }
+  .controls { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; flex: none; }
   .iconbtn.warn { color: var(--warn-ink); }
   a.iconbtn:hover { text-decoration: none; }
   .tokwrap { position: relative; }
@@ -293,43 +304,46 @@
   .palette li code { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--text-faint); }
   .palette .foot { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.45; }
 
-  @media (max-width: 1400px) {
-    .chips :global(.chip:nth-child(n + 3)) { display: none; }
-  }
-  /* The project's pages show their icons alone here; the breadcrumbs keep their room. */
-  @media (max-width: 1439px) {
-    .tabs ~ .search .label { display: none; }
-    .tabs a { min-width: 32px; justify-content: center; padding: 0 var(--sp-2); }
-    .tablabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  }
+  /* The shapes of a project's bar (#lib/fit.ts measures which one holds everything whole). */
+  .top:global([data-search='icon']) .search .label { display: none; }
+  .top:global([data-projects='icon']) .homeicon { display: inline-flex; }
+  .top:global([data-projects='icon']) .homeword,
+  .top:global([data-tabs='icons']) .tablabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .top:global([data-tabs='icons']) .tabs a { min-width: 32px; justify-content: center; padding: 0 var(--sp-2); }
+  .top:global(:is([data-rows='2'], [data-rows='3'])) { flex-wrap: wrap; padding-block: var(--sp-2); }
+  .top:global(:is([data-rows='2'], [data-rows='3'])) .break { display: block; order: 2; flex: 0 0 100%; margin-top: calc(-1 * var(--sp-2)); }
+  .top:global(:is([data-rows='2'], [data-rows='3'])) :is(.tabs, .chips) { order: 3; }
+  .top:global([data-rows='3']) .crumbs { order: 1; flex: 0 0 100%; white-space: normal; flex-wrap: wrap; }
+  .top:global([data-rows='3']) .crumbs b,
+  .top:global([data-rows='3']) .crumbs a { min-width: 0; overflow-wrap: anywhere; }
+  /* Below a row of its own the name stands alone: the active tab names the page. */
+  .top:global(:is([data-rows='2'], [data-rows='3'])) .crumbs :is(.more:not(.home), .sep) { display: none; }
+
   @media (max-width: 1100px) {
     .search .label { display: none; }
-    .chips { display: none; }
   }
   @media (max-width: 960px) {
     .navlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   }
   @media (max-width: 900px) {
-    .crumbs:has(~ .tabs) :is(.more, .sep) { display: none; }
-    .crumbs:has(~ .tabs) { max-width: none; }
-    .tabs ~ .search .kbd { display: none; }
+    .controls .search .kbd { display: none; }
+    /* The name and the way back are enough: the active tab names the page. */
+    .crumbs:has(~ .tabs) :is(.more:not(.home), .sep) { display: none; }
   }
   @media (max-width: 700px) {
-    .top { gap: var(--sp-2); padding: 0 var(--sp-3); }
+    .top { gap: var(--sp-2); padding-inline: var(--sp-3); }
     .search .kbd { display: none; }
     .brand span { display: none; }
     .crumbs .nav { padding: 0 var(--sp-1); }
     /* Only the project name: the brand already leads back to the projects. */
-    .crumbs .more, .crumbs .sep { display: none; }
+    .crumbs:has(~ .tabs) .home { display: none; }
     .pair { display: none; }
-    /* The project's pages take a row of their own: beside the name they do not fit. */
-    .shell { grid-template-rows: auto minmax(0, 1fr); }
-    .top { flex-wrap: wrap; min-height: 48px; }
-    .tabs { order: 1; flex: 1 0 100%; justify-content: space-between; overflow-x: auto; margin-bottom: var(--sp-2); }
+    .controls { gap: var(--sp-2); }
   }
   /* The bar's icons stay on one row down to a 390 px phone. */
   @media (max-width: 440px) {
     .top { gap: var(--sp-1); }
+    .controls { gap: var(--sp-1); }
     .crumbs.menubar { gap: 2px; }
   }
 </style>

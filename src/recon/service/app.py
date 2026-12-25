@@ -30,6 +30,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     Request,
     UploadFile,
 )
@@ -43,7 +44,7 @@ from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import workflows as wf
-from recon.project import Project, ProjectError, ProjectStore, inventory, library, new_id
+from recon.project import Project, ProjectError, ProjectStore, inventory, library, measure, new_id
 from recon.project.store import CopyMismatchError, atomic_write
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import (
@@ -219,6 +220,46 @@ def _staged_name(number: int, name: str) -> str:
         return safe_name(f"{number:06d}-{name[-150:]}", max_len=160)
     except UnsafeNameError:
         return f"{number:06d}{Path(name).suffix.lower()}"
+
+
+def _check_print(fill: str, size_mm: float, wall_mm: float) -> None:
+    if fill not in ("shell", "down", "enclosed") or not 10 <= size_mm <= 2000:
+        raise HTTPException(422, "fill: shell, down or enclosed; size_mm from 10 to 2000")
+    if not 0.2 <= wall_mm <= 20:
+        raise HTTPException(422, "wall_mm from 0.2 to 20")
+
+
+def _print_bed(bed_mm: str | None) -> tuple[float, float, float] | None:
+    if not bed_mm:
+        return None
+    try:
+        x, y, z = (float(v) for v in bed_mm.lower().split("x"))
+    except ValueError as exc:
+        raise HTTPException(422, "bed_mm as 220x220x250") from exc
+    if not all(10 <= v <= 10_000 for v in (x, y, z)):
+        raise HTTPException(422, "bed_mm: each side from 10 to 10000")
+    return x, y, z
+
+
+def _mm_per_unit(project: Project, rec: str, ratio: int) -> float:
+    """Millimetres of a print at 1:`ratio` to one model unit; 409 while the size is unknown."""
+    factor = measure_api.Scales(project).effective(rec)["factor"]
+    if factor is None:
+        why = "the size is unknown: give the model a size first: measure a known distance"
+        raise HTTPException(409, why)
+    return factor * 1000 / ratio
+
+
+def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
+    """A finished pass that fell short of its purpose says so in the bell."""
+    if warnings := project.job(job_id)["warnings"]:
+        notices.add(
+            "job_warning",
+            "warning",
+            f"Full pass of {project.name}: {warnings[0]}",
+            " ".join(warnings[1:])[:300],
+            f"/projects/{project.id}/jobs",
+        )
 
 
 def _check_share_options(body: ShareBody) -> None:
@@ -939,6 +980,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         wall_mm: float = 2.0,
         base: bool = True,
         bed_mm: str | None = None,
+        scale_ratio: int | None = Query(None, ge=1, le=10_000),
     ) -> FileResponse:
         project = project_of(project_id)
         rec = project.latest_reconstruction("full", status="done")
@@ -958,19 +1000,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             f not in (*model_export_mod.PLAIN, *model_export_mod.PRINT) for f in asked
         ):
             raise HTTPException(422, "formats: obj, ply, glb, stl, 3mf")
-        if fill not in ("shell", "down", "enclosed") or not 10 <= size_mm <= 2000:
-            raise HTTPException(422, "fill: shell, down or enclosed; size_mm from 10 to 2000")
-        bed = None
-        if bed_mm:
-            try:
-                x, y, z = (float(v) for v in bed_mm.lower().split("x"))
-            except ValueError as exc:
-                raise HTTPException(422, "bed_mm as 220x220x250") from exc
-            bed = (x, y, z)
+        _check_print(fill, size_mm, wall_mm)
+        bed = _print_bed(bed_mm)
+        mm_per_unit = None if scale_ratio is None else _mm_per_unit(project, rec.name, scale_ratio)
         spec = model_export_mod.PrintSpec(
-            size_mm=size_mm, base=base, bed_mm=bed, fill=fill, wall_mm=wall_mm
+            size_mm=size_mm,
+            base=base,
+            bed_mm=bed,
+            fill=fill,
+            wall_mm=wall_mm,
+            mm_per_unit=mm_per_unit,
+            scale_ratio=scale_ratio,
         )
-        data, report = model_export_mod.export(source, project.path.name, asked, spec)
+        try:
+            data, report = model_export_mod.export(source, project.path.name, asked, spec)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         refused = (report.get("print") or {}).get("error")
         if refused and not any(f in model_export_mod.PLAIN for f in asked):
             raise HTTPException(422, f"no print file was made: {refused}")
@@ -2026,10 +2071,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}/datasheet")
     def datasheet(project_id: str) -> dict:
         rt = runtime(project_of(project_id))
-        sheet = rt.full_datasheet() or rt.preview_datasheet()
+        sheet = rt.full_datasheet()
+        kind = "full" if sheet else "preview"
+        sheet = sheet or rt.preview_datasheet()
         if not sheet:
             raise HTTPException(404, "no datasheet yet")
-        return sheet
+        scales = measure_api.Scales(rt.project, rt.snapshot)
+        rec = scales.current()[kind] or measure.PREVIEW
+        return measure_api.presented(sheet, scales.effective(rec))
 
     @protected.get("/projects/{project_id}/full-pass/cameras")
     def full_pass_cameras(project_id: str) -> dict:
@@ -2183,6 +2232,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 "Products: " + (", ".join(made) or "mesh"),
                 f"/projects/{project.id}",
             )
+            _tell_warnings(notices, project, job_id)
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError) as exc:  # fmt: skip
             if control.swallows(exc):
@@ -2362,6 +2412,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if rec is None or mesh is None or sheet is None:
             raise HTTPException(409, "no finished full reconstruction to share")
         numbers = {p["id"]: p["idx"] for p in project.photos()}
+        # The size as it stands now: a distance its author gave since the pass is part of it.
+        found = measure_api.Scales(project, rt.snapshot).effective(rec.name)
+        own = str((sheet.get("scale") or {}).get("statement") or "")
+        if said := share_mod.scale_sentence(found, own):
+            sheet = {**sheet, "scale": {"statement": said}}
+            if found["state"] == "from-reference":
+                sheet["limits"] = measure_api.sized_limits(sheet.get("limits"))
         try:
             glb = share_mod.to_glb(mesh.read_bytes(), mesh.suffix)
         except share_mod.MeshError as exc:

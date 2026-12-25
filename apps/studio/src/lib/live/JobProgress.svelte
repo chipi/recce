@@ -15,8 +15,11 @@
     progress,
     stages = [],
     error = null,
+    warnings = [],
     oncancel
-  }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; oncancel?: () => Promise<unknown> } = $props();
+  }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; warnings?: string[]; oncancel?: () => Promise<unknown> } = $props();
+  // What a stage already says under itself is not said again below.
+  const rest = $derived(warnings.filter((w) => !stages.some((s) => s.warning === w)));
   let cancelling = $state(false);
   const icon = (s: string) =>
     s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'cancelled' ? MinusCircle : s === 'running' ? CircleNotch : s === 'waiting for a node' ? Hourglass : CircleDashed;
@@ -46,10 +49,12 @@
           <span>{STAGE_NAMES[st.stage] ?? st.stage}</span>
           <span class="mono faint">{st.state}{st.attempts > 1 && !saysAttempt(st.reason) ? `, try ${st.attempts}` : ''}</span>
           {#if st.reason}<span class="why">{st.reason}</span>{/if}
+          {#if st.warning}<span class="why warned">{st.warning}</span>{/if}
         </li>
       {/each}
     </ol>
   {/if}
+  {#each rest as w, i (i)}<p class="note warned">{w}</p>{/each}
   {#if error}<p class={['note', jobState !== 'cancelled' && 'err']}>{error}</p>{/if}
   {#if oncancel && (jobState === 'queued' || jobState === 'running')}
     <button class="btn small stop" type="button" onclick={cancel} disabled={cancelling}>{cancelling ? 'Cancelling' : 'Cancel the job'}</button>
@@ -69,6 +74,7 @@
   .stages li.running .ic { color: var(--accent-ink); }
   .stages li.blocked .ic { color: var(--warn-ink); }
   .why { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  .warned { color: var(--warn-ink); overflow-wrap: anywhere; }
   .ic { display: inline-flex; }
   .stop { justify-self: start; }
   .spin { animation: spin 1.2s linear infinite; }

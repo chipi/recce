@@ -107,6 +107,8 @@ class CompleteBody(HolderBody):
 class FailBody(HolderBody):
     error: str
     retryable: bool = False
+    # The node would not start it (over its own limit): another node's, and no attempt spent.
+    not_this_node: bool = False
 
 
 class ShareBody(BaseModel):
@@ -680,7 +682,11 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         owner = owner_of(request)
         error = body.error[:_MAX_ERROR]
         sha = request.state.token_sha
-        _lease_op(lambda: coord.fail(task_id, error, body.agent_id, owner, body.retryable, sha))
+        _lease_op(
+            lambda: coord.fail(
+                task_id, error, body.agent_id, owner, body.retryable, sha, body.not_this_node
+            )
+        )
         return {"ok": True}
 
     # Shares

@@ -28,7 +28,7 @@ _FILL_BATCH = 200
 
 Status = Literal[
     "verified", "duplicate", "unverified", "mismatch", "rejected", "omitted", "missing",
-    "dropped", "held", "attention",
+    "dropped", "held", "attention", "unplaced",
 ]  # fmt: skip
 Flag = Literal["rejected", "none"]
 

@@ -3,7 +3,7 @@
   // is never cut off: segments that do not fit the bar's width move into the menu at its end.
   import { tick } from 'svelte';
 
-  type Option = { id: string; label: string; title?: string };
+  type Option = { id: string; label: string; title?: string; disabled?: boolean };
   let {
     options,
     more = [],
@@ -51,6 +51,7 @@
     if (!step) return;
     e.preventDefault();
     const at = (i + step + shown.length) % shown.length;
+    if (shown[at].disabled) return;
     onchange(shown[at].id);
     bar?.querySelectorAll<HTMLElement>('[role=radio]')[at]?.focus();
   }
@@ -58,7 +59,7 @@
 
 <div class="segmented" role="radiogroup" aria-label={label} bind:this={bar}>
   {#each shown as o, i (o.id)}
-    <button type="button" role="radio" aria-checked={value === o.id} tabindex={value === o.id || ((value === null || inMenu) && i === 0) ? 0 : -1} title={o.title} onclick={() => onchange(o.id)} onkeydown={(e) => keys(e, i)}>{o.label}</button>
+    <button type="button" role="radio" aria-checked={value === o.id} tabindex={value === o.id || ((value === null || inMenu) && i === 0) ? 0 : -1} title={o.title} disabled={o.disabled} onclick={() => onchange(o.id)} onkeydown={(e) => keys(e, i)}>{o.label}</button>
   {/each}
   {#if menu.length}
     <select class={[inMenu && 'on']} aria-label="{label}: {menuName}" value={inMenu ? value : ''} onchange={(e) => e.currentTarget.value && onchange(e.currentTarget.value)}>
@@ -74,6 +75,7 @@
   /* A segment grows to share the bar and never shrinks below its label. */
   button { flex: 1 0 auto; padding: 0 8px; white-space: nowrap; }
   select { flex: 0 0 auto; max-width: 96px; padding: 0 4px; }
+  button:disabled { opacity: .5; cursor: default; }
   button[aria-checked='true'], select.on { background: var(--bg-raised); color: var(--text); box-shadow: var(--seg-shadow); }
   button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 </style>

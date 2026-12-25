@@ -48,6 +48,10 @@ class TaskRefusedError(ValueError):
     """The task, or what its stage reports, is not something this node acts on."""
 
 
+class NotThisNodeError(Exception):
+    """The task needs more than this node is allowed: another node's, not a failure of the task."""
+
+
 def _checked_inputs(inputs: dict, folder: Path) -> dict[str, str]:
     """The task's inputs, each name a path that stays in `folder` and each value a hash."""
     for name, sha in inputs.items():
@@ -327,6 +331,7 @@ class Agent:
         done = f"{API}/tasks/{task['task_id']}/complete"
         try:
             self._check_version(task)
+            self._check_memory(task)
             with external.stoppable(lost):
                 outputs = self._execute(task)
             # The heartbeat goes on until the result is in, however long that takes.
@@ -353,12 +358,21 @@ class Agent:
                 f" {task.get('version')}"
             )
 
+    def _check_memory(self, task: dict) -> None:
+        """Started anyway, it would be killed by the service's limit and take the agent with it."""
+        have = self.machine.memory_gb if self.machine else 0  # 0: not known
+        need = task.get("need_gb", 0)  # an older server sends none
+        if have and need > have:
+            raise NotThisNodeError(f"it needs {need:g} GB and the node has {have:g}")
+
     def _report_failure(self, task_id: str, exc: Exception) -> None:
+        refused = isinstance(exc, NotThisNodeError)
         body = {
             "agent_id": self.agent_id,
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": str(exc) if refused else f"{type(exc).__name__}: {exc}",
             # The stage's own exception is a real failure; the network and the node are not.
-            "retryable": isinstance(exc, TransferError | httpx.HTTPError),
+            "retryable": refused or isinstance(exc, TransferError | httpx.HTTPError),
+            "not_this_node": refused,
         }
         for delay in (*RETRY_DELAYS, None):
             try:

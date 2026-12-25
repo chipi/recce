@@ -80,7 +80,7 @@ create table if not exists history (
 # Columns added after the first catalogs were made: table -> column -> declaration.
 _ADDED_COLUMNS = {
     "photos": {"flag": "text", "name": "text", "taken": "text", "bytes": "integer"},
-    "jobs": {"stages": "text", "server_job": "text", "workflow": "text"},
+    "jobs": {"stages": "text", "server_job": "text", "workflow": "text", "warnings": "text"},
     "shares": {"revoked_at": "text", "server": "text", "expires_at": "text"},
 }
 # The list's columns of a photograph stored before them, from its record alone. An import's
@@ -96,6 +96,17 @@ _FILL_COLUMNS = (
 # What a project made before workflows was made with, and what a new one gets unless told.
 DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
 _picture_lock = threading.Lock()
+
+
+def _texts(stored: str | None) -> list[str]:
+    """A column holding a list of text; one that came in with an archive may hold anything."""
+    try:
+        found = json.loads(stored or "[]")
+    except ValueError:
+        return []
+    return [t for t in found if isinstance(t, str)] if isinstance(found, list) else []
+
+
 _migrated: set[tuple[str, int]] = set()
 _migrated_lock = threading.Lock()
 
@@ -283,11 +294,17 @@ class Project:
             "archived": self.archived,
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
+            "placed_share": self.placed_share(),
             "thumbnail": self.thumbnail_at(),
             "picture_pinned": self.picture_pinned,
             # The names are the workflow store's to give; the project holds only the reference.
             "workflow": {**self.workflow, "name": None, "latest_version": None},
         }
+
+    def placed_share(self) -> float | None:
+        from recon.project import placement  # it is built on this module
+
+        return placement.share(self)
 
     @property
     def thumbnail_path(self) -> Path:
@@ -741,6 +758,7 @@ class Project:
             "server": row["server"],
             "error": row["error"],
             "stages": json.loads(row["stages"]) if row["stages"] else [],
+            "warnings": _texts(row["warnings"]),
         }
 
     def job(self, job_id: str) -> dict:
@@ -756,6 +774,11 @@ class Project:
         with self.db() as conn:
             rows = conn.execute("select * from jobs order by rowid desc").fetchall()
         return [self._job_row(r) for r in rows]
+
+    def set_job_warnings(self, job_id: str, warnings: list[str]) -> None:
+        with self.db() as conn:
+            said = json.dumps(warnings)
+            conn.execute("update jobs set warnings = ? where id = ?", (said, job_id))
 
     def job_workflow(self, job_id: str) -> dict:
         """What the job was recorded to run with: the workflow, and the develop recipes."""

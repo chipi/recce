@@ -1,10 +1,16 @@
 """The full pass's datasheet stage."""
 
+import hashlib
 import json
 
+import numpy as np
 import pytest
 import trimesh
+from PIL import Image, ImageFile
+from trimesh.visual.material import PBRMaterial
+from trimesh.visual.texture import TextureVisuals
 
+from recon.capture_set import YUP_TO_ZUP
 from recon.stages import datasheet
 
 
@@ -90,3 +96,66 @@ def test_a_pass_that_places_most_of_its_photographs_only_states_the_share(tmp_pa
     sheet = _sheet_of(tmp_path, {"images": 140, "models": [{"images": 140}]}, 149)
     assert not any("could be placed" in line for line in sheet["limits"])
     assert sheet["registration"]["share"] == 0.94 and sheet["registration"]["pieces"] == 1
+
+
+def _textured_glb(path, pieces=2):
+    """A dense mesh as OpenMVS writes a large one: a texture of its own per piece, each piece
+    placed by its node."""
+    scene = trimesh.Scene()
+    for k in range(pieces):
+        box = trimesh.creation.box(extents=(1.0, 2.0 + k, 3.0))
+        material = PBRMaterial(baseColorTexture=Image.new("RGB", (64, 64), (k * 40, 90, 90)))
+        box.visual = TextureVisuals(uv=np.zeros((len(box.vertices), 2)), material=material)
+        move = trimesh.transformations.rotation_matrix(0.3 * k, (1, 2, 3))
+        move[:3, 3] = (5 * k, 0.123456, -k)
+        scene.add_geometry(box, geom_name=f"piece{k}", transform=move)
+    path.write_bytes(scene.export(file_type="glb"))
+    return path
+
+
+def _as_trimesh_reads_it(path, file_type):
+    """The counts and box the datasheet stated when it loaded the whole mesh (stage version 12)."""
+    mesh = trimesh.load(path, file_type=file_type, force="mesh", process=False)
+    verts = np.asarray(mesh.vertices)
+    if file_type == "glb":
+        verts = verts @ np.array(YUP_TO_ZUP).T
+    return {
+        "vertices": len(verts),
+        "triangles": len(mesh.faces),
+        "bbox_min": verts.min(axis=0).round(4).tolist(),
+        "bbox_max": verts.max(axis=0).round(4).tolist(),
+    }
+
+
+def test_a_textured_mesh_is_measured_without_decoding_its_textures(tmp_path, monkeypatch):
+    """A 3 GB node was OOM-killed in this stage (2026-12-25): loading the dense mesh as one
+    packed every texture into an atlas, 13 GB for four of 8192 px."""
+    glb = _textured_glb(tmp_path / "dense")
+    want = _as_trimesh_reads_it(glb, "glb")
+    decoded = []
+    load = ImageFile.ImageFile.load
+
+    def counting(image):
+        decoded.append(image.size)
+        return load(image)
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", counting)
+    sheet = json.loads(
+        datasheet.run({"mesh_dense_glb": glb}, {}, tmp_path)["datasheet"].read_text()
+    )
+    assert decoded == []
+    assert {k: sheet["mesh"][k] for k in want} == want
+    assert sheet["products"][0]["sha256"] == hashlib.sha256(glb.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("encoding", ["binary", "ascii"])
+def test_the_fused_mesh_is_measured_as_before(tmp_path, encoding):
+    ball = trimesh.creation.icosphere(subdivisions=3, radius=1.234567)
+    ball.apply_translation((0.5, -2, 7))
+    ball.visual.vertex_colors = [90, 120, 150, 255]
+    ply = tmp_path / "mesh"
+    ply.write_bytes(ball.export(file_type="ply", encoding=encoding))
+    want = _as_trimesh_reads_it(ply, "ply")
+    out = datasheet.run({"mesh_ply": ply, "mesh_glb": ply}, {}, tmp_path)
+    sheet = json.loads(out["datasheet"].read_text())
+    assert {k: sheet["mesh"][k] for k in want} == want

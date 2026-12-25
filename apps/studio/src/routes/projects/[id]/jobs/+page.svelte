@@ -121,6 +121,7 @@
           progress={j.progress}
           stages={j.stages}
           error={j.error}
+          warnings={j.warnings}
           oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
         />
         {#if j.job_id}<JobInventory project={info.id} job={j.job_id} state={j.state} />{/if}

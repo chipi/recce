@@ -28,7 +28,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -43,6 +43,12 @@ PLAIN = ("obj", "ply", "glb")
 PRINT = ("stl", "3mf")
 # The finest grid a shell wall may ask for: beyond it the voxels do not fit a small machine.
 MAX_SHELL_VOXELS = 500
+# The smallest longest side a print is made at, and how much of it a shell wall may take: beyond
+# that the voxels of the wall alone outgrow a machine's memory.
+MIN_PRINT_MM = 10.0
+MAX_WALL_SHARE = 0.25
+# More pieces than a person glues together, and each costs a cut.
+MAX_PIECES = 200
 
 
 @dataclass
@@ -55,6 +61,10 @@ class PrintSpec:
     # "down": each column solid to the base (a reef, a seabed); "enclosed": scanned all round.
     fill: str = "shell"
     wall_mm: float = 2.0
+    # Millimetres of print to one model unit: the print is then the model's own size times this
+    # (true size 1:N) and `size_mm` is not read.
+    mm_per_unit: float | None = None
+    scale_ratio: int | None = None  # the N of 1:N, for the report
 
 
 def _turned(meshes: list[trimesh.Trimesh], rotation: np.ndarray) -> list[trimesh.Trimesh]:
@@ -298,11 +308,16 @@ def sized(mesh: trimesh.Trimesh, size_mm: float) -> trimesh.Trimesh:
     return out
 
 
+def piece_counts(extents, bed_mm: tuple[float, float, float]) -> list[int]:
+    """How many pieces a side of the print is cut into, for the bed (x, y, z)."""
+    return [max(1, int(np.ceil(e / b))) for e, b in zip(extents, bed_mm, strict=True)]
+
+
 def pieces(mesh: trimesh.Trimesh, bed_mm: tuple[float, float, float] | None):
     """The print split on a grid so each piece fits the bed (x, y, z in mm); each rests at 0."""
     if bed_mm is None or all(e <= b for e, b in zip(mesh.extents, bed_mm, strict=True)):
         return [mesh]
-    counts = [max(1, int(np.ceil(e / b))) for e, b in zip(mesh.extents, bed_mm, strict=True)]
+    counts = piece_counts(mesh.extents, bed_mm)
     lo, size = mesh.bounds[0], mesh.extents
     out = []
     for i in range(counts[0]):
@@ -353,6 +368,65 @@ def write_3mf(parts: list[trimesh.Trimesh], name: str) -> bytes:
     return bytes(buf)
 
 
+def _print(meshes: list[trimesh.Trimesh], spec: PrintSpec) -> tuple[dict, list]:
+    """The print's account and its pieces; `error` in the account says why none may be written."""
+    true_size = None
+    if spec.mm_per_unit is not None:
+        true_size = _shape(meshes).extents * spec.mm_per_unit
+        spec = replace(spec, size_mm=float(true_size.max()))
+    ratio = f"at 1:{spec.scale_ratio} " if spec.scale_ratio else ""
+    if not spec.size_mm >= MIN_PRINT_MM:
+        raise ValueError(
+            f"{ratio}the print would be {spec.size_mm:.1f} mm long: at least {MIN_PRINT_MM:.0f} mm"
+        )
+    if spec.fill == "shell" and not spec.wall_mm <= spec.size_mm * MAX_WALL_SHARE:
+        raise ValueError(
+            f"a wall of {spec.wall_mm:g} mm is too thick for a print {spec.size_mm:.0f} mm long"
+        )
+    model, voxels, pitch, k = _voxel_solid(meshes, spec)
+    if spec.mm_per_unit is None:
+        solid = sized(model, spec.size_mm)
+        scale = spec.size_mm / model.extents.max()
+    else:
+        solid = model.copy()
+        solid.apply_translation(-solid.bounds[0])
+        solid.apply_scale(spec.mm_per_unit)
+        scale = spec.mm_per_unit
+    voxel_mm = pitch * scale
+    count = 1 if spec.bed_mm is None else int(np.prod(piece_counts(solid.extents, spec.bed_mm)))
+    cut = count <= MAX_PIECES
+    parts = [as_written(p) for p in pieces(solid, spec.bed_mm)] if cut else []
+    leaky = sum(not p.is_watertight for p in parts)
+    shell = spec.fill == "shell"
+    account = {
+        "size_mm": [round(float(e), 1) for e in solid.extents],
+        "pieces": len(parts) if cut else count,
+        "watertight": cut and leaky == 0,
+        "volume_cm3": round(float(sum(p.volume for p in parts)) / 1000, 1),
+        "base": spec.base,
+        "fill": spec.fill,
+        "wall_mm": spec.wall_mm if shell else None,
+        "wall_mm_actual": round(float((2 * k + 1) * voxel_mm), 2) if shell else None,
+        "connected_parts": int(ndimage.label(voxels)[1]),
+        "thinner_than_wall": _thinner_than(voxels, int(np.ceil(spec.wall_mm / voxel_mm - 0.01))),
+    }
+    if true_size is not None:
+        account["true_size_mm"] = [round(float(e), 1) for e in true_size]
+    if spec.scale_ratio:
+        account["scale_ratio"] = spec.scale_ratio
+    if not cut:
+        account["error"] = (
+            f"this bed would cut the print into {count} pieces, more than {MAX_PIECES}, "
+            "so no STL or 3MF was written"
+        )
+    elif leaky:
+        account["error"] = (
+            f"the print is not watertight ({leaky} of {len(parts)} pieces are open), "
+            "so no STL or 3MF was written"
+        )
+    return account, parts
+
+
 def export(
     glb: bytes | Path,
     name: str,
@@ -377,33 +451,8 @@ def export(
                     for m in upright]  # fmt: skip
         files[f"{name}.ply"] = trimesh.util.concatenate(coloured).export(file_type="ply")
     if any(f in PRINT for f in formats):
-        spec = spec or PrintSpec()
-        model, voxels, pitch, k = _voxel_solid(meshes, spec)
-        solid = sized(model, spec.size_mm)
-        voxel_mm = pitch * spec.size_mm / model.extents.max()
-        parts = [as_written(p) for p in pieces(solid, spec.bed_mm)]
-        leaky = sum(not p.is_watertight for p in parts)
-        shell = spec.fill == "shell"
-        report["print"] = {
-            "size_mm": [round(float(e), 1) for e in solid.extents],
-            "pieces": len(parts),
-            "watertight": leaky == 0,
-            "volume_cm3": round(float(sum(p.volume for p in parts)) / 1000, 1),
-            "base": spec.base,
-            "fill": spec.fill,
-            "wall_mm": spec.wall_mm if shell else None,
-            "wall_mm_actual": round(float((2 * k + 1) * voxel_mm), 2) if shell else None,
-            "connected_parts": int(ndimage.label(voxels)[1]),
-            "thinner_than_wall": _thinner_than(
-                voxels, int(np.ceil(spec.wall_mm / voxel_mm - 0.01))
-            ),
-        }
-        if leaky:
-            report["print"]["error"] = (
-                f"the print is not watertight ({leaky} of {len(parts)} pieces are open), "
-                "so no STL or 3MF was written"
-            )
-        else:
+        report["print"], parts = _print(meshes, spec or PrintSpec())
+        if "error" not in report["print"]:
             if "stl" in formats:
                 for n, p in enumerate(parts):
                     suffix = f"-{n + 1}" if len(parts) > 1 else ""

@@ -128,6 +128,9 @@ export type ModelExportReport = {
     connected_parts?: number;
     /** Null when the grid is too coarse to tell. */
     thinner_than_wall?: boolean | null;
+    /** At true size: the N of 1:N, and the model's own sides at it. */
+    scale_ratio?: number;
+    true_size_mm?: number[];
     /** Set when no print file was written, with the reason. */
     error?: string;
   };
@@ -329,6 +332,8 @@ export interface JobStage {
   attempts: number;
   /** Why no node takes it, with the state 'waiting for a node'. */
   reason?: string;
+  /** What a finished stage says is short of its purpose. */
+  warning?: string;
 }
 
 export interface Job {
@@ -340,6 +345,7 @@ export interface Job {
   server?: string;
   error?: string | null;
   stages?: JobStage[];
+  warnings?: string[];
   result?: Record<string, unknown> | null;
 }
 
@@ -358,6 +364,8 @@ export interface ProjectRow {
   archived?: boolean;
   updated_at?: string;
   has_full_pass?: boolean;
+  /** The share of its photographs the latest full pass placed. */
+  placed_share?: number | null;
   thumbnail?: string | null;
   /** A person chose the picture: the 3D view's own does not replace it. */
   picture_pinned?: boolean;
@@ -548,10 +556,11 @@ export const api = {
   async modelExport(
     id: string,
     name: string,
-    opts: { formats: string[]; size_mm?: number; fill?: string; wall_mm?: number; bed_mm?: string }
+    opts: { formats: string[]; size_mm?: number; scale_ratio?: number; fill?: string; wall_mm?: number; bed_mm?: string }
   ): Promise<ModelExportReport> {
     const q = new URLSearchParams({ formats: opts.formats.join(',') });
     if (opts.size_mm) q.set('size_mm', String(opts.size_mm));
+    if (opts.scale_ratio) q.set('scale_ratio', String(opts.scale_ratio));
     if (opts.fill) q.set('fill', opts.fill);
     if (opts.wall_mm) q.set('wall_mm', String(opts.wall_mm));
     if (opts.bed_mm) q.set('bed_mm', opts.bed_mm);

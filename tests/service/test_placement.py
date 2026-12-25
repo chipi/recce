@@ -1,0 +1,152 @@
+"""What a full pass left out is said: its warnings on the job, and the photographs not placed."""
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from svc_helpers import AUTH, HEADER, make_app, upload
+from test_fullpass import DATASHEET, FakeServer, start, wait_for
+
+API = "/api/v1"
+SAID = "2 of 3 photographs were not placed"
+
+
+def cameras_of(placed: int):
+    """`sfm_cameras` naming the first `placed` of the job's working copies."""
+
+    def make(body: dict) -> bytes:
+        sent = body["inputs"]["working_images"][:placed]
+        one = {
+            "position": [0.0, 0.0, 0.0],
+            "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "width": 64,
+            "height": 48,
+            "fx": 50.0,
+            "fy": 50.0,
+            "cx": 32.0,
+            "cy": 24.0,
+            "model": "PINHOLE",
+        }
+        named = [{**one, "run_id": s["run_id"], "photo_id": s["photo_id"]} for s in sent]
+        return json.dumps({"cameras": named, "points": []}).encode()
+
+    return make
+
+
+class Warned(FakeServer):
+    """A server whose finished job says what is short of its purpose, and names what it was sent."""
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("jobs/sj-1") and self.jobs:
+            sent = self.jobs[0]["inputs"]["working_images"]
+            listed = [{"run_id": s["run_id"], "photo_id": s["photo_id"]} for s in sent]
+            share = 1 / len(sent)
+            self.sheet = DATASHEET | {
+                "inputs": {"photos": listed, "omitted": []},
+                "registration": {
+                    "photos": len(sent),
+                    "registered": 1,
+                    "share": share,
+                    "pieces": 2,
+                },
+            }
+        answer = super().handle(request)
+        if not request.url.path.endswith("jobs/sj-1") or answer.json().get("state") != "done":
+            return answer
+        stage = {"stage": "sfm/colmap", "state": "done", "attempts": 1, "warning": SAID}
+        return httpx.Response(
+            200, json=answer.json() | {"warnings": [SAID, 7, "a\x1bb" * 400], "stages": [stage]}
+        )
+
+
+@pytest.fixture
+def fake():
+    server = Warned()
+    server.cameras = cameras_of(1)
+    return server
+
+
+@pytest.fixture
+def client(tmp_path, fake):
+    app = make_app(tmp_path, server_client_factory=fake.client, poll_interval_s=0.01)
+    with TestClient(app, headers=AUTH) as c:
+        yield c
+
+
+@pytest.fixture
+def pid(client):
+    pid = client.post(f"{API}/projects", json={"name": "Room"}).json()["id"]
+    run = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    for i in (1, 2, 3):
+        assert upload(client, pid, run, i).status_code == 202
+    return pid
+
+
+def photos(client, pid, **query):
+    return client.get(f"{API}/projects/{pid}/photos", params=query).json()
+
+
+def test_a_jobs_warnings_are_kept_logged_and_told(client, pid):
+    wait_for(client, pid, start(client, pid))
+    (job,) = client.get(f"{API}/projects/{pid}/jobs").json()
+    assert job["warnings"][0] == SAID
+    # From another machine: only text, printable and bounded.
+    assert len(job["warnings"]) == 2
+    assert job["warnings"][1].isprintable() and len(job["warnings"][1]) == 500
+    assert job["stages"][0]["warning"] == SAID
+    history = client.get(f"{API}/projects/{pid}").json()["history"]
+    assert any(SAID in h["what"] for h in history)
+    notices = client.get(f"{API}/notifications").json()["notices"]
+    (told,) = [n for n in notices if n["kind"] == "job_warning"]
+    assert told["level"] == "warning" and SAID in told["title"]
+    assert told["link"] == f"/projects/{pid}/jobs"
+
+
+def test_the_library_says_which_photographs_the_pass_did_not_place(client, pid):
+    before = photos(client, pid)
+    assert before["unplaced"] is None
+    assert [p["placed"] for p in before["photos"]] == [None, None, None]
+    assert photos(client, pid, status="unplaced")["total"] == 0
+    wait_for(client, pid, start(client, pid))
+    after = photos(client, pid)
+    assert [p["placed"] for p in after["photos"]] == [True, False, False]
+    assert after["unplaced"] == 2
+    left = photos(client, pid, status="unplaced")
+    assert left["total"] == 2 and [p["placed"] for p in left["photos"]] == [False, False]
+    one = after["photos"][1]
+    detail = client.get(f"{API}/projects/{pid}/photos/{one['run_id']}/{one['photo_id']}")
+    assert detail.json()["placed"] is False
+
+
+def test_a_photograph_added_after_the_pass_is_neither(client, pid):
+    wait_for(client, pid, start(client, pid))
+    run = photos(client, pid)["photos"][0]["run_id"]
+    client.post(f"{API}/projects/{pid}/runs/{run}/end", json={})
+    later = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    assert upload(client, pid, later, 9).status_code == 202
+    assert photos(client, pid, run=later)["photos"][0]["placed"] is None
+
+
+def test_the_unplaced_can_be_rejected_as_a_selection(client, pid):
+    wait_for(client, pid, start(client, pid))
+    resp = client.patch(
+        f"{API}/projects/{pid}/photos",
+        json={"select": {"status": "unplaced"}, "flag": "rejected"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["changed"] == 2
+
+
+def test_a_project_says_what_share_its_latest_pass_placed(client, pid):
+    assert client.get(f"{API}/projects").json()[0]["placed_share"] is None
+    wait_for(client, pid, start(client, pid))
+    assert client.get(f"{API}/projects").json()[0]["placed_share"] == pytest.approx(1 / 3)
+
+
+def test_a_catalog_made_before_keeps_its_jobs(tmp_path, client, pid):
+    """The column of a job's warnings is added to an older catalog."""
+    project = client.app.state.store.get(pid)
+    job = project.create_job("full_pass", "http://recce.test:9000")
+    assert project.job(job)["warnings"] == []
+    assert project.jobs()[0]["warnings"] == []

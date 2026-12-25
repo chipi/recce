@@ -21,6 +21,8 @@ interface Registration {
   photos?: number;
   registered?: number;
   components?: number;
+  /** A full pass's count of separate pieces. */
+  pieces?: number;
   /** Preview with device poses (ADR-0002): the tracks confirm or flag each photograph. */
   flagged?: number;
   unjudgeable?: number;
@@ -67,16 +69,17 @@ export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'ch
     localise = { ...lbase, verdict: 'unknown', because: 'No registration counts yet.' };
   } else {
     const share = (reg.registered ?? 0) / reg.photos;
+    const pieces = reg.pieces ?? reg.components;
     const judged =
       typeof reg.flagged === 'number' && typeof reg.unjudgeable === 'number'
         ? `${reg.registered ?? 0} of ${reg.photos} photographs ${reg.placed_by_images ? 'confirmed or placed' : 'confirmed'} (${Math.round(share * 100)}%), ${reg.flagged} flagged, ${reg.unjudgeable} not judged`
         : null;
     const pct = judged ?? `${reg.registered ?? 0} of ${reg.photos} photographs joined (${Math.round(share * 100)}%)`;
     if (share < LOCALISE_MIN_REGISTERED) localise = { ...lbase, verdict: 'fail', because: `${pct}.` };
-    else if (typeof reg.components === 'number' && reg.components > 1)
-      localise = { ...lbase, verdict: 'fail', because: `${pct}, but in ${reg.components} separate pieces.` };
+    else if (typeof pieces === 'number' && pieces > 1)
+      localise = { ...lbase, verdict: 'fail', because: `${pct}, but in ${pieces} separate pieces.` };
     else if (scale === 'arbitrary') localise = { ...lbase, verdict: 'fail', because: `${pct}, but the model has no real size.` };
-    else if (typeof reg.components !== 'number')
+    else if (typeof pieces !== 'number')
       localise = { ...lbase, verdict: 'unknown', because: `${pct}; whether they form one piece is not reported for this pass.` };
     else localise = { ...lbase, verdict: 'pass', because: `${pct}, in one piece.` };
   }

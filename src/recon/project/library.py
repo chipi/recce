@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from recon import develop
-from recon.project import inventory
+from recon.project import inventory, placement
 from recon.project.store import Project, atomic_write, flush
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -61,6 +61,7 @@ _WRONG = {"mismatch": "does not match", "missing": "is missing", "rejected": "wa
 _FROM = (
     "from photos p join runs r on r.id = p.run"
     " left join temp.held h on h.run = p.run and h.photo = p.id"
+    " left join temp.placed pl on pl.run = p.run and pl.photo = p.id"
 )
 _PHOTO_COLUMNS = (
     "run", "id", "idx", "sha256", "format", "lossy", "width", "height", "taken_at", "sensor",
@@ -98,8 +99,13 @@ def _fold(text: object) -> str:
     return str(text or "").casefold()
 
 
-def _prepare(conn: sqlite3.Connection, held: dict[tuple[str, str], str]) -> None:
-    """What the preview holds and the catalog does not record, joinable for one connection."""
+def _prepare(
+    conn: sqlite3.Connection,
+    held: dict[tuple[str, str], str],
+    placed: dict[tuple[str, str], bool],
+) -> None:
+    """What the preview holds and the last full pass placed, which the catalog does not record,
+    joinable for one connection."""
     conn.create_function("fold", 1, _fold, deterministic=True)
     conn.execute(
         "create temp table held (run text, photo text, reason text, primary key (run, photo))"
@@ -107,6 +113,13 @@ def _prepare(conn: sqlite3.Connection, held: dict[tuple[str, str], str]) -> None
     conn.executemany(
         "insert into temp.held values (?, ?, ?)",
         [(run, photo, reason) for (run, photo), reason in held.items()],
+    )
+    conn.execute(
+        "create temp table placed (run text, photo text, placed int, primary key (run, photo))"
+    )
+    conn.executemany(
+        "insert into temp.placed values (?, ?, ?)",
+        [(run, photo, int(found)) for (run, photo), found in placed.items()],
     )
 
 
@@ -122,6 +135,8 @@ def _where(filters: dict) -> tuple[str, list]:
             clauses.append(f"{_HELD} is not null")
         elif status == "attention":
             clauses.append(_ATTENTION)
+        elif status == "unplaced":
+            clauses.append("pl.placed = 0")
         else:
             clauses.append(f"{_STATUS} = ?")
             args.append(status)
@@ -153,13 +168,14 @@ def _row(r: sqlite3.Row) -> dict:
         "held": r["held"],
         "status": r["status"],
         "has_depth": r["depth_file"] is not None,
+        "placed": None if r["placed"] is None else bool(r["placed"]),
         "attention": _attention(r["bad"], r["held"]),
     }
 
 
 _SELECT = (
     "select p.run, p.id, p.name, p.taken, p.width, p.height, p.format, p.bytes, p.flag,"
-    f" p.depth_file, {_HELD} as held, {_STATUS} as status, {_BAD} as bad"
+    f" p.depth_file, pl.placed, {_HELD} as held, {_STATUS} as status, {_BAD} as bad"
 )
 
 
@@ -202,8 +218,9 @@ def listing(
     held: dict[tuple[str, str], str],
 ) -> dict:
     where, args = _where(filters)
+    placed = placement.placed(project)
     with project.db() as conn:
-        _prepare(conn, held)
+        _prepare(conn, held, placed)
         total = conn.execute(f"select count(*) {_FROM}{where}", args).fetchone()[0]
         photos = conn.execute(
             f"{_SELECT} {_FROM}{where} order by {SORTS[sort]} limit ? offset ?",
@@ -216,10 +233,16 @@ def listing(
         ).fetchall()
         counts = _counts(conn)
         filtered = _filtered(conn, filters)
+        unplaced = None
+        if placed:
+            narrowed = {k: filters.get(k) for k in ("run", "q")} | {"status": "unplaced"}
+            left, left_args = _where(narrowed)
+            unplaced = conn.execute(f"select count(*) {_FROM}{left}", left_args).fetchone()[0]
     return {
         "total": total,
         "counts": counts,
         "filtered": filtered,
+        "unplaced": unplaced,
         "runs": [
             {
                 "run_id": r["id"],
@@ -237,7 +260,7 @@ def listing(
 def one(project: Project, run_id: str, photo_id: str, held: dict) -> dict:
     """A photograph's list row, its file in the run's folder and its inventory items."""
     with project.db() as conn:
-        _prepare(conn, held)
+        _prepare(conn, held, placement.placed(project))
         found = conn.execute(
             f"{_SELECT}, p.record {_FROM} where p.run = ? and p.id = ?",
             (run_id, photo_id),
@@ -268,7 +291,7 @@ def set_flag(
         # The write lock before the first read: a transaction that reads and then writes is
         # refused at once, not after the busy timeout, when another writer got in between.
         conn.execute("begin immediate")
-        _prepare(conn, held or {})
+        _prepare(conn, held or {}, placement.placed(project))
         conn.execute("create temp table chosen (run text, photo text, primary key (run, photo))")
         if photos is not None:
             named = list(photos)
