@@ -331,6 +331,8 @@ class Ownership:
                     (member_id, member_id),
                 )
             }
+            self._cancel_attempts("member_id=?", member_id)
+            self._retire_usage(member_id)
             for table in ("attempts", "node_uploads"):
                 self._db.execute(
                     f"DELETE FROM {table} WHERE task_id IN ({mine})",  # noqa: S608

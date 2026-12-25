@@ -82,6 +82,8 @@
   </div>
   <h3>{row.name}</h3>
   {#if row.attention}<p class={['note', 'why', heldOnly(row) ? 'warn' : 'err']}><Icon of={Warning} on /><span>{row.attention}</span></p>{/if}
+  {#if row.placed === false}<p class="note warn">Not placed by the full pass{row.said ? `: ${row.said}` : ''}</p>{/if}
+  {#if row.relaxed}<p class="note warn">Placed with relaxed thresholds; its position is less certain.</p>{/if}
   {#if error}<p class="note err">{error}</p>{/if}
   <button type="button" class="btn" onclick={() => onflag(row.flag !== 'rejected')}>
     <Icon of={row.flag === 'rejected' ? Undo : Prohibit} />{row.flag === 'rejected' ? 'Restore' : 'Reject'}

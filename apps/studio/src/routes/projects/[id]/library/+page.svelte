@@ -348,6 +348,7 @@
       <option value="taken">Time taken</option>
       <option value="name">Name</option>
       <option value="run">Run</option>
+      {#if lib.filter.unplaced}<option value="why">Reason</option>{/if}
     </select>
   </label>
 {/snippet}

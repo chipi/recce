@@ -719,7 +719,7 @@ def test_the_datasheet_task_carries_the_workflow(server, tmp_path):
     done = server.get(f"{B}/jobs/{job}").json()
     assert done["state"] == "done"
     sheet = json.loads(server.get(f"{B}/blobs/{done['outputs']['datasheet']}").content)
-    assert sheet["provenance"] == {"workflow": {"id": "iphone", "version": 1}}
+    assert sheet["provenance"]["workflow"] == {"id": "iphone", "version": 1}
 
 
 def test_with_depth_the_products_asked_for_decide_the_stages(server, tmp_path, monkeypatch):

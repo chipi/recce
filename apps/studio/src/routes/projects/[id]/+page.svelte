@@ -9,7 +9,7 @@
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { camKey, heldKey } from '#lib/model.ts';
-  import { passMissed } from '#lib/pass.ts';
+  import { passStanding } from '#lib/pass.ts';
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
@@ -238,7 +238,7 @@
   <aside class="right scroll" aria-label="Inspector">
     <div class="sheethead"><b>Gaps and details</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     {#if pickedCam}
-      <PhotoPanel cam={pickedCam} fullPass={fromPass} missed={passMissed(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
+      <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
     {/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />

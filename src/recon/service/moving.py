@@ -16,7 +16,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,6 +122,39 @@ class Host:
     reopen: Callable[[str], None]
 
 
+def _is_there(path: Path) -> bool:
+    """Whether something is at the path. Unlike `Path.exists` and `glob`, a folder that cannot
+    be read raises: what is in it must not look like nothing to move."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _names(folder: Path) -> list[str]:
+    try:
+        with os.scandir(folder) as found:
+            return sorted(e.name for e in found)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _match(root: Path, pattern: str) -> list[Path]:
+    found = [root]
+    for part in pattern.split("/"):
+        if part == "*":
+            found = [folder / name for folder in found for name in _names(folder)]
+        else:
+            found = [folder / part for folder in found if _is_there(folder / part)]
+    return found
+
+
+def _is_project(folder: Path) -> bool:
+    record = folder / "recce" / "project.json"
+    return folder.is_dir() and _is_there(record) and home.is_project(folder)
+
+
 def _nearest(path: Path) -> Path:
     while not path.exists() and path != path.parent:
         path = path.parent
@@ -139,7 +172,7 @@ def _own_entries(folder: Path) -> tuple[list[Path], list[Path]]:
     for entry in sorted(folder.iterdir()):
         if entry.name == ".DS_Store":
             continue
-        ours = home._deletable(entry) or entry.name in home._KEPT
+        ours = _is_project(entry) or home._deletable(entry) or entry.name in home._KEPT
         (own if ours else foreign).append(entry)
     return own, foreign
 
@@ -148,12 +181,11 @@ def project_folders(catalog: Path) -> list[Path]:
     """The catalog's projects, those in its trash included."""
     out = []
     for parent in (catalog, catalog / ".trash"):
-        if parent.is_dir():
-            out += [
-                p
-                for p in sorted(parent.iterdir())
-                if not p.name.startswith(".") and home.is_project(p)
-            ]
+        out += [
+            parent / name
+            for name in _names(parent)
+            if not name.startswith(".") and _is_project(parent / name)
+        ]
     return out
 
 
@@ -204,17 +236,15 @@ def _location_roots(spec: Spec, uid: str, renumber: bool) -> list[tuple[Path, Pa
         found = [
             p.relative_to(source).as_posix()
             for pattern in _PER_PROJECT[kind]
-            for p in sorted(source.glob(pattern))
+            for p in _match(source, pattern)
         ]
         add(source, target, found)
     if kind == "caches":
         source = spec.old / uid if spec.old else catalog
         target = spec.new / uid if spec.new else catalog
         for shared in (".uploads", ".exports"):
-            if (source / shared).is_dir():
-                names = sorted(
-                    n for n in os.listdir(source / shared) if n not in ("finished", "tmp")
-                )
+            if _is_there(source / shared):
+                names = [n for n in _names(source / shared) if n not in ("finished", "tmp")]
                 add(source / shared, target / shared, names)
     return out
 
@@ -250,26 +280,18 @@ def _stays(spec: Spec, uid: str) -> list[dict]:
     ]
 
 
-def _late(spec: Spec, listed: set[tuple[str, str]]) -> list[Pair]:
-    """What of the kind is in the old place and in none of the move's listed paths."""
-
-    def covered(source: Path, relative: str) -> bool:
-        parts = relative.split("/")
-        return any((str(source), "/".join(parts[: i + 1])) in listed for i in range(len(parts)))
-
+def _late(spec: Spec) -> list[Pair]:
+    """Everything of the kind that is in the old place now."""
     if spec.kind == CATALOG:
+        if not _is_there(spec.old):
+            return []
         own, _ = _own_entries(spec.old)
-        late = tuple(e.name for e in own if not covered(spec.old, e.name))
-        return [Pair(spec.old, spec.new, late)] if late else []
+        return [Pair(spec.old, spec.new, tuple(e.name for e in own))]
     uid = layout.read_config(spec.catalog.path).uid
-    pairs = []
-    for source, target, found in _location_roots(spec, uid, renumber=True):
-        tops = [source / relative for relative in found]
-        files = [p for t in tops for p in ([t] if t.is_file() else sorted(t.rglob("*")))]
-        names = [p.relative_to(source).as_posix() for p in files if p.is_file()]
-        if late := tuple(n for n in names if not covered(source, n)):
-            pairs.append(Pair(source, target, late))
-    return pairs
+    return [
+        Pair(source, target, tuple(found))
+        for source, target, found in _location_roots(spec, uid, renumber=True)
+    ]
 
 
 def _expected_hashes(catalog: Path) -> dict[str, str]:
@@ -377,6 +399,7 @@ class Moves:
         self._running: dict[str, Move] = {}
         self._threads: dict[str, threading.Thread] = {}
         self._of: dict[str, str] = {}  # running move id -> catalog id
+        self._preparing: set[str] = set()  # catalogs a move is being made ready for
 
     # What a person asks
 
@@ -495,7 +518,11 @@ class Moves:
         }
         if answer["refused"] is None:
             config = layout.read_config(spec.catalog.path)
-            found = moves.plan(pairs_of(spec, config.uid or "new"), self.journals)
+            try:
+                pairs = pairs_of(spec, config.uid or "new")
+            except OSError as exc:
+                return answer | {"refused": f"cannot read {exc.filename}: {exc.strerror}"}
+            found = moves.plan(pairs, self.journals)
             answer |= {k: found[k] for k in ("mode", "bytes", "files", "free_bytes")}
             answer["refused"] = found["refusal"] or self._busy(spec)
             if spec.new is not None and layout.local_required(spec.kind):
@@ -507,7 +534,8 @@ class Moves:
         return answer
 
     def start(self, spec: Spec) -> dict:
-        with self._lock:
+        with self._lock, self._readying(spec.catalog.id):
+            self.catalogs.get(spec.catalog.id)  # removed meanwhile: 404
             if why := self._refusal(spec):
                 raise MoveError(422, why)
             if why := self._busy(spec):
@@ -523,6 +551,14 @@ class Moves:
                 self.quiet.block(held, move.id)
             self._go(move, move.run)
         return self.get(move.id)
+
+    @contextlib.contextmanager
+    def _readying(self, catalog_id: str) -> Iterator[None]:
+        self._preparing.add(catalog_id)
+        try:
+            yield
+        finally:
+            self._preparing.discard(catalog_id)
 
     def _live(self, subject: dict) -> Path:
         if subject["kind"] == CATALOG:
@@ -602,16 +638,20 @@ class Moves:
             self.catalogs.relocate(catalog_id, old, new)
 
         def catalog_switched() -> bool:
-            found = self.catalogs.get(catalog_id).path
-            return found == new and _markers_point_at(new)
+            # The pointer alone: from here the new folder is in use, whatever else is away.
+            return self.catalogs.get(catalog_id).path == new
+
+        def catalog_confirmed() -> bool:
+            return _markers_point_at(new)
 
         def switch_location() -> None:
             layout.configure(catalog, {kind: new})
 
         def location_switched() -> bool:
+            return layout.read_config(catalog).locations.get(kind) == new
+
+        def location_confirmed() -> bool:
             config = layout.read_config(catalog)
-            if config.locations.get(kind) != new:
-                return False
             return new is None or layout._owner(config.uid, new) == catalog.resolve()
 
         # Read before the files are listed: opening a project's database can write to it.
@@ -620,6 +660,8 @@ class Moves:
         return {
             "switch": switch_catalog if whole else switch_location,
             "is_switched": catalog_switched if whole else location_switched,
+            "confirmed": catalog_confirmed if whole else location_confirmed,
+            "late": lambda: _late(self._spec_of(subject)),
             "expected_sha256": lambda source, relative: hashes.get(str(source / relative)),
             "checkpoint": self.checkpoint,
         }
@@ -642,13 +684,11 @@ class Moves:
         except Exception:
             log.exception("the move %s failed", move.id)
         finally:
-            # The move itself, or the one that followed it.
-            last = self._running.get(move.id, move)
-            half = self._half(last.status())
+            half = self._half(move.status())
             for folder in self._folders(subject):
                 if half:
                     why = "a move was interrupted: resume or discard it"
-                    self.quiet.block(folder, last.id, why)
+                    self.quiet.block(folder, move.id, why)
                 else:
                     self.quiet.release(folder)
             self._running.pop(move.id, None)
@@ -661,27 +701,8 @@ class Moves:
 
     def _run_through(self, move: Move, work: Callable[[], dict]) -> None:
         status = work()
-        if status["phase"] != "done":
-            return
-        subject = status["subject"]
-        self._follow(move, subject)
-        self._tidy(subject)
-
-    def _follow(self, move: Move, subject: dict) -> None:
-        """What was made in the old place while the move stood interrupted."""
-        spec = self._spec_of(subject)
-        if spec.old is not None and not spec.old.is_dir():
-            return
-        listed = {(str(p.source), r) for p in move.pairs for r in p.relpaths or ()}
-        pairs = _late(spec, listed)
-        if not pairs:
-            return
-        more = subject | {"follows": move.id, "stays": []}
-        follow = Move.create(
-            pairs, self.journals, kind=spec.kind, subject=more, **self._callbacks(more)
-        )
-        self._running[move.id] = follow
-        follow.run()
+        if status["phase"] == "done":
+            self._tidy(status["subject"])
 
     def _spec_of(self, subject: dict) -> Spec:
         catalog = self.catalogs.get(subject["catalog"])
@@ -773,7 +794,25 @@ class Moves:
         ]
 
     def running(self, *catalog_ids: str) -> bool:
-        return any(self._of.get(move_id) in catalog_ids for move_id in list(self._running))
+        """Whether a move of one of them runs or is being made ready."""
+        return any(c in catalog_ids for c in list(self._preparing)) or any(
+            self._of.get(move_id) in catalog_ids for move_id in list(self._running)
+        )
+
+    def unfinished_in(self, folder: Path) -> tuple[str, str] | None:
+        """(id, sentence) of the move of this catalog that is not over and not running."""
+        for journal in moves.open_moves(self.journals):
+            subject = journal.get("subject", {})
+            ends = {subject.get("catalog_path")}
+            if subject.get("kind") == CATALOG:
+                ends.add(subject.get("new"))
+            if str(folder) in ends and journal["id"] not in self._running:
+                what = "the catalog" if journal["kind"] == CATALOG else f"the {journal['kind']}"
+                return journal["id"], (
+                    f"the move of {what} to {subject['target']} is not over: resume or discard"
+                    " it in Settings first"
+                )
+        return None
 
     def _unfinished(self, move_id: str) -> dict:
         journal = self._journal(move_id)
@@ -833,7 +872,7 @@ class Moves:
             try:
                 hashed = journal["phase"] != "renaming"
                 move = Move.open(self.journals, move_id, **self._callbacks(subject, hashed))
-                done = move.discard()
+                done = move.discard(gone_ok=self._old_place_there(subject))
                 if done and subject["kind"] == CATALOG and folder.is_dir():
                     with contextlib.suppress(OSError):
                         _write_markers(folder, folder)
@@ -848,6 +887,17 @@ class Moves:
                 raise MoveError(409, why)
         return self.get(move_id)
 
+    def _old_place_there(self, subject: dict) -> bool:
+        """Whether what the move started from is connected, so that a source missing from it was
+        removed and not unplugged."""
+        if subject["kind"] == CATALOG:
+            return _is_there(Path(subject["catalog_path"]))
+        if subject["old"] is None:
+            return _is_there(Path(subject["catalog_path"]))
+        config = layout.read_config(Path(subject["catalog_path"]))
+        old = Path(subject["old"])
+        return layout._owner(config.uid, old) is not None
+
     def recover(self) -> None:
         """Before any catalog is opened: a move caught between its renames is finished or put
         back, since neither place is whole. The others wait for the person."""
@@ -859,7 +909,7 @@ class Moves:
                 callbacks = self._callbacks(subject, hashed=False)
                 move = Move.open(self.journals, journal["id"], **callbacks)
                 self._run_through(move, move.resume)
-                status = self._running.pop(move.id, move).status()
+                status = move.status()
             except Exception:
                 log.exception("the interrupted move %s cannot be taken up", journal["id"])
                 status = journal

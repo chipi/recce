@@ -37,6 +37,9 @@ _LISTED = 1000
 _COPYFILE_ACL, _COPYFILE_XATTR = 1 << 0, 1 << 2  # <copyfile.h>
 _BEFORE_SWITCH = ("planned", "copying", "verifying", "renaming", "failed")
 _AFTER_SWITCH = ("switched", "removing")
+_SIDECARS = ("-wal", "-shm", "-journal")
+# A project is one once this file is there: it arrives last and leaves last.
+_PROJECT_FILE = "recce/project.json"
 
 
 class MoveRefused(ValueError):  # noqa: N818
@@ -93,6 +96,8 @@ def durable_write(path: Path, data: bytes) -> None:
         os.fsync(out.fileno())
     os.replace(temporary, path)
     _sync_dir(path.parent)
+    # A pointer may be on another drive than the journal: old files go on its word.
+    _flush_drive(path)
 
 
 def _hash_from_disk(path: Path) -> str:
@@ -107,6 +112,38 @@ def _hash_from_disk(path: Path) -> str:
         while chunk := fh.read(_CHUNK):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _database_of(relative: str) -> str:
+    """The database a log belongs to; the path itself for any other file."""
+    suffix = next((s for s in _SIDECARS if relative.endswith(s)), "")
+    database = relative.removesuffix(suffix)
+    return database if database.endswith((".db", ".sqlite3")) else relative
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    return (
+        _is_file(_lstat(a))
+        and _is_file(_lstat(b))
+        and os.lstat(a).st_size == os.lstat(b).st_size
+        and _hash_from_disk(a) == _hash_from_disk(b)
+    )
+
+
+def _differs(database: str, members: list[tuple[Path, Path, str]]) -> bool:
+    """Whether the new place has something of its own where these would go."""
+    if any(
+        _lstat(target) is not None and not _same_bytes(source, target)
+        for source, target, _ in members
+    ):
+        return True
+    # A log left without its database must not join the one already at the new place.
+    if any(relative == database for _, _, relative in members):
+        return False
+    return any(
+        _lstat(target) is None and _lstat(target.parent / Path(database).name) is not None
+        for _, target, _ in members
+    )
 
 
 def _reads_back(path: Path, sha256: str) -> bool:
@@ -463,8 +500,12 @@ class Move:
     """One move, in the caller's thread. `status` and `cancel` may be called from another.
 
     `switch()` rewrites the caller's pointer, atomically and idempotently; `is_switched()` says
-    whether it has. `expected_sha256(source_dir, relpath)` is the hash on record, or None.
-    `checkpoint(phase, detail)` is called at every step boundary.
+    whether the pointer names the new place, and nothing else: from then on the new place is in
+    use. `confirmed()` says whether all that goes with the pointer is in place too; no old file
+    is removed until it does. `late()` is what may have been made in the old place since the
+    move began, as pairs with their paths: it is taken after the switch, never over a file that
+    differs, and a move is not done before it is. `expected_sha256(source_dir, relpath)` is the
+    hash on record, or None. `checkpoint(phase, detail)` is called at every step boundary.
     """
 
     def __init__(
@@ -476,6 +517,8 @@ class Move:
         is_switched: Callable[[], bool],
         expected_sha256: Callable[[Path, str], str | None] | None = None,
         checkpoint: Callable[[str, str], None] | None = None,
+        confirmed: Callable[[], bool] | None = None,
+        late: Callable[[], list[Pair]] | None = None,
     ) -> None:
         self.journal_dir = Path(journal_dir)
         self.id = journal["id"]
@@ -484,6 +527,9 @@ class Move:
         self._is_switched = is_switched
         self._expected = expected_sha256
         self._checkpoint = checkpoint
+        self._confirmed = confirmed
+        self._late = late
+        self._swept: set[Path] = set()  # folders the late files were in
         self._lock = threading.Lock()
         self._running = False
         self._cancel = False
@@ -717,6 +763,8 @@ class Move:
             self._set(error=None)
             if phase in _AFTER_SWITCH:
                 self._finish()
+            elif self._is_switched():
+                self._do_switch()
             elif phase == "switching":
                 self._resume_switching()
             elif phase == "renaming":
@@ -725,17 +773,21 @@ class Move:
                 self._forward(again=True)
         return self.status()
 
-    def discard(self) -> bool:
+    def discard(self, *, gone_ok: bool = False) -> bool:
         """Put things back as before the move. False once the caller's pointer is switched, or
-        when a source is not there to fall back on."""
+        when a source is not there to fall back on. With `gone_ok` the caller knows the old place
+        is connected: a source that is not there was removed, and its copies are kept."""
         with self._working():
             if not _is_open(self._journal):
                 return False
             phase = self._journal["phase"]
-            if phase in _AFTER_SWITCH or (phase == "switching" and self._is_switched()):
+            if phase in _AFTER_SWITCH or self._is_switched():
                 return False
             try:
-                self._check_disks()
+                if gone_ok:
+                    self._check_mounts()
+                else:
+                    self._check_disks()
                 if phase == "switching":
                     # A crash while undoing must not resume into the switch.
                     self._phase("renaming" if self._moving else "verifying")
@@ -1082,7 +1134,9 @@ class Move:
                 found = _lstat(path)
                 if not _is_file(found):
                     continue
-                if not backed or os.path.samestat(source, found):
+                # A copy that is no longer what was written may hold work done in it.
+                changed = path == target and not (backed and _reads_back(target, entry["sha256"]))
+                if not backed or changed or os.path.samestat(source, found):
                     self._note("strays", str(path))
                     continue
                 self._step(f"before discard {relative}")
@@ -1136,6 +1190,11 @@ class Move:
         try:
             if not self._is_switched():
                 raise MoveRefused("the new location is not the one in use; nothing was removed")
+            if self._confirmed is not None and not self._confirmed():
+                raise MoveRefused(
+                    "a folder of the catalog is not connected, or does not name its new place;"
+                    " nothing was removed"
+                )
             self._check_mounts()
             for index in sorted({i for i, _ in self._files}):
                 target = self.pairs[index].target
@@ -1148,6 +1207,7 @@ class Move:
                 self._apply_folder_modes()
                 for key in sorted(self._files):
                     self._remove_one(key)
+            self._sweep()
             self._remove_empty()
             self._list_left()
             self._phase("done", message=self._summary())
@@ -1190,6 +1250,86 @@ class Move:
             return
         self._note("kept", {"path": str(source), "why": why})
 
+    # What was made in the old place since the move began
+
+    def _sweep(self) -> None:
+        """Take it across: every file is copied and read back before any is removed, and a file
+        the new place already has differently stays where it is. Nothing here is journalled;
+        what is left in the old place says what is left to do."""
+        self._swept = set()
+        if self._late is None:
+            return
+        taken: list[tuple[Path, Path, str]] = []
+        for database, members in self._late_files():
+            if _differs(database, members):
+                for source, _, _ in members:
+                    why = "the new place has a different file of that name"
+                    self._note("kept", {"path": str(source), "why": why})
+            else:
+                taken += members
+
+        def last_of_a_project(member: tuple[Path, Path, str]) -> tuple:
+            return (member[0].as_posix().endswith(_PROJECT_FILE), str(member[0]))
+
+        for source, target, relative in sorted(taken, key=last_of_a_project):
+            if _lstat(target) is None:
+                self._bring(source, target, relative)
+        logs_first = sorted(
+            taken,
+            key=lambda m: (last_of_a_project(m)[0], _database_of(m[2]) == m[2], str(m[0])),
+        )
+        for source, target, relative in logs_first:
+            self._current = relative
+            self._step(f"before remove {relative}")
+            if _same_bytes(source, target):
+                source.unlink()
+                self._step(f"after remove {relative}")
+            else:
+                self._note("kept", {"path": str(source), "why": "it changed after it was copied"})
+
+    def _late_files(self) -> list[tuple[str, list[tuple[Path, Path, str]]]]:
+        """(database or file, [(source, target, path)]) of what is not in the manifest: a
+        database and its logs go or stay together."""
+        listed = {self.pairs[i].source / r for i, r in self._files}
+        groups: dict[tuple[Path, str], list[tuple[Path, Path, str]]] = {}
+        for pair in _resolve(self._late()):
+            dirs: list[dict] = []
+            files: list[dict] = []
+            for relative in pair.relpaths or ():
+                if _lstat(pair.source / relative) is None:
+                    continue
+                _walk(pair.source, relative, dirs, files)
+                self._swept.update(pair.source / p for p in list(Path(relative).parents)[:-1])
+            for folder in dirs:
+                self._make(pair.target / folder["rel"])
+                self._swept.add(pair.source / folder["rel"])
+            for found in files:
+                relative = found["rel"]
+                if pair.source / relative not in listed:
+                    one = (pair.source / relative, pair.target / relative, relative)
+                    groups.setdefault((pair.source, _database_of(relative)), []).append(one)
+        return [(database, members) for (_, database), members in groups.items()]
+
+    def _bring(self, source: Path, target: Path, relative: str) -> None:
+        self._current = relative
+        self._step(f"before copy {relative}")
+        part = target.with_name(target.name + PART)
+        self._make(target.parent)
+        part.unlink(missing_ok=True)
+        try:
+            digest = _copy_bytes(source, part, lambda size: None)
+            _copy_metadata(source, part)
+            if _hash_from_disk(part) != digest:
+                raise MoveRefused(f"{target} does not read back as it was written")
+            os.replace(part, target)
+        except Exception:
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
+            raise
+        _sync_dir(target.parent)
+        _flush_drive(target)
+        self._step(f"after copy {relative}")
+
     def _remove_empty(self) -> None:
         folders: set[Path] = set()
         for index, relative in [*self._dirs, *self._files]:
@@ -1198,6 +1338,7 @@ class Move:
                 folders.add(pair.source / relative)
             folders.update(pair.source / p for p in list(Path(relative).parents)[:-1])
         folders.update(p.source for p in self.pairs if p.relpaths is None)
+        folders.update(self._swept)
         for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
             self._step(f"before rmdir {folder.name}")
             with contextlib.suppress(OSError):

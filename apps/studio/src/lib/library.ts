@@ -3,7 +3,7 @@
 
 export type Flag = 'rejected' | null;
 export type FlagFilter = 'all' | 'picks' | 'rejected';
-export type Sort = 'taken' | 'name' | 'run';
+export type Sort = 'taken' | 'name' | 'run' | 'why';
 export type Filter = { run: string | null; flag: FlagFilter; attention: boolean; unplaced: boolean; q: string; sort: Sort };
 export type PhotoKey = { run_id: string; photo_id: string };
 
@@ -20,6 +20,10 @@ export type PhotoRow = PhotoKey & {
   has_depth: boolean;
   /** Whether the latest full pass placed it; null when the pass was not given it. */
   placed?: boolean | null;
+  /** Why the latest full pass did not place it, in one sentence. */
+  said?: string;
+  /** Placed by that pass with relaxed thresholds: its position is less certain. */
+  relaxed?: boolean;
   /** Why a person should look at it: a damaged file (of any of its files) before a held one. */
   attention: string | null;
   thumb: string;
@@ -76,6 +80,19 @@ export function photoQuery(f: Filter, offset = 0, limit = PAGE): string {
   return new URLSearchParams({ ...selectOf(f), offset: String(offset), limit: String(limit), sort: f.sort }).toString();
 }
 
+/** The filter after a change. The reason is a sort of the "Not placed" list alone. */
+export function nextFilter(f: Filter, change: Partial<Filter>): Filter {
+  const next = { ...f, ...change };
+  return next.sort === 'why' && !next.unplaced ? { ...next, sort: 'taken' } : next;
+}
+
+/** The longest sentence said of a photograph that was not placed (recon.photo_reason). */
+const LONGEST_SAID = 'Too little texture: a plain surface fills the frame'.length;
+
+/** The room under a cell this wide for that sentence, wrapped and never cut off: 11 px type is
+    at most 6.5 px a character, and wrapping at words can cost one line more. */
+export const saidHeight = (cell: number) => (Math.ceil(LONGEST_SAID / Math.max(1, Math.floor(cell / 6.5))) + 1) * 14;
+
 export const filtered = (f: Filter) => !!f.run || f.flag !== 'all' || f.attention || f.unplaced || !!f.q.trim();
 
 /** Held by the preview rather than damaged on disk: the milder of the two badges. */
@@ -83,7 +100,7 @@ export const heldOnly = (p: PhotoRow) => !!p.attention?.startsWith('held: ');
 
 /** A cell's badges in words, for the ones who do not see it. */
 export function describe(p: PhotoRow): string {
-  return [p.name, p.flag === 'rejected' && 'rejected', p.raw && 'RAW', p.has_depth && 'has depth', p.placed === false && 'not placed by the full pass', p.attention].filter(Boolean).join(', ');
+  return [p.name, p.flag === 'rejected' && 'rejected', p.raw && 'RAW', p.has_depth && 'has depth', p.placed === false && 'not placed by the full pass', p.said, p.relaxed && 'placed with relaxed thresholds', p.attention].filter(Boolean).join(', ');
 }
 
 // Selection. `all` is everything the filter shows, loaded or not.

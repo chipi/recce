@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, fitPhoto, textureCorners, type PassView } from '../src/lib/pass.ts';
+import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, passStanding, fitPhoto, textureCorners, type PassView } from '../src/lib/pass.ts';
 import type { Camera, Gap } from '../src/lib/api.ts';
 
 // Looking along +y from (1, 2, 3), the image's top to +z: camera-to-world, columns right, down, forward.
@@ -104,4 +104,16 @@ test('Fit in the splat goes to the chosen photograph when the pass placed it, el
   assert.equal(fitPhoto(pass(), posed, 'r/000001.jpg', 'r/last'), 'r/000001.jpg');
   assert.equal(fitPhoto(pass(), posed, 'r/p', 'r/last'), 'r/last');
   assert.equal(fitPhoto(pass(), null, null, 'r/last'), 'r/last');
+});
+
+test('the photograph panel says why the pass left one out, or how surely it placed it', () => {
+  const photographs = {
+    made_at: null, stored: 2, sent: 2, placed: 1, added: 0, removed: 0, runs: [],
+    unplaced: [{ run_id: 'r', photo_id: 'u', name: 'u', said: 'Blurred' }],
+    relaxed: [{ run_id: 'r', photo_id: 'v' }]
+  };
+  const got = pass({ photographs });
+  assert.deepEqual(passStanding(got, 'r/u'), { missed: true, said: 'Blurred', relaxed: false });
+  assert.deepEqual(passStanding(got, 'r/v'), { missed: false, said: '', relaxed: true });
+  assert.deepEqual(passStanding(null, 'r/u'), { missed: false, said: '', relaxed: false });
 });

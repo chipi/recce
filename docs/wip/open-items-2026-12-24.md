@@ -6,6 +6,16 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
 [cameras, scale, print](plan-cameras-scale-print-2026-12-24.md). Status: **open**, **doing**,
 **blocked** (with what it waits for), **asks** (waits for the owner's go).
 
+## Version 1 and what waits for version 2 (owner, 2026-12-25)
+
+Version 1 is the order below, as it stands, ending with the desktop app and with large sets of up
+to 10,000 photographs in one project. It ships as the first version people outside try. What is
+raised from here on is material for version 2 unless the owner says otherwise: it is written down
+under "For version 2" and not built now.
+
+The rule (owner, 2026-12-25): version 1 fixes what is broken and improves the capabilities that
+exist; version 2 is new capabilities.
+
 ## Order of the larger items (owner, 2026-12-25)
 
 1. TLS on the server, pinned by nodes and Studios; the storage layout. *(doing)*
@@ -22,23 +32,27 @@ none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes
    join someone's server with an invitation, set up one's own (on this machine or another), or
    go on without one; then nodes: make this machine a node, add another machine, or use the
    server's; with the macOS permissions step in the same flow. Each step can be skipped and found
-   again in Settings.
+   again in Settings. *(built and walked through on one Mac, with a throwaway server for the join
+   and pairing paths; open: the person runs the commands and install lines, the Studio starts no
+   server or node itself; "Ask now" not pressed; not seen on Linux)*
 5. Storage in Settings: paths, free space, moving, clearing abandoned uploads. *(built and tested
    on one Mac, the second disk faked; open: a real second disk and a network share, Discard and
    Confirm seen in a browser, `recon studio` card copies after a catalog move)*
 6. What the photographs alone can give: a matcher for low texture, filling blank areas, a reason
    per photograph left out.
-7. Usage records and fair shares between members; privacy on shared nodes.
-8. AI pathways: the RFC, then MCP and the endpoint features.
-9. Stereo depth cameras.
-10. The first closing review.
-11. The Studio as a desktop app (owner, 2026-12-25): an Electron shell that carries the Studio's
+7. Usage records and fair shares between members; privacy on shared nodes. *(built, tested and
+   seen in a throwaway Studio and server; open: update the server, then the nodes
+   (`datasheet/full` 14), no run on a real node yet; stages outside the OpenMVS container have no
+   sandbox)*
+8. The first closing review.
+9. The Studio as a desktop app (owner, 2026-12-25): an Electron shell that carries the Studio's
    service with its own Python, starts it and shows it in a window; install by double-click, the
    system's permissions asked in the app's name, a folder picker, a mark in the menu bar while a
    pass runs, a notice when it ends, updates; the first-run setup lives in it and can switch on a
    server and a node on this machine. Signed and notarised on macOS; a first pass of the whole
    Studio on Windows.
-12. Large sets (1,000 to 20,000 photographs), after the review.
+10. Large sets: up to 10,000 photographs in one project, after the review. The last item of
+    version 1.
 
 Set aside: a camera attached by cable.
 
@@ -204,7 +218,7 @@ project, and the whole pipeline runs with a workflow behind it.
 
 | Item | Status |
 |---|---|
-| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. TLS on the server, pinned by nodes, Studios and the installer, is built and not yet switched on for the running setup (steps below). Several servers in a Studio, its invitations and member list are built. Open: usage and fair shares; privacy on nodes |
+| A node that serves several Studios: marked shared by its owner, invited by a friend's Studio, one task at a time, wiped after each task; a rented cloud machine is the same case | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) written. Decided (owner, 2026-12-25): the open edition is built in this repository; credits, billing and a private edition are set aside. A Studio links to its own server and to others; a member may let the owner open their results. Built on the server: members, isolation between them (jobs, blobs, cache, shares, the node list), invitations (refused until the server has a certificate), removal that deletes a member's data. TLS on the server, pinned by nodes, Studios and the installer, is built and not yet switched on for the running setup (steps below). Several servers in a Studio, its invitations and member list are built. Usage, fair shares and privacy on nodes are built (item 7), not yet deployed |
 | A server hands a task only to a node whose version of that stage matches | done (tested; not yet shown on real nodes) |
 | Settings shows the Recce server the Studio is linked to, whether it answers and its nodes | done |
 
@@ -279,9 +293,9 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 
 | Item | Status |
 |---|---|
-| A matcher that holds on low texture, beside SIFT, chosen by the workflow; its licence and weights checked first | open |
-| Flat blank areas filled from an estimated depth, marked on the datasheet as estimated | open |
-| After an import or a pass: which photographs gave nothing to hold and why, in the Library | part: the not-placed list; open: the reason per photograph |
+| A matcher that holds on low texture, beside SIFT, chosen by the workflow; its licence and weights checked first | version 2 (see below); in version 1: SIFT's own settings measured and the winner kept |
+| Flat blank areas filled from an estimated depth, marked on the datasheet as estimated | version 2 (see below) |
+| After an import or a pass: which photographs gave nothing to hold and why, in the Library | built: one sentence each in the Library and the Live page, relaxed placements named; open: nodes updated to `sfm/colmap` 7, a look in a browser, the same after an import before any pass |
 | A splat in the photographs-only workflows by default, once Kitchen2's shows what it gives | open: the pass runs (`Kitchen2 photos and splat` on the X3) |
 | The dense point cloud as a product: kept, drawn on the Live page, exported as PLY | part: built for `mesh/openmvs`; open: a real OpenMVS run, the cloud of a fused (phone depth) mesh (the server forwards only its mesh), LAS, LAZ and E57 (new libraries) |
 | The splat as an extra: skipped with a warning when no node can train one, added to a finished pass with "+ Splat" | built |
@@ -295,3 +309,17 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | An MCP server in the Studio: a person's own agent reads projects, runs, datasheets, the not-placed and gap lists and the nodes, and may start a pass or an export, each tool with a declared caller like every route | open: an RFC first (what an agent may read and do, how it signs in) |
 | The reverse: the Studio calls an OpenAI-compatible endpoint the person names (a local model or a hosted one) for features such as advice on a weak reconstruction, a written summary of a datasheet, tags and a description for a project | open: in the same RFC; nothing leaves the machine unless the person names an endpoint |
 | A first few built-in features on those two paths, chosen once the RFC is settled | open |
+
+## For version 2 (owner, 2026-12-25)
+
+| Item | Status |
+|---|---|
+| A learned matcher (ALIKED with LightGlue through an ONNX runtime) beside SIFT: the installed pycolmap lists it and cannot run it ("requires ONNX support") | [the plan](plan-learned-matcher-2026-12-25.md): onnxruntime in the node package, COLMAP's published models; on 60 kitchen photographs it placed 57 in one model where SIFT made two of 36 and 15, at about 60 times SIFT's matching time on the CPU; not built in version 1 |
+| Flat blank areas filled from an estimated depth or a fitted plane, marked as estimated | not started |
+| AI pathways: an MCP server in the Studio for a person's own agent, and the Studio calling an endpoint the person names (the section above has the detail) | moved from version 1 (owner, 2026-12-25): a new capability |
+| Stereo depth cameras (OAK-D Lite, RealSense D435f) as an input and a workflow | moved from version 1 (owner, 2026-12-25): a new capability |
+| Sets above 10,000 photographs in one project | not started |
+| A server per workflow step (cameras here, the splat on a friend's machine) | not started |
+| Credits, billing and a hosted rendering service (RFC-0021 section 8, the right column) | set aside |
+| A camera attached by cable | set aside |
+

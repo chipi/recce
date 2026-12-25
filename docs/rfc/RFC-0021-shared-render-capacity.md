@@ -239,8 +239,13 @@ are the owner's decision ([LICENSING](../LICENSING.md) changes with either).
 3a. Several servers in one Studio: the list in Settings, Render nodes grouped by server, and one
    server for each workflow, whose nodes its render steps name. *Built (2026-12-25):
    [RC-TA](../adr/RC-TA.md#the-linked-servers).*
-4. Usage records (§5) and fair shares (§3).
-5. Privacy on nodes (§6).
+4. Usage records (§5) and fair shares (§3). *Built (2026-12-25):
+   [RC-TA](../adr/RC-TA.md#usage-and-the-queue). The place in line is a count of other members'
+   tasks on the node where the turn comes first, estimated from average stage times.*
+5. Privacy on nodes (§6). *Built (2026-12-25):
+   [RC-TA](../adr/RC-TA.md#members-files-on-nodes). Only the OpenMVS container has no network and
+   a read-only view of the inputs; every other stage runs as the node's own user in a limited child
+   process. A node from before this keeps members' files and is still given their tasks.*
 6. A lent node (§7), if still wanted.
 
 ## Closing evidence

@@ -39,6 +39,10 @@ UNOWNED_KEPT_S = 7 * 86400
 LINUX_MEMORY_SHARE = 0.85
 # In a task's folder, the task it is for: still there at the next start, the agent died in it.
 TASK_ID_FILE = "recce-task-id"
+# Beside the blob cache: `kept/<sha>` marks a blob a task of the node's own owner used, which
+# stays; `drop/<pid>-<task>` lists what another member's task fetched, to delete when it ends.
+KEPT_DIR = "kept"
+DROP_DIR = "drop"
 
 
 class ServerMismatchError(Exception):
@@ -159,6 +163,10 @@ class Agent:
         self.machine = machine
         self.allowed = allowed or []
         self._abandoned: dict[Path, str] = {}
+        self.kept = self.cache.parent / KEPT_DIR
+        self.drops = self.cache.parent / DROP_DIR
+        self._dropping: Path | None = None
+        self._peak = 0
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -190,8 +198,58 @@ class Agent:
             shutil.rmtree(folder, ignore_errors=True)
             del self._abandoned[folder]
 
+    def _listed(self, drop: Path) -> set[str]:
+        try:
+            return {line for line in drop.read_text().split() if is_sha256(line)}
+        except OSError:
+            return set()
+
+    def _wanted_elsewhere(self, but: Path | None) -> set[str]:
+        """What the running tasks of agents sharing this cache listed."""
+        found: set[str] = set()
+        for drop in self.drops.glob("*"):
+            owner = drop.name.partition("-")[0]
+            if drop != but and owner.isdigit() and _alive(int(owner)):
+                found |= self._listed(drop)
+        return found
+
+    def _note_inputs(self, task_id: str, shas: set[str], keep: bool) -> None:
+        """Written before anything is fetched, so that a crash leaves no file unaccounted for."""
+        self.kept.mkdir(exist_ok=True)
+        if keep:
+            for sha in shas:
+                (self.kept / sha).touch()
+            return
+        self.drops.mkdir(exist_ok=True)
+        self._dropping = self.drops / f"{os.getpid()}-{safe_name(task_id, what='a task id')}"
+        self._dropping.write_text("\n".join(sorted(shas)))
+
+    def _drop(self, drop: Path) -> None:
+        """Delete what a member's task fetched, but for what the owner's tasks share with it."""
+        for sha in self._listed(drop) - self._wanted_elsewhere(drop):
+            if not (self.kept / sha).exists():
+                (self.cache / sha).unlink(missing_ok=True)
+        drop.unlink(missing_ok=True)
+
+    def _remove_members_files(self) -> None:
+        """At start: what a member's task left when the agent died in it, and, once, everything a
+        build from before this one downloaded, which may be a member's."""
+        if not self.kept.is_dir():
+            live = self._wanted_elsewhere(None)
+            for path in self.cache.iterdir():
+                if is_sha256(path.name) and path.is_file() and path.name not in live:
+                    path.unlink(missing_ok=True)
+            self.kept.mkdir()
+        for drop in list(self.drops.glob("*")):
+            owner = drop.name.partition("-")[0]
+            # This process has no task yet: a file under its id is an earlier run's.
+            if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
+                self._drop(drop)
+
     def _remove_leftovers(self) -> None:
-        """What an agent killed in a task left behind: its task folder and half downloads."""
+        """What an agent killed in a task left behind: its task folder, half downloads and the
+        inputs of a member's task."""
+        self._remove_members_files()
         for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
             if folder.is_symlink() or not folder.is_dir():
                 continue
@@ -222,6 +280,7 @@ class Agent:
                 return
             if path.name not in held:
                 path.unlink(missing_ok=True)
+                (self.kept / path.name).unlink(missing_ok=True)
                 total -= size
 
     def offered(self) -> list[str]:
@@ -275,6 +334,8 @@ class Agent:
             "version": __version__,
             "build": installed_build(),
             "python": platform.python_version(),
+            # This build deletes what a member's task brought here (`keep` in the lease).
+            "drops_members_files": True,
         }
         if m is not None:
             report |= {"os": m.os, "arch": m.arch, "cores": m.cores, "tools": list(m.tools),
@@ -338,13 +399,14 @@ class Agent:
         )
         beat.start()
         done = f"{API}/tasks/{task['task_id']}/complete"
+        self._peak = 0
         try:
             self._check_version(task)
             self._check_memory(task)
             with external.stoppable(lost):
                 outputs = self._execute(task, lost)
             # The heartbeat goes on until the result is in, however long that takes.
-            body = {"agent_id": self.agent_id, "outputs": outputs}
+            body = {"agent_id": self.agent_id, "outputs": outputs} | self._measured()
             _retried(lambda: self.client.post(done, json=body), "complete").raise_for_status()
         except Exception as exc:
             stop.set()
@@ -357,7 +419,17 @@ class Agent:
         finally:
             stop.set()
             beat.join(timeout=5)
+            # After the result is in, or given up on.
+            if self._dropping is not None:
+                self._drop(self._dropping)
+                self._dropping = None
         return True
+
+    def _measured(self) -> dict[str, int]:
+        return {"peak_rss_bytes": self._peak} if self._peak else {}
+
+    def _note_memory(self, used: int) -> None:
+        self._peak = max(self._peak, used)
 
     def _check_version(self, task: dict) -> None:
         stage = STAGES.get(task["stage"])
@@ -385,7 +457,7 @@ class Agent:
             # The stage's own exception is a real failure; the network and the node are not.
             "retryable": elsewhere or isinstance(exc, TransferError | httpx.HTTPError),
             "not_this_node": elsewhere,
-        }
+        } | self._measured()
         for delay in (*RETRY_DELAYS, None):
             try:
                 self.client.post(f"{API}/tasks/{task_id}/fail", json=body)
@@ -422,6 +494,7 @@ class Agent:
             time_s=stage.time_limit_s,
             stop=stop,
             allowed_gb=allowed,
+            measured=self._note_memory,
         )
 
     def _execute(self, task: dict, stop: threading.Event) -> dict:
@@ -434,6 +507,8 @@ class Agent:
             folder = Path(tmp)
             (folder / TASK_ID_FILE).write_text(task["task_id"])
             wanted = _checked_inputs(task["inputs"], folder)
+            # A server from before members' tasks were told apart sends no `keep`.
+            self._note_inputs(task["task_id"], set(wanted.values()), task.get("keep", True))
             try:
                 inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
             except (httpx.HTTPError, OSError) as exc:

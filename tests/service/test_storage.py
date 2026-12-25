@@ -489,24 +489,23 @@ def test_an_interrupted_move_can_be_discarded(tmp_path, disk_b, copying, stops, 
         assert c.post(f"{API}/moves/{move}/resume").status_code == 409
 
 
-def test_what_was_captured_while_a_move_stood_is_moved_too(tmp_path, disk_b, copying, stops):
+def test_what_was_made_while_a_move_stood_is_moved_too(tmp_path, disk_b, copying, stops):
     pid, _, before, move = interrupted(tmp_path, disk_b, stops, "copying", "after copy")
     app, client = start(tmp_path)
     with client as c:
-        other, _ = captured(c, "Later")
-        later = originals(c, other)
-        body = {"kind": "capture_set", "device": "test", "manifest": HEADER}
-        run = c.post(f"{API}/projects/{pid}/runs", json=body).json()["run_id"]
-        assert upload(c, pid, run, 7).status_code == 202
-        assert c.post(f"{API}/projects/{pid}/runs/{run}/end").status_code == 200
-        more = originals(c, pid)
-        assert len(more) == len(before) + 1
+        # A run cannot be started now; a project can, and files can still appear in one.
+        other = c.post(f"{API}/projects", json={"name": "Later"}).json()["id"]
+        for name in ("Room", "Later"):
+            images = tmp_path / "projects" / name / "runs" / "late" / "images"
+            images.mkdir(parents=True)
+            (images / "000007.png").write_bytes(name.encode())
         done = finished(c, app, c.post(f"{API}/moves/{move}/resume").json())
         assert done["phase"] == "done", done
         assert storage(c)["move"] is None
-        assert originals(c, pid) == more and originals(c, other) == later
+        assert originals(c, pid) == before | {"runs/late/images/000007.png": b"Room"}
+        assert originals(c, other) == {"runs/late/images/000007.png": b"Later"}
         assert files(tmp_path / "projects", "/images/") == []
-        assert len(files(disk_b, "/images/")) == 7
+        assert len(files(disk_b, "/images/")) == 5
 
 
 def test_a_live_log_in_the_new_place_is_not_taken_for_a_stale_one(tmp_path, disk_b, copying, stops):

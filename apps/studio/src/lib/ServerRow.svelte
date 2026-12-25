@@ -51,6 +51,7 @@
     <p class="mono path">{connectionWords(s)}</p>
     {#if s.error}<p class="err">{s.error}</p>{/if}
     {#if s.warning}<p class="warn">{s.warning}</p>{/if}
+    {#if s.role === 'member'}<p class="note">Whoever runs the server or a node can read what is processed on their machines.</p>{/if}
     {#if can.allowOwner && s.reachable && s.allows_owner_access !== undefined}
       <div class="allow">
         <span>Let the owner open my results</span>

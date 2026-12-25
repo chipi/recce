@@ -3,24 +3,17 @@ contents, small pictures of the photographs there, and what macOS asks about the
 
 from __future__ import annotations
 
-import json
-import logging
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from recon.project.store import atomic_write
+from recon.service import first_run
 from recon.service.browse import PROTECTED, NotAPlaceError, Places, Thumbnails
 from recon.service.importing import IMPORT_SUFFIXES
 
-log = logging.getLogger("recon.service")
-
-# Kept in the Studio's home, not in a browser: the question is this computer's, asked once.
-FIRST_RUN = "first_run.json"
 # How long one prompt may wait for its answer before the next folder is tried.
 ANSWER_WAIT_S = 30.0
 
@@ -29,7 +22,7 @@ class PermissionsBody(BaseModel):
     skip: bool = False
 
 
-def _local(request: Request) -> bool:
+def is_local(request: Request) -> bool:
     """Whether the browser is on the Studio's own computer."""
     host = request.client.host if request.client else ""
     return host == "::1" or host.removeprefix("::ffff:").startswith("127.")
@@ -37,7 +30,7 @@ def _local(request: Request) -> bool:
 
 def _due(places: Places, home: Path, request: Request) -> bool:
     """Whether the first-run question still waits for its answer."""
-    return places.mac and _local(request) and not (home / FIRST_RUN).is_file()
+    return places.mac and is_local(request) and not first_run.permissions_asked(home)
 
 
 def _touch(folder: Path) -> str:
@@ -65,14 +58,6 @@ def _ask(places: Places) -> list[dict]:
     return answers
 
 
-def _asked(home: Path) -> None:
-    said = {"asked_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    try:
-        atomic_write(home / FIRST_RUN, json.dumps(said).encode())
-    except OSError:
-        log.warning("could not record that the permissions were asked", exc_info=True)
-
-
 def _place(places: Places, root: str, rel: str) -> Path:
     try:
         return places.resolve(root, rel)[1]
@@ -89,7 +74,7 @@ def _permission_routes(router: APIRouter, places: Places, home: Path, owner: lis
     def ask_permissions(body: PermissionsBody | None = None) -> dict:
         skip = not places.mac or (body is not None and body.skip)
         answers = [] if skip else _ask(places)
-        _asked(home)
+        first_run.record_asked(home, put_off=places.mac and skip)
         return {"places": answers}
 
 
@@ -100,7 +85,7 @@ def add_routes(router: APIRouter, places: Places, home: Path, owner: list) -> No
     def import_places(request: Request) -> dict:
         # Until the person has answered, no volume is opened: its question would come unasked.
         due = _due(places, home, request)
-        return {"local": _local(request), "ask": due, "places": places.places(names_only=due)}
+        return {"local": is_local(request), "ask": due, "places": places.places(names_only=due)}
 
     @router.get("/import/browse", dependencies=owner)
     def import_browse(root: str, rel: str = "") -> dict:

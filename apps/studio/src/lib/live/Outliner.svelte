@@ -136,9 +136,12 @@
     <ul class="held">
       {#each res.unplaced as h (heldKey(h))}
         <li>
-          <span class="mono">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span>
+          <span class="mono name">{h.run_id ? `${h.run_id} · ` : ''}{h.photo_id}</span>
           {#if h.reason}<span class="faint" title={h.detail}>{h.reason.replaceAll('_', ' ')}</span>
-          {:else if h.name && h.name !== h.photo_id}<span class="faint name">{h.name}</span>{/if}
+          {:else}
+            {#if h.name && h.name !== h.photo_id}<span class="faint name">{h.name}</span>{/if}
+            {#if h.said}<span class="name">{h.said}</span>{/if}
+          {/if}
         </li>
       {/each}
     </ul>

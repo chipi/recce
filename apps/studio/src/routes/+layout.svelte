@@ -23,6 +23,8 @@
   import FlowArrow from 'phosphor-svelte/lib/FlowArrowIcon';
   import Notifications from '#lib/Notifications.svelte';
   import FirstRun from '#lib/FirstRun.svelte';
+  import Setup from '#lib/setup/Setup.svelte';
+  import { checkSetup, runSetupAgain, setup } from '#lib/setup.svelte.ts';
   import CatalogMenu from '#lib/CatalogMenu.svelte';
   import { catalogs, followCatalogs, loadCatalogs } from '#lib/catalogs.svelte.ts';
   import MovingNotice from '#lib/MovingNotice.svelte';
@@ -55,7 +57,8 @@
     { id: 'workflows', label: 'Open workflows', run: () => goto('/workflows') },
     { id: 'settings', label: 'Open settings', run: () => goto('/settings') },
     { id: 'theme', label: 'Switch to the other theme', hint: 'light, dark', run: () => setTheme(prefs.theme === 'dark' ? 'light' : 'dark') },
-    { id: 'token', label: 'Set the Studio token', run: () => openToken() }
+    { id: 'token', label: 'Set the Studio token', run: () => openToken() },
+    { id: 'setup', label: 'Run the setup again', run: () => void runSetupAgain() }
   ];
   const commands = $derived([...frame.commands, ...globalCommands]);
   const shown = $derived(
@@ -74,6 +77,7 @@
   function runCommand(c: Command | undefined) {
     if (!c) return;
     paletteOpen = false;
+    setup.open = false;
     c.run();
   }
   function openToken() {
@@ -84,11 +88,23 @@
   // The open catalog changed, here or elsewhere: a project page shows a project that is no longer there.
   let seenCatalog = '';
   $effect(() => {
+    // The setup opens another catalog itself: the page behind it is looked at when it closes.
+    if (setup.open) return;
     const open = catalogs.view?.open ?? '';
     const was = seenCatalog;
     seenCatalog = open;
     if (was && open && was !== open && page.url.pathname.startsWith('/projects/')) void goto('/');
   });
+
+  // Asked once a token is there. A link followed while the setup is up closes it.
+  $effect(() => {
+    if (auth.token) untrack(() => void checkSetup());
+  });
+  $effect(() => {
+    void path;
+    untrack(() => (setup.open = false));
+  });
+  const flow = $derived(setup.open && !!setup.view && !auth.refused);
 
   $effect(() => {
     if (auth.prompt) draft = auth.token;
@@ -146,7 +162,10 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="shell">
+<div class={['shell', flow && 'flow']}>
+  {#if flow}
+  <main><Setup /></main>
+  {:else}
   <header class="top" {@attach fitted}>
     <a class="brand" href="/" aria-label="Recce Studio, projects"><i></i><span>Recce</span></a>
     {#if frame.crumbs.length}<CatalogMenu />{/if}
@@ -235,7 +254,8 @@
     </div>
   </header>
   <main>{#if closed && move}<MovingNotice {move} />{:else}{@render children()}{/if}</main>
-  <FirstRun />
+  {#if setup.checked}<FirstRun />{/if}
+  {/if}
   {#if catalogs.refused}
     <Banner floating ondismiss={() => (catalogs.refused = '')}>{catalogs.refused}</Banner>
   {/if}
@@ -263,6 +283,7 @@
 
 <style>
   .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+  .shell.flow { grid-template-rows: minmax(0, 1fr); }
   main { min-height: 0; overflow: auto; }
   .top {
     display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); padding: 0 var(--sp-4); min-width: 0; min-height: 48px;

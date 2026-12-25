@@ -193,6 +193,11 @@ def test_the_stage_brings_home_its_cameras_in_the_models_final_frame(tmp_path):
     c_names = [{**c, "name": f"{int(c['photo_id'][:6]) - 1:06d}.jpg"} for c in cameras]
     errors = _reprojection_errors(tmp_path / "out" / "model" / "undistorted" / "sparse", c_names)
     assert len(errors) > 1000
+    stats = json.loads(out["sfm_stats"].read_text())
+    assert stats["relaxed"] == []
+    assert len(stats["measures"]) == 10
+    one = stats["measures"]["run-1/000001.jpg"]
+    assert one["keypoints"] > 100 and one["textured_share"] > 0 and one["sharpness"] > 0
     print(f"reprojection px: median {np.median(errors):.3f}, p95 {np.percentile(errors, 95):.3f}")
     assert np.median(errors) < 1.0 and np.percentile(errors, 95) < 2.0
     points = np.array(doc["points"])
@@ -216,3 +221,69 @@ def test_the_cameras_of_a_model_at_known_poses_are_in_the_poses_frame(tmp_path):
         got = by_name[s.name]
         assert np.linalg.norm(np.array(got["position"]) + s.rotation.T @ s.translation) < 0.05
         assert np.allclose(np.array(got["rotation"]), s.rotation.T, atol=0.02)
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory):
+    """A model of eight photographs, with its database and images."""
+    tmp = tmp_path_factory.mktemp("relaxed")
+    images = [sc.write_jpeg(tmp / f"in{i}.jpg", sc.render(sc.arc_centre(az)))
+              for i, az in enumerate(range(0, 80, 10))]  # fmt: skip
+    sfm.build_from_images(images, tmp / "model", features=2000)
+    return tmp / "model"
+
+
+def _without(model: Path, name: str):
+    """(the model as it was, the same without the photograph `name`)."""
+    import pycolmap
+
+    full, first = (pycolmap.Reconstruction(model / "sparse" / "0") for _ in range(2))
+    (gone,) = [
+        first.image(i).frame_id for i in first.reg_image_ids() if first.image(i).name == name
+    ]
+    first.deregister_frame(gone)
+    return full, first
+
+
+@pytest.mark.parametrize("shifted", [False, True])
+def test_a_photograph_joins_a_relaxed_round_only_if_its_own_fit_holds(
+    whole, tmp_path, monkeypatch, shifted
+):
+    import pycolmap
+
+    full, first = _without(whole, "000007.jpg")
+    if shifted:
+        image = next(i for i in full.reg_image_ids() if full.image(i).name == "000007.jpg")
+        frame = full.frame(full.image(image).frame_id)
+        pose = frame.rig_from_world
+        frame.rig_from_world = pycolmap.Rigid3d(
+            pose.rotation, pose.translation + np.array([0.05, 0, 0])
+        )
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **kw: {0: full})
+    # The whole model's mean is not what is under test here.
+    monkeypatch.setattr(sfm, "RELAXED_WORSE_PX", 100.0)
+    rec, relaxed, refused = sfm._extend(first, whole / "database.db", whole / "images", tmp_path, 1)
+    if shifted:
+        assert (relaxed, refused) == (set(), {"000007.jpg"})
+        assert rec is first
+    else:
+        assert (relaxed, refused) == ({"000007.jpg"}, set())
+        assert rec.num_reg_images() == 8
+
+
+def test_a_photograph_with_too_few_points_of_its_own_is_refused(whole):
+    import pycolmap
+
+    rec = pycolmap.Reconstruction(whole / "sparse" / "0")
+    image = next(i for i in rec.reg_image_ids() if rec.image(i).name == "000000.jpg")
+    seen = [i for i, p in enumerate(rec.image(image).points2D) if p.has_point3D()]
+    for i in seen[sfm.RELAXED_MIN_INLIERS - 1 :]:
+        if rec.image(image).points2D[i].has_point3D():
+            rec.delete_observation(image, i)
+    assert sfm._unreliable(rec, {"000000.jpg"}, 100.0) == {"000000.jpg"}
+    assert rec.num_reg_images() == 7
+
+
+def test_a_refused_photograph_is_said_to_be_not_positioned_reliably():
+    found = sfm.placement(["a", "b"], {"a"}, [], {"b": 500}, {"b": {"a": 200}}, refused={"b"})
+    assert found == [{"name": "b", "why": "not positioned reliably", "best_inliers": 200}]

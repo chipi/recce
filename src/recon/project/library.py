@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from recon import develop
+from recon import develop, photo_reason
 from recon.project import imported, inventory, placement
 from recon.project.layout import LocationError, kind_of
 from recon.project.store import Project, atomic_write, flush
@@ -35,6 +35,8 @@ SORTS = {
     "taken": "coalesce(p.taken, '') = '', p.taken, r.rowid, p.idx",
     "name": "fold(p.name), r.rowid, p.idx",
     "run": "r.rowid, p.idx",
+    # By what is said of those not placed, the fewest matches first; the rest after them.
+    "why": "pl.cause is null, pl.cause, pl.best, r.rowid, p.idx",
 }
 
 _RAW = tuple(sorted(s.removeprefix(".") for s in develop.RAW_SUFFIXES))
@@ -104,6 +106,7 @@ def _prepare(
     conn: sqlite3.Connection,
     held: dict[tuple[str, str], str],
     placed: dict[tuple[str, str], bool],
+    said: dict[tuple[str, str], dict] | None = None,
 ) -> None:
     """What the preview holds and the last full pass placed, which the catalog does not record,
     joinable for one connection."""
@@ -116,12 +119,15 @@ def _prepare(
         [(run, photo, reason) for (run, photo), reason in held.items()],
     )
     conn.execute(
-        "create temp table placed (run text, photo text, placed int, primary key (run, photo))"
+        "create temp table placed (run text, photo text, placed int, cause int, best int,"
+        " primary key (run, photo))"
     )
-    conn.executemany(
-        "insert into temp.placed values (?, ?, ?)",
-        [(run, photo, int(found)) for (run, photo), found in placed.items()],
-    )
+    rows = []
+    for key, found in placed.items():
+        told = (said or {}).get(key)
+        cause = None if told is None else photo_reason.CAUSES.index(told["cause"])
+        rows.append((*key, int(found), cause, None if told is None else told["best_inliers"]))
+    conn.executemany("insert into temp.placed values (?, ?, ?, ?, ?)", rows)
 
 
 def _where(filters: dict) -> tuple[str, list]:
@@ -199,6 +205,14 @@ def _filtered(conn: sqlite3.Connection, filters: dict) -> dict:
     return {"all": r[0], "rejected": r[1], "picks": r[2], "attention": r[3]}
 
 
+def _told(row: dict, account: tuple[dict, frozenset]) -> dict:
+    """`row` with why the last full pass did not place it, or that it placed it less surely."""
+    said, relaxed = account
+    key = (row["run_id"], row["photo_id"])
+    told = {k: v for k, v in said.get(key, {}).items() if k != "cause"}
+    return row | told | ({"relaxed": True} if key in relaxed else {})
+
+
 def _label(device: str | None, header: str | None, started_at: str) -> str:
     if device != "import":
         return device or "Capture"
@@ -220,8 +234,9 @@ def listing(
 ) -> dict:
     where, args = _where(filters)
     placed = placement.placed(project)
+    account = placement.account(project)
     with project.db() as conn:
-        _prepare(conn, held, placed)
+        _prepare(conn, held, placed, account[0])
         total = conn.execute(f"select count(*) {_FROM}{where}", args).fetchone()[0]
         photos = conn.execute(
             f"{_SELECT} {_FROM}{where} order by {SORTS[sort]} limit ? offset ?",
@@ -254,7 +269,7 @@ def listing(
             }
             for r in runs
         ],
-        "photos": [_row(r) for r in photos],
+        "photos": [_told(_row(r), account) for r in photos],
     }
 
 
@@ -270,7 +285,7 @@ def one(project: Project, run_id: str, photo_id: str, held: dict) -> dict:
             raise UnknownPhotoError(f"no photograph {photo_id} in {run_id}")
         items = [i for i in inventory.items(conn, ("run", "import"), run_id) if i["id"] == photo_id]
     return {
-        "row": _row(found),
+        "row": _told(_row(found), placement.account(project)),
         "file": str(json.loads(found["record"]).get("file", "")),
         "inventory": items,
     }

@@ -10,6 +10,9 @@
   import CatalogSettings from '#lib/CatalogSettings.svelte';
   import ServerSettings from '#lib/ServerSettings.svelte';
   import { catalogs } from '#lib/catalogs.svelte.ts';
+  import { runSetupAgain, setup } from '#lib/setup.svelte.ts';
+  import Icon from '#lib/Icon.svelte';
+  import ListChecks from 'phosphor-svelte/lib/ListChecksIcon';
 
   let health = $state<{ ok: boolean; version: string } | null>(null);
   let healthError = $state('');
@@ -42,6 +45,9 @@
     ? 'Catalogs and the server link belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
     : 'Kept in this browser only; another browser or computer starts from the defaults.'}
 >
+  {#snippet actions()}
+    {#if setup.view}<button class="btn" onclick={runSetupAgain}><Icon of={ListChecks} />Run the setup again</button>{/if}
+  {/snippet}
   {#if catalogs.view}<CatalogSettings />{/if}
   <ServerSettings />
   <div class="grid">

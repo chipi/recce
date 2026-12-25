@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.6 · 2026-12-25
+> Status · v0.7 · 2026-12-25
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -24,6 +24,7 @@ model" card.
 | Anchor | Surface | Route or place | Status |
 |---|---|---|---|
 | §surfaces/projects | Projects | `/` | Built |
+| §surfaces/setup | [The setup after the first start](#the-setup-after-the-first-start) | Over any page; "Run the setup again" in Settings and the command palette | Built |
 | §surfaces/pairing | Pair a phone | `/pairing` | Built: a QR code, or a code and address |
 | §surfaces/live | Live view | `/projects/{id}` | Built |
 | §surfaces/report | Report | `/projects/{id}/report` | Built, partial |
@@ -144,7 +145,9 @@ the size held, and one action: **Change...**, **Confirm it is this catalog...** 
 **Change...** opens one dialog: the folder picker (the places of "Add photographs", a new folder
 when wanted), the check in a sentence or the refusal, **Move**, then the phase in words, files,
 bytes, the current file and the time left, with **Cancel** until the switch. After an interruption
-it offers **Resume** and, while the old place is in use, **Discard**. Done, it names what was kept
+it offers **Resume** and, while the old place is in use, **Discard**; until
+one of the two, deleting, importing and capturing in that catalog are refused with a sentence that
+names the move. Done, it names what was kept
 or damaged.
 
 While the open catalog moves, Projects and project pages say so. The catalog's menu marks it
@@ -171,6 +174,24 @@ whole, at every width from 390 px. A name is as long as a person made it, so the
 chips leave from the end; then the palette button loses its word, the tabs theirs (each keeps its
 name for assistive technology and its tooltip), and "Projects" becomes its icon; then the tabs and
 chips move to a second row, and at the last the name takes a row of its own and wraps.
+
+## The setup after the first start
+
+A full page with a rail of steps (§surfaces/setup), shown once to a Studio that has not been used.
+It stands over the address the person opened, which shows when the setup closes. "Skip all" closes
+it ("Close" on a second run), every step has "Skip this step", and nothing in it is required. The
+rail marks each step done, skipped or not yet by an icon with its words, and wraps above the step
+on a narrow window.
+
+| Step | What it offers |
+|---|---|
+| Catalog | The open catalog's folder, disk and free room. "Keep it here"; while it holds no project, "Choose another folder…", which creates a catalog there and opens it |
+| Permissions | Only on a Mac with the browser on the Studio's computer: the question of §surfaces/import |
+| Rendering | One segmented bar: "Join someone's server" (the invitation line), "Run your own" ("On this computer": two commands to copy; "On another machine": its address, then the install line; both end in address, pairing code and pin) and "Not now", which says what works without a server |
+| Render nodes | Once a server is linked. An owner sees its nodes, live, and "This computer", "Another machine" or "Later", with the install line to copy; a member is told the nodes are the owner's |
+| Phone | The pairing QR code and who has paired |
+
+The summary lists each step as done, skipped or not yet, with the place that changes it.
 
 ## Navigation
 
@@ -247,6 +268,7 @@ hint goes in the control's title, not in a sentence beside it.
 | Theme | Browser `localStorage` | `recce.studio.theme` |
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
 | The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |
+| What of the first setup is done or skipped | The Studio's home, `first_run.json` | |
 | The phone's Studio token | The phone's Keychain | |
 | The Library's view: thumbnail size (`size`), names shown (`names`), the key hint (`hint`) | Browser `localStorage` | `recce.studio.library` |
 | A project's content | The project folder and its catalog | RC-03 §3 |
@@ -286,6 +308,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.7, 2026-12-25.** The setup after the first start.
 - **v0.6, 2026-12-25.** Several linked servers: Settings, Render nodes and the workflow editor;
   invitations and members; no server address is typed on a project's pages.
 - **v0.5, 2026-12-25.** The Measure tool, its key and its two sections; export at true size; what a

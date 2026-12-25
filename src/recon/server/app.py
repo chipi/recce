@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
@@ -33,6 +33,7 @@ from ..share.bundle import SHARE_ID_BYTES, BundleError, unpack_bundle
 from ..stages import STAGES, ParamError, check_job_params
 from ..tlspin import TlsIdentity, cert_file_pin
 from .access import Guard, caller, declare
+from .accounting import DIMENSIONS, month_start
 from .config import ServerConfig
 from .coordinator import (
     DENSE_PRODUCTS,
@@ -56,6 +57,8 @@ _MAX_PAIR_FAILURES = 5
 _SHARE_ID = re.compile(f"[0-9a-f]{{{SHARE_ID_BYTES * 2}}}")
 MIN_SHARE_PASSWORD_CHARS = 8
 MAX_SHARE_LIFETIME_S = 365 * 86400
+_MAX_BYTES = 2**60
+_CLOCK_TIME = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
 
 class PairingStartBody(BaseModel):
@@ -107,12 +110,17 @@ class OutputBody(BaseModel):
     bytes: int
 
 
-class CompleteBody(HolderBody):
+class MeasuredBody(HolderBody):
+    # The stage's peak resident memory, where the node measured it (an older one says nothing).
+    peak_rss_bytes: int | None = Field(default=None, ge=0, le=_MAX_BYTES)
+
+
+class CompleteBody(MeasuredBody):
     # The plain hash is what a node of one version behind sends.
     outputs: dict[str, str | OutputBody]
 
 
-class FailBody(HolderBody):
+class FailBody(MeasuredBody):
     error: str
     retryable: bool = False
     # The node would not start it (over its own limit): another node's, and no attempt spent.
@@ -141,10 +149,37 @@ class MemberSettingsBody(BaseModel):
     allows_owner_access: StrictBool
 
 
+class MemberLimitsBody(BaseModel):
+    weight: float | None = Field(default=None, ge=0.1, le=100, allow_inf_nan=False)
+    max_running_jobs: int | None = Field(default=None, ge=1, le=1000)
+
+
+class OwnerHoursBody(BaseModel):
+    # The server's local time.
+    start: str = Field(alias="from", pattern=_CLOCK_TIME)
+    to: str = Field(pattern=_CLOCK_TIME)
+
+
+class QueueSettingsBody(BaseModel):
+    window_hours: float = Field(ge=1, le=720, allow_inf_nan=False)
+    owner_hours: OwnerHoursBody | None
+
+
 def _iso(ts: float | None) -> str | None:
     if ts is None:
         return None
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _instant(text: str | None, what: str) -> float | None:
+    """A date or a date and time, taken as UTC where it names no offset."""
+    if not text:
+        return None
+    try:
+        found = datetime.fromisoformat(text)
+        return (found if found.tzinfo else found.replace(tzinfo=UTC)).timestamp()
+    except (ValueError, OverflowError):
+        raise HTTPException(422, f"{what} is a date (YYYY-MM-DD) or a date and time") from None
 
 
 def _hash_token(token: str) -> str:
@@ -461,6 +496,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     )
     pin = _server_pin(cfg)
     scheme = "https" if pin else "http"
+    coord.identity = {
+        "name": cfg.server_name,
+        "pin": pin.removeprefix("sha256/")[:12] if pin else None,
+    }
     coord.grant_stored_once(store.hashes)
     wrong_codes = FailureLimit(clock)
     pairing: dict[str, Any] = {"code": None, "role": "node", "expires": 0.0, "failures": 0}
@@ -499,7 +538,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
-            "features": ["members", "logins"],
+            "features": ["members", "logins", "usage"],
             "scheme": scheme,
             "fingerprint": pin,
         }
@@ -698,7 +737,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if not opened(request, job_member(request, job_id)):
             summary = coord.job_summaries(job_id=job_id)[0]
             return summary | {"created_at": _iso(summary["created_at"])}
-        return coord.job(job_id, items)
+        return coord.job(job_id, items, viewer=request.state.member_id)
 
     @app.post(f"{base}/jobs/{{job_id}}/cancel")
     @caller("studio")
@@ -732,7 +771,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         listed = coord.nodes(only)
         live = [n for n in listed if n["state"] in ("idle", "busy")]
         offered = sorted({s for n in live for s in set(n["stages"]) - set(n["behind"])})
-        return {"nodes": listed, "queue": coord.queue(only), "offered_stages": offered,
+        queued = coord.queue(only, viewer=request.state.member_id)
+        return {"nodes": listed, "queue": queued, "offered_stages": offered,
                 "live_s": coord.LIVE_S}  # fmt: skip
 
     @app.post(f"{base}/nodes/{{node_id}}/pause")
@@ -810,7 +850,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(400, f"output blobs not uploaded: {absent}")
         if wrong := sorted(n for n, size in sizes.items() if size != store.size(outputs[n])):
             raise HTTPException(422, f"the blobs held are not the size declared for {wrong}")
-        _lease_op(lambda: coord.complete(task_id, outputs, body.agent_id, owner))
+        peak = body.peak_rss_bytes
+        _lease_op(lambda: coord.complete(task_id, outputs, body.agent_id, owner, peak))
         if len(sizes) == len(outputs):
             return {"ok": True}
         return {
@@ -826,7 +867,14 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         sha = request.state.token_sha
         _lease_op(
             lambda: coord.fail(
-                task_id, error, body.agent_id, owner, body.retryable, sha, body.not_this_node
+                task_id,
+                error,
+                body.agent_id,
+                owner,
+                body.retryable,
+                sha,
+                body.not_this_node,
+                body.peak_rss_bytes,
             )
         )
         return {"ok": True}
@@ -1005,7 +1053,22 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @caller("admin")
     def list_members() -> list[dict]:
         counts = coord.login_counts()
-        return [shown(m) | {"logins": counts.get(m["member_id"], 0)} for m in coord.members()]
+        month = coord.usage(since=month_start(clock()))["rows"]
+        used = {r.pop("member_id"): r for r in month}
+        nothing = coord.usage(since=clock(), until=clock())["totals"]
+        out = []
+        for m in coord.members():
+            mine = used.get(m["member_id"], nothing)
+            out.append(
+                shown(m)
+                | {
+                    "logins": counts.get(m["member_id"], 0),
+                    "weight": m["weight"],
+                    "max_running_jobs": m["max_running_jobs"],
+                    "usage_month": {k: v for k, v in mine.items() if k != "member"},
+                }
+            )
+        return out
 
     @app.get(f"{base}/members/me")
     @caller("studio")
@@ -1031,6 +1094,50 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         if member_id == OWNER:
             raise HTTPException(409, "the server's owner cannot be removed")
         return end_member(member_id, confirm)
+
+    @app.patch(f"{base}/members/{{member_id}}")
+    @caller("admin")
+    def set_member_limits(member_id: str, body: MemberLimitsBody) -> dict:
+        changes = body.model_dump(exclude_unset=True)
+        if "weight" in changes and changes["weight"] is None:
+            raise HTTPException(422, "a weight is a number from 0.1 to 100")
+        if not coord.set_member_limits(member_id, changes):
+            raise HTTPException(404, "no such member")
+        member = coord.member(member_id)
+        return shown(member) | {k: member[k] for k in ("weight", "max_running_jobs")}
+
+    # Usage and the queue (RFC-0021 sections 3 and 5)
+
+    @app.get(f"{base}/usage")
+    @caller("studio")
+    def usage(
+        request: Request,
+        since: str | None = Query(None, alias="from"),
+        to: str | None = None,
+        by: str = "member",
+    ) -> dict:
+        dimensions = tuple(by.split(","))
+        if unknown := [d for d in dimensions if d not in DIMENSIONS]:
+            raise HTTPException(422, f"by is one or more of {', '.join(DIMENSIONS)}: {unknown}")
+        only = None if request.state.admin else request.state.member_id
+        found = coord.usage(_instant(since, "from"), _instant(to, "to"), dimensions, only)
+        return {"from": since, "to": to, "by": by} | found
+
+    @app.get(f"{base}/settings/queue")
+    @caller("admin")
+    def queue_settings() -> dict:
+        return coord.queue_settings()
+
+    @app.put(f"{base}/settings/queue")
+    @caller("admin")
+    def set_queue_settings(body: QueueSettingsBody) -> dict:
+        hours = body.owner_hours
+        if hours and hours.start == hours.to:
+            raise HTTPException(422, "the owner's hours start and end at the same time")
+        coord.set_queue_settings(
+            body.window_hours, {"from": hours.start, "to": hours.to} if hours else None
+        )
+        return coord.queue_settings()
 
     # Logins: the tokens of the owner's Studios and of the nodes, named by an id that is no part of
     # them. The `local` pair is for `recon server logins` on the server's own machine.

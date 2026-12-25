@@ -37,20 +37,27 @@ def cameras_of(placed: int):
 class Warned(FakeServer):
     """A server whose finished job says what is short of its purpose, and names what it was sent."""
 
+    def told(self, listed: list[dict]) -> dict:
+        return {}
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("jobs/sj-1") and self.jobs:
             sent = self.jobs[0]["inputs"]["working_images"]
             listed = [{"run_id": s["run_id"], "photo_id": s["photo_id"]} for s in sent]
             share = 1 / len(sent)
-            self.sheet = DATASHEET | {
-                "inputs": {"photos": listed, "omitted": []},
-                "registration": {
-                    "photos": len(sent),
-                    "registered": 1,
-                    "share": share,
-                    "pieces": 2,
-                },
-            }
+            self.sheet = (
+                DATASHEET
+                | {
+                    "inputs": {"photos": listed, "omitted": []},
+                    "registration": {
+                        "photos": len(sent),
+                        "registered": 1,
+                        "share": share,
+                        "pieces": 2,
+                    },
+                }
+                | self.told(listed)
+            )
         answer = super().handle(request)
         if not request.url.path.endswith("jobs/sj-1") or answer.json().get("state") != "done":
             return answer
@@ -150,3 +157,58 @@ def test_a_catalog_made_before_keeps_its_jobs(tmp_path, client, pid):
     job = project.create_job("full_pass", "http://recce.test:9000")
     assert project.job(job)["warnings"] == []
     assert project.jobs()[0]["warnings"] == []
+
+
+class Explained(Warned):
+    """A pass whose datasheet measures its photographs, says why two were left out and names one
+    placed with relaxed thresholds."""
+
+    def told(self, listed: list[dict]) -> dict:
+        keys = [f"{s['run_id']}/{s['photo_id']}" for s in listed]
+        sharp = {"sharpness": 200.0, "textured_share": 0.2}
+        return {
+            "sfm": {
+                "measures": {
+                    keys[0]: sharp,
+                    keys[1]: sharp,
+                    keys[2]: sharp | {"textured_share": 0.01},
+                },
+                "unplaced": [
+                    {"photo": keys[1], "why": "too few matches", "best_inliers": 4},
+                    {"photo": keys[2], "why": "too few matches", "best_inliers": 2},
+                ],
+                "relaxed": [keys[0]],
+            }
+        }
+
+
+@pytest.mark.parametrize("fake", [Explained()], ids=["explained"])
+def test_the_unplaced_say_why_and_sort_by_it(client, pid, fake):
+    fake.cameras = cameras_of(1)
+    wait_for(client, pid, start(client, pid))
+    left = photos(client, pid, status="unplaced", sort="why")["photos"]
+    assert [(p["said"], p["why"], p["best_inliers"]) for p in left] == [
+        ("Too little texture: a plain surface fills the frame", "too few matches", 2),
+        ("Too few matches with the others (best: 4)", "too few matches", 4),
+    ]
+    first = photos(client, pid)["photos"][0]
+    assert first["relaxed"] is True and "said" not in first
+    detail = client.get(f"{API}/projects/{pid}/photos/{first['run_id']}/{first['photo_id']}")
+    assert detail.json()["relaxed"] is True
+    got = client.get(f"{API}/projects/{pid}/full-pass/cameras").json()["photographs"]
+    assert [u["said"] for u in got["unplaced"]] == [
+        "Too few matches with the others (best: 4)",
+        "Too little texture: a plain surface fills the frame",
+    ]
+    assert got["relaxed"] == [{"run_id": first["run_id"], "photo_id": first["photo_id"]}]
+
+
+def test_a_datasheet_from_before_names_the_unplaced_without_a_reason(client, pid):
+    wait_for(client, pid, start(client, pid))
+    left = photos(client, pid, status="unplaced", sort="why")["photos"]
+    assert len(left) == 2 and not any("said" in p or "why" in p for p in left)
+    got = client.get(f"{API}/projects/{pid}/full-pass/cameras").json()["photographs"]
+    assert (
+        got["relaxed"] == []
+        and [set(u) for u in got["unplaced"]] == [{"run_id", "photo_id", "name"}] * 2
+    )

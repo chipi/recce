@@ -223,7 +223,8 @@ def test_a_schema_5_database_gets_ids_and_is_backed_up_first(tmp_path, clock):
     again = create_app(cfg, clock)
     assert {x["login_id"] for x in _logins(_client(again, "studio-dev")).values()} == ids
     db = sqlite3.connect(cfg.root / "server.sqlite")
-    assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone() == ("6",)
+    stored = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+    assert stored == (str(SCHEMA_VERSION),)
 
 
 @pytest.fixture

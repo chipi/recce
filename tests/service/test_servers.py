@@ -612,3 +612,35 @@ def test_a_token_is_not_sent_in_the_clear_or_to_another_key():
     assert replaced_by(old, "https://a:1", "sha256/b") is None
     assert replaced_by(old | {"server": "http://a:1", "pin": ""}, "https://a:1", "sha256/b") == "t"
     assert replaced_by(None, "https://a:1", "sha256/a") is None
+
+
+def test_usage_limits_and_the_queue_through_the_studio(tmp_path):
+    ident, app = recce_server(tmp_path, "farm")
+    with (
+        serve(app, ident) as server,
+        Studio(tmp_path, "owner") as owner,
+        Studio(tmp_path, "friend") as friend,
+    ):
+        mine = link(owner, server.url, ident.pin)["id"]
+        line = invitation(owner, mine, server.url, "Ana")
+        theirs = friend.post(f"{API}/servers/join", json={"line": line}).json()["id"]
+
+        members = owner.get(f"{API}/servers/{mine}/members").json()
+        (ana,) = [m for m in members if m["name"] == "Ana"]
+        assert ana["usage_month"]["wall_s"] == 0 and ana["weight"] == 1
+        url = f"{API}/servers/{mine}/members/{ana['member_id']}"
+        changed = owner.patch(url, json={"max_running_jobs": 2}).json()
+        assert (changed["weight"], changed["max_running_jobs"]) == (1, 2)
+        assert owner.patch(url, json={"max_running_jobs": None}).json()["max_running_jobs"] is None
+        assert owner.patch(url, json={"weight": 0}).status_code == 422
+
+        queue = f"{API}/servers/{mine}/queue"
+        assert owner.get(queue).json() == {"window_hours": 24, "owner_hours": None}
+        said = {"window_hours": 12, "owner_hours": {"from": "18:00", "to": "23:00"}}
+        assert owner.put(queue, json=said).json() == said
+
+        for c, server_id in ((owner, mine), (friend, theirs)):
+            got = c.get(f"{API}/servers/{server_id}/usage", params={"by": "month,stage"})
+            assert got.status_code == 200 and got.json()["rows"] == []
+        assert friend.get(f"{API}/servers/{theirs}/queue").status_code == 409
+        assert friend.patch(f"{API}/servers/{theirs}/members/owner", json={}).status_code == 409

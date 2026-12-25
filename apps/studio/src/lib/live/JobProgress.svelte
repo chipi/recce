@@ -2,6 +2,7 @@
   // A job's state, progress bar and stages: the inspector's short form and the Jobs page's long one.
   import type { JobStage, JobState } from '../api.ts';
   import { saysAttempt } from '../workflows.ts';
+  import { saysWaiting } from '../usage.ts';
   import Icon from '../Icon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
@@ -44,8 +45,9 @@
   {#if stages.length}
     <ol class="stages">
       {#each stages as st (st.stage)}
-        <li class={st.state === 'waiting for a node' ? 'blocked' : st.state}>
-          <span class={['ic', st.state === 'running' && 'spin']}><Icon of={icon(st.state)} on={st.state === 'done' || st.state === 'failed'} /></span>
+        {const held = $derived(st.state === 'queued' && saysWaiting(st.reason))}
+        <li class={st.state === 'waiting for a node' || held ? 'blocked' : st.state}>
+          <span class={['ic', st.state === 'running' && 'spin']}><Icon of={held ? Hourglass : icon(st.state)} on={st.state === 'done' || st.state === 'failed'} /></span>
           <span>{STAGE_NAMES[st.stage] ?? st.stage}</span>
           <span class="mono faint">{st.state}{st.attempts > 1 && !saysAttempt(st.reason) ? `, try ${st.attempts}` : ''}</span>
           {#if st.reason}<span class="why">{st.reason}</span>{/if}

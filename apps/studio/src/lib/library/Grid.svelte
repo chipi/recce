@@ -2,7 +2,7 @@
   // The photographs as a virtual grid: a spacer as tall as all of them, and only the cells in view
   // and a margin around it. The focus cell stays rendered, so the keyboard never loses its place.
   import { tick, untrack } from 'svelte';
-  import { cellAt, describe, gridHeight, heldOnly, isSelected, keyOf, layout, move, pagesFor, visible } from '../library.ts';
+  import { cellAt, describe, gridHeight, heldOnly, isSelected, keyOf, layout, move, pagesFor, saidHeight, visible } from '../library.ts';
   import type { Library } from './store.svelte.ts';
   import type { ThumbLoader } from './thumbs.ts';
   import Icon from '../Icon.svelte';
@@ -35,7 +35,10 @@
   let height = $state(0);
   let top = $state(0);
 
-  const grid = $derived(layout(Math.max(1, width - 2 * PAD), size, GAP, names ? 20 : 0));
+  const inner = $derived(Math.max(1, width - 2 * PAD));
+  // The "Not placed" list says why under each photograph, in room of its own.
+  const why = $derived(lib.filter.unplaced ? saidHeight(layout(inner, size, GAP).cell) : 0);
+  const grid = $derived(layout(inner, size, GAP, (names ? 20 : 0) + why));
   const span = $derived(visible(top, height, lib.total, grid));
   const shown = $derived.by(() => {
     const out: number[] = [];
@@ -136,6 +139,7 @@
           {/if}
         </div>
         {#if names}<span class="name">{p?.name ?? ''}</span>{/if}
+        {#if why}<span class="said" style:height="{why}px">{p?.said ?? ''}</span>{/if}
       </div>
     {/each}
   </div>
@@ -160,5 +164,6 @@
   .why { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); padding: 2px 6px; background: var(--bg-label); color: var(--warn-ink); font-size: var(--fs-xs); text-align: center; overflow-wrap: anywhere; display: none; }
   .why.err { color: var(--error-ink); }
   .cell:hover .why, .cell:focus-visible .why { display: block; }
+  .said { display: block; line-height: 14px; font-size: var(--fs-xs); color: var(--warn-ink); text-align: center; overflow-wrap: anywhere; }
   .name { display: block; height: 20px; line-height: 20px; font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 </style>

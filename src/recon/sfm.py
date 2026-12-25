@@ -448,6 +448,10 @@ def _scale_by_markers(out: Path) -> dict | None:
 # common than the first round asks for; it is kept only if the fit stays this close.
 RELAXED_MIN_INLIERS = 15
 RELAXED_WORSE_PX = 0.15
+# Each photograph that joins so must hold up on its own: as many triangulated points as it was
+# admitted with (the first round ends with as few as 22 on Kitchen2), and a mean error of its own
+# this far over the first model's at most (the worst of its first round sits 0.7 px over).
+RELAXED_OWN_WORSE_PX = 1.0
 # Why a photograph is not in the model: fewer keypoints than this say nothing, and fewer verified
 # matches with one placed photograph than COLMAP's `abs_pose_min_num_inliers` cannot place it.
 FEW_FEATURES = 100
@@ -518,11 +522,53 @@ def _registered(rec: pycolmap.Reconstruction) -> set[str]:
     return {rec.image(i).name for i in rec.reg_image_ids()}
 
 
+def keypoint_counts(db_path: Path) -> dict[str, int]:
+    """Each photograph's keypoints by its name in the database; empty without one."""
+    if not db_path.is_file():
+        return {}
+    db = pycolmap.Database.open(db_path)
+    try:
+        return {i.name: db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()}
+    finally:
+        db.close()
+
+
+def own_fit(rec: pycolmap.Reconstruction, image_id: int) -> tuple[int, float]:
+    """A photograph's triangulated points, and the mean distance in pixels of each from where the
+    camera sees it."""
+    image = rec.image(image_id)
+    camera = rec.cameras[image.camera_id]
+    pose = image.cam_from_world()
+    errors = []
+    for point in image.points2D:
+        if not point.has_point3D():
+            continue
+        seen = camera.img_from_cam(pose * rec.points3D[point.point3D_id].xyz)
+        if seen is not None:  # behind the camera
+            errors.append(float(np.linalg.norm(seen - point.xy)))
+    return len(errors), float(np.mean(errors)) if errors else float("inf")
+
+
+def _unreliable(rec: pycolmap.Reconstruction, added: set[str], limit_px: float) -> set[str]:
+    """Take out of `rec` those of `added` that do not hold up on their own; their names."""
+    refused = {}
+    for image_id in rec.reg_image_ids():
+        image = rec.image(image_id)
+        if image.name in added:
+            points, error = own_fit(rec, image_id)
+            if points < RELAXED_MIN_INLIERS or error > limit_px:
+                refused[image.name] = image.frame_id
+    for frame_id in refused.values():
+        rec.deregister_frame(frame_id)
+    return set(refused)
+
+
 def _extend(
     rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
-) -> pycolmap.Reconstruction:
+) -> tuple[pycolmap.Reconstruction, set[str], set[str]]:
     """`rec` continued with relaxed registration (the photographs of other pieces that share
-    points with it join it); `rec` itself when nothing joins or the fit gets worse."""
+    points with it join it), the names that joined so and the names refused because their own fit
+    is poor; `rec` itself when nothing joins or the whole fit gets worse."""
     given, made = out / "extend_from", out / "extended"
     for path in (given, made):
         shutil.rmtree(path, ignore_errors=True)
@@ -535,9 +581,15 @@ def _extend(
     models = pycolmap.incremental_mapping(db_path, folder, made, options=options, input_path=given)
     better = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
     if better is None or better.num_reg_images() <= rec.num_reg_images():
-        return rec
-    limit = rec.compute_mean_reprojection_error() + RELAXED_WORSE_PX
-    return better if better.compute_mean_reprojection_error() <= limit else rec
+        return rec, set(), set()
+    mean = rec.compute_mean_reprojection_error()
+    if better.compute_mean_reprojection_error() > mean + RELAXED_WORSE_PX:
+        return rec, set(), set()
+    added = _registered(better) - _registered(rec)
+    refused = _unreliable(better, added, mean + RELAXED_OWN_WORSE_PX)
+    if better.num_reg_images() <= rec.num_reg_images():
+        return rec, set(), refused
+    return better, added - refused, refused
 
 
 def placement(
@@ -546,15 +598,19 @@ def placement(
     others: list[set[str]],
     keypoints: dict[str, int],
     inliers: dict[str, dict[str, int]],
+    refused: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict]:
-    """The photographs outside the main model, each with why: `no features`, `too few matches`
-    with every placed one, `separate piece` (in a model of its own) or `not positioned`."""
+    """The photographs outside the main model, each with why: `not positioned reliably` (refused
+    by the relaxed round), `no features`, `too few matches` with every placed one, `separate piece`
+    (in a model of its own) or `not positioned`."""
     found = []
     for name in names:
         if name in main:
             continue
         best = max((n for other, n in inliers.get(name, {}).items() if other in main), default=0)
-        if keypoints.get(name, 0) < FEW_FEATURES:
+        if name in refused:
+            why = "not positioned reliably"
+        elif keypoints.get(name, 0) < FEW_FEATURES:
             why = "no features"
         elif any(name in other for other in others):
             why = "separate piece"
@@ -663,12 +719,13 @@ def build_from_images(
         raise ValueError("no model: the photographs did not match each other")
     pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
     rec = pieces[0]
+    relaxed, refused = set(), set()
     if rec.num_reg_images() < len(images):
-        rec = _extend(rec, db_path, folder, out, threads)
+        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
     main = _registered(rec)
     # A piece the main model has since taken in is no longer a piece of its own.
     others = [p for p in pieces[1:] if _registered(p) - main]
-    unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path))
+    unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path), refused)
     found = [
         {"images": p.num_reg_images(), "points": p.num_points3D(),
          "registered": sorted(_registered(p))}
@@ -704,6 +761,7 @@ def build_from_images(
         "unregistered": len(unplaced),
         "models": found,
         "unplaced": unplaced,
+        "relaxed": sorted(relaxed),
         "matching": matched,
         "cameras": _cameras_of(rec, groups),
         "upright": upright,

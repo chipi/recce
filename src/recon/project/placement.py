@@ -7,7 +7,17 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from recon import photo_reason
 from recon.project.store import Project
+
+# The camera stage's own words (recon.sfm.placement); a datasheet from a node says nothing else.
+WHYS = (
+    "no features",
+    "too few matches",
+    "separate piece",
+    "not positioned",
+    "not positioned reliably",
+)
 
 
 def _document(path: Path) -> dict:
@@ -45,12 +55,72 @@ def placed(project: Project) -> dict[tuple[str, str], bool]:
     if folder is None:
         return {}
     try:
-        stamps = tuple(
-            (folder / name).stat().st_mtime_ns for name in ("datasheet.json", "cameras.json")
-        )
+        stamps = _stamps(folder)
     except OSError:
         return {}
     return _read(folder, stamps)
+
+
+def _stamps(folder: Path) -> tuple[int, int]:
+    sheet, cameras = ((folder / n).stat().st_mtime_ns for n in ("datasheet.json", "cameras.json"))
+    return sheet, cameras
+
+
+def _pair(key: object) -> tuple[str, str] | None:
+    if not isinstance(key, str):
+        return None
+    run, _, photo = key.partition("/")
+    return (run, photo) if run and photo else None
+
+
+@lru_cache(maxsize=8)
+def _account(folder: Path, stamps: tuple[int, int]) -> tuple[dict, frozenset]:
+    """For each photograph not placed, what is said of it; and those placed with relaxed
+    thresholds. An older datasheet has less of both."""
+    sfm = _document(folder / "datasheet.json").get("sfm")
+    sfm = sfm if isinstance(sfm, dict) else {}
+    measures = sfm.get("measures")
+    measures = measures if isinstance(measures, dict) else {}
+    median = photo_reason.medians(measures.values())
+    listed = sfm.get("unplaced")
+    stage = {
+        u["photo"]: u
+        for u in (listed if isinstance(listed, list) else [])
+        if isinstance(u, dict) and isinstance(u.get("photo"), str)
+    }
+    said = {}
+    for (run, photo), found in _read(folder, stamps).items():
+        if found:
+            continue
+        key = f"{run}/{photo}"
+        entry, measured = stage.get(key, {}), measures.get(key)
+        why = entry.get("why")
+        why = why if why in WHYS else None
+        best = entry.get("best_inliers")
+        best = best if type(best) is int else None
+        told = photo_reason.reason(
+            measured if isinstance(measured, dict) else None, median, why, best
+        )
+        if told is None:
+            continue
+        cause, sentence = told
+        said[(run, photo)] = {"why": why, "best_inliers": best, "cause": cause, "said": sentence}
+    relaxed = sfm.get("relaxed")
+    pairs = (_pair(k) for k in (relaxed if isinstance(relaxed, list) else []))
+    return said, frozenset(p for p in pairs if p)
+
+
+def account(project: Project) -> tuple[dict, frozenset]:
+    """(run, photograph) -> `why`, `best_inliers`, `cause` and `said` for those the latest finished
+    full pass did not place; and those it placed with relaxed thresholds."""
+    folder = project.latest_reconstruction("full", status="done")
+    if folder is None:
+        return {}, frozenset()
+    try:
+        stamps = _stamps(folder)
+    except OSError:
+        return {}, frozenset()
+    return _account(folder, stamps)
 
 
 def standing(project: Project) -> dict | None:
@@ -82,6 +152,7 @@ def standing(project: Project) -> dict | None:
         row = runs.setdefault(run, {"run_id": run, "sent": 0, "placed": 0})
         row["sent"] += 1
         row["placed"] += got
+    said, relaxed = account(project)
     made_at = sheet.get("made_at")
     return {
         "made_at": made_at if isinstance(made_at, str) else None,
@@ -93,9 +164,11 @@ def standing(project: Project) -> dict | None:
         "runs": list(runs.values()),
         "unplaced": [
             {"run_id": p["run"], "photo_id": p["id"], "name": p["name"] or p["id"]}
+            | {k: v for k, v in said.get((p["run"], p["id"]), {}).items() if k != "cause"}
             for p in sorted(photos, key=lambda p: (p["run"], p["id"]))
             if was.get((p["run"], p["id"])) is False
         ],
+        "relaxed": [{"run_id": run, "photo_id": pid} for run, pid in sorted(relaxed & now)],
     }
 
 

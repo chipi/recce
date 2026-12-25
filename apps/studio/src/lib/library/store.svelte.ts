@@ -2,7 +2,7 @@
 // changes made to them. Kept while the Studio is open, so coming back finds the same place.
 import { api, subscribe } from '../api.ts';
 import {
-  MAX_PAGE, NO_FILTER, NONE, PAGE, fromKey, keyOf, reflag, selectOf,
+  MAX_PAGE, NO_FILTER, NONE, PAGE, fromKey, keyOf, nextFilter, reflag, selectOf,
   type Counts, type Filter, type Filtered, type Flag, type LibraryRun, type PhotoKey, type PhotoList, type PhotoRow, type Selection
 } from '../library.ts';
 import { verifySummary, type InventoryCounts, type VerifyResult } from '../inventory.ts';
@@ -115,7 +115,7 @@ export class Library {
   }
 
   setFilter(next: Partial<Filter>) {
-    this.filter = { ...this.filter, ...next };
+    this.filter = nextFilter(this.filter, next);
     this.selection = NONE;
     this.focus = this.anchor = this.first = 0;
     this.wanted = [0];

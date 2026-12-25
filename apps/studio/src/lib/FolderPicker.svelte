@@ -13,7 +13,8 @@
   import Folder from 'phosphor-svelte/lib/FolderIcon';
   import Check from 'phosphor-svelte/lib/CheckIcon';
 
-  let { onpick }: { onpick: (to: Target, shown: string) => void } = $props();
+  /** `asks`: what stands in place of the note while the permissions are unanswered. */
+  let { onpick, asks = 'Answer the question about your photographs first.' }: { onpick: (to: Target, shown: string) => void; asks?: string } = $props();
 
   let places = $state<ImportPlace[]>([]);
   let asked = $state(false);
@@ -67,7 +68,7 @@
   <div class="view">
     {#if error}<Banner>{error}</Banner>{/if}
     {#if at}<FolderTrail {trail} rel={at.rel} ongo={(rel) => go(at!.root, rel)} />{/if}
-    {#if waiting}<p class="note" role="status">Answer the question about your photographs first.</p>{/if}
+    {#if waiting}<p class="note" role="status">{asks}</p>{/if}
     {#if !listing}
       {#if at && !error}<p class="note" role="status">Reading the folder…</p>{/if}
     {:else if listing.state !== 'ok'}

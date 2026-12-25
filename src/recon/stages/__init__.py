@@ -240,7 +240,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "6",
+            "7",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
@@ -283,7 +283,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "13",
+            "14",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on
@@ -298,6 +298,7 @@ STAGES: dict[str, Stage] = {
                 "fusion": _SERVER_OBJECT,
                 "workflow": _SERVER_OBJECT,
                 "dense_params": _SERVER_OBJECT,
+                "made_by": _SERVER_OBJECT,
             },
         ),
     )

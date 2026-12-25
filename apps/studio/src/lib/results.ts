@@ -10,7 +10,10 @@ export interface PassPhotographs {
   added: number;
   removed: number;
   runs: { run_id: string; sent: number; placed: number }[];
-  unplaced: { run_id: string; photo_id: string; name: string }[];
+  /** `said`: why, in one sentence; absent where the pass says nothing. */
+  unplaced: { run_id: string; photo_id: string; name: string; why?: string | null; best_inliers?: number | null; said?: string }[];
+  /** Placed with relaxed thresholds; absent from a Studio's older answer. */
+  relaxed?: { run_id: string; photo_id: string }[];
 }
 
 export interface Unplaced {
@@ -19,6 +22,7 @@ export interface Unplaced {
   name?: string;
   reason?: string;
   detail?: string;
+  said?: string;
 }
 
 export interface PreviewCounts {

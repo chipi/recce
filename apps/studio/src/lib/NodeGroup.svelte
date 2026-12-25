@@ -7,18 +7,22 @@
   import { actionsFor, roleWords, tasksWords } from './servers.ts';
   import InviteStudio from './InviteStudio.svelte';
   import Members from './Members.svelte';
+  import MyUse from './MyUse.svelte';
+  import QueueSettings from './QueueSettings.svelte';
+  import type { StandingTask, WarnedNode } from './usage.ts';
   import Icon from './Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
   import Info from 'phosphor-svelte/lib/InfoIcon';
   import Users from 'phosphor-svelte/lib/UsersIcon';
   import UserPlus from 'phosphor-svelte/lib/UserPlusIcon';
+  import Queue from 'phosphor-svelte/lib/QueueIcon';
   import Panel from './ui/Panel.svelte';
   import Banner from './ui/Banner.svelte';
 
   let { group, studioBuild, onchanged }: { group: ServerNodes; studioBuild: string | null; onchanged: () => Promise<void> } = $props();
 
   const can = $derived(actionsFor(group.role));
-  let opened = $state<'invite' | 'members' | null>(null);
+  let opened = $state<'invite' | 'members' | 'queue' | null>(null);
   let refused = $state('');
   let pairing = $state<Awaited<ReturnType<typeof api.nodePairCode>> | null>(null);
   let copied = $state('');
@@ -82,11 +86,14 @@
       <span class="tools">
         <button class="btn" aria-expanded={opened === 'invite'} onclick={() => (opened = opened === 'invite' ? null : 'invite')}><Icon of={UserPlus} />Invite a Studio</button>
         <button class="btn" aria-expanded={opened === 'members'} onclick={() => (opened = opened === 'members' ? null : 'members')}><Icon of={Users} />Members</button>
+        <button class="btn" aria-expanded={opened === 'queue'} onclick={() => (opened = opened === 'queue' ? null : 'queue')}><Icon of={Queue} />Queue</button>
       </span>
     {/if}
   </header>
   {#if opened === 'invite'}<InviteStudio server={group.id} />
-  {:else if opened === 'members'}<Members server={group.id} />{/if}
+  {:else if opened === 'members'}<Members server={group.id} />
+  {:else if opened === 'queue'}<QueueSettings server={group.id} />{/if}
+  {#if group.reachable && group.role === 'member'}<MyUse server={group.id} queue={group.queue} />{/if}
   {#if refused}
     <!-- The button that was refused may be far below. -->
     <div {@attach (el) => el.scrollIntoView({ block: 'nearest' })}><Banner ondismiss={() => (refused = '')}>{refused}</Banner></div>
@@ -109,7 +116,7 @@
     </Panel>
 
     <div class="cards">
-      {#each group.nodes as n (n.id)}
+      {#each group.nodes as WarnedNode[] as n (n.id)}
         <article class={['card', n.state]}>
           <header>
             <span class={['dot', n.state]}></span>
@@ -134,6 +141,7 @@
             {/each}
           </div>
           {#if n.behind?.length}<p class="advice warn"><Icon of={Warning} /><span>Older than the server for: {n.behind.join(', ')}. {can.pair ? 'Run the install line again.' : 'Its owner updates it.'}</span></p>{/if}
+          {#if n.warning}<p class="advice warn"><Icon of={Warning} /><span>{n.warning}</span></p>{/if}
           {#if n.role === null && can.pair}<p class="advice"><Icon of={Info} /><span>Paired before roles: run the install line again to renew its pairing</span></p>{/if}
           {#if can.steer}
           <div class="acts">
@@ -156,17 +164,18 @@
         <table class="queue">
           <thead><tr><th>Stage</th><th>Job</th><th>Waiting</th><th>Needs</th><th>Can run it now</th></tr></thead>
           <tbody>
-            {#each group.queue as q (q.job_id + q.stage)}
-              <tr class={[q.reason && 'explained']}>
+            {#each group.queue as StandingTask[] as q (q.job_id + q.stage)}
+              {const why = $derived(q.reason ?? q.standing)}
+              <tr class={[why && 'explained']}>
                 <td class="mono">{q.stage}</td><td class="mono">{q.job_id}</td><td data-label="waiting">{ago(q.waiting_s).replace(' ago', '')}</td>
-                <td data-label="needs">{q.need_gb} GB</td><td class={[!q.can_run.length && 'err']} data-label="can run:">{q.can_run.join(', ') || 'no node: it waits'}</td>
+                <td data-label="needs">{q.need_gb} GB</td><td class={[!q.can_run.length && 'err']} data-label="can run:">{q.can_run.join(', ') || (q.reason ? 'it waits' : 'no node: it waits')}</td>
               </tr>
-              {#if q.reason}<tr><td colspan="5" class="why">{q.reason}</td></tr>{/if}
+              {#if why}<tr><td colspan="5" class="why">{why}</td></tr>{/if}
             {/each}
           </tbody>
         </table>
       {:else}
-        <p class="note">Nothing is waiting. Tasks are taken oldest first, each by the first live node that offers its stage and has the memory for it.</p>
+        <p class="note">Nothing is waiting. A free node takes the oldest task it can run; where several members wait, the one who used the least time goes first.</p>
       {/if}
     </Panel>
 

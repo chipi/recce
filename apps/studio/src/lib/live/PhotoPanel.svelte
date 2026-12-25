@@ -11,9 +11,11 @@
     cam,
     fullPass,
     missed = false,
+    said = '',
+    relaxed = false,
     thumbs,
     onclose
-  }: { cam: Camera; fullPass?: boolean; missed?: boolean; thumbs: ThumbCache; onclose: () => void } = $props();
+  }: { cam: Camera; fullPass?: boolean; missed?: boolean; said?: string; relaxed?: boolean; thumbs: ThumbCache; onclose: () => void } = $props();
   const placedBy = $derived(cam.placed_by === 'device' ? 'the phone' : cam.placed_by === 'images' ? 'the images' : 'nothing yet');
 </script>
 
@@ -32,9 +34,17 @@
     {#if typeof cam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{cam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
   </dl>
   {#if missed}<p class="note missed">Not placed by the full pass</p>{/if}
+  {#if missed && !fullPass && said}<p class="note">{said}</p>{/if}
+  {#if relaxed && !fullPass}<p class="note">The full pass placed it with relaxed thresholds.</p>{/if}
   <p class="note">
     {#if fullPass}
-      {missed ? 'It did not connect to the other photographs.' : 'The full pass placed this photograph from the images.'}
+      {#if missed}
+        {said || 'It did not connect to the other photographs.'}
+      {:else if relaxed}
+        Placed with relaxed thresholds; its position is less certain.
+      {:else}
+        The full pass placed this photograph from the images.
+      {/if}
     {:else if cam.placed_by === 'device'}
       {isConfirmed(cam)
         ? "Confirmed by the images: points triangulated at the phone's poses land on this photograph."

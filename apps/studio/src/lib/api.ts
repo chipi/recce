@@ -88,6 +88,10 @@ export type ServerNodes = {
   offered_stages: string[];
 };
 export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
+export type SetupStepId = 'catalog' | 'permissions' | 'rendering' | 'nodes' | 'phone';
+export type SetupStep = { id: SetupStepId; state: 'todo' | 'done' | 'skipped' | 'not_applicable'; detail: string };
+/** The setup after the first start; `role` is null while no server is linked. */
+export type SetupView = { needed: boolean; role: ServerRole | null; steps: SetupStep[] };
 /** A linked server. Its token stays in the Studio. */
 export type LinkedServer = {
   id: string;
@@ -843,6 +847,10 @@ export const api = {
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
   permissionsDue: () => request<{ ask: boolean }>('/import/permissions'),
+  setup: () => request<SetupView>('/setup'),
+  setupRecord: (step: SetupStepId | 'all', state: 'done' | 'skipped') => request<SetupView>(`/setup/${step}`, json({ state })),
+  setupReset: () => request<SetupView>('/setup/reset', { method: 'POST' }),
+  serverLine: (host: string) => request<{ lines: string[]; built: boolean; local: string[] }>(`/setup/server-line?host=${enc(host)}`),
   /** No more video is read; what is stored stays. */
   cancelImport: (id: string) => request<{ cancelling: boolean }>(`/projects/${id}/import/cancel`, { method: 'POST' }),
   askPermissions: (skip = false) => request<{ places: { label: string; state: PermissionState }[] }>('/import/permissions', json({ skip })),

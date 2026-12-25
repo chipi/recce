@@ -159,3 +159,31 @@ def test_the_fused_mesh_is_measured_as_before(tmp_path, encoding):
     out = datasheet.run({"mesh_ply": ply, "mesh_glb": ply}, {}, tmp_path)
     sheet = json.loads(out["datasheet"].read_text())
     assert {k: sheet["mesh"][k] for k in want} == want
+
+
+@pytest.mark.parametrize(
+    ("relaxed", "sentence"),
+    [
+        (
+            ["r/a"],
+            "1 photograph was placed with relaxed thresholds; its position is less certain.",
+        ),
+        (
+            ["r/a", "r/b"],
+            "2 photographs were placed with relaxed thresholds; their positions are less certain.",
+        ),
+    ],
+)
+def test_the_datasheet_lists_photographs_placed_with_relaxed_thresholds(
+    tmp_path, relaxed, sentence
+):
+    stats = {"images": 9, "models": [{"images": 9}], "relaxed": relaxed}
+    sheet = _sheet_of(tmp_path, stats, 10)
+    assert sheet["registration"]["relaxed"] == relaxed
+    assert sentence in sheet["limits"]
+
+
+def test_a_pass_with_none_relaxed_says_nothing_of_them(tmp_path):
+    sheet = _sheet_of(tmp_path, {"images": 9, "models": [{"images": 9}], "relaxed": []}, 10)
+    assert "relaxed" not in sheet["registration"]
+    assert not any("relaxed" in line for line in sheet["limits"])

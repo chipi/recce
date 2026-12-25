@@ -21,6 +21,20 @@ from recon.service.moving import Quiet
 
 _API = "/api/"
 _PROJECTS = "/api/v1/projects"
+_PROJECT = _PROJECTS + "/{project_id}"
+# What would take files from under a move that is not over, or add to what it takes. A phone's
+# routes answer 503, which it tries again; it drops what a 4xx refuses.
+_HELD: dict[tuple[str, str], int] = {
+    ("DELETE", _PROJECT): 409,
+    ("DELETE", _PROJECT + "/runs/{run_id}"): 409,
+    ("POST", _PROJECT + "/photos/delete-rejected"): 409,
+    ("POST", _PROJECT + "/trash/{batch}/restore"): 409,
+    ("DELETE", _PROJECT + "/trash/{batch}"): 409,
+    ("POST", _PROJECT + "/import"): 409,
+    ("POST", _PROJECTS + "/import-archive"): 409,
+    ("POST", _PROJECT + "/runs"): 503,
+    ("POST", _PROJECT + "/uploads"): 503,
+}
 _CATCH_ALL = "/{path:path}"
 _PHOTOGRAPHS = {
     "/api/v1/projects/{project_id}/runs/{run_id}/photos",
@@ -42,10 +56,17 @@ class _TooLarge(HTTPException):
 
 class Gate:
     def __init__(
-        self, app, api: FastAPI, auth: Auth, catalog_root: Callable[[], Path], quiet: Quiet
+        self,
+        app,
+        api: FastAPI,
+        auth: Auth,
+        catalog_root: Callable[[], Path],
+        quiet: Quiet,
+        unfinished: Callable[[Path], tuple[str, str] | None],
+        answers_for: Callable[[dict[str, str]], Path | None],
     ) -> None:
         self.app, self.api, self.auth, self.catalog_root = app, api, auth, catalog_root
-        self.quiet = quiet
+        self.quiet, self.unfinished, self.answers_for = quiet, unfinished, answers_for
 
     def _route(self, method: str, path: str) -> str | None:
         """The template of the route that will answer, as Starlette matches them: in order."""
@@ -138,10 +159,17 @@ class Gate:
         # reads no file and never ends, so it is not waited for.
         if template is None or not template.startswith(_PROJECTS):
             return await self.app(scope, counted, send)
-        await self._in_catalog(template, scope, counted, send)
+        await self._in_catalog(template, path, scope, counted, send)
 
-    async def _in_catalog(self, template: str, scope, receive, send) -> None:
-        root = self.catalog_root()
+    async def _in_catalog(self, template: str, path: str, scope, receive, send) -> None:
+        # An upload or an open run left in another catalog is answered there.
+        params = _compiled(template).match(path).groupdict()
+        root = self.answers_for(params) or self.catalog_root()
+        status = _HELD.get((scope["method"], template))
+        if status is not None and (open_move := self.unfinished(root)):
+            move_id, why = open_move
+            answer = JSONResponse({"detail": why, "move": move_id}, status, {"Connection": "close"})
+            return await answer(scope, receive, send)
         counts = not template.endswith("/events")
         held = self.quiet.enter(root, template) if counts else self.quiet.blocked(root)
         if held:

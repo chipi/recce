@@ -171,7 +171,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         q: str | None = Query(None, max_length=255),
         offset: int = Query(0, ge=0, le=10**12),
         limit: int = Query(PAGE, ge=1, le=MOST_PAGE),
-        sort: Literal["taken", "name", "run"] = "taken",
+        sort: Literal["taken", "name", "run", "why"] = "taken",
     ) -> dict:
         project = project_of(project_id)
         filler.start(project)

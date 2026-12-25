@@ -8,7 +8,8 @@ The intrinsics are for the photograph as taken; the working copy is smaller, so 
 the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera). Output
 `match_minutes` (30) is the time exhaustive matching may take before the set is matched by order
 and retrieval instead. `sfm_stats` says which photographs are not in the model and, below
-`LOW_SHARE` of them placed, carries a `warning`. Output
+`LOW_SHARE` of them placed, carries a `warning`; `relaxed` names those placed with relaxed
+thresholds, and `measures` holds what each photograph given shows (recon.photo_reason). Output
 `sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
 `sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar,
 `sfm_stats` (JSON), and `sfm_cameras` (JSON): the model's cameras by run and photograph and at
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import limits, sfm, sfm_pairs
+from recon import limits, photo_reason, sfm, sfm_pairs
 from recon.agent.capabilities import total_memory_gb
 from recon.preview import compute
 
@@ -107,8 +108,22 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
         piece["registered"] = [photo(n) for n in piece["registered"]]
     for entry in result.get("unplaced", []):
         entry["photo"] = photo(entry.pop("name"))
+    if "relaxed" in result:
+        result["relaxed"] = [photo(n) for n in result["relaxed"]]
     if (left := result.get("unregistered")) and result["registered"] < LOW_SHARE * result["photos"]:
         result["warning"] = f"{left} of {result['photos']} photographs were not placed"
+
+
+def _measures(images: list[Path], names: list[str], database: Path) -> dict:
+    """What each photograph given shows (recon.photo_reason), placed or not, by `<run>/<id>`."""
+    keypoints = sfm.keypoint_counts(database)
+    found = {}
+    for i, (name, path) in enumerate(zip(names, images, strict=True)):
+        measured = photo_reason.measure(path)
+        if (count := keypoints.get(f"{i:06d}.jpg")) is not None:
+            measured["keypoints"] = count
+        found[name.removeprefix("image/")] = measured
+    return found
 
 
 def _allowed_gb() -> float:
@@ -182,6 +197,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         _by_photo_id(result, names)
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
+    result["measures"] = _measures(images, names, workdir / "model" / "database.db")
     undistorted = workdir / "model" / "undistorted"
     long_side = 0
     for path in (undistorted / "images").iterdir():

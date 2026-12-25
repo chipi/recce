@@ -432,7 +432,7 @@ def _unjoined_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                     "title": f"{p.photo_id} did not join the model",
                     "instruction": "Retake it from the same place with a neighbouring view: two "
                     "photographs that overlap it by half.",
-                    "why": f"Reason: {why['reason_code']}, {why['best_inliers']} matches at best).",
+                    "why": f"Reason: {why['reason_code']} ({why['best_inliers']} matches at best).",
                 },
                 "hints": {
                     "photos": {"min": 2, "target": 3},

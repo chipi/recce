@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from . import STAGES, external
@@ -151,11 +152,12 @@ def run(
     stop: threading.Event | None = None,
     allowed_gb: float | None = None,
     entry: str | None = None,
+    measured: Callable[[int], None] | None = None,
 ) -> dict[str, Path]:
     """The stage's outputs, by name. `memory_gb` bounds the resident memory of the child and all
     it starts; `allowed_gb` is what the stage is told it may size itself to. `entry`
     (`module:function`, instead of the registered one) is for tests and the Studio's own fixed
-    callers: never from a task."""
+    callers: never from a task. `measured` is given the resident bytes at each look."""
     spec = workdir / _SPEC
     result = workdir / _RESULT
     result.unlink(missing_ok=True)
@@ -180,7 +182,7 @@ def run(
         start_new_session=True,
     )
     try:
-        _watch(proc, memory_gb, time_s, stop)
+        _watch(proc, memory_gb, time_s, stop, measured)
     finally:
         _kill_tree(proc)  # also what the stage left running
         if proc.returncode != 0:  # it may not have removed its containers itself
@@ -195,6 +197,7 @@ def _watch(
     memory_gb: float | None,
     time_s: float,
     stop: threading.Event | None,
+    measured: Callable[[int], None] | None = None,
 ) -> None:
     """Until the child ends by itself; raises after ending one that may not go on."""
     deadline = time.monotonic() + time_s
@@ -206,10 +209,12 @@ def _watch(
         if time.monotonic() >= deadline:
             _stop_child(proc)
             raise StageTimeoutError(f"the stage ran past its limit of {time_s:g} s and was stopped")
-        if memory_gb is not None:
+        if memory_gb is not None or measured is not None:
             processes = _processes()
             used = sum(processes[p][2] for p in _tree(proc.pid, processes) if p in processes)
-            if used > memory_gb * 1e9:
+            if measured is not None:
+                measured(used)
+            if memory_gb is not None and used > memory_gb * 1e9:
                 _kill_tree(proc)
                 raise StageMemoryError(
                     f"the stage used {used / 1e9:.2f} GB and may use {memory_gb:.2f} GB here:"

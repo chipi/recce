@@ -127,6 +127,16 @@ export function drawnGaps(pass: PassView | null, gaps: Gap[]): { gaps: Gap[]; hi
 /** Whether the pass was given this photograph and could not place it. */
 export const passMissed = (pass: PassView | null, key: string) => !!pass?.photographs?.unplaced.some((u) => heldKey(u) === key);
 
+/** What the pass's photograph panel says beside "placed": why not, or how surely. */
+export function passStanding(pass: PassView | null, key: string): { missed: boolean; said: string; relaxed: boolean } {
+  const found = pass?.photographs?.unplaced.find((u) => heldKey(u) === key);
+  return {
+    missed: !!found,
+    said: found?.said ?? '',
+    relaxed: !!pass?.photographs?.relaxed?.some((u) => heldKey(u) === key)
+  };
+}
+
 /** The camera to stand at for a chosen photograph in a full pass's model; null leaves the view.
     A pass with a frame of its own has only its own cameras: the preview's pose would be elsewhere. */
 export function standCamera(pass: PassView | null, preview: Camera | null, key: string): Camera | null {

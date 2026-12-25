@@ -77,6 +77,7 @@ from recon.service import (
     renditions,
     servers,
     servers_api,
+    setup_api,
     storage_api,
     thumbnails,
     videos,
@@ -857,7 +858,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
     # Added last, so it is first: nothing is read of a request it refuses.
-    app.add_middleware(Gate, api=app, auth=auth, catalog_root=lambda: store.root, quiet=quiet)
+    app.add_middleware(
+        Gate,
+        api=app,
+        auth=auth,
+        catalog_root=lambda: store.root,
+        quiet=quiet,
+        unfinished=moves.unfinished_in,
+        answers_for=lambda params: answers_for(params),
+    )
 
     @app.exception_handler(RequestValidationError)
     async def unreadable(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -2940,13 +2949,21 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         # What is queued for the preview lands first.
         rt.drain()
         rt.shutdown()
+        for pool in (rt.placer, rt.executor, rt.surfacer):
+            pool.shutdown(wait=True)
+
+    # Projects being closed: no longer in `runtimes`, their files still open.
+    closing_now: list[tuple[Path, threading.Thread]] = []
 
     def close_idle_runtimes() -> None:
         with runtimes_lock:
             idle = [key for key, rt in runtimes.items() if not left_open(rt)]
             closing = [runtimes.pop(key) for key in idle]
+        closing_now[:] = [(path, t) for path, t in closing_now if t.is_alive()]
         for rt in closing:
-            threading.Thread(target=close, args=(rt,), name="close-project", daemon=True).start()
+            thread = threading.Thread(target=close, args=(rt,), name="close-project", daemon=True)
+            closing_now.append((rt.project.path, thread))
+            thread.start()
 
     def open_catalog(catalog_id: str) -> None:
         with switch_lock:
@@ -2986,7 +3003,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def remove_catalog(catalog_id: str, delete_files: bool, confirm: str) -> dict:
         with switch_lock:
             folder = catalogs.get(catalog_id).path
-            if moves.open_of(catalog_id):
+            if moves.running(catalog_id) or moves.open_of(catalog_id):
                 raise CatalogError("a move of this catalog is not over: resume or discard it first")
             with runtimes_lock:
                 inside = {k: rt for k, rt in runtimes.items() if rt.project.path.parent == folder}
@@ -3036,6 +3053,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def inside(catalog: Path, project: Path) -> bool:
         return catalog in (project.parent, project.parent.parent)
 
+    def answers_for(params: dict[str, str]) -> Path | None:
+        """The catalog a request belongs to when it is not the open one."""
+        if upload_id := params.get("upload_id"):
+            with uploads_lock:
+                held = uploads.get(upload_id)
+            path = held["path"] if held else forgotten.get(upload_id)
+        else:
+            path = carried.get((params.get("project_id"), params.get("run_id")))
+        return None if path is None else path.parent
+
+    # Idle uploads a move forgot: a late file of one is told to wait while the move runs.
+    forgotten: dict[str, Path] = {}
+
     def loaded(catalog: Path) -> list[ProjectRuntime]:
         with runtimes_lock:
             return [rt for rt in runtimes.values() if inside(catalog, rt.project.path)]
@@ -3072,6 +3102,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def move_stop(folder: Path, move_id: str) -> None:
         """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        for path, thread in list(closing_now):
+            if inside(folder, path):
+                thread.join()
         for rt in loaded(folder):
             rt.drain()  # outside the lock: a preview worker may want it
             with library._lock(rt.project):  # also the trash's
@@ -3083,7 +3116,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with uploads_lock:
             # Idle: their staging stays, listed for the person to clear.
             for upload_id in [i for i, u in uploads.items() if inside(folder, u["path"])]:
-                uploads.pop(upload_id)
+                forgotten[upload_id] = uploads.pop(upload_id)["path"]
         shared = layout.of_catalog(folder)
         if shared.available("caches", write=True):
             shutil.rmtree(shared.where(".uploads/tmp"), ignore_errors=True)
@@ -3126,6 +3159,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
+    setup_api.add_routes(
+        protected,
+        catalogs,
+        auth,
+        links,
+        places,
+        owner,
+        studio_hosts=phone_hosts_now,
+        scheme=scheme,
+        port=port,
+        tls=tls,
+        agent_dist=agent_dist or install.default_dist(),
+    )
 
     api.include_router(protected)
     app.include_router(api)

@@ -95,6 +95,10 @@ def server_install_line(studio: str, pin: str, host: str = "", port: int = 8711)
 _HOST = re.compile(r"[A-Za-z0-9._-]+|[0-9A-Fa-f:.]+")
 
 
+def is_host(address: str) -> bool:
+    return bool(_HOST.fullmatch(address)) and not address.startswith("-")
+
+
 def own_address(request: Request, known: Callable[[], Iterable[str]] | None) -> str:
     """The address the script names: built from a host this server knows itself by, never
     copied from the request's Host header. 421 for any other. Without `known` (a Recce server,

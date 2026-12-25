@@ -68,3 +68,8 @@ test('the source in words', () => {
   assert.match(sourceLabel('pass', pass.made_at), /^Full pass · 25 Dec \d\d:\d\d$/);
   assert.equal(sourceLabel('pass', null), 'Full pass');
 });
+
+test("the pass's sentence for a photograph it left out reaches the list", () => {
+  const got = results(preview, { ...pass, unplaced: [{ run_id: 'r', photo_id: 'a', name: 'a', said: 'Too dark' }] }, null, 0);
+  assert.equal(got.unplaced[0].said, 'Too dark');
+});

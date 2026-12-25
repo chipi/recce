@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   NONE, NO_FILTER, cellAt, describe, exposureLine, heldOnly, filtered, formatBytes, fromKey, gridHeight, isSelected, keyOf, layout,
-  move, pagesFor, photoQuery, range, reflag, selectOf, selectOnly, selectedCount, toggle, visible, withKeys, type PhotoRow
+  move, nextFilter, pagesFor, photoQuery, saidHeight, range, reflag, selectOf, selectOnly, selectedCount, toggle, visible, withKeys, type PhotoRow
 } from '../src/lib/library.ts';
 
 test('a filter becomes the list query and the select form', () => {
@@ -95,4 +95,24 @@ test('sizes and exposure are one line of what the file says', () => {
   assert.equal(formatBytes(4_200_000), '4.2 MB');
   assert.equal(exposureLine({ focal_mm: 24, aperture: 2.8, shutter: '1/250', iso: 100 }), '24 mm · f/2.8 · 1/250 · ISO 100');
   assert.equal(exposureLine({ iso: null }), '');
+});
+
+test('the reason sorts the "Not placed" list and no other', () => {
+  const unplaced = nextFilter(NO_FILTER, { unplaced: true });
+  assert.equal(nextFilter(unplaced, { sort: 'why' }).sort, 'why');
+  assert.match(photoQuery(nextFilter(unplaced, { sort: 'why' })), /status=unplaced.*sort=why/);
+  assert.equal(nextFilter({ ...unplaced, sort: 'why' }, { unplaced: false }).sort, 'taken');
+  assert.equal(nextFilter({ ...unplaced, sort: 'name' }, { unplaced: false }).sort, 'name');
+});
+
+test('the room under a cell holds the longest sentence at any width', () => {
+  assert.equal(saidHeight(96), 70);
+  assert.equal(saidHeight(256), 42);
+  assert.ok(saidHeight(20) >= 14 * 17);
+});
+
+test('a cell says why it was not placed, and that a placement is less sure', () => {
+  const row = { name: 'a.jpg', placed: false, said: 'Blurred' } as PhotoRow;
+  assert.equal(describe(row), 'a.jpg, not placed by the full pass, Blurred');
+  assert.equal(describe({ name: 'b.jpg', placed: true, relaxed: true } as PhotoRow), 'b.jpg, placed with relaxed thresholds');
 });

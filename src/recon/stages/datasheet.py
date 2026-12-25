@@ -109,11 +109,20 @@ def _sfm_limits(sfm: dict) -> list[str]:
         limits.append(f"{left} photographs without phone poses were not used.")
     if sfm.get("upright", {}).get("determined") is False:
         limits.append("Orientation not determined: the model is not turned upright.")
+    if relaxed := sfm.get("relaxed"):
+        one = len(relaxed) == 1
+        limits.append(
+            f"{len(relaxed)} {'photograph was' if one else 'photographs were'} placed with relaxed"
+            f" thresholds; {'its position is' if one else 'their positions are'} less certain."
+        )
     return limits
 
 
 def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
-    """The share of the photographs placed and the separate pieces; a low share leads `limits`."""
+    """The share of the photographs placed and the separate pieces; a low share leads `limits`.
+    Those placed with relaxed thresholds are listed."""
+    if relaxed := sfm.get("relaxed"):
+        registration["relaxed"] = relaxed
     photos, registered = registration["photos"], registration["registered"]
     pieces = len(sfm.get("models") or []) if isinstance(sfm.get("models"), list) else 0
     if not (photos and pieces):
@@ -148,6 +157,12 @@ def _made_from(snapshot: dict) -> dict:
     if not isinstance(listed, dict):
         return {}
     return {"inputs": {"photos": listed.get("photos", []), "omitted": listed.get("omitted", [])}}
+
+
+def _provenance(params: dict, working: dict) -> dict:
+    """How it was made: the workflow, the server and nodes, the working sizes; those known."""
+    found = {k: params.get(k) for k in ("workflow", "made_by")} | {"working": working}
+    return {k: v for k, v in found.items() if v}
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -241,10 +256,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
             }
         )
-    if params.get("workflow"):
-        sheet["provenance"] = {"workflow": params["workflow"]}
-    if working := _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {}):
-        sheet.setdefault("provenance", {})["working"] = working
+    working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
+    if provenance := _provenance(params, working):
+        sheet["provenance"] = provenance
     sheet.update(_made_from(snapshot))
     if sfm:
         # A photo-only model names its cameras (make, lens); one at given poses only counts them.

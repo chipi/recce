@@ -137,7 +137,11 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /import/browse?root=&rel=` | | `{"root", "rel", "path", "parent" (null at the root), "state": "ok", "waiting_permission" or "unreadable", "here": {"photographs", "raw", "videos"}, "under": {"photographs", "raw", "videos", "complete"}, "folders": [{"name", "rel", "photographs", "raw", "videos", "complete"}], "samples": [name], "videos": [{"name", "duration_s"?}], "truncated"}`; `photographs` counts no video; `videos` lists at most 50 of this folder's, with the duration an MP4 or QuickTime header states, nothing decoded; at most 500 folders and 6 samples; counting stops after 40,000 entries or 2 s and answers `complete: false`; `waiting_permission` when the listing has not returned in 5 s; `404` for anything that is not a place |
 | `GET /import/thumbnail?root=&rel=` | | A JPEG with a long side of 192 px of a photograph in a place, a RAW file's from the preview it carries; held in memory, nothing written; `404` for anything else |
 | `GET /import/permissions` | | `{"ask"}`: true on a Mac, to a browser on the Studio's computer, until the next row is answered |
-| `POST /import/permissions` | `{"skip"?: true}` | `{"places": [{"label", "state": "allowed", "refused" or "not_answered"}]}`: opens Pictures, Desktop, Downloads and each mounted volume in turn, so that macOS asks, waiting at most 30 s for each; records `first_run.json` in the Studio's home |
+| `POST /import/permissions` | `{"skip"?: true}` | `{"places": [{"label", "state": "allowed", "refused" or "not_answered"}]}`: opens Pictures, Desktop, Downloads and each mounted volume in turn, so that macOS asks, waiting at most 30 s for each; records in [`first_run.json`](#the-setup-after-the-first-start) that the question is answered, and with `skip` on a Mac that it was put off |
+| `GET /setup` | | `{"needed", "role": "owner", "member" or null, "steps": [{"id": "catalog", "permissions", "rendering", "nodes" or "phone", "state": "todo", "done", "skipped" or "not_applicable", "detail"}]}` ([the setup](#the-setup-after-the-first-start)) |
+| `POST /setup/{step}` | `{"state": "done" or "skipped"}` | As `GET /setup`; records the step; the step `all` closes the setup, and with `skipped` marks every step without a record; `404` for another step |
+| `POST /setup/reset` | | As `GET /setup`; forgets the record and offers the setup until it is closed again |
+| `GET /setup/server-line?host=` | | `{"lines", "built", "local"}`: `lines`, the [server's install line](#a-server-on-its-own-machine) per address of this Studio with `--host` set to `host`, empty without `host` or without a server build (`built` false); `local`, the two commands that install a server on this computer and print its Studio pairing code; `422` for a `host` that is not an address |
 | `POST /projects/{id}/uploads` | `{"device"?, "count"?, "items"?: [{"index", "name", "bytes"}], "workflow"?: {"id"}}` | `{"run_id"}`, the upload's id; `count` is how many files the sender intends; with `items`, `count` is their number; `429` with `Retry-After` while the token has 4 uploads in progress |
 | `POST /projects/{id}/uploads/{upload_id}/files` | multipart: `file`, and optionally `index` (the file's place in the batch) and `sha256` | `{"photo_id", "sha256", "bytes", "status"}`, `photo_id` being the file's name; two files with one name are both kept, and a file sent again under its `index` (without one, its name and content) counts once; `status` is `verified`, `unverified` or `duplicate`; `413` over 200 MiB; `422` for a file that is not a photograph, past 50,000 files, or with `hash_mismatch` or `size_mismatch`; `507` when the disk is full or too full |
 | `POST /projects/{id}/uploads/{upload_id}/videos` | multipart, as `files` | As `files`, for a [video](#videos): `413` over 8 GiB, `422` for a name that is not a video's |
@@ -160,6 +164,8 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /servers/{id}/addresses` | | `{"addresses"}` for an invitation: the server's own address unless it is loopback, and this machine's other addresses when the server runs on it; the owner's link only (`409`) |
 | `GET`, `POST /servers/{id}/invitations`, `DELETE .../{invitation_id}` | `{"name", "address"}` | The server's [member routes](#members-and-isolation) passed through, its refusals in its own words; the owner's link only |
 | `GET /servers/{id}/members`, `DELETE .../{member_id}?confirm=<name>` | | The same |
+| `PATCH /servers/{id}/members/{member_id}`, `GET`, `PUT /servers/{id}/queue` | `{"weight"?, "max_running_jobs"?}`, `{"window_hours", "owner_hours"}` | A member's [limits and the queue settings](#usage-and-the-queue) passed through; the owner's link only |
+| `GET /servers/{id}/usage?from=&to=&by=` | | The server's [usage](#usage-and-the-queue) passed through: everyone's for the owner's link, the member's own for a member's |
 | `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
 | `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build"}`, asked of every server at once with a short limit each; phones may read |
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
@@ -169,7 +175,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
-| `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name}]}` (`added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
+| `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -263,6 +269,7 @@ where they start with `/projects` or a name under it.
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
 | Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
+| Setup after the first start | | | `GET /setup`, `POST /setup/{step}`, `POST /setup/reset`, `GET /setup/server-line` |
 | Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, the project's picture, product files, model export, events; `GET /events` | |
 | Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
@@ -456,7 +463,8 @@ on it, and the project's trash.
 **The list.** `run`, `flag` (`rejected` or `none`), `status` (an inventory status of the
 photograph's image, `held`, `attention`, or `unplaced`) and `q` (part of the name, case-folded)
 filter it.
-`sort` is `taken` (the default; undated ones last), `name` or `run`; `limit` is 1 to 1,000 (200 by
+`sort` is `taken` (the default; undated ones last), `name`, `run` or `why` (those not placed by their
+[cause](#why-a-photograph-is-not-placed), the fewest matches first, the rest after them); `limit` is 1 to 1,000 (200 by
 default). `total` counts what the filters match. `counts` is `{"all", "rejected", "held",
 "damaged"}` over the whole project; `filtered` is `{"all", "rejected", "picks", "attention"}` for
 the chosen `run` and `q`, the numbers beside the filters. `unplaced` is how many of the chosen `run`
@@ -546,6 +554,39 @@ cameras' spread.
 ones it placed are those in its `cameras.json` (`project/placement.py`). A pass without cameras
 says nothing, and `placed` is null. `GET /projects` gives each project `placed_share`, the latest
 pass's `registration.share`, or null.
+
+##### Why a photograph is not placed
+
+`sfm/colmap` measures every photograph it is given, placed or not, on a grey copy 640 px long, and
+puts `measures` into `sfm_stats`, by `<run>/<id>`: `keypoints` (from the COLMAP database; absent
+for a photograph that was not extracted), `sharpness` (`recon.video.sharpness`), `textured_share`
+(the share of pixels that step by more than 3 grey levels from one pixel to the next),
+`clipped_dark` (at or under 16) and `clipped_bright` (at or over 250). The datasheet's `sfm` block
+carries them with `unplaced`.
+
+`recon.photo_reason.reason`, a pure function, makes one sentence of them for a photograph that is
+not placed. The first of these that holds wins:
+
+| Cause | Holds when | Sentence |
+|---|---|---|
+| `dark`, `bright` | over half the pixels are clipped | "Too dark", "Blown out" |
+| `plain` | `textured_share` under 0.6 of the set's median and under 0.2, or under 0.02 | "Too little texture: a plain surface fills the frame" |
+| `blurred` | `sharpness` under 0.35 of the set's median | "Blurred" |
+| `few_matches` | the stage's `why` is `too few matches` | "Too few matches with the others (best: N)" |
+| `separate` | the stage's `why` is `separate piece` | "Belongs to a separate piece that did not join" |
+| `other` | any other `why` | the `why`: "No features", "Not positioned", "Not positioned reliably" |
+
+The Studio answers `said`, `why` and `best_inliers` on the unplaced rows of the photograph list, of
+one photograph and of `full-pass/cameras`. A datasheet without `measures` gives the sentence of its
+`why`; one without `unplaced` gives none.
+
+**Relaxed placements.** The second registration round keeps a model whose mean reprojection error is
+at most 0.15 px over the first's. Each photograph that joins in it also holds up on its own: at
+least 15 triangulated points (the inliers the round asks of a pose), and a mean error of its own at
+most 1.0 px over the first model's mean. One that does not is taken out, with `why`
+`not positioned reliably`. `sfm_stats.relaxed` and the datasheet's `registration.relaxed` list
+those that stay (`<run>/<id>`), a sentence in `limits` counts them, the photograph rows carry
+`relaxed: true`, and `full-pass/cameras` lists them in `photographs.relaxed`.
 
 When a job ends, the Studio keeps its `warnings` on the job's record and in the project's history,
 and adds a `job_warning` notification for a finished one. They come from another machine: only
@@ -674,8 +715,19 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   naming the old folder does not add it again.
 - **Interrupted:** journals are in `<home>/moves/`. At start, before any catalog opens, a move
   caught between its renames is finished or put back. Any other waits for Resume or Discard, the
-  catalog usable meanwhile at the old or the new place. After a resume, what was made in the old
-  place since the move began is moved by a second journalled move.
+  catalog readable meanwhile at the old or the new place.
+- **Until it is resumed or discarded**, what would take files from under it is refused: deleting a
+  project or a run, deleting rejected photographs, restoring or purging the trash, an import
+  (`409`); a new run or upload (`503`, which the phone tries again).
+- **Switched** means the pointer names the new place, and nothing else: from then on Discard is
+  `409` and nothing there is overwritten. Old files are removed only when every location's marker
+  also reads back. Discard removes a copy only while it is byte for byte what was written, and keeps
+  the copies of a source that has since been removed.
+- **What was made in the old place since the move began** is taken across inside the same journal,
+  in phase `removing`: the move is not `done` before it is. A file the new place has differently
+  stays in the old one and is named in `kept`.
+- A folder that cannot be read refuses the move, naming it. The journal, `catalog.json`, each marker
+  and `catalogs.json` are flushed to their own drives (`F_FULLFSYNC`) as they are written.
 
 **The open catalog** ([ADR-0004](ADR-0004-catalogs-and-storage-locations.md)). Every project route
 answers for the open catalog. Four routes also answer for a catalog left behind, so that work in
@@ -742,6 +794,32 @@ A node and an owner's Studio get theirs from a pairing code as in contract 2, a 
 from an [invitation](#members-and-isolation). A server that serves [TLS](#tls-and-the-pin) is
 `https://`.
 
+#### The setup after the first start
+
+The Studio offers a setup once: where projects live, the macOS permissions, which server renders,
+its render nodes and a phone. Its pages are the only caller of the `/setup` routes, with the
+Studio's own token. The setup links, pairs and creates through the routes every other page uses
+(`/catalogs`, `/servers/join`, `/servers/pair`, `/nodes/pair-code`, `/pairing`,
+`/import/permissions`); `/setup` holds only what was chosen.
+
+`needed` is false for a Studio that has been used: a catalog with projects (or one whose folder
+cannot be read), more than one catalog, a linked server, a paired phone or an answered permissions
+question. A Studio with none of these is noted as started at the first `GET /setup`, so that what
+is done during the setup does not end it, and `needed` stays true until the step `all` is recorded.
+
+A step's `state` comes from what the Studio holds, merged with the record: `catalog` is done with a
+project or a second catalog; `permissions` is not applicable off a Mac or to a browser on another
+computer, and skipped while the question stands as put off; `rendering` is done with a linked
+server; `nodes` applies to a server's owner, is done while a node of it is not offline, and is not
+applicable otherwise; `phone` is done with a paired phone.
+
+`first_run.json` in the Studio's home: `{"asked_at"?, "put_off"?, "setup"?: {"started_at"?,
+"closed_at"?, "steps"?: {"<id>": {"state", "at"}}}}`, written whole, one writer at a time.
+
+The Studio starts no server itself. `recon server install` run from the Studio would write a
+service that runs the Studio's own Python environment, and would rewrite a server service that
+exists; the person runs the two commands of `local`.
+
 #### TLS and the pin
 
 `recon server` keeps a key and certificate in `<server data folder>/tls/` (EC P-256, the key mode
@@ -789,9 +867,9 @@ it is a node's and keeps the owner's own resources, without the say over members
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (6), and an older server refuses a
+line), then the Studios. The database records a schema number (7), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
-has beyond it: `members`, `logins`.
+has beyond it: `members`, `logins`, `usage`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -802,11 +880,11 @@ has beyond it: `members`, `logins`.
 | `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
 | `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
-| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}` | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs"}` or `204`; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again); `404` for an unknown agent, `403` for another pairing's |
+| `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}`; `machine.drops_members_files` says the agent [deletes members' files](#members-files-on-nodes) | `{"agent_id"}` |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
-| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}}` | `{"ok": true}`; the same result sent again is accepted; `409` for a cancelled task, before anything about its blobs; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
-| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
+| `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a cancelled task, before anything about its blobs; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
+| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
 | `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing; the owner's Studio only |
@@ -865,7 +943,8 @@ whoever runs a node or the server can read what is on the machine.
 | `GET /invitations` | owner's Studio | | `[{"id", "name", "created_at", "expires_at", "used_at", "expired"}]`; the code is kept only as a hash |
 | `DELETE /invitations/{id}` | owner's Studio | | `{"ok": true}`; `404` |
 | `POST /invitations/redeem` | anyone | `{"code", "name"?}` | `{"token", "member_id", "server_name"}`; a code works once, for 24 hours; an unknown, used or expired one is `403` in the same words, `429` after 20 wrong ones in a minute; a valid code is never refused for that |
-| `GET /members` | owner's Studio | | `[{"member_id", "name", "role", "created_at", "last_used", "removed_at", "allows_owner_access", "deleted"?}]`; `last_used` is noted at most once a minute |
+| `GET /members` | owner's Studio | | `[{"member_id", "name", "role", "created_at", "last_used", "removed_at", "allows_owner_access", "logins", "weight", "max_running_jobs", "usage_month", "deleted"?}]`; `last_used` is noted at most once a minute; `usage_month` is the member's [totals](#usage-and-the-queue) since the first of the month (UTC) |
+| `PATCH /members/{id}` | owner's Studio | `{"weight"?, "max_running_jobs"?}`: a weight from 0.1 to 100 (default 1), a cap from 1 to 1000, `null` for none | The entry; `404`. The owner is `owner` |
 | `GET /members/me`, `PATCH /members/me` | any Studio | `{"allows_owner_access"}` | the member's own entry |
 | `POST /members/me/leave?confirm=<name>` | any Studio | | As `DELETE`; `409` for the owner |
 | `DELETE /members/{id}?confirm=<name>` | owner's Studio | | `{"removed": true, "jobs", "shares", "blobs", "bytes"}`; `409` without the member's name in `confirm`, and for the owner; `404` |
@@ -883,6 +962,66 @@ downloaded inputs is not reached.
 **Upgrading.** A database from before members gives all it holds to the owner: jobs, tasks, Studio
 tokens (the two Studios that shared a server are both the owner's), shares, and, once, every blob
 on disk. Tokens with no role keep none.
+
+A node's own cache is the node's part: see [privacy on nodes](#members-files-on-nodes).
+
+#### Usage and the queue
+
+**Usage** (RFC-0021 section 5). The server keeps one row per finished attempt at a task in the
+`usage` table (schema 7): member, job, task, stage, node, start, end, wall seconds, outcome
+(`done`, `failed`, `cancelled`, `memory` for a stage stopped for memory, `lapsed` for a lapsed
+lease or a node that restarted), input bytes (the task's distinct inputs), output bytes and the
+stage's peak resident memory when the node sends it (`peak_rss_bytes` of `complete` and `fail`;
+an older node sends none, an older server ignores it). A task the node refused to start is no
+attempt and has no row. A lapsed attempt ends when its lease did, and a heartbeat that takes the
+lapse back takes the row with it. A result reused from the cache uses nothing. The peak is that of
+the stage's child process and what it starts; the OpenMVS container is outside it.
+
+Removing a member turns its rows into sums by month, stage and outcome, under its name: attempts,
+jobs (each counted once, with its first stage) and seconds. No job, task, node or byte count stays
+in them. The emptied task rows keep their job ids.
+
+| Method and path | Who | Body or query | Answer |
+|---|---|---|---|
+| `GET /usage` | any Studio | `from`, `to` (a date or a date and time, UTC unless it says; rows that started in [`from`, `to`)), `by`: one or more of `member`, `month`, `stage`, `node`, comma-separated (default `member`) | `{"from", "to", "by", "totals", "rows"}`; a row is `{"member_id", "member", "month"?, "stage"?, "node"?}` with `attempts`, `jobs`, `wall_s`, `input_bytes`, `output_bytes`, `peak_bytes` and `outcomes`, `totals` the same without the names. Rows are always per member. The owner's Studio gets everyone's, a member its own only, in the same shape |
+| `GET`, `PUT /settings/queue` | owner's Studio | `{"window_hours": 1 to 720, "owner_hours": {"from": "HH:MM", "to": "HH:MM"} or null}` | The settings; 24 hours and none by default; `422` for hours that start and end at once |
+
+**The queue** (RFC-0021 section 3). Which tasks a node can be given is decided first: the stage at
+the server's version, a backend, the job's targets, the node's memory and
+[where a task goes again](#where-a-task-goes-again). Of those, two rules hold tasks back: in the
+owner's hours (the server's local time; a range may pass midnight) only the owner's tasks are
+leased, and a member at its cap of running jobs gets no task of a further job. A running task is
+never stopped by either. Then each member's oldest remaining task is compared, and the node takes
+that of the member whose wall time in the window, divided by its weight, is the least; equal shares
+go to the oldest task. A running attempt counts with the time it has had so far. With tasks of one
+member only, the order is oldest first.
+
+A member's `GET /jobs/{job_id}` and `GET /nodes` say where it stands with a count and no more.
+A queued stage's `reason` is one of those below, and a queue entry of `GET /nodes` carries the
+count as `standing`, or the holding reason as `reason` with an empty `can_run`.
+
+| `reason` | When |
+|---|---|
+| `waiting: the owner's hours until <HH:MM>` | A member's task in the owner's hours |
+| `waiting: your limit of <n> running jobs` (`the member's limit`, as the owner reads it) | The member's cap is reached and the task's job is not one of those running |
+| `<n> tasks of other members ahead on <node>` | The node, of those that can take it, where the fewest tasks of others come first: one running there, and those the rule above would pick before it were each to last its stage's average |
+
+#### Members' files on nodes
+
+The lease answer carries `keep`: true for the owner's tasks, false for a member's. With false the
+agent deletes what it fetched for the task once the result is in or given up, unless a task of the
+owner's used the same blob (the agent marks those in `kept/` beside its cache). The task folder,
+with what the stage wrote there, goes at the end of every task. What is to be deleted is listed in
+`drop/` before the first fetch, so an agent killed in a task deletes it at its next start. The
+first start of an agent with this rule empties the cache once, since a member's files may be in it.
+An agent says it has the rule with `machine.drops_members_files` at registration; while a server
+has members, `GET /nodes` gives the owner `"warning": "this node keeps members' files: update it"`
+on a node without it. Such a node is still given members' tasks.
+
+The datasheet's `provenance.made_by` is `{"server": {"name", "pin"}, "stages": [{"stage",
+"node"}]}`: the server's name, the first 12 characters of its pin after `sha256/` (null without
+TLS), and the node that made each stage. The coordinator adds it to the parameters in the lease
+answer, so it is no part of the cache key (`datasheet/full` 14).
 
 #### Logins
 
@@ -992,7 +1131,12 @@ containers a killed child had started. A child whose agent is gone ends itself. 
 sets `OOMPolicy=continue` and the child raises its own `oom_score_adj`, so out of memory the kernel
 takes the stage and the agent stays up to report it.
 
-This bounds what a stage can use. It is no sandbox: the child runs as the agent's user. On
+This bounds what a stage can use. It is no sandbox: the child runs as the agent's user.
+`mesh/tsdf`, `mesh/textured`, `sfm/colmap`, `datasheet/full` run in that child process alone, and
+so do `splat/brush` (the Brush program beside it) and `mesh/openmvs` where OpenMVS is installed on
+the node itself: a member's photographs that broke one of their decoders would act as the agent's
+user, with the network. Only `mesh/openmvs` from the container image is confined: no network, no
+capabilities, no new privileges, and the model mounted read-only but for its own `mvs/` folder. On
 Windows there is no memory limit and a stop ends the child alone.
 
 #### Why a task waits
@@ -1071,10 +1215,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 6 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
+| `sfm/colmap` | 7 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720 |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 13 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow` and `dense_params` are written by the coordinator |
+| `datasheet/full` | 14 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -1087,8 +1231,8 @@ own SIFT descriptors: nothing is shipped or fetched. Matching is guided (a secon
 pair's geometry) on as many threads as its memory allows, 17 bytes times the two photographs'
 keypoint counts a thread; a node that cannot hold one matches unguided and says so in `sfm_stats`. Capture time comes from the working copies,
 which carry EXIF's `DateTimeOriginal`. After mapping, a second round continues the largest model
-with relaxed registration. `sfm_stats` lists the pieces (`models`), the photographs outside the
-largest with why (`unplaced`), and below 80% placed a `warning`; the datasheet then says so first
+with [relaxed registration](#why-a-photograph-is-not-placed). `sfm_stats` lists the pieces (`models`), the photographs outside the
+largest with why (`unplaced`), what each photograph shows (`measures`), and below 80% placed a `warning`; the datasheet then says so first
 in `limits` and `registration` carries `share` and `pieces`. A job may set `match_minutes`.
 
 **Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes); a
@@ -1275,3 +1419,8 @@ ADR (no RFC) once the first build confirms it:
   address.
 - **2026-12-25.** No token is sent in the clear to a server that has turned to TLS, and no `422`
   of the Studio or the server repeats what was sent.
+- **2026-12-25.** Why a photograph is not placed: per-photograph `measures`, one sentence each,
+  `sort=why`; relaxed placements guarded one by one and named (`sfm/colmap` 7).
+- **2026-12-25.** Usage records and fair shares between members (schema 7, `/usage`,
+  `/settings/queue`, `PATCH /members/{id}`), and members' files leave a node after their task
+  (`keep`); `datasheet/full` is 14 and names the server and nodes.

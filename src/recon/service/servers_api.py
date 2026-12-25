@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, StrictBool
 
 from recon import SERVER_PROTOCOL
@@ -72,6 +72,16 @@ class InviteBody(BaseModel):
 
 class MeBody(BaseModel):
     allows_owner_access: StrictBool
+
+
+class LimitsBody(BaseModel):
+    weight: float | None = None
+    max_running_jobs: int | None = None
+
+
+class QueueBody(BaseModel):
+    window_hours: float
+    owner_hours: dict[str, str] | None
 
 
 def _text(value: object) -> str:
@@ -480,6 +490,33 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     def member_remove(server_id: str, member_id: str, confirm: str = "") -> dict:
         path = f"members/{segment(member_id)}"
         return links.relay(as_owner(server_id), "DELETE", path, params={"confirm": confirm})
+
+    @api.patch("/servers/{server_id}/members/{member_id}", dependencies=owner)
+    def member_limits(server_id: str, member_id: str, body: LimitsBody) -> dict:
+        sent = body.model_dump(exclude_unset=True)
+        path = f"members/{segment(member_id)}"
+        return links.relay(as_owner(server_id), "PATCH", path, json=sent)
+
+    # A member is answered with its own records, the owner with everyone's: the server's rule.
+    @api.get("/servers/{server_id}/usage", dependencies=owner)
+    def usage(
+        server_id: str,
+        since: str | None = Query(None, alias="from", max_length=40),
+        to: str | None = Query(None, max_length=40),
+        by: str = Query("member", max_length=40),
+    ) -> dict:
+        asked = {"from": since, "to": to, "by": by}
+        params = {k: v for k, v in asked.items() if v}
+        return links.relay(links.entry(server_id), "GET", "usage", params=params)
+
+    @api.get("/servers/{server_id}/queue", dependencies=owner)
+    def queue_settings(server_id: str) -> dict:
+        return links.relay(as_owner(server_id), "GET", "settings/queue")
+
+    @api.put("/servers/{server_id}/queue", dependencies=owner)
+    def set_queue_settings(server_id: str, body: QueueBody) -> dict:
+        sent = body.model_dump()
+        return links.relay(as_owner(server_id), "PUT", "settings/queue", json=sent)
 
     @api.get("/servers/{server_id}/logins", dependencies=owner)
     def logins(server_id: str) -> list:
