@@ -2,10 +2,19 @@
 
 An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes and gaussian splats) and says what it knows and what it does not: scale, frame, coverage and uncertainty.
 
-Step 0 is closed: thirteen prototypes tested the technology and seven mock-ups worked out the product. Nine prototypes are proven, one partly, one not proven, and two did not run (RC-P7, the central bet, waits for the build; RC-P11, the iPhone capture app, is now built). The concept package is written and audited, and the first end-to-end slice, with the Studio engine, a Recce server, a render agent, the Studio web UI and the capture app, is in the repository. Evidence: [Step 0 close-out](reference/step0-closeout-2026-11-27.md). Audit: [RC audit, 2026-12-23](reference/RC-audit-2026-12-23.md).
+Version 0.1.0 is version 1: the complete path from photographs to a model with a stated quality,
+on one's own machines. The [user guide](guide/index.md) is the place to start for using it. The
+other sections are the project's own documents: what Recce is, the decisions behind it and the
+working notes.
+
+![A project in the Studio: the dense mesh of a courtyard, its layers and its gap list](assets/screenshots/studio-model.png)
+
+*The Studio's live view of a project, on the public ETH3D courtyard set (Schöps et al.,
+CC BY-NC-SA 4.0).*
 
 | Section | What it holds |
 |---|---|
+| [User guide](guide/index.md) | Using Recce: install, a first project, the quality report, workflows, render nodes, the phone, the desktop app |
 | [Photogrammetry: Recce](photogrammetry/concept/index.md) | The concept package RC-00 to RC-05, the brief, the architecture sketch and the first use cases |
 | [Product and visual reference](prd/index.md) | RC-PA: audiences, promises, principles; the PRDs to come ([uxs](uxs/index.md) holds RC-IA and the UX specs to come) |
 | [Technical reference and decisions](adr/RC-TA.md) | RC-TA: components, contracts, constraints, stack and the state board; the ADRs; the [RFCs](rfc/index.md) |

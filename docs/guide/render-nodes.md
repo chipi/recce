@@ -1,0 +1,105 @@
+# Render nodes and the server
+
+A full pass needs two things besides the Studio:
+
+- A **Recce server** takes the job, hands its tasks to nodes and keeps the results. It renders
+  nothing, so a small always-on Linux computer or a Mac serves well.
+- A **render node** is a machine that runs the processing. It only connects out to the server.
+
+One computer can be both, and can also run the Studio. Nodes and servers run on Linux (x86-64 and
+ARM64) and on Macs with Apple silicon. Windows and Intel Macs are not served.
+
+Whoever runs the server or a node can read what is processed on their machines.
+
+## Before you add a machine
+
+The Studio hands out the programs that servers and nodes install. Build them once, in the Recce
+folder on the Studio's computer:
+
+```sh
+make dist
+```
+
+To add a **different** machine, that machine must reach the Studio: start the Studio with
+`--host 0.0.0.0` or an address that machine can reach.
+
+## Get a server
+
+**On the Studio's computer.** In the setup, or under **Settings** → **Recce servers**:
+
+```sh
+uv run recon server install --start
+uv run recon server pair-code --studio
+```
+
+The second line prints a pairing code and the certificate pin. In the Studio, press **Link a
+server** and enter the address `https://127.0.0.1:8711`, the code and the pin.
+
+**On another machine.** Follow [Run a server on its own machine](../reference/run-a-server.md).
+
+**Someone else's.** Paste the invitation line they send you (it starts `recce-invite:`) under
+**Join someone's server**. A server you join is sent each project's id, not its name.
+
+## Add a node
+
+1. Open **Render nodes** and, under **Add a node**, press **Get a pairing code**.
+2. Run the line it shows on the machine to add. It installs this Studio's build, pairs the node
+   and starts it as a service.
+
+The code works once, for a few minutes; the page says how long. Options go at the end of the line:
+`--name`, `--max-memory-gb`, `--threads`, `--stages`. To move a node to the Studio's current
+build, run the line again.
+
+The install line does not include OpenMVS or Brush: see
+[external programs](install.md#external-programs-for-a-full-pass).
+
+![The Render nodes page: the pipeline with the node that runs each stage, and three node cards](../assets/screenshots/studio-nodes.png)
+
+## Which node runs a task
+
+Each node asks for work. With **Give tasks to the fastest node** on (the default, under
+**Settings** → **Recce servers**), a task goes to the node expected to finish it first, judged
+from earlier runs, and may wait up to 30 seconds for a faster node about to be free. Off, the
+first free node that can run it takes it. The rule is
+[ADR-0008](../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first.md).
+
+## Invite another Studio
+
+As the server's owner, on **Render nodes**:
+
+1. Press **Invite a Studio**, type who it is for, choose the address they use, and press **Make
+   the invitation**.
+2. Send them the line. It works once, until the time shown.
+
+Invitations need a server with a certificate (the default). **Members** shows who joined, their
+use and their limits, and removes a member together with their data. **Queue** sets the fair-share
+window and, if you want, hours in which members' tasks wait.
+
+## Manage a node
+
+On a node's card:
+
+| Action | Effect |
+| --- | --- |
+| **Pause**, **Resume** | Stops and restarts giving it work |
+| **Clean up…** → **Clear cache** | Removes its cached inputs |
+| **Clean up…** → **Limits…** | How long it keeps a result it could not hand in (1 to 336 hours), its cache size, and after how many days unused inputs go |
+| **Clean up…** → **Reset node…** | Cleans the node; it stays paired and keeps its limits |
+| **Unpair** | Removes it from the server |
+
+Memory and threads are set when the node is installed. A node with an old build does not take
+these commands until you update it.
+
+The server has its own limit, **Take a late result for, hours**, under **Settings** → **Recce
+servers**.
+
+## Delete what a server holds
+
+Your projects and their results in the Studio stay when you delete the server's copy.
+
+- One project: on its **Jobs** tab, **Delete from the server…**.
+- Everything: **Settings** → **Recce servers** → **On this server**. Delete chosen jobs and share
+  links, jobs older than a number of days, unused uploads, or everything of yours. The owner can
+  do this for any member.
+- **Forget** unlinks the server and deletes nothing there. **Leave…**, on a server you joined,
+  deletes your data there.

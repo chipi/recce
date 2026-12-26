@@ -56,6 +56,19 @@ extra_javascript:
 
 nav:
   - Home: index.md
+  - User guide:
+      - guide/index.md
+      - Install and first start: guide/install.md
+      - Your first project: guide/first-project.md
+      - Read the quality report: guide/quality-report.md
+      - Workflows: guide/workflows.md
+      - Render nodes and the server: guide/render-nodes.md
+      - The iPhone app: guide/phone.md
+      - The desktop app: guide/desktop-app.md
+      - Share and export: guide/share-and-export.md
+      - Storage, protection and archives: guide/storage.md
+      - Capture tips: guide/capture-tips.md
+      - Troubleshooting: guide/troubleshooting.md
   - Photogrammetry (Recce):
       - photogrammetry/concept/index.md
       - RC-00 Introduction: photogrammetry/concept/RC-00-introduction.md
@@ -152,3 +165,5 @@ nav:
       - "Review of 2026-12-24": wip/review-2026-12-24.md
       - Research, UX inspiration: wip/research-ux-inspiration-2026-11-24.md
       - Research, drone and phone datasets: wip/research-drone-phone-datasets-2026-11-26.md
+      - "Plan: version 2": wip/v2-plan-2026-12-26.md
+      - "Plan: version 3, rough": wip/v3-plan-2026-12-26.md

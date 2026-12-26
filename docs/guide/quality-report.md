@@ -1,0 +1,74 @@
+# Read the quality report
+
+The **Report** tab of a project says what the reconstruction is, what it is fit for and what it
+does not know. Every line comes from the reconstruction's datasheet. **Show the datasheet** lists
+the raw values.
+
+The preview writes a datasheet when a run ends; a full pass writes a fuller one.
+
+![The quality report: size unknown, what it does not know, what it holds and the four readiness stamps](../assets/screenshots/studio-report.png)
+
+*Screenshot data: ETH3D (Schöps et al.), CC BY-NC-SA 4.0.*
+
+## What it does not know
+
+Read this box before any number. It can say, for example:
+
+- only part of the photographs could be placed, or they fell into pieces that do not connect;
+- coverage was not computed;
+- the focal length is not determined, so depths and heights can be off by tens of percent;
+- surfaces without texture are missing;
+- under water, refraction at the housing's port is not modelled;
+- which way is up is estimated, or not determined;
+- no reference or check points were given, so accuracy is not checked.
+
+## What it holds, and what to shoot next
+
+**What it holds** counts the photographs joined, the separate pieces, the mesh triangles and the
+extent. The extent is in metres only when the size is known, otherwise in model units. **What to
+shoot next** is the [gap list](first-project.md#follow-the-gap-list).
+
+## The size
+
+Photographs alone do not give a size. The report states which of these applies:
+
+| It says | Where the size comes from |
+| --- | --- |
+| Size unknown | Nothing. Lengths in the model are not metres |
+| Size from the phone's positions | The phone's own position estimates; not checked against a reference |
+| Sized from markers | Printed markers found in the photographs |
+| From your distance | A distance you typed between two points |
+
+### Set the size with printed markers
+
+1. Press **Print scale markers** (in the **Full pass** panel). Print the A4 sheet at 100%. It has
+   two markers with their centres 150 mm apart, and a 100 mm ruler to check the print.
+2. Lay the sheet flat where the photographs see it, and do not move it while you shoot.
+3. Run a full pass with the **Scale and references** step on (it is on by default).
+
+When the references disagree, the markers are not used and the report says which disagree.
+
+### Set the size from a known distance
+
+1. Press **Measure** (M) and pick two points whose real distance you know.
+2. Press **Set the size from this…**.
+3. Type the distance, choose the unit, and optionally the tolerance and a note. Press **Set the
+   size**.
+
+When the model already has a size of its own, **Which scale to use** lets you keep it or use your
+distance.
+
+## Fit for
+
+Each stamp is a fixed rule over the datasheet, shown with what it needs. It reads **Ready**,
+**Not ready** or **Not known**.
+
+| Stamp | Needs |
+| --- | --- |
+| Viewing on the web | A mesh from the full pass |
+| Measuring | A scale checked against a known length |
+| Placing a robot in it | At least 90% of the photographs joined, in one piece, with a real size |
+| Printing in 3D | A closed mesh. Recce does not check this yet, so a mesh reads **Not known** |
+
+A size from the phone's positions alone, or from one typed distance that nothing checks, reads
+**Not known** for measuring.

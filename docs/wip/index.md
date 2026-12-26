@@ -20,3 +20,5 @@ interface and the capture-set amendments. The live API contracts of the build pl
 - [Build plan: the whole system end to end (2026-12-22)](build-plan-e2e-2026-12-22.md)
 - [Visual ideas](visual-ideas.md)
 - [Research, UX inspiration (2026-11-24)](research-ux-inspiration-2026-11-24.md)
+- [Plan: version 2 (2026-12-26)](v2-plan-2026-12-26.md)
+- [Plan: version 3, rough (2026-12-26)](v3-plan-2026-12-26.md)
