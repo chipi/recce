@@ -1930,7 +1930,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 11 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
+| `sfm/colmap` | 12 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 17 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2190,6 +2190,19 @@ ADR (no RFC) once the first build confirms it:
   (`keep`); `datasheet/full` is 14 and names the server and nodes.
 - **2026-12-25.** Every photograph placed by the images alone is guarded, and the camera step has a
   `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).
+- **2026-12-26.** The agreement check takes out less and finds a group (`sfm/colmap` 12). A
+  photograph goes only when under 40% of its verified matches agree with the model and under 20%
+  of those with its strongest partner do: on a glossy kitchen of 155 photographs the first rule
+  alone cost four photographs a run that nothing showed wrong (135 placed against 139), and now
+  none (139 in three runs). A group placed together in the wrong place is found by joining
+  photographs through pairs with 30 or more matches of which half agree: a group of two or more
+  outside the largest, with under 40% agreeing with it, is taken out and placed again, and
+  reported `not positioned reliably` if it still disagrees. Such a group arose in 2 of 10 runs
+  with the code before the check and 1 of 10 with the first check, about 20 photographs many
+  scene sizes away; on the two saved models it leaves one photograph in doubt. Capture order and
+  file names are not used. The check keeps the rays of at most 1,000 photographs. Not shown: a
+  wrong group larger than the right part; two rooms joined mainly by false matches; any set with
+  a true reference other than ETH3D.
 - **2026-12-26.** A placed photograph must agree with its neighbours (`sfm/colmap` 11): its
   verified matches with the other placed photographs are checked against the model's epipolar
   geometry, within 4 px; under 40% agreeing, it is taken out, worst first, and placed again from

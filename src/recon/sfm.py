@@ -10,6 +10,7 @@ model had 10,699 points at 1.03 px; on the living room (529) 38,136 (overnight p
 
 from __future__ import annotations
 
+import functools
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -690,14 +691,31 @@ RELAXED_OWN_WORSE_PX = 1.0
 # set measured had a photograph under 16, or one more than 0.72 px over its model (2026-12-25).
 GUARD_MIN_POINTS = 15
 GUARD_OWN_WORSE_PX = 1.0
-# A photograph's own points say nothing of the matches the model leaves out. On a facade that
-# repeats, a photograph matched to another stretch of it is placed there, before its true neighbours
-# are in the model, on a few hundred matches that agree among themselves (ETH3D courtyard: 253
-# points at 1.4 px, 24% of the scene from its place). Its verified matches with the placed
-# photographs tell: 15 to 18% of them within AGREE_PX of the model's epipolar geometry there, 57%
-# or more for every photograph placed rightly on courtyard, kicker and pipes.
-GUARD_MIN_AGREEING = 0.4
+# The agreement check. A photograph's own points say nothing of the matches the model leaves out,
+# so its verified matches with the placed photographs are asked too: how many lie within AGREE_PX of
+# the epipolar geometry of the two poses. All the figures below are of 2026-12-26.
+#
+# One photograph is wrong when under GUARD_MIN_AGREEING of its matches agree and under
+# GUARD_MIN_PARTNER of those with its strongest partner (the most matches), which is as a rule the
+# photograph beside it. ETH3D courtyard, placed on another stretch of a repeating facade: 0.15 to
+# 0.18 overall, 0.02 with the strongest partner; misplaced in a kitchen capture: 0.00 with it. The
+# overall share alone is not enough there: photographs not shown to be wrong reach 0.30 (false
+# matches between like cabinet fronts), with 0.23 to 0.83 for the strongest partner. One of them
+# (0.23) has a second place most runs give it, 12 degrees off, that this limit lets through.
+#
+# A group placed wrong together agrees with itself, so it is found as a graph: photographs are
+# joined by a pair of GUARD_EDGE_MATCHES matches or more of which GUARD_EDGE_AGREEING agree, and a
+# group of two or more cut off from the largest is wrong when under GUARD_MIN_AGREEING of its
+# matches with the largest agree. In that kitchen, 15 photographs placed 14 scene sizes away: 0.24
+# across, 0.71 within. Every model placed rightly (kitchen, a second kitchen) was one group and
+# single photographs, at 15 to 50 matches and 0.3 to 0.5 agreeing; at 0.7 they fell apart.
 AGREE_PX = 4.0
+GUARD_MIN_AGREEING = 0.4
+GUARD_MIN_PARTNER = 0.2
+GUARD_EDGE_MATCHES = 30
+GUARD_EDGE_AGREEING = 0.5
+# Photographs whose rays the check holds: at 20,000 keypoints each, under 0.25 GB.
+AGREE_RAYS_HELD = 1000
 # Why a photograph is not in the model: fewer keypoints than this say nothing, and fewer verified
 # matches with one placed photograph than COLMAP's `abs_pose_min_num_inliers` cannot place it.
 FEW_FEATURES = 100
@@ -847,20 +865,19 @@ def _agreeing(rec: pycolmap.Reconstruction, db_path: Path) -> list[tuple[str, st
     """For each verified pair of placed photographs: their names, the matches that agree with the
     model's two poses, and all of them. Angles between rays, so that any lens is measured alike."""
     placed = {rec.image(i).name: rec.image(i) for i in rec.reg_image_ids()}
-    rays: dict[str, np.ndarray] = {}
     found = []
     db = pycolmap.Database.open(db_path)
     try:
         names = {i.image_id: i.name for i in db.read_all_images()}
 
+        # Held for a few photographs, not for all: at 10,000 they would be about a GB beside the
+        # model, which the stage's memory need does not count.
+        @functools.lru_cache(maxsize=AGREE_RAYS_HELD)
         def bearings(image_id: int) -> np.ndarray:
-            name = names[image_id]
-            if name not in rays:
-                camera = rec.cameras[placed[name].camera_id]
-                xy = camera.cam_from_img(db.read_keypoints(image_id)[:, :2].astype(np.float64))
-                ray = np.column_stack([xy, np.ones(len(xy))])
-                rays[name] = (ray / np.linalg.norm(ray, axis=1, keepdims=True)).astype(np.float32)
-            return rays[name]
+            camera = rec.cameras[placed[names[image_id]].camera_id]
+            xy = camera.cam_from_img(db.read_keypoints(image_id)[:, :2].astype(np.float64))
+            ray = np.column_stack([xy, np.ones(len(xy))])
+            return (ray / np.linalg.norm(ray, axis=1, keepdims=True)).astype(np.float32)
 
         for pair_id, count in zip(*db.read_two_view_geometry_num_inliers(), strict=True):
             i, j = pycolmap.pair_id_to_image_pair(pair_id)
@@ -890,27 +907,79 @@ def _agreeing(rec: pycolmap.Reconstruction, db_path: Path) -> list[tuple[str, st
     return found
 
 
+def _apart(pairs: list[tuple[str, str, int, int]]) -> set[str]:
+    """The photographs of the groups that agree within themselves and not with the largest group
+    (`_agreeing`'s pairs)."""
+    root: dict[str, str] = {name: name for pair in pairs for name in pair[:2]}
+
+    def find(name: str) -> str:
+        while root[name] != name:
+            root[name] = root[root[name]]
+            name = root[name]
+        return name
+
+    for a, b, ok, count in pairs:
+        if count >= GUARD_EDGE_MATCHES and ok >= GUARD_EDGE_AGREEING * count:
+            root[find(a)] = find(b)
+    groups: dict[str, set[str]] = {}
+    for name in root:
+        groups.setdefault(find(name), set()).add(name)
+    if not groups:
+        return set()
+    largest = min(groups.values(), key=lambda g: (-len(g), min(g)))
+    # Each other group's agreeing and all matches with the largest, in one pass over the pairs.
+    across: dict[str, tuple[int, int]] = {}
+    for a, b, ok, count in pairs:
+        if (a in largest) != (b in largest):
+            key = find(b if a in largest else a)
+            agree, total = across.get(key, (0, 0))
+            across[key] = (agree + ok, total + count)
+    return {
+        name
+        for key, (agree, total) in across.items()
+        if len(groups[key]) > 1 and agree < GUARD_MIN_AGREEING * total
+        for name in groups[key]
+    }
+
+
+def _contradicted(pairs: list[tuple[str, str, int, int]]) -> str | None:
+    """The photograph whose matches contradict its pose the most, among those that its strongest
+    partner contradicts too; None when there is none."""
+    agree: dict[str, int] = {}
+    total: dict[str, int] = {}
+    strongest: dict[str, tuple[int, int]] = {}  # matches and agreeing ones
+    for a, b, ok, count in pairs:
+        for name in (a, b):
+            agree[name] = agree.get(name, 0) + ok
+            total[name] = total.get(name, 0) + count
+            strongest[name] = max(strongest.get(name, (0, 0)), (count, ok))
+    wrong = [
+        name
+        for name, (count, ok) in strongest.items()
+        if agree[name] < GUARD_MIN_AGREEING * total[name] and ok < GUARD_MIN_PARTNER * count
+    ]
+    return min(wrong, key=lambda n: (agree[n] / total[n], n), default=None)
+
+
 def _take_out_disagreeing(
     rec: pycolmap.Reconstruction, db_path: Path
 ) -> dict[str, tuple[int, float]]:
-    """Take out of `rec`, the worst first, the photographs whose pose most of their verified matches
-    with the placed ones contradict; each one's triangulated points and mean error."""
+    """Take out of `rec` the groups that stand apart, then one by one, the worst first, the
+    photographs their matches contradict; each one's triangulated points and mean error."""
     pairs = _agreeing(rec, db_path)
     ids = {rec.image(i).name: i for i in rec.reg_image_ids()}
-    refused = {}
+    refused: dict[str, tuple[int, float]] = {}
     while True:
-        agree: dict[str, int] = {}
-        total: dict[str, int] = {}
-        for a, b, ok, count in pairs:
-            for name in (a, b):
-                agree[name] = agree.get(name, 0) + ok
-                total[name] = total.get(name, 0) + count
-        worst = min(total, key=lambda n: (agree[n] / total[n], n), default=None)
-        if worst is None or agree[worst] >= GUARD_MIN_AGREEING * total[worst]:
+        found = _apart(pairs)
+        if not found and (one := _contradicted(pairs)):
+            found = {one}
+        if not found:
             return refused
-        refused[worst] = own_fit(rec, ids[worst])
-        rec.deregister_frame(rec.image(ids[worst]).frame_id)
-        pairs = [p for p in pairs if worst not in p[:2]]
+        # Every fit before any leaves: one that goes takes points with it.
+        refused |= {name: own_fit(rec, ids[name]) for name in sorted(found)}
+        for name in found:
+            rec.deregister_frame(rec.image(ids[name]).frame_id)
+        pairs = [p for p in pairs if p[0] not in found and p[1] not in found]
 
 
 def _place_again(

@@ -439,6 +439,8 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 2. The accuracy fix run on the owner's kitchen sets.
 3. The second closing review of what was added since the first.
 4. The final build deployed to the X3 Studio and the nodes.
+5. The code tagged as version 1 and a release made on GitHub, before any work of version 2
+   (owner, 2026-12-26).
 
 Moved to the time version 2 is built, on the owner's word: the owner's hands-on round (the new
 phone build, a real card with RAW and action-camera files, a second disk, a friend joining a
@@ -544,4 +546,13 @@ archaeological objects (72 GB). Archives are unpacked one set at a time.
 | The server deletes finished jobs after N days, off by default | yes, in version 2 |
 | Memory and threads changed from the Studio, the node restarting its service | yes, in version 2, with the other node changes for large sets |
 | Names sent only to a server the Studio owns, ids only to one it joined | decided 2026-12-26, built |
+
+### The agreement check after the kitchen sets (2026-12-26)
+
+| Finding | State |
+|---|---|
+| The first check (under 40% agreeing) cost Kitchen2 four photographs a run: 135 placed against 139, none shown wrong | fixed: a photograph goes only when its strongest partner also disagrees (under 20%); 139 of 155 in three runs, nothing removed; the courtyard case is still repaired (24.58% to 0.46%) |
+| A group of photographs placed together far from the rest: Kitchen2, 2 of 10 runs before the check, 1 of 10 with the first check, about 20 photographs | a check on groups: found and placed again on both saved models (22 wrong to 1, 2 wrong to 1); no group found in any good model of Kitchen2, Kitchen-lidar or courtyard; the new code did not produce one in 3 runs, which says nothing of the rate |
+| Photograph 000147 of Kitchen2 sits in a doubtful place in some runs (12 degrees off) and passes at 0.2; 0.3 would take it out, and would also take out 000089 once | open: the owner's call, one constant |
+| No true reference for either kitchen: "wrong" means far from where the other runs agree | open: stream 1's ruler and the sets with a laser scan answer it |
 
