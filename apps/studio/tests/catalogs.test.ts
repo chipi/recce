@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, configureAuth } from '../src/lib/api.ts';
-import { defaultPath, diskText, formatBytes, markOpen, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
+import { damagedNotice, defaultPath, diskText, formatBytes, markOpen, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
 
 const entry = { id: 'a', name: 'Default', path: '/data/recce/projects', exists: true, open: true, projects: 2, bytes: 10, disk: null };
 const view = { open: 'a', catalogs: [entry, { ...entry, id: 'b', open: false }] };
@@ -40,6 +40,47 @@ test('null figures are waited for, except a missing catalog’s', () => {
   const parts = { originals: 1, results: 1, caches: null, catalog: 1 };
   assert.equal(stillMeasuring(view, { home: at, catalog: { ...at, id: 'a', name: 'Default', parts } }), true);
   assert.equal(stillMeasuring(view, { home: at, catalog: { ...at, id: 'a', name: 'Default', parts: { ...parts, caches: 0 } } }), false);
+});
+
+const measured = { path: '/h', bytes: 1, disk: null };
+const parts = { originals: 1, results: 1, caches: 1, catalog: 1 };
+const counted = { home: measured, catalog: { ...measured, id: 'a', name: 'Default', parts } };
+const place = { move: 'm', kind: 'originals' as const, disk: '/Volumes/a' };
+
+test('an old place still being measured is asked about again, one that cannot be reached is not', () => {
+  assert.equal(stillMeasuring(view, counted, [], [{ items: [], measuring: [place] }]), true);
+  assert.equal(stillMeasuring(view, null, [], [{ items: [], measuring: [place] }]), true);
+  assert.equal(stillMeasuring(view, counted, [], [{ items: [], unreachable: [place] }]), false);
+});
+
+test('forgotten disks still being looked into are asked about again, unreachable ones are not', () => {
+  const state = (forgotten_state: 'measuring' | 'unreachable') => ({ ...counted, catalog: { ...counted.catalog, forgotten_state } });
+  assert.equal(stillMeasuring(view, counted, [state('measuring')]), true);
+  assert.equal(stillMeasuring(view, counted, [state('unreachable')]), false);
+});
+
+test('a location’s size is waited for in any catalog, unless its folder is missing', () => {
+  const at = { path: '/d', default: false, local: true, disk_name: 'd', disk: null, bytes: null };
+  const rows = (s: 'ok' | 'missing') => [{ ...counted, catalog: { ...counted.catalog, locations: { originals: { ...at, state: s } } as never } }];
+  assert.equal(stillMeasuring(view, counted, rows('ok')), true);
+  assert.equal(stillMeasuring(view, counted, rows('missing')), false);
+});
+
+test('a damaged list of catalogs is said with each path once, until the service stops saying it', () => {
+  const kept = '/h/catalogs.json.damaged-1';
+  const said = `The list of catalogs was damaged and is made anew: add what it lacks. The damaged file is kept at ${kept}.`;
+  const lead = 'The list of catalogs was damaged and is made anew: add what it lacks.';
+  const found = ['/d/wedding', '/d/sea'];
+  const damaged = { kept, message: `${said} Found beside it and not added: /d/wedding, /d/sea.`, found };
+  assert.deepEqual(damagedNotice({ ...view, damaged }), { text: lead, kept, found });
+  assert.deepEqual(damagedNotice({ ...view, damaged: { kept, message: said, found: [] } }), { text: lead, kept, found: [] });
+  assert.equal(damagedNotice(view), null);
+  assert.equal(damagedNotice(null), null);
+});
+
+test('opening another catalog keeps what is said of a damaged list', () => {
+  const damaged = { kept: '/h/c', message: 'm', found: [] };
+  assert.deepEqual(markOpen({ ...view, damaged }, 'b').damaged, damaged);
 });
 
 test('a reason is shown without its status', () => {

@@ -7,9 +7,11 @@ import {
   canDiscard,
   canResume,
   fileName,
+  forgottenText,
   isOver,
   missingText,
   oldCopiesText,
+  oldPlaces,
   phaseText,
   progressText,
   stuck,
@@ -81,4 +83,26 @@ test('the buttons are those the Studio says it would accept', () => {
   assert.deepEqual([canResume(held), canDiscard(held), canAbandon(held)], [true, false, false]);
   assert.match(missingText(held, '/d'), /Connect it/);
   assert.equal(canResume({ ...held, actions: [] }), false);
+});
+
+const at = (disk: string, move = disk) => ({ move, kind: 'originals' as const, disk });
+
+test('a place that has not answered is a row of its own, once, without a size', () => {
+  const got = oldPlaces({ items: [], measuring: [at('/a', '1'), at('/a', '2'), at('/b')] });
+  assert.deepEqual(got, [
+    { disk: '/a', state: 'measuring', text: 'What a move left on /a: measuring…' },
+    { disk: '/b', state: 'measuring', text: 'What a move left on /b: measuring…' }
+  ]);
+});
+
+test('a place that cannot be reached is said so, and not also as measuring', () => {
+  const got = oldPlaces({ items: [], measuring: [at('/a', '1')], unreachable: [at('/a', '2')] });
+  assert.deepEqual(got, [{ disk: '/a', state: 'unreachable', text: '/a cannot be reached, so what a move left there is not known.' }]);
+  assert.deepEqual(oldPlaces({ items: [] }), []);
+});
+
+test('forgotten folders that are not known of are said to be measured or out of reach', () => {
+  assert.equal(forgottenText('measuring'), 'Folders this catalog stopped using: measuring…');
+  assert.equal(forgottenText('unreachable'), 'A folder this catalog stopped using cannot be reached, so what it holds is not known.');
+  assert.equal(forgottenText(undefined), '');
 });

@@ -90,6 +90,7 @@ from recon.service import (
     servers_api,
     setup_api,
     storage_api,
+    taking,
     thumbnails,
     videos,
 )
@@ -1105,6 +1106,13 @@ def finish_run(
     rt.submit_end(run["id"])
 
 
+def close_taken_run(project: Project, run_id: str) -> None:
+    """Ends a run made for photographs taken in: nothing captures it and no preview waits."""
+    run = project.run(run_id)
+    project.end_run(run_id, build_manifest(project, run, {}), build_cameras(project, run_id, {}))
+    project.write_images_json(run_id)
+
+
 class SpoolOnCatalog:
     """Python's temporary folder for this process, kept on the open catalog's disk: a multipart
     body is spooled there before its handler runs, and the system's may be a RAM disk."""
@@ -1207,6 +1215,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 found += [tree.path for tree in layout.trees(catalog)]
         return [catalogs.home, *found]
 
+    catalogs.repair(projects_dir)  # before anything reads the list
     places = Places(roots, import_from or [], recce_folders)
     quiet = Quiet()
     moves = Moves(catalogs, places, quiet, projects_dir, move_checkpoint)
@@ -1566,6 +1575,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, str(exc)) from exc
         return _described(workflows, project.summary())
 
+    def cancel_lapsed_jobs(project: Project) -> None:
+        for job in project.jobs():
+            if jobs_mod.lapse_note(project, job["job_id"]) is None:
+                continue
+            link = servers.find(catalogs.home, job["server"])
+            threading.Thread(
+                target=jobs_mod.cancel_lapsed,
+                args=(project.server_job(job["job_id"]), link, client_factory),
+                daemon=True,
+            ).start()
+
     @protected.delete("/projects/{project_id}", dependencies=owner)
     def project_delete(project_id: str, confirm: str = "") -> dict:
         project = project_of(project_id)
@@ -1588,6 +1608,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 rt = runtimes.pop(str(project.path), None)
             if rt is not None:
                 rt.shutdown()
+            # Nothing looks at a deleted project: its lapsed jobs are cancelled now.
+            cancel_lapsed_jobs(project)
             moved = ProjectStore(project.path.parent).remove(project.id)
         return {"deleted": project.id, "kept_in": str(moved)}
 
@@ -3848,26 +3870,74 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             _tell_warnings(notices, project, job_id)
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError, LocationError) as exc:  # fmt: skip
-            if control.swallows(exc):
-                return
-            log.warning("full pass %s failed: %r", job_id, exc)
-            jobs_mod.give_up(project, job_id, client)
-            publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
+            with control.lock:
+                if control.swallows(exc):
+                    return
+                log.warning("full pass %s failed: %r", job_id, exc)
+                jobs_mod.after_failure(project, job_id, exc, client, clock())
+                publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
             notices.add("job_failed", "error", f"Full pass of {project.name} failed",
                         (str(exc) or exc.__class__.__name__)[:300],
                         f"/projects/{project.id}/jobs")  # fmt: skip
         except Exception as exc:
             # Anything else, such as a locked catalog, would end the thread with the job still
             # "running" for ever; the job fails with the reason and the traceback is logged.
-            if control.swallows(exc):
-                return
-            log.exception("full pass %s failed unexpectedly", job_id)
-            jobs_mod.give_up(project, job_id, client)
-            publish("failed", 0.0, error=f"{exc.__class__.__name__}: {exc}")
+            with control.lock:
+                if control.swallows(exc):
+                    return
+                log.exception("full pass %s failed unexpectedly", job_id)
+                jobs_mod.give_up(project, job_id, client)
+                publish("failed", 0.0, error=f"{exc.__class__.__name__}: {exc}")
         finally:
             running.pop(job_id, None)
             if client is not None:
                 client.close()
+
+    late_look = threading.Lock()
+
+    def follow_late() -> None:
+        """Follows again a job that lapsed leases failed, once its server has taken it up: the
+        same server job, never a new one."""
+        if closing.is_set() or not late_look.acquire(blocking=False):
+            return
+        try:
+            if quiet.blocked(store.root):
+                return
+            for folder in jobs_mod.noted_folders(store.root):
+                try:
+                    _follow_late(Project(folder))
+                except Exception:  # one broken project does not stop the rest
+                    log.exception("looking for a late result in %s failed", folder)
+        finally:
+            late_look.release()
+
+    def _follow_late(project: Project) -> None:
+        called_off, job = jobs_mod.late_jobs(project, clock())
+        for old in called_off:
+            link = servers.find(catalogs.home, old["server"])
+            jobs_mod.call_off(project, old["job_id"], link, client_factory)
+        # One whose thread has not ended yet is looked at the next time.
+        if job is None or job["job_id"] in running:
+            return
+        link = servers.find(catalogs.home, job["server"])
+        if link is None:
+            return
+        state = jobs_mod.server_state(job["server_job"], link, client_factory)
+        if state not in ("queued", "running", "done"):
+            return
+        # A new pass starts under the same lock: the catalog and the project are looked at again.
+        with switch_lock:
+            if closing.is_set() or project.path.parent != store.root or not project.path.is_dir():
+                return
+            if quiet.blocked(store.root) or jobs_mod.late_jobs(project, clock())[1] != job:
+                return
+            job_id = job["job_id"]
+            project.update_job(job_id, "running", job["progress"])
+            jobs_mod.forget_lapse(project, job_id)
+            project.log(f"full pass {job_id}: the server took it up again")
+            start_job(project, runtime(project), job_id, link, resume=job["server_job"])
+
+    app.state.follow_late = follow_late
 
     def check_answers(link: dict) -> None:
         """A pass is not started against a server that does not answer."""
@@ -3939,6 +4009,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             leave_out=body.products is None,
             snapshot=adding.get("snapshot"),
         )
+        # An earlier pass that lapsed is cancelled on its server, not on this request's time.
+        moves.beside(follow_late, "late-results")
         if not add:
             return {"job_id": job_id}
         return {"job_id": job_id, "redo": adding["redo"]}
@@ -4033,7 +4105,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except ProjectError as exc:
             raise HTTPException(404, str(exc)) from exc
         state = job["state"]
-        if state in ("queued", "running"):
+        lapsed = state == "failed" and jobs_mod.lapse_note(project, job_id) is not None
+        if state in ("queued", "running") or lapsed:
             try:
                 state = jobs_mod.cancel(project, runtime(project), job, running.get(job_id),
                                         servers.find(catalogs.home, job["server"]),
@@ -4053,6 +4126,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(
                 409, f"the job ran on {job['server']}, which is not linked: link it in Settings"
             )
+        # Cancelled first: deleted or not, it is not to be taken up again.
+        jobs_mod.call_off(project, job["job_id"], link, client_factory)
         try:
             with client_factory(link["server"], link["token"]) as client:
                 resp = client.delete(f"jobs/{remote}")
@@ -4066,6 +4141,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except (httpx.HTTPError, OSError, ValueError) as exc:
             raise HTTPException(502, f"the server did not delete the job: {exc}") from exc
         project.set_server_job(job["job_id"], None)
+        jobs_mod.forget_lapse(project, job["job_id"])
         project.log(f"deleted job {job['job_id']} from the server")
         return freed if isinstance(freed, int) else 0
 
@@ -4506,6 +4582,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         reopen=move_reopen,
         working=working,
         close=close_projects,
+        adopt=partial(taking.Photographs, read_photograph, close_taken_run),
     )
     staging = storage_api.Staging(
         live_uploads=live_uploads,
@@ -4594,8 +4671,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.state.notices = notices
     app.state.watched_nodes = links.watched_nodes
     app.state.node_watch_stop = threading.Event()
+
+    def watched() -> list[dict]:
+        # A node that comes back is what finishes a lapsed job: looked for on the same beat.
+        follow_late()
+        return links.watched_nodes()
+
     threading.Thread(
-        target=watch_nodes, args=(notices, links.watched_nodes, app.state.node_watch_stop),
+        target=watch_nodes, args=(notices, watched, app.state.node_watch_stop),
         name="node-watch", daemon=True,
     ).start()  # fmt: skip
     app.state.count_expired = count_expired
@@ -4647,6 +4730,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     )  # fmt: skip
                     continue
                 start_job(project, runtime(project), job["job_id"], link, resume=job["server_job"])
+        # It asks the servers: not on the start's time.
+        moves.beside(follow_late, "late-results")
 
     recover_imports()
     try:

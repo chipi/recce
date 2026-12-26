@@ -1,9 +1,9 @@
 """The files of the Studio's home that are read back, checked once at start.
 
 Each has a behaviour when it cannot be read, and none loses anything without a word:
-`tokens.json` and `servers.json` are kept aside and the Studio starts without them (their own
-readers do it); `catalogs.json` stops the start, since nothing else says which folders are the
-Studio's; the rest stay as they are, what they held is passed over, and a notice names them."""
+`tokens.json`, `servers.json` and `catalogs.json` are kept aside and the Studio starts without
+them (their own readers do it), the projects folder then being the one catalog listed; the rest
+stay as they are, what they held is passed over, and a notice names them."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from recon.service.notices import Notices
 
 # What a reader moved out of the way, and what that costs.
 _ASIDE = (
+    ("catalogs.json.damaged-*", "The list of catalogs could not be read: add what it lacks"),
     ("tokens.json.damaged-*", "The list of paired phones could not be read: pair them again"),
     ("servers.json.damaged*", "The list of linked servers could not be read: link them again"),
 )

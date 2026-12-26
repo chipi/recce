@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -52,6 +53,8 @@ _RESULT_FILE = "result.json"
 # enough that a claimed lease (60 s) does not lapse.
 RESULT_KEPT_S = 12 * 3600
 DELIVER_EVERY_S = 20.0
+# A drain marker older than the installer waits was left by one that was killed.
+DRAIN_STALE_S = 6 * 3600
 # Answers that say "not now" rather than "never".
 _LATER = (401, 408, 425, 429)
 
@@ -174,6 +177,19 @@ def installed_build() -> str | None:
         return None
 
 
+def running_task(cache_dir: Path) -> str | None:
+    """The task an agent with this cache is running: its folder carries that agent's process id.
+    A result still being sent has none, and outlives a restart."""
+    for folder in cache_dir.glob(f"{TASK_PREFIX}*"):
+        owner, named, _ = folder.name.removeprefix(TASK_PREFIX).partition("-")
+        if named and owner.isdigit() and _alive(int(owner)) and folder.is_dir():
+            try:
+                return safe_name((folder / TASK_ID_FILE).read_text(), what="a task id")
+            except (OSError, ValueError):
+                return folder.name
+    return None
+
+
 class Agent:
     def __init__(
         self,
@@ -186,11 +202,14 @@ class Agent:
         cache_max_gb: float = 20,
         in_process: bool = False,
         node_id: str = "",
+        drain: Path | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
         self.in_process = in_process
         self.node_id = node_id
+        self.drain = drain
+        self._drained = False
         self.client = client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -446,11 +465,31 @@ class Agent:
             _retried(put, f"PUT blob {sha[:12]}").raise_for_status()
         return sha
 
+    def _draining(self) -> bool:
+        """Whether an installer asks that no more work be taken."""
+        if self.drain is None:
+            return False
+        try:
+            age = time.time() - self.drain.stat().st_mtime
+        except OSError:
+            age = None
+        if age is not None and age > DRAIN_STALE_S:
+            with contextlib.suppress(OSError):
+                self.drain.unlink(missing_ok=True)
+            age = None
+        if (age is not None) != self._drained:
+            self._drained = age is not None
+            log.info("taking no more work: an update waits" if self._drained else "taking work")
+        return self._drained
+
     def run_once(self) -> bool:
-        """Lease one task and run it. False when the server had nothing for this agent."""
+        """Lease one task and run it. False when the server had nothing for this agent, or an
+        update waits for the node to be idle."""
         if self.agent_id is None:
             self.register()
         self.deliver(due_only=True)
+        if self._draining():
+            return False
         r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id})
         r.raise_for_status()
         if r.status_code == 204:

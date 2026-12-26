@@ -1,5 +1,6 @@
 // What the catalog views compute (ADR-0004), as plain functions tested under node.
 import type { CatalogParts, CatalogsView, Disk, StorageView } from './api.ts';
+import type { OldCopiesView } from './storage.ts';
 
 const UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
 
@@ -40,13 +41,29 @@ export function defaultPath(view: CatalogsView | null, name: string): string {
 
 /** The view with another catalog open, ahead of the Studio's own answer. */
 export function markOpen(view: CatalogsView, id: string): CatalogsView {
-  return { open: id, catalogs: view.catalogs.map((c) => ({ ...c, open: c.id === id })) };
+  return { ...view, open: id, catalogs: view.catalogs.map((c) => ({ ...c, open: c.id === id })) };
 }
 
-/** A missing catalog's figures stay null for good, so they are not waited for. */
-export function stillMeasuring(view: CatalogsView | null, storage: StorageView | null): boolean {
+/** The service's message names the paths too; they are shown on their own, so once is enough. */
+export function damagedNotice(view: CatalogsView | null): { text: string; kept: string; found: string[] } | null {
+  if (!view?.damaged) return null;
+  const { message, kept, found } = view.damaged;
+  const text = message.replace(` The damaged file is kept at ${kept}.`, '').replace(` Found beside it and not added: ${found.join(', ')}.`, '');
+  return { text, kept, found };
+}
+
+/**
+ * Whether to ask again: `rows` is each catalog's storage, `places` each catalog's old copies.
+ * A missing catalog's or folder's figures stay null for good, and what is unreachable waits for
+ * a person, so none of those are waited for.
+ */
+export function stillMeasuring(view: CatalogsView | null, storage: StorageView | null, rows: StorageView[] = [], places: OldCopiesView[] = []): boolean {
+  if (places.some((p) => p.measuring?.length)) return true;
+  const inRows = rows.some(
+    (s) => s.catalog.forgotten_state === 'measuring' || Object.values(s.catalog.locations ?? {}).some((r) => r.bytes === null && r.state !== 'missing')
+  );
   const list = view?.catalogs.some((c) => c.exists && (c.bytes === null || c.projects === null)) ?? false;
-  if (list || !storage) return list;
+  if (inRows || list || !storage) return inRows || list;
   const c = storage.catalog;
   return storage.home.bytes === null || c.bytes === null || !c.parts || PARTS.some((p) => c.parts![p.id] === null);
 }

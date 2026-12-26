@@ -211,7 +211,19 @@ export type Advice = { kind: CaptureKind; summary: string; items: AdviceItem[]; 
 /** A catalog of projects (ADR-0004); the figures are null while measured or when the folder is missing. */
 export type Disk = { free_bytes: number; total_bytes: number };
 export type Catalog = { id: string; name: string; path: string; exists: boolean; open: boolean; projects: number | null; bytes: number | null; disk: Disk | null; move?: Move | null };
-export type CatalogsView = { open: string; catalogs: Catalog[] };
+export type CatalogsView = {
+  open: string;
+  catalogs: Catalog[];
+  /** The list of catalogs was damaged and is made anew: said while the copy of it is kept. */
+  damaged?: {
+    kept: string;
+    message: string;
+    /** Folders beside the projects folder that look like catalogs and are not listed. */
+    found: string[];
+  };
+};
+/** What is not known yet of a place on a disk that is looked into. */
+export type Unknown = 'measuring' | 'unreachable';
 export type CatalogParts = { originals: number | null; results: number | null; caches: number | null; catalog: number | null };
 export type LocationKind = 'catalog' | 'originals' | 'results' | 'caches';
 export type Location = {
@@ -285,6 +297,8 @@ export type StorageView = {
     locations?: Record<LocationKind, Location>;
     staging?: { bytes: number; items: StagingItem[] };
     forgotten?: Returned[];
+    /** Given while what the forgotten disks hold is not known; `forgotten` is then empty. */
+    forgotten_state?: Unknown;
   };
   move?: Move | null;
 };

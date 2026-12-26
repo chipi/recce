@@ -51,6 +51,12 @@ def config_path() -> Path:
     return Path.home() / ".config" / "recce" / "agent.toml"
 
 
+def drain_path() -> Path:
+    """While this file is there the agent takes no more work: scripts/install-agent.sh writes it,
+    beside agent.toml, before it waits for the running task."""
+    return config_path().with_name("agent.drain")
+
+
 def load(path: Path | None = None) -> Settings:
     path = path or config_path()
     if not path.is_file():

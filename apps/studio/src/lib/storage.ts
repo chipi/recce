@@ -1,6 +1,6 @@
 // What Settings' storage rows and the move dialog compute (ADR-0004, ADR-0006), as plain
 // functions tested under node.
-import type { BroughtBack, Disk, Forgotten, Location, LocationKind, Move, MoveCheck, Returned, StagingItem } from './api.ts';
+import type { BroughtBack, Disk, Forgotten, Location, LocationKind, Move, MoveCheck, Returned, StagingItem, Unknown } from './api.ts';
 import { request } from './api.ts';
 import { formatBytes } from './catalogs.ts';
 
@@ -263,6 +263,29 @@ export function abandonedText(a: Abandoned): string[] {
   return out;
 }
 
+/** A move's old place that has not answered. */
+export type OldPlace = { move: string; kind: LocationKind; disk: string };
+export type OldCopiesView = { items: OldCopies[]; measuring?: OldPlace[]; unreachable?: OldPlace[] };
+
+/** The places not known of, one line a disk. */
+export function oldPlaces(view: OldCopiesView): { disk: string; state: Unknown; text: string }[] {
+  const out = new Map<string, Unknown>();
+  for (const p of view.measuring ?? []) out.set(p.disk, 'measuring');
+  for (const p of view.unreachable ?? []) out.set(p.disk, 'unreachable');
+  return [...out].map(([disk, state]) => ({
+    disk,
+    state,
+    text: state === 'measuring' ? `What a move left on ${disk}: measuring…` : `${disk} cannot be reached, so what a move left there is not known.`
+  }));
+}
+
+export function forgottenText(state: Unknown | undefined): string {
+  if (!state) return '';
+  return state === 'measuring'
+    ? 'Folders this catalog stopped using: measuring…'
+    : 'A folder this catalog stopped using cannot be reached, so what it holds is not known.';
+}
+
 const LEFT: Record<OldCopies['cause'], string> = {
   abandoned: 'Old copies left from an abandoned move on',
   discarded: 'Copies a discarded move left on',
@@ -278,7 +301,7 @@ const id = encodeURIComponent;
 
 export const stuck = {
   abandon: (move: string, confirm: string, disk: string) => post<StuckMove>(`/moves/${id(move)}/abandon`, { confirm, disk }),
-  oldCopies: (catalog: string) => request<{ items: OldCopies[] }>(`/catalogs/${id(catalog)}/old-copies`),
+  oldCopies: (catalog: string) => request<OldCopiesView>(`/catalogs/${id(catalog)}/old-copies`),
   removeOld: (move: string, confirm: string) =>
     post<{ removed: number; bytes: number; kept: number }>(`/moves/${id(move)}/old-copies/remove`, { confirm }),
   /** One line of the move: the other stays listed. */

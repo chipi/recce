@@ -2,10 +2,11 @@
   // Settings, "Catalogs and storage" (ADR-0004): the catalogs on the Studio and where it keeps things.
   import { onMount, untrack } from 'svelte';
   import { api, ApiError, type Catalog, type DeletePreview, type Disk, type Location, type LocationKind, type Move, type StorageView } from './api.ts';
-  import { defaultPath, diskText, formatBytes, reason, stillMeasuring, usedShare } from './catalogs.ts';
+  import { damagedNotice, defaultPath, diskText, formatBytes, reason, stillMeasuring, usedShare } from './catalogs.ts';
   import MoveDialog from './MoveDialog.svelte';
   import StorageRows from './StorageRows.svelte';
-  import { asksToGiveUp, moveMark } from './storage.ts';
+  import { asksToGiveUp, moveMark, type OldCopiesView } from './storage.ts';
+  import CopyButton from './CopyButton.svelte';
   import { catalogs, loadCatalogs, openCatalog } from './catalogs.svelte.ts';
   import Icon from './Icon.svelte';
   import Banner from './ui/Banner.svelte';
@@ -23,6 +24,7 @@
 
   let storage = $state<StorageView | null>(null);
   let each = $state<Record<string, StorageView>>({});
+  let oldCopies = $state<Record<string, OldCopiesView>>({});
   let moving = $state<{ c: Catalog; kind: LocationKind; current: string; backInside: boolean; existing: Move | null } | null>(null);
   let preview = $state<DeletePreview | null>(null);
   let storageError = $state('');
@@ -34,6 +36,7 @@
   let dialog = $state<{ kind: 'rename' | 'remove' | 'delete'; c: Catalog; value: string; error: string; busy: boolean; giveUp?: boolean } | null>(null);
 
   const list = $derived(catalogs.view?.catalogs ?? []);
+  const damaged = $derived(damagedNotice(catalogs.view));
   // Figures of the catalog that was open before are not shown under the new one.
   const current = $derived(storage && storage.catalog.id === catalogs.view?.open ? storage : null);
 
@@ -76,8 +79,9 @@
   });
   $effect(() => {
     void round;
-    const counting = Object.values(each).some((s) => Object.values(s.catalog.locations ?? {}).some((r) => r.bytes === null && r.state !== 'missing'));
-    if (!counting && !stillMeasuring(catalogs.view, current)) return;
+    // A catalog no longer listed is not waited for.
+    const places = list.flatMap((c) => (each[c.id] && oldCopies[c.id] ? [oldCopies[c.id]] : []));
+    if (!stillMeasuring(catalogs.view, current, Object.values(each), places)) return;
     const t = setTimeout(refresh, 3000);
     return () => clearTimeout(t);
   });
@@ -130,6 +134,10 @@
   );
 </script>
 
+{#snippet copyable(text: string)}
+  <div class="copyable" data-copyscope><span class="mono path" data-copy>{text}</span><CopyButton {text} /></div>
+{/snippet}
+
 {#snippet disk(d: Disk)}
   <span class="disk">
     <span class={['meter', usedShare(d) > 0.9 && 'low']} aria-hidden="true"><i style:width="{usedShare(d) * 100}%"></i></span>
@@ -143,6 +151,22 @@
 
 <section id="catalogs" aria-labelledby="catalogs-title">
   <h2 id="catalogs-title">Catalogs and storage</h2>
+
+  {#if damaged}
+    <div class="damaged">
+      <Banner tone="warn">
+        <p>{damaged.text}</p>
+        <p>The damaged file is kept at:</p>
+        {@render copyable(damaged.kept)}
+        {#if damaged.found.length}
+          <p>Found beside it and not added:</p>
+          <ul aria-label="Folders found and not added">
+            {#each damaged.found as folder (folder)}<li>{@render copyable(folder)}</li>{/each}
+          </ul>
+        {/if}
+      </Banner>
+    </div>
+  {/if}
 
   <ul class="list">
     {#each list as c (c.id)}
@@ -167,7 +191,7 @@
             </p>
           {/if}
           {#if each[c.id]}
-            <StorageRows storage={each[c.id]} onchange={(kind, row) => change(c, kind, row)} onrefresh={refresh} />
+            <StorageRows storage={each[c.id]} onchange={(kind, row) => change(c, kind, row)} onrefresh={refresh} onoldcopies={(got) => (oldCopies[c.id] = got)} />
           {/if}
           <div class="acts">
             {#if !c.open && c.exists}<button class="btn primary" disabled={catalogs.switching} onclick={() => openCatalog(c.id)}><Icon of={FolderOpen} />Open</button>{/if}
@@ -264,6 +288,8 @@
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
   h2 { font-size: var(--fs-xl); }
   h3 { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+  .damaged { overflow-wrap: anywhere; }
+  .copyable { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) 0; }
   .btn, .input { height: 36px; }
   .btn.danger { color: var(--error-ink); }
   ul { list-style: none; margin: 0; padding: 0; }

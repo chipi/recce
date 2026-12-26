@@ -135,13 +135,60 @@ def test_a_newer_file_in_the_home_is_not_overwritten_by_the_old_one(tmp_path):
     assert (home / "marker-sheets").read_bytes() == b"9"
 
 
-def test_a_damaged_list_stops_the_start_and_is_left_as_it_is(tmp_path):
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"{",
+        b"not json",
+        b"\xff\xfe",
+        b"[]",
+        b'{"catalogs": [], "open": "x"}',
+        b'{"catalogs": {"a": 1}, "open": "x"}',
+        b'{"catalogs": [{"id": 1, "name": "a", "path": "/x"}], "open": "x"}',
+    ],
+)
+def test_a_damaged_list_is_kept_aside_and_the_studio_starts(tmp_path, content, caplog):
+    home, projects = tmp_path / "home", tmp_path / "projects"
+    home.mkdir()
+    for folder in (projects / "Room", tmp_path / "wedding" / "Church"):
+        (folder / "recce").mkdir(parents=True)
+        (folder / "recce" / "project.json").write_text("{}")
+    (tmp_path / "other").mkdir()  # holds no project: not a catalog
+    (home / "catalogs.json").write_bytes(content)
+    catalogs = home_mod.Catalogs(home)
+    assert catalogs.start(projects).path == projects
+    [kept] = home.glob("catalogs.json.damaged-*")
+    assert kept.read_bytes() == content
+    assert [c.path for c in catalogs.all()] == [projects]
+    said = catalogs.damaged()
+    assert said["kept"] == str(kept) and said["found"] == [str(tmp_path / "wedding")]
+    assert "not added" in said["message"]
+    catalogs.create("Wedding", str(tmp_path / "wedding"))
+    assert catalogs.damaged()["found"] == []
+    assert str(kept) in catalogs.warnings[-1] and str(kept) in caplog.text
+
+    again = home_mod.Catalogs(home)
+    again.start(projects)
+    assert list(home.glob("catalogs.json.damaged-*")) == [kept]
+    assert again.damaged()["kept"] == str(kept)
+    (home / "catalogs.json").write_bytes(b"{ again")
+    again.start(projects)
+    assert len(list(home.glob("catalogs.json.damaged-*"))) == 2
+    assert kept.read_bytes() == content, "a kept copy is never written over"
+
+
+def test_the_catalogs_route_says_that_the_list_was_damaged(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     (home / "catalogs.json").write_text("{")
-    with pytest.raises(home_mod.CatalogError, match=r"catalogs\.json"):
-        home_mod.Catalogs(home).start(tmp_path / "projects")
-    assert (home / "catalogs.json").read_text() == "{"
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        said = client.get("/api/v1/catalogs").json()
+        [kept] = home.glob("catalogs.json.damaged-*")
+        assert said["damaged"]["kept"] == str(kept) and str(kept) in said["damaged"]["message"]
+        assert [c["path"] for c in said["catalogs"]] == [str(tmp_path / "projects")]
+        kept.rename(tmp_path / "seen")
+        assert "damaged" not in client.get("/api/v1/catalogs").json()
 
 
 def test_a_named_folder_is_added_when_new_and_does_not_change_the_open_one(tmp_path):

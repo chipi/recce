@@ -191,11 +191,6 @@ def test_every_file_of_the_home_has_a_defined_behaviour_when_it_cannot_be_read(
     path = tmp_path / "home" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
-    if name == "catalogs.json":  # without it the Studio does not know what is its own
-        with pytest.raises(home_mod.CatalogError, match=r"catalogs\.json"):
-            studio()
-        assert path.read_bytes() == content
-        return
     app, client = studio()
     for address in ("/projects", f"/projects/{project}", "/workflows", "/develop/presets",
                     "/notifications", "/storage", "/setup", "/servers"):  # fmt: skip

@@ -77,7 +77,8 @@ Set aside: a camera attached by cable.
 | Action video of other makes read as a normal lens (M10) | part: the stage's `lens` and a limit; open: a workflow setting sends it, and real DJI and Insta360 files |
 | No test measures accuracy (M11) | done: ETH3D pipes, kicker, courtyard (centre median 0.11 to 0.15%, rotation 0.21 to 0.42 degrees, focal within 0.3%) |
 | m1 to m5, m7 | done |
-| m6: that OpenMVS writes the GLB y up is not tested on the real program | test written; open: run it on a node |
+| The accuracy of one set varies between runs: ETH3D courtyard gave a median camera-centre error of 0.895% once (bound 0.5%), in a full test run beside a second one, against 0.146 to 0.15% in four other runs of the same code (2026-12-26). Seeds are fixed; thread order is not | open: cause not found; the test's bound is left as it is |
+| m6: that OpenMVS writes the GLB y up is not tested on the real program | done: the test passes on the X3 against the real container (2026-12-26) |
 
 ## Landing
 
@@ -112,6 +113,8 @@ Set aside: a camera attached by cable.
 | Windows: PowerShell installer | open |
 | Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008; open: seen on the real nodes, a switch in the Studio's UI |
 | First closing review of the server and nodes: 1 blocker, 10 majors, 11 minors (2026-12-26) | fixed and tested; open: a button to delete a job, the public address and a link's reach shown in the Studio, seen on the real nodes and a fresh install |
+| What the closing review left over (2026-12-26): share views and password checks bounded; a late result after three lapses is taken, and the Studio follows it; uploads no job came for are removed after a day; the installer waits for a running task; "Take in" lists what it took in; old places are measured in the background; a damaged `catalogs.json` no longer stops the start | built and tested; open: not on the dev server yet (its first start removes every existing upload no job names: the owner's go), the share page still loads three.js from unpkg (import-map integrity, or the gateway serves it: the owner's choice), nothing seen in a browser |
+| The Studio as a desktop app: RFC-0023 and a development shell in `apps/desktop` (2026-12-26) | part: the main process is tested without Electron (30 tests) and against the real service with a stand-in for Electron; open: never run in Electron (the shell guard refuses the program), packaging, signing, updates, Windows (the engine imports `fcntl`, `resource` and process groups in 7 files) |
 
 ## Projects and the phone
 
@@ -384,3 +387,27 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | A pass at the phone's poses never read as out of date | built: `added` and `removed` against its datasheet's list; open: the phone app's `placed` is optional |
 | Gap cards of an underwater, drone or camera project speak as a phone walk | built, gaps and advice, from the workflow |
 | Closing review: a place to stand could be over a drop; a straight edge gave no gap; "covered" with nothing measured | built, each with a test; open: a real balcony-like capture and a real straight edge; a mirror or a hole in an observed floor still counts as no floor, so fewer places are offered |
+
+## The owner's decisions of 2026-12-26
+
+| Question | Decision | State |
+|---|---|---|
+| The shell guard and Electron | `electron` is allowed; it runs (`v45.8.2`) | the shell is still to be run and smoke-tested |
+| Key projects | archives of the real captures on the X3's `/work` disk with one re-import proven, and a "protected" switch on a project that makes delete refuse | not started |
+| Restart of the dev server on the build that removes unnamed uploads | yes, without a copy first, once CI is green | waits for CI |
+| The share page's three.js | the share gateway serves it from Recce's own files, the version the Studio uses; nothing comes from unpkg | not started |
+| The courtyard accuracy test that measured 0.895% once under load | the bound stays 0.5%; the cause is found first, by repeating the test under load on the X3 | not started |
+| `thorough` matching for photographs-only workflows | the standard mode stays the default | closed |
+| A share on a server with no public address | allowed, with a notice beside the link that it opens only on the network or Tailscale | not started |
+| The desktop app's first build | Apple silicon Macs on macOS 15 or newer; Windows is a first unsigned try afterwards; Intel Macs and macOS 14 are not served | RFC-0023 to be updated |
+| A Studio already running when the desktop app starts | the app refuses to start and says so | RFC-0023 to be updated; the dev shell attaches today |
+| Phones in the desktop app | off until switched on in the first-run setup | RFC-0023 to be updated |
+| Quitting the desktop app during local work | the app asks: keep running in the menu bar, or stop and quit | RFC-0023 to be updated |
+| The desktop app's packager | `@electron/packager` with our own signing script, and Electron's built-in updater: approved | not started; the keychain holds Apple Development and Apple Distribution certificates only, and a build outside the App Store needs a Developer ID Application certificate |
+| The desktop app's tests | part of `make ui` and CI's first job | not started |
+| Tests that behave differently here and in CI | the test setup removes TMPDIR for every test on every machine, and one check fails if engine code uses the system's temporary folder | not started |
+| Sign-in links | on when the Studio opens its own window or runs as the desktop app; off for a Studio started as a service unless switched on | not started |
+| The phone's unencrypted connections | always TLS: the allowance for plain HTTP goes, if a pinned self-signed Studio certificate passes on the phone without it | not started; not yet tried on the phone |
+| App Review without a Studio | a built-in demo mode: capture works and results show one bundled sample project | not started |
+| A switch for node scoring | a switch in the server's settings: off, a task goes to the first free node that can run it | not started |
+| A catalog folder found while the damaged list is repaired | a one-press Add beside it, named after its folder, and the Studio says the name may differ from before | not started |

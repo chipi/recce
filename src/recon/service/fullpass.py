@@ -41,6 +41,7 @@ from PIL import Image, ImageOps
 from recon import develop, limits, pointcloud
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
+from recon.server.late import LAPSE_ERROR
 from recon.service import pass_cameras, phone_copies, renditions
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
@@ -97,6 +98,10 @@ ClientFactory = Callable[[str, str], httpx.Client]
 
 class ServerError(Exception):
     """The Recce server refused a request or reported a failed job."""
+
+
+class LapsedError(ServerError):
+    """The job failed only because a node stopped answering: the server takes its result late."""
 
 
 class SilentError(ServerError):
@@ -669,6 +674,11 @@ def _verdict(
     _record_warnings(project, job_id, warnings)
 
 
+# A job's error when lapsed leases alone failed it (recon.server.late): the stage, then the words.
+# A stage's own failure has its exception between the two.
+_LAPSES = re.compile(rf"[\w-]+/[\w-]+: {LAPSE_ERROR} \d+ times")
+
+
 def follow_job(
     project: Project,
     client: httpx.Client,
@@ -707,7 +717,8 @@ def follow_job(
                 _verdict(project, client, server_job, job, job_id)
             if state == "failed":
                 why = job.get("error") or "no reason given"
-                raise ServerError(said_for_a_person(why) or f"the server's job failed: {why}")
+                kind = LapsedError if _LAPSES.fullmatch(str(why)) else ServerError
+                raise kind(said_for_a_person(why) or f"the server's job failed: {why}")
             if state == "cancelled":
                 raise JobCancelledError("Cancelled on the Recce server")
             if state == "done":

@@ -7,7 +7,8 @@ the store or the coordinator.
 The gateway enforces each share's settings itself (RC-04 section 3.2): an expired share answers
 410; a protected share answers a password form until the right password is posted, then a
 short-lived signed cookie scoped to that share's path. It counts the opens of each share's index
-page in a file beside the bundles. The one write route is the password form's POST.
+page in a file beside the bundles, up to a limit per client address. The one route that takes
+anything from a client is the password form's POST.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import ipaddress
 import mimetypes
 import re
 import threading
@@ -58,6 +60,14 @@ _VIEWER_CSP = (
 # a restart clears them (the scrypt cost per guess still applies).
 MAX_FAILURES = 5
 FAILURE_WINDOW_S = 300
+# A password check takes 32 MiB and a tenth of a second of CPU: no more than this many at once.
+MAX_PARALLEL_CHECKS = 2
+# An address's opens of one share count this many times in the window: each count is a write. The
+# table of who has opened what holds no more than MAX_VIEWERS; while it is full, newcomers are
+# served and not counted. In memory, like the failures.
+MAX_COUNTED_VIEWS = 10
+VIEW_WINDOW_S = 3600
+MAX_VIEWERS = 10_000
 # The cookie says "this browser knew the password" for one hour, then the form returns.
 COOKIE_LIFETIME_S = 3600
 _COOKIE = "recce_share"
@@ -95,6 +105,47 @@ def _form(message: str = "", status: int = 401) -> HTMLResponse:
     return _page(status, "This model needs a password", body)
 
 
+def _client_address(request: Request) -> str:
+    """The client, an IPv6 one by its /64: one machine has a whole such network to speak from."""
+    host = request.client.host if request.client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return host
+    if address.ipv4_mapped:  # an IPv4 client of a dual-stack bind: itself, not all of ::/64
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((address, 64), strict=False))
+
+
+class _Viewers:
+    """Which opens are counted."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        # (share, address) -> when its window began and the opens counted in it; oldest first.
+        self._seen: dict[tuple[str, str], tuple[float, int]] = {}
+
+    def counts(self, share_id: str, address: str) -> bool:
+        key, now = (share_id, address), self._clock()
+        with self._lock:
+            since, count = self._seen.get(key, (now, 0))
+            if now - since >= VIEW_WINDOW_S:
+                del self._seen[key]  # it goes to the end again, as the newest
+                since, count = now, 0
+            if key not in self._seen and len(self._seen) >= MAX_VIEWERS:
+                oldest = next(iter(self._seen))
+                if now - self._seen[oldest][0] < VIEW_WINDOW_S:
+                    return False
+                del self._seen[oldest]
+            if count >= MAX_COUNTED_VIEWS:
+                return False
+            self._seen[key] = (since, count + 1)
+            return True
+
+
 def create_gateway(  # noqa: C901 -- one closure holds the route table
     bundles_dir: Path,
     clock: Callable[[], float] = time.time,
@@ -111,6 +162,8 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
     # One lock per share around check-and-record, so parallel wrong guesses cannot all slip
     # under the limit. This is per process: the gateway runs as one process (see access.py).
     locks: dict[str, threading.Lock] = {}
+    checks = threading.BoundedSemaphore(MAX_PARALLEL_CHECKS)
+    viewers = _Viewers(clock)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(HTTPException)
@@ -158,7 +211,17 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
                 resp = _form("Too many wrong passwords. Try again later.", 429)
                 resp.headers["Retry-After"] = str(int(FAILURE_WINDOW_S - (now - recent[0])) + 1)
                 return resp
-            if len(password) > MAX_PASSWORD_CHARS or not check_password(password, meta["password"]):
+            right = False
+            if len(password) <= MAX_PASSWORD_CHARS:
+                if not checks.acquire(blocking=False):  # not a guess: nothing is recorded
+                    resp = _form("The server is busy. Try again in a moment.", 429)
+                    resp.headers["Retry-After"] = "1"
+                    return resp
+                try:
+                    right = check_password(password, meta["password"])
+                finally:
+                    checks.release()
+            if not right:
                 recent.append(now)
                 return _form("That password is not right.")
             failures.pop(share_id, None)
@@ -210,7 +273,8 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
                 raise HTTPException(401)
             return _form()
         if not path:
-            count_view(root, share_id)
+            if viewers.counts(share_id, _client_address(request)):
+                count_view(root, share_id)
             return FileResponse(
                 _VIEWER,
                 media_type="text/html",

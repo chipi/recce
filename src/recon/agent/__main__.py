@@ -1,4 +1,4 @@
-"""`recon agent run|pair|install|uninstall` (RFC-0020).
+"""`recon agent run|pair|install|uninstall|show|busy` (RFC-0020).
 
     recon agent pair https://server:8711 123456 --pin sha256/... --max-memory-gb 6
     recon agent install --start
@@ -24,7 +24,7 @@ import httpx
 from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
 from .capabilities import probe
-from .runner import Agent, default_cache_dir, mismatch
+from .runner import Agent, default_cache_dir, mismatch, running_task
 
 
 def _limits(p: argparse.ArgumentParser) -> None:
@@ -99,6 +99,7 @@ def run(s: settings_mod.Settings) -> None:
         allowed=s.stages,
         cache_max_gb=s.cache_max_gb,
         node_id=s.node_id,
+        drain=settings_mod.drain_path(),
     )
     # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -163,6 +164,10 @@ def _still_paired(server: str, pin: str, token: str) -> bool:
     return r.status_code in (200, 403, 404)
 
 
+# `busy` exits with this while a task runs; scripts/install-agent.sh reads it.
+BUSY = 3
+
+
 def install(s: settings_mod.Settings, start: bool) -> Path:
     config = settings_mod.config_path()
     path = settings_mod.service_path()
@@ -182,7 +187,7 @@ def install(s: settings_mod.Settings, start: bool) -> Path:
     return path
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> None:  # noqa: C901 -- one branch per command
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     # Every idle poll is a request; the agent logs what matters (registered, tasks, outages).
@@ -214,6 +219,7 @@ def main(argv: list[str] | None = None) -> None:
     _limits(ins)
     sub.add_parser("uninstall", help="stop the service and remove its file")
     sub.add_parser("show", help="print the stored settings (without the token) and this machine")
+    sub.add_parser("busy", help=f"exit {BUSY} while a task is running on this node")
     args = p.parse_args(argv)
 
     stored = settings_mod.load()
@@ -234,6 +240,10 @@ def main(argv: list[str] | None = None) -> None:
             subprocess.run(cmd, check=False)  # noqa: S603 - fixed argument lists, no shell
         settings_mod.service_path().unlink(missing_ok=True)
         print("removed")
+    elif args.command == "busy":
+        if task := running_task(Path(stored.cache) if stored.cache else default_cache_dir()):
+            print(f"running task {task}")
+            sys.exit(BUSY)
     elif args.command == "show":
         shown = {k: v for k, v in vars(stored).items() if k != "token"}
         print(shown, "token set" if stored.token else "no token", probe(stored.max_memory_gb))

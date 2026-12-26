@@ -412,10 +412,12 @@ class _Documents:
         self.new: dict[str, bytes] = {}
 
     def keep(self, sha: str, data: bytes) -> None:
+        self.coord.wanted([sha])
         if not (self.coord.granted(self.member_id, [sha]) and self.store.has(sha)):
             self.new[sha] = data
 
     def held(self, shas: list[str]) -> set[str]:
+        self.coord.wanted(shas)
         stored = {h for h in self.coord.granted(self.member_id, shas) if self.store.has(h)}
         return stored | (set(shas) & set(self.new))
 
@@ -630,6 +632,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     coord.room = room
     store.sweep_parts()
     coord.blob_hashes, coord.blob_mtime = store.hashes, store.mtime
+    coord.blob_touch = store.touch
     pin = _server_pin(cfg)
     scheme = "https" if pin else "http"
     coord.identity = {
@@ -823,7 +826,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @app.head(f"{base}/blobs/{{sha256}}")
     @caller("paired")
     def head_blob(sha256: str, request: Request) -> Response:
-        size = store.size(sha256) if may_read(request, sha256) else None
+        # A Studio does not send what it is told is here, so the answer keeps the blob.
+        size = coord.looked_up(sha256, lambda: may_read(request, sha256))
         if size is None:
             return Response(status_code=404)
         return Response(status_code=200, headers={"content-length": str(size)})

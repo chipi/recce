@@ -1,0 +1,313 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authorizationFor, contentSecurityPolicy, isExternal, isStudioUrl, mayOpenWindow, originOf } from './lib/guard.mjs';
+import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
+import { choosePort } from './lib/port.mjs';
+import { buildArgs, childEnv, healthy, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady } from './lib/service.mjs';
+
+const START_MS = 60_000;
+// The service gives a running import 10 s and open requests 3 s; a second listener as much again.
+const STOP_MS = 30_000;
+const POLL_MS = 10_000;
+const ALLOWED = new Set(['clipboard-sanitized-write', 'fullscreen']);
+
+const here = import.meta.dirname;
+const runtime = resolveRuntime({ repoRoot: path.resolve(here, '..', '..') });
+const home = resolveHome(process.env, os.homedir());
+
+app.setName('Recce Studio');
+// A Studio of its own home has a window of its own, beside the everyday one.
+if (process.env.RECCE_DESKTOP_HOME) app.setPath('userData', `${home}-desktop`);
+
+let service = null; // { child, port, origin, token }
+let child = null;
+let window = null;
+let tray = null;
+let ui = null;
+let quitting = false;
+let restarts = [];
+let passes = new Map();
+let pollTimer = null;
+
+const portFile = () => path.join(app.getPath('userData'), 'port.json');
+
+function rememberedPort() {
+  try {
+    return JSON.parse(readFileSync(portFile(), 'utf8')).port;
+  } catch {
+    return undefined;
+  }
+}
+
+async function startService() {
+  if (!existsSync(runtime.python)) throw new Error(`No Python at ${runtime.python}: run "make setup" in the repository.`);
+  const index = path.join(runtime.ui, 'index.html');
+  if (!existsSync(index)) throw new Error(`No built Studio at ${runtime.ui}: run "npm run build" in apps/studio.`);
+  const port = await choosePort(rememberedPort());
+  if (quitting) return;
+
+  const tail = new LogTail();
+  let listening = false;
+  let exited = null;
+  child = spawn(runtime.python, buildArgs({ runtime, home, port }), {
+    cwd: runtime.cwd,
+    env: childEnv(process.env),
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  const started = child;
+  const read = (chunk) => {
+    for (const line of tail.push(chunk)) {
+      listening ||= listeningLine(line, port);
+      process.stdout.write(`[studio] ${line}\n`);
+    }
+  };
+  started.stdout.setEncoding('utf8').on('data', read);
+  started.stderr.setEncoding('utf8').on('data', read);
+  started.stdin.on('error', () => {});
+  started.once('error', (err) => {
+    tail.push(`${err.message}\n`);
+    exited = -1;
+  });
+  started.once('exit', (code, signal) => (exited = code ?? signal));
+  console.log(`[shell] service pid ${started.pid}, port ${port}, home ${home}`);
+
+  try {
+    await waitUntilReady({ exited: () => exited, listening: () => listening, healthy: () => healthy(port), timeoutMs: START_MS });
+    const token = process.env.RECCE_STUDIO_TOKEN || readFileSync(path.join(home, 'token'), 'utf8').trim();
+    service = { port, origin: originOf(port), token };
+  } catch (err) {
+    await stopChild(started, { graceMs: STOP_MS });
+    throw Object.assign(err, { log: tail.lines() });
+  }
+  mkdirSync(path.dirname(portFile()), { recursive: true });
+  writeFileSync(portFile(), JSON.stringify({ port }));
+  ui = contentSecurityPolicy(readFileSync(index, 'utf8'));
+  started.once('exit', (code, signal) => void crashed(code ?? signal, tail));
+}
+
+async function crashed(how, tail) {
+  if (quitting) return;
+  console.log(`[shell] the service ended (${how})`);
+  const was = service?.origin;
+  service = null;
+  if (!mayRestart(restarts, Date.now())) {
+    showError(`The Studio's service ended (${how}) and was restarted too often to try again.`, tail.lines());
+    return;
+  }
+  restarts.push(Date.now());
+  try {
+    await startService();
+  } catch (err) {
+    showError(err.message, err.log ?? tail.lines());
+    return;
+  }
+  if (quitting) return;
+  if (window && service.origin === was) window.reload();
+  else {
+    window?.destroy();
+    showWindow();
+  }
+}
+
+function guardSession(ses) {
+  const filter = { urls: ['http://127.0.0.1/*'] };
+  ses.webRequest.onBeforeSendHeaders(filter, (details, done) => {
+    const mine = service && isStudioUrl(details.url, service.origin) && new URL(details.url).pathname.startsWith('/api/');
+    const requestHeaders = mine && authorizationFor(details.requestHeaders, service.token);
+    done(requestHeaders ? { requestHeaders } : {});
+  });
+  ses.webRequest.onHeadersReceived(filter, (details, done) => {
+    const headers = details.responseHeaders ?? {};
+    const kind = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] ?? '';
+    if (!service || !isStudioUrl(details.url, service.origin) || !kind.startsWith('text/html')) return done({});
+    done({ responseHeaders: { ...headers, 'Content-Security-Policy': [ui] } });
+  });
+  const allowed = (url, permission) => !!service && ALLOWED.has(permission) && isStudioUrl(url, service.origin);
+  ses.setPermissionRequestHandler((contents, permission, done) => done(allowed(contents.getURL(), permission)));
+  ses.setPermissionCheckHandler((_, permission, requestingOrigin) => allowed(requestingOrigin, permission));
+}
+
+const preferences = () => ({
+  partition: 'persist:studio',
+  preload: path.join(here, 'preload.cjs'),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  additionalArguments: [`--recce-origin=${service.origin}`]
+});
+
+function lockContents(contents) {
+  const stay = (event, url) => {
+    if (service && isStudioUrl(url, service.origin)) return;
+    event.preventDefault();
+    if (isExternal(url)) void shell.openExternal(url);
+  };
+  contents.on('will-navigate', (event) => stay(event, event.url));
+  contents.on('will-redirect', (event) => stay(event, event.url));
+  contents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame && !(service && isStudioUrl(event.url, service.origin))) event.preventDefault();
+  });
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    const answer = service ? mayOpenWindow(url, service.origin) : 'deny';
+    if (answer === 'external') void shell.openExternal(url);
+    return answer === 'allow'
+      ? { action: 'allow', overrideBrowserWindowOptions: { webPreferences: preferences() } }
+      : { action: 'deny' };
+  });
+  // Without this a page that asks to stay (an upload is running) blocks closing without a word.
+  contents.on('will-prevent-unload', (event) => {
+    const leave = dialog.showMessageBoxSync({
+      type: 'question',
+      message: 'Files are still being sent to the Studio.',
+      detail: 'Leaving now stops the sending.',
+      buttons: ['Stay', 'Leave'],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (leave === 1) event.preventDefault();
+    else quitting = false;
+  });
+}
+
+function showWindow(where = '/') {
+  if (quitting || !service) return;
+  if (window) {
+    if (where !== '/') void window.loadURL(service.origin + where);
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    return;
+  }
+  window = new BrowserWindow({ width: 1320, height: 860, minWidth: 720, minHeight: 520, title: 'Recce Studio', webPreferences: preferences() });
+  window.on('closed', () => (window = null));
+  void window.loadURL(service.origin + where);
+}
+
+const escaped = (text) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+function showError(message, lines = []) {
+  console.log(`[shell] ${message}`);
+  if (quitting) return;
+  window?.destroy();
+  const shown = new BrowserWindow({ width: 820, height: 520, title: 'Recce Studio did not start' });
+  const page = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<body style="font: 13px system-ui; margin: 24px"><h3>${escaped(message)}</h3>
+<pre style="white-space: pre-wrap; user-select: text">${escaped(lines.join('\n'))}</pre>`;
+  void shown.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+  shown.on('closed', () => app.quit());
+}
+
+async function get(where) {
+  const res = await fetch(`${service.origin}/api/v1${where}`, {
+    headers: { Authorization: `Bearer ${service.token}` },
+    signal: AbortSignal.timeout(5000)
+  });
+  if (!res.ok) throw new Error(`${where}: ${res.status}`);
+  return res.json();
+}
+
+async function poll() {
+  try {
+    if (service) {
+      const { jobs, silent } = await pollJobs(get);
+      const { state, ended } = reduceJobs(passes, jobs, silent);
+      passes = state;
+      const { title, tooltip } = trayText(state);
+      tray.setTitle(title);
+      tray.setToolTip(tooltip);
+      for (const pass of ended) {
+        notify(
+          pass.state === 'done' ? 'Full pass finished' : 'Full pass failed',
+          pass.projectName,
+          () => showWindow(`/projects/${encodeURIComponent(pass.projectId)}/jobs`)
+        );
+      }
+    }
+  } catch (err) {
+    console.log(`[shell] the passes could not be read: ${err.message}`);
+  }
+  if (!quitting) pollTimer = setTimeout(poll, POLL_MS);
+}
+
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title, body });
+  if (onClick) notice.on('click', onClick);
+  notice.show();
+}
+
+function makeTray() {
+  const icon = nativeImage.createFromPath(path.join(here, 'assets', 'trayTemplate.png'));
+  icon.setTemplateImage(true);
+  tray = new Tray(icon);
+  tray.setToolTip('Recce Studio');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Recce Studio', click: () => showWindow() },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() }
+    ])
+  );
+}
+
+function bridge() {
+  // Only the Studio's own page may ask, whatever else ever ends up in a window.
+  const handle = (channel, act) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!service || !isStudioUrl(event.senderFrame?.url ?? '', service.origin)) throw new Error('refused');
+      return act(BrowserWindow.fromWebContents(event.sender), ...args);
+    });
+  handle('recce:choose-folder', async (from) => {
+    const got = await dialog.showOpenDialog(from, { properties: ['openDirectory', 'createDirectory'] });
+    return got.canceled ? null : got.filePaths[0];
+  });
+  handle('recce:notify', (_, title, body) => notify(String(title).slice(0, 120), String(body ?? '').slice(0, 300)));
+  handle('recce:reveal', (_, target) => {
+    if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) return false;
+    shell.showItemInFolder(target);
+    return true;
+  });
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+  app.on('activate', () => showWindow());
+  app.on('web-contents-created', (_, contents) => lockContents(contents));
+  // With a tray the service goes on, for phones and passes, after the window is closed.
+  app.on('window-all-closed', () => {
+    if (!['darwin', 'win32'].includes(process.platform)) app.quit();
+  });
+  app.on('before-quit', () => (quitting = true));
+  // After the windows have closed, so a page could still hold them open.
+  app.on('will-quit', (event) => {
+    quitting = true;
+    clearTimeout(pollTimer);
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    event.preventDefault();
+    const pid = child.pid;
+    void stopChild(child, { graceMs: STOP_MS }).then((how) => {
+      console.log(`[shell] service pid ${pid} ${how}`);
+      app.quit();
+    });
+  });
+
+  void app.whenReady().then(async () => {
+    guardSession(session.fromPartition('persist:studio'));
+    bridge();
+    makeTray();
+    try {
+      await startService();
+    } catch (err) {
+      showError(err.message, err.log);
+      return;
+    }
+    showWindow();
+    void poll();
+  });
+}

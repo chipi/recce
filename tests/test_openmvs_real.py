@@ -5,6 +5,10 @@ Skipped unless `RECCE_CONTAINER_TESTS` is set: it densifies, which takes minutes
 node that has the image (`recce/openmvs:develop`) or the programs on PATH:
 
     RECCE_CONTAINER_TESTS=1 uv run pytest tests/test_openmvs_real.py -s
+
+The tests run with HOME in a temporary folder, where Docker finds no named context: for an engine
+other than the default one, name its settings folder too (`DOCKER_CONFIG=~/.docker
+DOCKER_CONTEXT=dev`).
 """
 
 import os

@@ -4,6 +4,9 @@ The home holds what belongs to the install: the certificate (`tls/`), phone pair
 server links, workflows, develop presets, notices, the marker-sheet counter and `catalogs.json`.
 A catalog is a folder of projects; one is open at a time.
 
+A `catalogs.json` that cannot be read is kept aside under a dated name, and the list is made
+anew with the projects folder; what else looks like a catalog beside it is named, not added.
+
 A home without `catalogs.json` is a first start: the projects folder becomes the catalog
 "Default" and the Studio's files under its `.studio/` are copied here. The list is written last,
 so an interrupted move runs again.
@@ -14,11 +17,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
 import shutil
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -27,7 +32,15 @@ from recon.project import forgotten, layout
 from recon.project.moves import durable_write
 from recon.project.store import atomic_write, projects_root, workflow_ref
 
+log = logging.getLogger("recon.service")
+
 MAX_NAME_CHARS = 200
+# Beside the projects folder, what is not looked into for catalogs: the system asks the person
+# before an app reads these.
+_PRIVATE = frozenset(
+    {"Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music",
+     "Pictures", "Public"}
+)  # fmt: skip
 _OWN_FILES = ("tokens.json", "server.json", "servers.json", "notices.jsonl", "marker-sheets")
 _OWN_FOLDERS = ("tls", "workflows", "develop-presets")
 # What a catalog folder holds beside its projects. `imports` is where `recon studio` keeps card
@@ -50,6 +63,10 @@ class UnknownCatalogError(CatalogError):
 
 class InvalidCatalogError(CatalogError):
     pass
+
+
+class DamagedListError(CatalogError):
+    """`catalogs.json` was read and is not a list of catalogs."""
 
 
 @dataclass(frozen=True)
@@ -180,6 +197,85 @@ def recorded_workflows(folder: Path) -> list[tuple[str, str]]:
     return out
 
 
+def _check_list(data: dict) -> None:
+    entries = data["catalogs"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("it lists no catalogs")
+    for entry in entries:
+        for key in ("id", "name", "path"):
+            if not isinstance(entry[key], str):
+                raise TypeError(f"a catalog's {key} is not text")
+    if not isinstance(data["open"], str) or not isinstance(data.get("moved_from", {}), dict):
+        raise TypeError("not the shape of a list of catalogs")
+
+
+def _holds_projects(folder: Path) -> bool:
+    try:
+        return any(is_project(child) for child in folder.iterdir())
+    except OSError:
+        return False
+
+
+def _catalogs_beside(folder: Path, home: Path) -> list[Path]:
+    """The folders beside the projects folder that look like catalogs: a catalog is made there
+    when no path is given, and so is what a move left or a person copied by hand."""
+    try:
+        found = sorted(folder.parent.iterdir())
+    except OSError:
+        return []
+    return [
+        other
+        for other in found
+        if other != folder
+        and not other.name.startswith(".")
+        and other.name not in _PRIVATE
+        and not other.is_symlink()
+        and not _within(home, other)
+        and _holds_projects(other)
+    ]
+
+
+def _journal_ids(home: Path, folder: Path) -> list[str]:
+    """The ids the move journals give the catalog in `folder`, the latest move's first. The
+    folder records none itself: `catalog.json` has a uid of its own, which journals note too."""
+    journals = []
+    for path in (home / "moves").glob("*.json"):
+        try:
+            found = json.loads(path.read_bytes())
+            subject = found["subject"]
+            ends = [subject["catalog_path"]]
+            if subject["kind"] == "catalog":
+                done = found["phase"] == "done"
+                ends = [subject["new"]] if done else [*ends, subject["new"]]
+            journals.append((str(found["started"]), str(subject["catalog"]), ends, subject))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    journals.sort(key=lambda j: j[0], reverse=True)
+    # One that was moved away from here is not the catalog that is here now.
+    gone = {i for _, i, ends, subject in journals if _left(subject, ends, folder)}
+    uid = _uid_at(folder)
+    named = [i for _, i, ends, _ in journals if str(folder) in ends] + [
+        i for _, i, _, subject in journals if uid and subject.get("uid") == uid
+    ]
+    return [i for i in named if i not in gone]
+
+
+def _left(subject: dict, ends: list, folder: Path) -> bool:
+    """Whether the journal is of a finished move of the catalog away from `folder`."""
+    return ends == [subject.get("new")] and subject["catalog_path"] == str(folder)
+
+
+def _keep_aside(file: Path, data: bytes) -> Path:
+    """A copy under a dated name that no file has yet."""
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    kept = file.with_name(f"{file.name}.damaged-{stamp}-{secrets.token_hex(4)}")
+    with os.fdopen(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    return kept
+
+
 def _name(name: str) -> str:
     name = name.strip()
     if not name or len(name) > MAX_NAME_CHARS:
@@ -200,13 +296,16 @@ class Catalogs:
 
     def _load(self) -> dict:
         try:
-            data = json.loads(self.file.read_text())
-            for entry in data["catalogs"]:
-                str(entry["id"]), str(entry["name"]), str(entry["path"])
-            str(data["open"])
+            text = self.file.read_bytes()
+        except OSError as exc:  # not the file's content: it is left where it is
+            raise CatalogError(f"{self.file} cannot be read: {exc}") from exc
+        try:
+            data = json.loads(text)
             newer = int(data.get("version", VERSION)) > VERSION
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise CatalogError(f"{self.file} cannot be read; repair or remove it: {exc}") from exc
+            if not newer:
+                _check_list(data)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+            raise DamagedListError(f"{self.file} cannot be read: {exc}") from exc
         if newer:
             raise CatalogError(f"{self.file} was made by a newer Recce: update the Studio")
         return data
@@ -218,9 +317,13 @@ class Catalogs:
     def _catalog(entry: dict) -> Catalog:
         return Catalog(entry["id"], entry["name"], Path(entry["path"]))
 
-    @staticmethod
-    def _entry(data: dict, name: str, path: Path) -> dict:
-        entry = {"id": f"cat-{secrets.token_hex(4)}", "name": name, "path": str(path)}
+    def _entry(self, data: dict, name: str, path: Path) -> dict:
+        # After a damaged list the moves still name the old ids.
+        known = _journal_ids(self.home, path) if data.get("damaged") else []
+        taken = {e["id"] for e in data["catalogs"]}
+        new = f"cat-{secrets.token_hex(4)}"
+        entry = {"id": next((i for i in known if i not in taken), new), "name": name}
+        entry["path"] = str(path)
         data["catalogs"].append(entry)
         return entry
 
@@ -240,6 +343,44 @@ class Catalogs:
     def open(self) -> Catalog:
         return self.get(self.open_id)
 
+    def repair(self, projects_dir: Path | None = None) -> None:
+        """Keeps a damaged list aside and makes one of the catalogs at their default places.
+        The copy is on disk before the list is replaced; no file of the home is taken up
+        again, as a first start does."""
+        with self._lock:
+            if not self.file.is_file():
+                return
+            try:
+                self._load()
+                return
+            except DamagedListError as exc:
+                log.warning("%s", exc)
+            folder = (projects_dir or projects_root()).expanduser().absolute()
+            self._check_home(folder)
+            folder.mkdir(parents=True, exist_ok=True)
+            kept = _keep_aside(self.file, self.file.read_bytes())
+            data = {"catalogs": [], "migrated_from": str(folder), "damaged": str(kept)}
+            data["open"] = self._entry(data, "Default", folder)["id"]
+            data["found"] = [str(p) for p in _catalogs_beside(folder, self.home)]
+            durable_write(self.file, json.dumps(data, indent=2).encode())
+            log.warning("the list of catalogs was damaged: it is kept as %s", kept)
+
+    def damaged(self) -> dict | None:
+        """What is said of a damaged list, for as long as the copy of it is kept."""
+        data = self._load()
+        kept = data.get("damaged")
+        if not isinstance(kept, str) or not Path(kept).is_file():
+            return None
+        message = (
+            "The list of catalogs was damaged and is made anew: add what it lacks."
+            f" The damaged file is kept at {kept}."
+        )
+        listed = {e["path"] for e in data["catalogs"]}
+        found = [p for p in data.get("found", []) if p not in listed and Path(p).is_dir()]
+        if found:
+            message += f" Found beside it and not added: {', '.join(found)}."
+        return {"kept": kept, "message": message, "found": found}
+
     def start(self, projects_dir: Path | None = None) -> Catalog:
         """The catalog to open: the one last open. A folder named is added to the list when new.
         The first start of a home takes that folder as the default and moves the Studio's files
@@ -247,6 +388,7 @@ class Catalogs:
         with self._lock:
             self.warnings = []
             self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.repair(projects_dir)
             if not self.file.is_file():
                 folder = (projects_dir or projects_root()).expanduser().absolute()
                 self._check_home(folder)
@@ -261,6 +403,8 @@ class Catalogs:
                     self._seed(projects_dir.expanduser().absolute())
                 entry = self._last()
             self.open_id = entry["id"]
+            if damaged := self.damaged():
+                self.warnings.append(damaged["message"])
             return self._catalog(entry)
 
     def _seed(self, folder: Path) -> None:

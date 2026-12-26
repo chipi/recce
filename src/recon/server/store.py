@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -73,6 +74,11 @@ class BlobStore:
             return self.path(sha256).stat().st_mtime
         except OSError:
             return None
+
+    def touch(self, sha256: str) -> None:
+        if self.has(sha256):
+            with contextlib.suppress(FileNotFoundError):
+                os.utime(self.path(sha256))
 
     def sweep_parts(self) -> None:
         """What a killed server left half written. Only for the server as it starts: it is the

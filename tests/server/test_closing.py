@@ -740,7 +740,7 @@ def test_a_reserved_code_outlives_the_download(tmp_path, clock):
     assert client.post(f"{B}/pair", json={"code": code, "client_name": "n"}).status_code == 403
 
 
-def _install(tmp_path, pairs=True):
+def _install(tmp_path, pairs=True, args=(), extra_env=None):
     """The node installer against a fake build: curl serves files, tar lays out a python that
     records what it is asked."""
     home, served, bin_ = tmp_path / "home", tmp_path / "served", tmp_path / "bin"
@@ -769,7 +769,8 @@ def _install(tmp_path, pairs=True):
         f'cp "{served}/$(basename "$url")" "$out"\n'
     )
     python = (
-        '#!/bin/sh\\necho "$*" >> "$HOME/ran"\\ncase "$*" in *"agent pair"*) exit %d ;; esac\\n'
+        '#!/bin/sh\\necho "$*" >> "$HOME/ran"\\ncase "$*" in *"agent pair"*) exit %d ;; '
+        '*"agent busy"*) [ ! -f "$HOME/busy" ] || exit 3 ;; esac\\n'
     )
     (bin_ / "tar").write_text(
         '#!/bin/sh\ncase "$*" in *python.tar.gz*)\n'
@@ -784,8 +785,9 @@ def _install(tmp_path, pairs=True):
     text = script.read_text().replace('STUDIO="__STUDIO__"', 'STUDIO="https://studio:8710"')
     (tmp_path / "agent.sh").write_text(text.replace('PIN="__PIN__"', 'PIN=""'))
     env = os.environ | {"HOME": str(home), "PATH": f"{bin_}:{os.environ['PATH']}"}
+    env |= extra_env or {}
     ran = subprocess.run(  # noqa: S603 -- the script under test, fake tools first on PATH
-        ["/bin/sh", str(tmp_path / "agent.sh"), "https://server:8711", "123456"],
+        ["/bin/sh", str(tmp_path / "agent.sh"), "https://server:8711", "123456", *args],
         env=env, capture_output=True, text=True,
     )  # fmt: skip
     return ran, home

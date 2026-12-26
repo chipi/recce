@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -16,6 +15,7 @@ from pydantic import BaseModel
 
 from recon.project import layout
 from recon.service import home, storage_api
+from recon.service.background import Background
 from recon.service.home import Catalog, Catalogs
 from recon.service.moving import CATALOG, Moves
 
@@ -87,37 +87,15 @@ class FolderSizes:
     """Counts made on their own threads: a large catalog never holds an answer up for long."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._held: dict[Path, tuple[float, dict[str, int]]] = {}
-        self._counting: dict[Path, threading.Thread] = {}
+        self._counts = Background("folder-size")
 
     def get(self, folder: Path, deadline: float) -> dict[str, int] | None:
-        """The last count, made anew when old; None while the first is still running."""
-        with self._lock:
-            held = self._held.get(folder)
-            if held and time.monotonic() - held[0] < SIZE_TTL_S:
-                return held[1]
-            thread = self._counting.get(folder)
-            if thread is None:
-                thread = self._counting[folder] = threading.Thread(
-                    target=self._count, args=(folder,), name="folder-size", daemon=True
-                )
-                thread.start()
-        thread.join(max(0.0, deadline - time.monotonic()))
-        with self._lock:
-            held = self._held.get(folder)
-        return held[1] if held else None
-
-    def _count(self, folder: Path) -> None:
+        """The last count, made anew when old; None while the first is still running, and for a
+        folder that cannot be counted."""
         try:
-            parts = measure(folder)
-            with self._lock:
-                self._held[folder] = (time.monotonic(), parts)
-        except Exception:
-            log.exception("counting %s failed", folder)
-        finally:
-            with self._lock:
-                self._counting.pop(folder, None)
+            return self._counts.get(folder, lambda: measure(folder), deadline, SIZE_TTL_S)
+        except Exception:  # logged where it was raised
+            return None
 
 
 def _disk(folder: Path) -> dict | None:
@@ -183,7 +161,9 @@ def add_routes(  # noqa: C901 - a route table
         # One wait shared by all of them, not one each.
         deadline = time.monotonic() + SIZE_WAIT_S
         rows = [row(c, deadline) for c in catalogs.all()]
-        return {"open": catalogs.open_id, "catalogs": rows}
+        said = {"open": catalogs.open_id, "catalogs": rows}
+        damaged = catalogs.damaged()
+        return said | ({"damaged": damaged} if damaged else {})
 
     @router.get("/catalogs")
     def catalog_list() -> dict:
@@ -243,7 +223,11 @@ def add_routes(  # noqa: C901 - a route table
         exists = catalog.path.is_dir()
         own = sizes.get(catalogs.home, deadline)
         parts = sizes.get(catalog.path, deadline) if exists else None
-        return {
+        # A forgotten disk may be a share that sleeps: looked into like the sizes are counted.
+        back, unknown = [], None
+        if is_studio(request):
+            back, unknown = storage_api.forgotten_view(catalog.path, moves, deadline)
+        said = {
             "home": {
                 "path": str(catalogs.home),
                 "bytes": None if own is None else sum(own.values()),
@@ -261,9 +245,10 @@ def add_routes(  # noqa: C901 - a route table
                 "staging": storage_api.staging_view(catalog.path, studio)
                 if is_studio(request)
                 else {"bytes": 0, "items": []},
-                "forgotten": storage_api.forgotten_view(catalog.path, moves)
-                if is_studio(request)
-                else [],
+                "forgotten": back,
             },
             "move": moves.open_of(catalog.id),
         }
+        if unknown:
+            said["catalog"]["forgotten_state"] = unknown
+        return said

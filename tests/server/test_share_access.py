@@ -434,3 +434,103 @@ def test_traversal_and_internal_files_are_refused_even_with_a_valid_cookie(serve
         r = c.get(path, headers=h)
         assert r.status_code == 404, path
         assert "scrypt" not in r.text
+
+
+# bounds on what a stranger can make the gateway do
+
+
+def _from(app, address):
+    return TestClient(app, base_url="http://gw", client=(address, 1234))
+
+
+def _views(server):
+    return server.get(f"{B}/shares").json()[0]["views"]
+
+
+def test_one_clients_repeated_opens_stop_counting_for_a_while(server, tmp_path):
+    sid = _publish(server)["share_id"]
+    gw, t = _gateway(tmp_path)
+
+    codes = {gw.get(f"/s/{sid}/").status_code for _ in range(30)}
+
+    assert codes == {200} and _views(server) == 10
+    _from(gw.app, "203.0.113.7").get(f"/s/{sid}/")
+    assert _views(server) == 11
+    t["now"] += 3601
+    gw.get(f"/s/{sid}/")
+    assert _views(server) == 12
+
+
+def test_the_table_of_viewers_is_capped(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(gw_mod, "MAX_VIEWERS", 2)
+    sid = _publish(server)["share_id"]
+    gw, t = _gateway(tmp_path)
+
+    for n in range(5):
+        assert _from(gw.app, f"203.0.113.{n}").get(f"/s/{sid}/").status_code == 200
+
+    assert _views(server) == 2
+    t["now"] += 3601  # the old entries make room
+    _from(gw.app, "203.0.113.9").get(f"/s/{sid}/")
+    assert _views(server) == 3
+
+
+def test_an_ipv6_network_is_one_client(server, tmp_path):
+    sid = _publish(server)["share_id"]
+    gw, _ = _gateway(tmp_path)
+
+    for n in range(30):
+        _from(gw.app, f"2001:db8:1:2::{n:x}").get(f"/s/{sid}/")
+
+    assert _views(server) == 10
+
+
+def test_only_a_few_passwords_are_checked_at_once(server, tmp_path, monkeypatch):
+    shares = [_publish(server, kind="protected", password=PW)["share_id"] for _ in range(3)]
+    app = create_gateway(tmp_path / "bundles", clock=lambda: 1000.0)
+    checking, release = threading.Semaphore(0), threading.Event()
+
+    def slow(password, record):
+        checking.release()
+        assert release.wait(30)
+        return False
+
+    monkeypatch.setattr(gw_mod, "check_password", slow)
+    codes: list[int] = []
+
+    def guess(sid):
+        codes.append(_unlock(TestClient(app, base_url="http://gw"), sid, "wrong").status_code)
+
+    threads = [threading.Thread(target=guess, args=(sid,)) for sid in shares[:2]]
+    for thread in threads:
+        thread.start()
+    try:
+        assert checking.acquire(timeout=30) and checking.acquire(timeout=30)
+        third = threading.Thread(target=guess, args=(shares[2],))
+        third.start()
+        third.join(10)
+        assert not third.is_alive(), "a third password check ran beside the two"
+        assert codes == [429]
+        refused = _unlock(TestClient(app, base_url="http://gw"), shares[2], "wrong")
+        assert refused.status_code == 429 and int(refused.headers["retry-after"]) >= 1
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(30)
+    # A refusal for being busy is no wrong password: the share is not nearer its lockout.
+    monkeypatch.setattr(gw_mod, "check_password", lambda password, record: False)
+    after = [_unlock(TestClient(app, base_url="http://gw"), shares[2], "x") for _ in range(5)]
+    assert [r.status_code for r in after] == [401] * 5
+
+
+def test_an_ipv4_client_of_a_dual_stack_server_counts_as_itself(server, tmp_path):
+    sid = _publish(server)["share_id"]
+    gw, _ = _gateway(tmp_path)
+
+    for _ in range(30):
+        _from(gw.app, "::ffff:203.0.113.1").get(f"/s/{sid}/")
+    _from(gw.app, "::ffff:203.0.113.2").get(f"/s/{sid}/")
+
+    assert _views(server) == 11
+    _from(gw.app, "203.0.113.1").get(f"/s/{sid}/")  # the same client, over IPv4
+    assert _views(server) == 11

@@ -13,7 +13,13 @@
 # A server that serves TLS is named https:// and its line ends with `--pin sha256/...`, the key the
 # node holds it to. A Recce server serves this script too, with its own address and pin.
 #
-# Every option after the code goes to `recon agent pair`. The install goes to
+# While this node runs a task, an update waits for it to end before it changes anything, for up to
+# 6 hours; `--now` installs at once, and the task starts over. The node is told to take no more
+# work meanwhile (`agent.drain` beside agent.toml, removed however this ends). An agent from before
+# that goes on taking work: with a queue for it, the update gets in only between two tasks, or with
+# `--now`.
+#
+# Every other option after the code goes to `recon agent pair`. The install goes to
 # ~/.local/share/recce-agent, built beside it and swapped in only when complete; a failed pairing
 # puts the old one back. Verified downloads are kept in ~/.cache/recce-agent-download for the next
 # run. Settings stay in ~/.config/recce. Run the line again to move the node to the Studio's
@@ -24,12 +30,20 @@ STUDIO="__STUDIO__"
 PIN="__PIN__"
 
 if [ $# -lt 2 ]; then
-  echo "usage: agent.sh <server> <pairing code> [--name NAME] [--max-memory-gb N] ..." >&2
+  echo "usage: agent.sh <server> <pairing code> [--now] [--name NAME] [--max-memory-gb N] ..." >&2
   exit 2
 fi
 SERVER=$1
 CODE=$2
 shift 2
+NOW=""
+left=$#
+while [ "$left" -gt 0 ]; do  # --now is the installer's own; the rest keep their order
+  a=$1
+  shift
+  if [ "$a" = --now ]; then NOW=1; else set -- "$@" "$a"; fi
+  left=$((left - 1))
+done
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
@@ -88,7 +102,12 @@ STAGE="$DIR.new"
 KEPT="$HOME/.cache/recce-agent-download"
 mkdir -p "$KEPT"
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK" "$STAGE"' EXIT
+DRAIN="$(dirname "${RECCE_AGENT_CONFIG:-$HOME/.config/recce/agent.toml}")/agent.drain"
+trap 'rm -rf "$WORK" "$STAGE"; rm -f "$DRAIN"' EXIT
+# A signal ends the script through the trap above, which a plain sh runs only on exit.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 case $STUDIO in
   http://*)
@@ -129,6 +148,27 @@ PYTHON="$STAGE/python/bin/python3"
   --no-deps --require-hashes -r requirements.txt)
 "$PYTHON" -m pip install --quiet --disable-pip-version-check --no-index --no-deps "$WORK/$WHEEL"
 cp "$WORK/manifest.json" "$STAGE/python/recce-build.json"
+# The restart below would cut off a task, and a new pairing would refuse its result.
+if [ -z "$NOW" ] && [ -d "$DIR" ]; then
+  limit=${RECCE_INSTALL_WAIT_S:-21600}
+  waited=0
+  mkdir -p "$(dirname "$DRAIN")"
+  : > "$DRAIN"
+  sleep 2  # a task it was just taking has its folder by now
+  while :; do
+    state=0
+    "$PYTHON" -m recon.cli agent busy || state=$?
+    case $state in
+      0) break ;;
+      3) ;;
+      *) fail "cannot tell whether a task is running here: nothing was changed (--now installs anyway)" ;;
+    esac
+    [ "$waited" -lt "$limit" ] || fail "a task is still running: nothing was changed. Run the line again later, or with --now"
+    [ "$waited" != 0 ] || echo "   a task is running here: waiting for it to end (--now installs at once, and the task starts over)"
+    sleep 10
+    waited=$((waited + 10))
+  done
+fi
 # pip writes the staging path into launchers; Recce runs as `python -m recon.cli`, never through them.
 rm -rf "$DIR.old"
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"

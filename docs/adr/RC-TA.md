@@ -118,13 +118,13 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
-| `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again) |
+| `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
 | `POST /catalogs` | `{"name", "path"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
 | `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a catalog with an unfinished move, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
 | `DELETE /catalogs/{id}?give_up_move=true` | | For a catalog whose folder is gone and whose move renamed some files and did not finish: without it, `409` asking for the disk; with it the catalog leaves the list and the move waits for it |
-| `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at", "expired"?, "idle_days"?}]}`, an `upload` idle for over 7 days (`limits.UPLOAD_EXPIRY_S`) being `expired` and listed first; `forgotten` is `[{"id", "kind", "path", "at", "files", "bytes", "differs", "differ"}]`, the forgotten locations that are connected again and hold files the catalog lacks, empty to any token but the Studio's own; `kind` `pending` being an upload whose [import is not finished](#an-import-that-breaks-off), and is empty to any token but the Studio's own, since it names uploads; `bytes` and `parts` are null while they are counted or when the folder is missing |
+| `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at", "expired"?, "idle_days"?}]}`, an `upload` idle for over 7 days (`limits.UPLOAD_EXPIRY_S`) being `expired` and listed first; `forgotten` is `[{"id", "kind", "path", "at", "files", "bytes", "differs", "differ"}]`, the forgotten locations that are connected again and hold files the catalog lacks, empty to any token but the Studio's own; `kind` `pending` being an upload whose [import is not finished](#an-import-that-breaks-off), and is empty to any token but the Studio's own, since it names uploads; `bytes` and `parts` are null while they are counted or when the folder is missing; `forgotten_state` is `measuring` while the forgotten disks are first looked into and `unreachable` after 15 s without an answer, `forgotten` then being empty, and is left out otherwise |
 | `PUT /catalogs/{id}/locations/{kind}` | `{"to": Target or null, "check"?}` | Moves `originals`, `results` or `caches`, null back inside the projects. `check`: `200 {"mode": "rename" or "copy", "bytes", "files", "free_bytes", "refused", "note"}`. Else `202` with the Move; `422` for a target that will not do, `409` while something runs, `507` without room |
 | `POST /catalogs/{id}/locations/{kind}/adopt` | `{"confirm": "<the old path>"}` | The location; rewrites the marker of a folder in state `moved`; `409` otherwise |
 | `POST /catalogs/{id}/locations/{kind}/forget` | `{"confirm": "<catalog name>"}` or `{"check": true}` | [Forgets a location](#a-location-whose-disk-is-gone-for-good): `{"kind", "path", "files", "bytes", "photographs", "reconstructions", "projects": [{"id", "name", "trashed", "files", "bytes", "photographs", "names": [at most 100], "reconstructions"}]}`, with `check` what it would answer and nothing done; `409` unless the location is not connected and its folder not there, with a move open, while a thread works in the catalog, or for another name; the Studio's own token only |
@@ -134,9 +134,9 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /moves/{id}` | | The Move: `{"id", "catalog", "kind", "source", "target", "mode", "phase", "running", "rolled_back", "bytes_done", "bytes_total", "files_done", "files_total", "current", "seconds_left", "error", "message", "damaged", "kept"}` |
 | `POST /moves/{id}/cancel`, `/resume`, `/discard` | | The Move; `cancel` is `409` once the switch has begun or when it does not run, `resume` answers `202`, `discard` is `409` once the new place is in use |
 | `POST /moves/{id}/abandon` | `{"confirm": "<catalog name>", "disk": "<a path in `missing`>"}` | The Move in phase `abandoned`, with `abandoned`: what was not removed and what is only on the missing disk; `409` before the switch, with no disk missing, or for another name; deletes nothing |
-| `GET /catalogs/{id}/old-copies` | | `{"items": [{"move", "kind", "disk", "files", "bytes"}]}`: old copies of abandoned moves that can be seen now |
+| `GET /catalogs/{id}/old-copies` | | `{"items": [{"move", "kind", "disk", "cause", "removable", "files", "bytes", "paths", "takeable"?}], "measuring"?, "unreachable"?: [{"move", "kind", "disk"}]}`: what closed moves left that can be seen now; answers within 2 s, `measuring` naming the moves whose places are still walked and `unreachable` those whose places fail or give no answer for 15 s (ask again) |
 | `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove`; `{"cause"?}` for `keep`, the line to stop listing, else all of the move's | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
-| `POST /moves/{id}/old-copies/take-in` | | `{"taken", "stayed"}`: of the files in the move's old places, those the current place lacks are copied there, read back and removed from the old one; databases, their logs and project records are never taken; `409` while a move or another copy runs |
+| `POST /moves/{id}/old-copies/take-in` | | `{"taken", "stayed"}`: of the files in the move's old places, those the current place lacks are copied there, read back and removed from the old one, and are [listed by the catalog](#moving-a-catalog-and-its-locations) at once; a database, its log or a project record is taken only with a whole project the catalog does not hold; a second call takes nothing; `409` while a move or another copy runs |
 | `POST /catalogs/{id}/leftover` | `{"path", "confirm": "<file name>"}` | `{"removed"}`; only a `.recce-part` file inside the catalog, its locations or an open move's source; else `422` |
 | `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds, and never one of `kind: "pending"` |
 | `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
@@ -1006,10 +1006,16 @@ on record.
   Its routes answer `409`, a phone's sends `503`. Every other project works, its staging is not
   offered for clearing, and nothing is written into it: a move carries it as it is. A database that
   fails while the Studio runs answers the same, never `500`.
-- **The home.** `tokens.json` and `servers.json` that cannot be read are kept as `*.damaged-*` and
-  the Studio starts without them; `catalogs.json` stops the start; other files stay and are passed
-  over. A notice says each. A newer `catalogs.json` or `catalog.json` (`version`) is refused and
-  left as it is.
+- **The home.** `tokens.json`, `servers.json` and `catalogs.json` that cannot be read are kept as
+  `*.damaged-*` and the Studio starts without them; other files stay and are passed over. A notice
+  says each. The list of catalogs is made anew with the projects folder alone, as "Default".
+  Folders beside it that hold projects (the system's private folders of a user's home are not
+  looked into) are named in `damaged.found` and not added: one of them may be what a move left
+  or a copy made by hand. A catalog added after that, and "Default", take the id the move
+  journals give its folder or its uid, so that its moves stay its own. `GET /catalogs` and the
+  log name the kept copy, which is never removed or written over. A newer `catalogs.json` or `catalog.json`
+  (`version`) is refused and left as it is, and so is a `catalogs.json` the system does not let the
+  Studio read.
 - **Writes** of records go through one helper: a temporary file, `fsync`, rename, folder `fsync`.
 - **One Studio writes a catalog.** A lock is one running Studio's alone: a second one, of the same
   home or not, gets `503`. Uploads and imports hold `.uploads/studio.lock` until it ends; capture
@@ -1081,7 +1087,19 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   into one after the move was over is listed as left behind (`takeable` counts those a
   [take-in](#contracts) would move), until the old place is in use again. A start that finds new
   ones adds one notice. "Keep" and "Leave" hide the file as it is; another written at that path
-  later is listed.
+  later is listed. Each move's places are walked on a thread of their own, as the sizes are
+  counted, so that a large or sleeping disk holds no answer up.
+- **What is taken in is listed.** A photograph in a run's `images` folder that no row names gets
+  its row in that run, under its own number when that is free; one the project already holds
+  whole only leaves the old place, and one of a run still being captured stays. A project folder
+  of a moved catalog's old place that the catalog does not hold is taken whole: its database
+  copied through SQLite, its files to where the catalog keeps their kind, under a free folder name,
+  and nothing of it removed until every file reads back and the database's copy opens. With a
+  file of it that the person kept, it stays where it is, and a linked folder is not followed out
+  of the old place. A run made this way is ended once, from all its photographs, also when the
+  take-in fails; what was taken in by then stays, the rest stays in the old place. Any other file
+  is moved as it is. A take-in from a moved catalog's old folder holds that folder's two locks,
+  and is `409` while another Studio holds one.
 - A closed move's lists follow the catalog through every later move of it.
 - A move's request answers `409` for a database that cannot be written.
 - **What was made in the old place since the move began** is taken across inside the same journal,
@@ -1283,7 +1301,19 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
 again, or fails its job with `lease lapsed 3 times` at the third attempt. A lapsed lease stays the
 agent's until another is given the task, so a late heartbeat or result counts, and takes the lapse
-out of the history. A done task's result is reused by cache key
+out of the history. A task that a lapse failed stays open to its holders for 12 hours from that
+lapse, which is as long as a node keeps a result: a heartbeat, a claim or a result from one of them
+takes the task back, the job runs again and the stages the failure cancelled are queued. A cancel
+of such a job, while it is open, makes it `cancelled`; a cancel of any other failed job or of a done
+one changes nothing. A cancelled or deleted job takes no late result, and an [extra](#extras) the job went on without takes one only
+until the datasheet is begun. The Studio follows this: a full pass that lapsed leases alone failed
+sends no cancel, and for 12 hours from when the Studio saw it fail, the Studio asks that job's
+server about it every 30 seconds, at its start and on a catalog switch; when the server's job is
+queued, running or done again, the Studio follows the same job and brings its results home. It
+starts no second job, and leaves the pass failed when the server's job is deleted or the server is
+no longer linked. A cancel or a delete by the person, and the start of a later pass in the project,
+send the server a cancel for the lapsed job, so it is never brought back; where the server does not
+answer, the cancel is sent at the next look and the job is not followed meanwhile. A done task's result is reused by cache key
 (input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
 A stored result whose blobs are gone or of another size is not reused, and a result is reused only
 for the member whose job made it.
@@ -1351,6 +1381,14 @@ deleted from disk, with what a node uploaded for the member's tasks. The task ro
 so that a node still at one is answered `409`; an upload that arrives too late is deleted. What
 remains of the member is its name, when it was removed, and the counts. A node's own cache of
 downloaded inputs is not reached.
+
+**A job that never comes.** A grant on a blob that no job or task names ends once the blob is 24
+hours old (`UNNAMED_GRANT_GRACE_S`) and the member has sent or asked about none of its unnamed blobs
+for 6 hours (`UPLOAD_ACTIVE_S`), so an upload that goes on for days keeps its first files; the blob
+is deleted when no other name holds it. An upload, a `HEAD` that finds the blob and a job request
+that names it make it young again. A blob that is gone answers `HEAD` with `404`, and the Studio
+sends it again with the next pass. The collection runs
+at start, after a job is deleted and, at most hourly, after a job is created.
 
 **Upgrading.** A database from before members gives all it holds to the owner: jobs, tasks, Studio
 tokens (the two Studios that shared a server are both the owner's), shares, and, once, every blob
@@ -1570,6 +1608,7 @@ or `free now; no other node would finish it clearly sooner`.
 | A result the server will not take yet | The node keeps it up to 12 hours under `results/`, over restarts, and offers it again. `POST /tasks/{task_id}/claim` `{"agent_id"}` takes the task back: `200`, `409` while another node holds it, `410` when nobody wants it. No attempt is counted |
 | The server restarts, or its clock jumps | Every lease starts again at its full length |
 | A node is stopped | It hands its task back: no attempt, no mark |
+| A node is updated while it runs a task | The installer writes `agent.drain` beside `agent.toml`, which has the agent take no more work, and waits for the running task, at most 6 hours, before it changes anything; `--now` installs at once and the task starts over. The marker is removed however the installer ends, and the agent removes one older than 6 hours. An agent from before the marker goes on taking work, so with a queue the installer gets in only between two tasks. `recon agent busy` exits `3` while a task runs |
 
 A node keeps one row in `agents`, however often it registers. `owner.key` in the data folder
 (mode 600) is sent as `X-Recce-Owner` for a pairing code of either role and for `/local/logins`;
@@ -1671,6 +1710,15 @@ The password form's body is read up to 4 KiB (`413` beyond), and no page may be 
 A link starts with the address set by `--public-url` or `PUT /settings/public-url`, else with the
 address the server was asked at; `POST /shares` answers `409` when neither is an address, and adds
 `reach` (`computer`, `network`, `public`) and `reach_words`.
+
+The gateway holds what a stranger can make it do, in memory, so a restart starts afresh:
+
+- An address counts 10 opens of a share in an hour; later ones are served and not counted. An IPv6
+  address counts by its /64, and an IPv4-mapped one as that IPv4 address. The table holds 10,000 pairs of share and address, and while it is full
+  a new pair is served and not counted. Behind a reverse proxy that does not pass the client's
+  address on, all viewers are one address.
+- Two passwords are checked at once. A third answers `429` with `Retry-After` and is not a wrong
+  password.
 
 ### contracts/agent-stage
 
@@ -1842,7 +1890,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 Every RFC is Draft v0.1. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
-test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit.
+test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app.
 
 | RFC | Title | Status | Closes into | Closing gate |
 |---|---|---|---|---|
@@ -1868,6 +1916,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
+| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.1 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
 
 ### ADRs
 

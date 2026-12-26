@@ -23,6 +23,7 @@ from . import faults, logs
 from .accounting import Accounting
 from .cleanup import Cleanup
 from .fairness import Queueing
+from .late import LAPSE_ERROR, LAPSED, LATE_RESULT_S, OPEN_TO_LATE_RESULT, STILL_HELD
 from .members import OWNER, Ownership, new_login_id
 from .scores import Placing, Scoring, machine_of
 
@@ -130,8 +131,7 @@ _KEEPS_FILES = "waiting: the nodes here must be updated before they take members
 # How much of a failure's message the history repeats.
 _ENDING_CHARS = 200
 # The endings that mean the node died in the task: it restarted, or its lease lapsed.
-_LAPSED = "stopped answering"
-_DIED = (RESTARTED, _LAPSED)
+_DIED = (RESTARTED, LAPSED)
 # The ending of a task its node would not start; it is no attempt.
 _REFUSED = "refused it: "
 # How an attempt ended that the node stopped for memory: recon.stages.child.StageMemoryError.
@@ -1194,13 +1194,16 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
         return {"inputs": found, "omitted": declared["omitted"], "tasks": listed}
 
     def cancel_job(self, job_id: str) -> str | None:
-        """Stop an unfinished job; returns the state it is in afterwards, None for no such job."""
+        """Stop an unfinished job, or close a failed one that a late result could still revive;
+        returns the state it is in afterwards, None for no such job."""
         with self._lock, self._db:
             job = self._db.execute(
                 "SELECT state, outputs FROM jobs WHERE job_id=?", (job_id,)
             ).fetchone()
             if job is None:
                 return None
+            if job["state"] == "failed" and self._close_to_late_results(job_id):
+                return "cancelled"
             if job["state"] in _TERMINAL:
                 return job["state"]
             merged = json.loads(job["outputs"])
@@ -1217,6 +1220,26 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
                 (job_id,),
             )
         return "cancelled"
+
+    def _close_to_late_results(self, job_id: str) -> bool:
+        """Cancel a failed job a late result could still revive; False for any other."""
+        row = self._db.execute(
+            f"SELECT t.task_id FROM tasks t WHERE t.job_id=? AND {OPEN_TO_LATE_RESULT}",  # noqa: S608
+            (job_id, self._late_since()),
+        ).fetchone()
+        if row is None:
+            return False
+        job = self._db.execute("SELECT outputs FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        merged = json.loads(job["outputs"])
+        merged.pop("_datasheet", None)
+        self._db.execute(
+            "UPDATE jobs SET state='cancelled', error=NULL, outputs=? WHERE job_id=?",
+            (json.dumps(merged), job_id),
+        )
+        self._db.execute(
+            "UPDATE tasks SET state='cancelled', error=NULL WHERE task_id=?", (row["task_id"],)
+        )
+        return True
 
     def job_member(self, job_id: str) -> str | None:
         with self._lock:
@@ -1603,10 +1626,10 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
                     (row["task_id"],),
                 )
             elif row["attempts"] >= self.max_attempts:
-                self._end_attempt(row["task_id"], _LAPSED, until)
-                self._fail(row, f"lease lapsed {row['attempts']} times")
+                self._end_attempt(row["task_id"], LAPSED, until)
+                self._fail(row, f"{LAPSE_ERROR} {row['attempts']} times", lapsed=True)
             else:
-                self._end_attempt(row["task_id"], _LAPSED, until)
+                self._end_attempt(row["task_id"], LAPSED, until)
                 self._db.execute(
                     "UPDATE tasks SET state='queued', lease_expires=NULL WHERE task_id=?",
                     (row["task_id"],),
@@ -1736,12 +1759,12 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
 
     def _held_inputs(self, token_sha256: str) -> list[dict[str, str]]:
         """The inputs of the tasks the token's agents hold (a lapsed lease nobody else took
-        included)."""
+        included, and a task only lapses failed)."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT t.inputs FROM tasks t JOIN agents a ON a.agent_id = t.agent_id"
-                " WHERE t.state IN ('leased', 'queued') AND a.token_sha256=?",
-                (token_sha256,),
+                "SELECT t.inputs FROM tasks t JOIN agents a ON a.agent_id = t.agent_id"  # noqa: S608
+                f" WHERE {STILL_HELD} AND a.token_sha256=?",
+                (self._late_since(), token_sha256),
             ).fetchall()
         return [json.loads(r["inputs"]) for r in rows]
 
@@ -1767,6 +1790,82 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
         # A lapsed lease is still the agent's until another one is given the task.
         if row["state"] not in ("leased", "queued") or row["agent_id"] != agent_id:
             raise LeaseError("lease is not held (given away, completed, failed or cancelled)")
+
+    # a task that only lapses failed
+
+    def _late_since(self) -> float:
+        return self._clock() - LATE_RESULT_S
+
+    def _open_to(self, row: sqlite3.Row, agent_id: str) -> bool:
+        """Whether only lapses failed the task, and the agent was one of its holders."""
+        return (
+            row["state"] == "failed"
+            and agent_id in json.loads(row["holders"] or "[]")
+            and self._db.execute(
+                f"SELECT 1 FROM tasks t WHERE t.task_id=? AND {OPEN_TO_LATE_RESULT}",  # noqa: S608
+                (row["task_id"], self._late_since()),
+            ).fetchone()
+            is not None
+        )
+
+    def _reopen(self, row: sqlite3.Row, agent_id: str) -> sqlite3.Row:
+        """Undo what the lapses did to the job, and lease the task to the agent."""
+        task_id, job_id, stage = row["task_id"], row["job_id"], row["stage"]
+        job = self._db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        if job["state"] == "failed":
+            self._db.execute(
+                "UPDATE jobs SET state='running', error=NULL WHERE job_id=?", (job_id,)
+            )
+            # Cancelled by this failure only: the job itself was never cancelled.
+            self._db.execute(
+                "UPDATE tasks SET state='queued', agent_id=NULL, lease_expires=NULL"
+                " WHERE job_id=? AND state='cancelled'",
+                (job_id,),
+            )
+        else:  # an extra the job went on without: it is waited for again
+            said = [
+                w
+                for w in json.loads(job["warnings"] or "[]")
+                if not w.startswith(f"{stage} did not run")
+            ]
+            self._db.execute(
+                "UPDATE jobs SET warnings=? WHERE job_id=?", (json.dumps(said), job_id)
+            )
+            self._db.execute(
+                "DELETE FROM tasks WHERE job_id=? AND stage='datasheet/full'", (job_id,)
+            )
+            if stage == "sfm/colmap":  # the dense tasks given up with it are made with its result
+                self._db.execute(
+                    "DELETE FROM tasks WHERE job_id=? AND state='failed' AND task_id!=?",
+                    (job_id, task_id),
+                )
+        agent = self._db.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
+        self._continue_attempt(row, agent, "it came back after its lease had lapsed")
+        self._db.execute(
+            "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?, error=NULL"
+            " WHERE task_id=?",
+            (agent_id, self._clock() + self.lease_s, task_id),
+        )
+        log.info("task %s %s of %s: taken back by %s", task_id, stage, job_id, agent["name"])
+        return self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+
+    def _continue_attempt(self, row: sqlite3.Row, agent: sqlite3.Row, because: str) -> None:
+        """The node's own latest attempt goes on; after another node's, one of its own begins."""
+        task_id = row["task_id"]
+        latest = self._db.execute(
+            "SELECT node FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (task_id,)
+        ).fetchone()
+        if latest and latest["node"] == agent["name"]:
+            self._end_attempt(task_id, None)  # it did not stop: it is the same attempt
+            return
+        if latest and row["state"] != "failed":  # a failed task's history stays as it was
+            self._end_attempt(task_id, "cancelled")
+        self._db.execute(
+            "INSERT INTO attempts (task_id, attempt, node, started_at, machine, because)"
+            " VALUES (?,?,?,?,?,?)",
+            (task_id, row["attempts"], agent["name"], self._clock(),
+             machine_of(agent["name"], json.loads(agent["machine"] or "{}")), because),
+        )  # fmt: skip
 
     def public_url(self) -> str | None:
         with self._lock:
@@ -1799,28 +1898,18 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             )
             if not was_given:
                 raise ForbiddenError("this task was never given to this node")
+            now = self._clock()
+            # Any login of the node's may take back what only lapses failed.
+            if row["state"] == "failed" and any(self._open_to(row, h) for h in holders):
+                row = self._reopen(row, agent_id)
             if row["state"] not in ("queued", "leased"):
                 return "gone"
-            now = self._clock()
             if row["state"] == "leased" and row["agent_id"] != agent_id:
                 holder = self._agent_of(row["agent_id"], None)
                 same = holder is not None and holder["token_sha256"] == agent["token_sha256"]
                 if not same and row["lease_expires"] >= now:
                     return "busy"
-            latest = self._db.execute(
-                "SELECT node FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (task_id,)
-            ).fetchone()
-            if latest and latest["node"] == agent["name"]:
-                self._end_attempt(task_id, None)  # it did not stop: it is the same attempt
-            else:
-                self._end_attempt(task_id, "cancelled")
-                self._db.execute(
-                    "INSERT INTO attempts (task_id, attempt, node, started_at, machine, because)"
-                    " VALUES (?,?,?,?,?,?)",
-                    (task_id, row["attempts"], agent["name"], now,
-                     machine_of(agent["name"], json.loads(agent["machine"] or "{}")),
-                     "it had already made the result"),
-                )  # fmt: skip
+            self._continue_attempt(row, agent, "it had already made the result")
             self._db.execute(
                 "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?, holders=?"
                 " WHERE task_id=?",
@@ -1846,7 +1935,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             if row["state"] == "done" and row["agent_id"] == agent_id:
                 if json.loads(row["outputs"]) == outputs:
                     return []
-            self._require_held(row, agent_id)
+            if not self._open_to(row, agent_id):
+                self._require_held(row, agent_id)
             if uploader_sha256 is None:
                 return []
             sent = {
@@ -1864,6 +1954,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             # The result is in: a beat that raced it must not stop the node.
             if row["state"] == "done" and row["agent_id"] == agent_id:
                 return self.lease_s
+            if self._open_to(row, agent_id):
+                row = self._reopen(row, agent_id)
             self._require_held(row, agent_id)
             now = self._clock()
             if row["state"] == "queued":  # a lapse that was only a pause
@@ -1907,6 +1999,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             if row["state"] == "done" and row["agent_id"] == agent_id:
                 if json.loads(row["outputs"]) == outputs:
                     return
+            if self._open_to(row, agent_id):
+                row = self._reopen(row, agent_id)
             self._require_held(row, agent_id)
             # Refused before anything changes: the task stays the node's, to complete again.
             if problem := STAGES[row["stage"]].output_problems(set(outputs)):
@@ -2031,7 +2125,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
                 (stage, stage),
             ).rowcount
 
-    def _fail(self, row: sqlite3.Row, error: str) -> None:
+    def _fail(self, row: sqlite3.Row, error: str, lapsed: bool = False) -> None:
         self._db.execute(
             "UPDATE tasks SET state='failed', error=?, lease_expires=NULL WHERE task_id=?",
             (error, row["task_id"]),
@@ -2043,7 +2137,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             "SELECT outputs FROM jobs WHERE job_id=?", (row["job_id"],)
         ).fetchone()
         merged = json.loads(job["outputs"]) if job else {}
-        merged.pop("_datasheet", None)
+        if not lapsed:  # a late result goes on from it
+            merged.pop("_datasheet", None)
         self._db.execute(
             "UPDATE jobs SET state='failed', error=?, outputs=? WHERE job_id=?",
             (f"{row['stage']}: {error}", json.dumps(merged), row["job_id"]),

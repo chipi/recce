@@ -20,7 +20,7 @@ from recon import limits
 from recon.project import forgotten, layout, mounts
 from recon.service import home, pending
 from recon.service.home import Catalog, Catalogs
-from recon.service.moving import CATALOG, MoveError, Moves
+from recon.service.moving import CATALOG, UNREACHABLE_S, MoveError, Moves
 
 EXPORT_AGE_S = 24 * 3600
 
@@ -245,10 +245,20 @@ def abandoned(catalog: Path, studio: Staging) -> list[dict]:
     return sorted(out, key=lambda i: not i.get("expired"))
 
 
-def forgotten_view(catalog: Path, moves: Moves) -> list[dict]:
-    if not catalog.is_dir() or not forgotten.waiting(catalog):
-        return []
-    return forgotten.returned(catalog, moves.projects_of(catalog))
+def forgotten_view(catalog: Path, moves: Moves, deadline: float) -> tuple[list[dict], str | None]:
+    """What of the forgotten disks can be brought back, and "measuring" or "unreachable" while
+    that is not known."""
+
+    def look() -> list[dict]:
+        if not catalog.is_dir() or not forgotten.waiting(catalog):
+            return []
+        return forgotten.returned(catalog, moves.projects_of(catalog))
+
+    key = ("forgotten", catalog)
+    found = moves.looks.get(key, look, deadline)
+    if moves.looks.running_for(key) > UNREACHABLE_S:
+        return [], "unreachable"
+    return (found, None) if found is not None else ([], "measuring")
 
 
 def staging_view(catalog: Path, studio: Staging) -> dict:
@@ -318,7 +328,9 @@ def add_routes(  # noqa: C901 - a route table
     def forgotten_bring_back(catalog_id: str, entry: str) -> dict:
         with move_errors(), moves.returning(catalog_id) as folder:
             try:
-                return forgotten.bring_back(folder, entry, moves.projects_of(folder))
+                said = forgotten.bring_back(folder, entry, moves.projects_of(folder))
+                moves.looks.clear()
+                return said
             except KeyError:
                 raise HTTPException(404, "there is nothing to bring back from there") from None
             except forgotten.NoRoomError as exc:
@@ -331,6 +343,7 @@ def add_routes(  # noqa: C901 - a route table
                 forgotten.leave(folder, entry)
             except KeyError:
                 raise HTTPException(404, "there is nothing forgotten by that name") from None
+            moves.looks.clear()
             return {"left": entry}
 
     @router.get("/catalogs/{catalog_id}/delete-preview", dependencies=owner)
@@ -370,7 +383,7 @@ def add_routes(  # noqa: C901 - a route table
     @router.get("/catalogs/{catalog_id}/old-copies", dependencies=owner)
     def old_copies(catalog_id: str) -> dict:
         with move_errors():
-            return {"items": moves.old_copies(catalog_id)}
+            return moves.old_copies(catalog_id)
 
     @router.post("/moves/{move_id}/old-copies/remove", dependencies=owner)
     def old_copies_remove(move_id: str, body: ConfirmBody) -> dict:

@@ -2,25 +2,29 @@
   // What an abandoned move left in the old place, once that can be seen again (ADR-0006).
   // Nothing goes by itself.
   import { reason } from './catalogs.ts';
-  import { oldCopiesText, stuck, type OldCopies } from './storage.ts';
+  import { oldCopiesText, oldPlaces, stuck, type OldCopies, type OldCopiesView } from './storage.ts';
+  import Icon from './Icon.svelte';
+  import Warning from 'phosphor-svelte/lib/WarningIcon';
 
-  let { catalog, at }: { catalog: { id: string; name: string }; at: unknown } = $props();
+  let { catalog, at, onanswer }: { catalog: { id: string; name: string }; at: unknown; onanswer: (got: OldCopiesView) => void } = $props();
 
-  let items = $state<OldCopies[]>([]);
+  let got = $state<OldCopiesView>({ items: [] });
   let asking = $state<OldCopies | null>(null);
   let typed = $state('');
   let error = $state('');
   let said = $state('');
   let busy = $state(false);
 
+  // Only the newest answer counts: one asked for before an action must not undo it.
+  let asked = 0;
   async function load() {
-    try {
-      items = (await stuck.oldCopies(catalog.id)).items;
-    } catch {
-      items = [];
-    }
+    const turn = ++asked;
+    const answer = await stuck.oldCopies(catalog.id).catch((): OldCopiesView => ({ items: [] }));
+    if (turn !== asked) return;
+    got = answer;
+    onanswer(answer);
   }
-  // Asked again with the storage figures.
+  // Asked again with the storage figures, which are asked for while a place is being measured.
   $effect(() => {
     void at;
     void load();
@@ -46,7 +50,7 @@
     });
 </script>
 
-{#each items as item (`${item.move}:${item.cause}`)}
+{#each got.items as item (`${item.move}:${item.cause}`)}
   <div class="old">
     <div>
       <p>{oldCopiesText(item)}</p>
@@ -61,6 +65,11 @@
       {/if}
       <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move, item.cause)))}>{item.takeable ? 'Leave' : 'Keep'}</button>
     </span>
+  </div>
+{/each}
+{#each oldPlaces(got) as place (place.disk)}
+  <div class="old">
+    <p class={[place.state === 'unreachable' ? 'warn' : 'faint']} role="status">{#if place.state === 'unreachable'}<Icon of={Warning} />{/if}{place.text}</p>
   </div>
 {/each}
 {#if said}<p class="note" role="status">{said}</p>{/if}
@@ -85,6 +94,8 @@
 <style>
   .old { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
   .old > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  .old > p { min-width: 0; overflow-wrap: anywhere; }
+  .warn { display: flex; align-items: center; gap: var(--sp-2); color: var(--warn-ink); }
   .paths { margin: 0; padding: 0; list-style: none; color: var(--text-dim); max-height: 8rem; overflow: auto; }
   .acts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
   .btn { height: 36px; }

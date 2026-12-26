@@ -2,7 +2,7 @@
   // A catalog's four locations and the staging nothing came of (ADR-0006).
   import { api, type Forgotten, type Location, type LocationKind, type Returned, type StorageView } from './api.ts';
   import { formatBytes, reason, usedShare } from './catalogs.ts';
-  import { actionFor, broughtText, clearable, clearExpiredText, expired, forgetText, KINDS, kindLabel, returnedText, roomText, stagingText, totalText, whereText } from './storage.ts';
+  import { actionFor, broughtText, clearable, clearExpiredText, expired, forgetText, forgottenText, KINDS, kindLabel, returnedText, roomText, stagingText, totalText, whereText, type OldCopiesView } from './storage.ts';
   import Icon from './Icon.svelte';
   import OldCopies from './OldCopies.svelte';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
@@ -17,11 +17,13 @@
   let {
     storage,
     onchange,
-    onrefresh
+    onrefresh,
+    onoldcopies
   }: {
     storage: StorageView;
     onchange: (kind: LocationKind, row: Location) => void;
     onrefresh: () => Promise<void>;
+    onoldcopies: (got: OldCopiesView) => void;
   } = $props();
 
   const icons = { catalog: Archive, originals: Images, results: Cube, caches: Lightning };
@@ -140,9 +142,14 @@
       </span>
     </div>
   {/each}
+  {#if catalog.forgotten_state}
+    <p class={['returned', catalog.forgotten_state === 'unreachable' ? 'warn where' : 'faint']} role="status">
+      {#if catalog.forgotten_state === 'unreachable'}<Icon of={Warning} />{/if}{forgottenText(catalog.forgotten_state)}
+    </p>
+  {/if}
   {#if told}<p class="note" role="status">{told}</p>{/if}
   {#if error && !confirming && !items.length}<p class="err" role="alert">{error}</p>{/if}
-  <OldCopies {catalog} at={storage} />
+  <OldCopies {catalog} at={storage} onanswer={onoldcopies} />
 {/if}
 
 {#if items.length}
@@ -241,6 +248,7 @@
   .head .btn.first + .btn { margin-left: 0; }
   .returned { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
   .returned p { min-width: 0; flex: 1 1 20rem; }
+  p.returned { justify-content: flex-start; }
   .lost { display: grid; gap: var(--sp-1); max-height: 30vh; overflow: auto; }
   label { display: grid; gap: var(--sp-1); }
   .staging li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-3); align-items: center; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
