@@ -19,7 +19,9 @@ from test_storage_recovery import AnyPhase, die_at
 from test_storage_review import moved_originals
 from test_storage_stuck import disk, old_copies
 
+from recon import decode
 from recon.project import Project, forgotten, inventory, library, mounts
+from recon.service import app as app_mod
 from recon.service import catalogs_api, moving, pending, taking
 from recon.service.background import Background
 
@@ -382,3 +384,151 @@ def test_an_interrupted_move_can_be_resumed_after_a_damaged_list(tmp_path, copyi
         got = c.post(f"{API}/moves/{move}/resume")
         assert got.status_code == 202, got.text
         assert finished(c, app, got.json())["phase"] == "done"
+
+
+def late_photograph(tmp_path, c, app, name="late.png", run=None):
+    """A catalog whose originals moved, and a file that arrived in the old place since."""
+    _pid, made = captured(c)
+    room = project_folder(tmp_path / "projects")
+    move = moved_originals(tmp_path, c, app, disk(tmp_path, "disk-b"))
+    late = room / "runs" / (run or made) / "images" / name
+    late.parent.mkdir(parents=True, exist_ok=True)
+    late.write_bytes(png_bytes((200, 100, 50)))
+    return room, run or made, late, f"{API}/moves/{move}/old-copies/take-in"
+
+
+def writes_on(path, real):
+    """`real`, after which the file at `path` has had more written into it, once."""
+    done = []
+
+    def then(*args, **kwargs):
+        found = real(*args, **kwargs)
+        if not done:
+            done.append(True)
+            with path.open("ab") as out:
+                out.write(b"the rest of the copy")
+        return found
+
+    return then
+
+
+@pytest.mark.parametrize("run_of", [None, "run-late"])
+@pytest.mark.parametrize("when", ["read", "stored"])
+def test_a_file_still_being_written_is_not_removed_nor_kept_cut_short(
+    tmp_path, monkeypatch, when, run_of
+):
+    app, client = start(tmp_path)
+    with client as c:
+        room, run, late, url = late_photograph(tmp_path, c, app, run=run_of)
+        whole = late.read_bytes() + b"the rest of the copy"
+        held = Project(room).photos()
+        with monkeypatch.context() as m:
+            if when == "read":
+                m.setattr(taking, "_record", writes_on(late, taking._record))
+            else:
+                m.setattr(Project, "store_photo", writes_on(late, Project.store_photo))
+            said = c.post(url).json()
+        assert (said["taken"], said["stayed"]) == (0, 1)
+        [why] = said["why"]
+        assert why["path"] == str(late) and "changed" in why["why"]
+        assert late.read_bytes() == whole
+        project = Project(room)
+        assert [p["sha256"] for p in project.photos()] == [p["sha256"] for p in held]
+        images = project.originals_dir(run) / "images"
+        stored = {p["record"]["file"].split("/")[1] for p in project.photos(run)}
+        assert {p.name for p in images.glob("*")} == stored, "no file without a row"
+        assert c.post(url).json() == {"taken": 1, "stayed": 0}
+        assert Project(room).stored(run, Project(room).photos(run)[-1]["record"]["file"]).is_file()
+
+
+def test_a_copy_already_held_is_not_removed_once_it_has_changed(tmp_path, monkeypatch):
+    app, client = start(tmp_path)
+    with client as c:
+        room, run, late, url = late_photograph(tmp_path, c, app)
+        assert c.post(url).json()["taken"] == 1
+        late.parent.mkdir(parents=True, exist_ok=True)
+        late.write_bytes(png_bytes((200, 100, 50)))
+        monkeypatch.setattr(taking, "_held", writes_on(late, taking._held))
+        assert c.post(url).json()["taken"] == 0
+        assert late.read_bytes().endswith(b"the rest of the copy")
+        assert len(Project(room).photos(run)) == 4
+
+
+@pytest.mark.parametrize("fault", [decode.DecodeTimeoutError, decode.DecodeCrashError])
+def test_a_photograph_the_decoder_could_not_get_through_stays(tmp_path, monkeypatch, fault):
+    app, client = start(tmp_path)
+    with client as c:
+        room, run, late, url = late_photograph(tmp_path, c, app)
+        with monkeypatch.context() as m:
+            m.setattr(app_mod, "photograph_header", raises(fault("the decoder gave up")))
+            said = c.post(url).json()
+        assert (said["taken"], said["stayed"]) == (0, 1)
+        assert said["why"] == [{"path": str(late), "why": "the decoder gave up"}]
+        assert late.is_file()
+        assert not (Project(room).originals_dir(run) / "images" / "late.png").exists()
+        assert c.post(url).json() == {"taken": 1, "stayed": 0}
+
+
+def raises(exc):
+    def fail(*_args, **_kwargs):
+        raise exc
+
+    return fail
+
+
+@pytest.mark.parametrize("name", ["bad.png", "bad.txt"])
+def test_one_file_that_cannot_be_read_holds_nothing_else_up(tmp_path, monkeypatch, name):
+    app, client = start(tmp_path)
+    with client as c:
+        room, run, late, url = late_photograph(tmp_path, c, app)
+        bad = late.with_name(name)
+        bad.write_bytes(png_bytes((3, 3, 3)) if name.endswith(".png") else b"field notes")
+        no = PermissionError(errno.EACCES, "Permission denied")
+        header, copy_in = app_mod.photograph_header, forgotten.copy_in
+
+        def unreadable(real):
+            def then(path, *args):
+                if path == bad:
+                    raise no
+                return real(path, *args)
+
+            return then
+
+        if name.endswith(".png"):
+            monkeypatch.setattr(app_mod, "photograph_header", unreadable(header))
+        else:
+            monkeypatch.setattr(forgotten, "copy_in", unreadable(copy_in))
+        answer = c.post(url)
+        assert answer.status_code == 200, answer.text
+        assert (answer.json()["taken"], answer.json()["stayed"]) == (1, 1)
+        assert answer.json()["why"] == [{"path": str(bad), "why": "Permission denied"}]
+        assert bad.is_file() and not late.exists() and len(Project(room).photos(run)) == 4
+
+
+@pytest.mark.parametrize("run_of", [None, "run-late"])
+def test_a_photograph_with_depth_maps_stays_with_them(tmp_path, run_of):
+    app, client = start(tmp_path)
+    with client as c:
+        room, run, late, url = late_photograph(tmp_path, c, app, "000001.png", run_of or "run-b")
+        maps = [late.parents[1] / role / "000001.png" for role in ("depth", "confidence")]
+        for path in maps:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(png_bytes((9, 9, 9)))
+        said = c.post(url).json()
+        assert (said["taken"], said["stayed"]) == (0, 3)
+        assert {w["path"] for w in said["why"]} == {str(p) for p in (late, *maps)}
+        assert all(p.is_file() for p in (late, *maps))
+        originals = Project(room).originals_dir(run)
+        assert not originals.exists() or not [p for p in originals.rglob("*") if p.is_file()]
+
+
+def test_a_depth_map_no_photograph_names_stays_where_it_is(tmp_path):
+    """The number may be another photograph's here: moved, it would read as that one's depth."""
+    app, client = start(tmp_path)
+    with client as c:
+        _room, _run, late, url = late_photograph(tmp_path, c, app)
+        stray = late.parents[1] / "depth" / "000009.png"
+        stray.parent.mkdir(exist_ok=True)
+        stray.write_bytes(png_bytes((9, 9, 9)))
+        said = c.post(url).json()
+        assert (said["taken"], said["stayed"]) == (1, 1) and stray.is_file()

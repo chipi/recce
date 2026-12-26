@@ -23,7 +23,9 @@ from . import faults, logs
 from .accounting import Accounting
 from .cleanup import Cleanup
 from .fairness import Queueing
-from .late import LAPSE_ERROR, LAPSED, LATE_RESULT_S, OPEN_TO_LATE_RESULT, STILL_HELD
+from .holdings import Holdings
+from .housekeeping import Housekeeping
+from .late import LAPSE_ERROR, LAPSED, OPEN_TO_LATE_RESULT, STILL_HELD
 from .members import OWNER, Ownership, new_login_id
 from .scores import Placing, Scoring, machine_of
 
@@ -75,11 +77,19 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 CREATE INDEX IF NOT EXISTS usage_attempt ON usage (attempt_id);
 CREATE INDEX IF NOT EXISTS usage_ended ON usage (ended_at);
+CREATE TABLE IF NOT EXISTS node_commands (
+    command_id TEXT PRIMARY KEY, token_sha256 TEXT, kind TEXT, params TEXT, created_at REAL,
+    finished_at REAL, ok INTEGER, freed_bytes INTEGER, reason TEXT
+);
+CREATE INDEX IF NOT EXISTS node_commands_node ON node_commands (token_sha256);
+CREATE TABLE IF NOT EXISTS deletions (
+    at REAL, by_member TEXT, of_member TEXT, what TEXT, count INTEGER, bytes INTEGER
+);
 """
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # A Studio's login, over the row `t` of tokens. One from before roles is a Studio's until it
 # registers an agent.
@@ -236,7 +246,7 @@ class _Node(NamedTuple):
     drops: bool  # it deletes what a member's task brought to it
 
 
-class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
+class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdings, Cleanup):
     guided_wait_s = GUIDED_WAIT_S
 
     def __init__(
@@ -268,6 +278,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
         # Leases run on the wall clock, which is stored; this one tells a jump of it (m3).
         self.monotonic: Callable[[], float] | None = time.monotonic if clock is time.time else None
         self._looked: tuple[float, float] | None = None
+        if self.monotonic is not None:  # from the start, so that the first jump is seen
+            self._looked = (self._clock(), self.monotonic())
         self._renew_leases()
 
     def _migrate(self) -> None:
@@ -278,7 +290,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
         pairing, a job and a task are (RFC-0021); an id a login is named by that says nothing of
         its token, and when it was last used."""
         added = {
-            "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT"),
+            "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT",
+                       "holds TEXT"),
             "tokens": (
                 "paused INTEGER DEFAULT 0",
                 "role TEXT",
@@ -659,11 +672,24 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
                         out[-1]["speed"] = speed
                     if marked := self.marked_down(down, machine):
                         out[-1]["marked_down"] = marked
+                    out[-1] |= self._housekeeping_of(row, out[-1]["machine"])
                 if shared and not out[-1]["machine"].get("drops_members_files"):
                     out[-1]["warning"] = (
                         "this node keeps members' files, so it takes no member's work: update it"
                     )
         return out
+
+    def _housekeeping_of(self, row: sqlite3.Row, machine: dict) -> dict[str, Any]:
+        said: dict[str, Any] = {"takes_commands": bool(machine.get("housekeeping"))}
+        if commands := self.commands_of(row["token_sha256"]):
+            said["commands"] = commands
+        if row["holds"]:
+            holds = json.loads(row["holds"])
+            said["holds"] = holds | {"age_s": round(self._clock() - holds.pop("at"), 1)}
+            keep = holds.get("limits", {}).get("keep_results_h")
+            if keep and keep > (window := self.late_result_h()):
+                said["keep_note"] = f"results older than the server's {window} h are refused"
+        return said
 
     def queue(
         self, member_id: str | None = None, viewer: str | None = None
@@ -919,16 +945,30 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             return True
 
     def replace_token(self, old_sha256: str, new_sha256: str) -> bool:
-        """The old pairing gives way to the new one: its pause carries over and its token stops."""
+        """The old pairing gives way to the new one: its pause carries over and its token stops.
+        A node's agents go to the new token, so that what it was given is still its own: holding
+        the old token is what shows it is the same node."""
         with self._lock, self._db:
             row = self._db.execute(
-                "SELECT paused FROM tokens WHERE token_sha256=?", (old_sha256,)
+                "SELECT paused, role FROM tokens WHERE token_sha256=?", (old_sha256,)
             ).fetchone()
             if row is None:
                 return False
             self._db.execute(
                 "UPDATE tokens SET paused=? WHERE token_sha256=?", (row["paused"], new_sha256)
             )
+            new = self._db.execute(
+                "SELECT role FROM tokens WHERE token_sha256=?", (new_sha256,)
+            ).fetchone()
+            if row["role"] in ("node", None) and new is not None and new["role"] == "node":
+                self._db.execute(
+                    "UPDATE agents SET token_sha256=? WHERE token_sha256=?",
+                    (new_sha256, old_sha256),
+                )
+                self._db.execute(
+                    "UPDATE node_commands SET token_sha256=? WHERE token_sha256=?",
+                    (new_sha256, old_sha256),
+                )
             self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (old_sha256,))
             return True
 
@@ -939,6 +979,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             if sha is None:
                 return False
             self._db.execute("DELETE FROM tokens WHERE token_sha256=?", (sha,))
+            self._db.execute("DELETE FROM node_commands WHERE token_sha256=?", (sha,))
             log.info("node %s unpaired", node_id)
             return True
 
@@ -972,6 +1013,21 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
                         if s in self._behind(a)
                     ]
         return "; ".join(dict.fromkeys(said))
+
+    def create_job_of_stored(
+        self,
+        spec: dict[str, Any],
+        mesh_inputs: dict[str, str],
+        params: dict,
+        inventory: dict | None,
+        member_id: str,
+    ) -> str:
+        """`create_job` for a request: under one lock with removal, so that a job is never made
+        of a blob that was removed since it was checked."""
+        with self._lock:
+            if self._blob_size and any(self._blob_size(s) is None for s in mesh_inputs.values()):
+                raise JobError("an input was removed from the server meanwhile: send the job again")
+            return self.create_job(spec, mesh_inputs, params, inventory, member_id)
 
     def create_job(
         self,
@@ -1402,6 +1458,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             out |= {"blocked": True, "blocked_reason": "; ".join(never.values())}
         if row["error"]:
             out["error"] = row["error"]
+            # For a Studio that follows a failed job: how long a node may still hand it in.
+            out["late_result_h"] = self.late_result_h()
         if row["inventory"]:  # none for a job made before it was kept
             out["inventory"] = self._inventory(row["inventory"], tasks, items)
         return out
@@ -1598,6 +1656,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
             drift = (now - self._looked[0]) - (steady - self._looked[1])
             if abs(drift) > _JUMP_S:
                 log.warning("the clock jumped by %.0f s: the leases start again", drift)
+                if drift > 0:  # every file now looks that much older than it is
+                    self._jumped_at = time.time()
                 self._renew_leases()
         self._looked = (now, steady)
 
@@ -1793,20 +1853,28 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Cleanup):
 
     # a task that only lapses failed
 
-    def _late_since(self) -> float:
-        return self._clock() - LATE_RESULT_S
-
     def _open_to(self, row: sqlite3.Row, agent_id: str) -> bool:
         """Whether only lapses failed the task, and the agent was one of its holders."""
         return (
             row["state"] == "failed"
             and agent_id in json.loads(row["holders"] or "[]")
+            and not self._lost_its_base(row)
             and self._db.execute(
                 f"SELECT 1 FROM tasks t WHERE t.task_id=? AND {OPEN_TO_LATE_RESULT}",  # noqa: S608
                 (row["task_id"], self._late_since()),
             ).fetchone()
             is not None
         )
+
+    def _lost_its_base(self, row: sqlite3.Row) -> bool:
+        """A job that failed by lapses before the server kept the datasheet's base for a late
+        result: the stages after the surface cannot go on to a datasheet without it."""
+        if row["stage"] not in ("sfm/colmap", *DENSE_PRODUCTS.values()):
+            return False
+        job = self._db.execute(
+            "SELECT outputs FROM jobs WHERE job_id=?", (row["job_id"],)
+        ).fetchone()
+        return "_datasheet" not in json.loads(job["outputs"])
 
     def _reopen(self, row: sqlite3.Row, agent_id: str) -> sqlite3.Row:
         """Undo what the lapses did to the job, and lease the task to the agent."""

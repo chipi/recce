@@ -9,6 +9,7 @@
   import { when } from '#lib/stats.ts';
   import JobProgress from '#lib/live/JobProgress.svelte';
   import JobInventory from '#lib/JobInventory.svelte';
+  import ProjectOnServer from '#lib/ProjectOnServer.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -114,6 +115,8 @@
       <p>A full pass rebuilds the model from every photograph on the Recce server and returns a mesh and a fuller datasheet. The preview keeps working meanwhile.</p>
     </EmptyState>
   {/if}
+
+  {#if loaded}<ProjectOnServer project={info.id} onchanged={load} />{/if}
 
   <div class="list">
     {#each jobs as j, i (j.job_id ?? i)}

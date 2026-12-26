@@ -103,6 +103,8 @@ class ServerError(Exception):
 class LapsedError(ServerError):
     """The job failed only because a node stopped answering: the server takes its result late."""
 
+    hours: object = None  # for how long, as the server says
+
 
 class SilentError(ServerError):
     """The server did not answer: nothing is known of what it did."""
@@ -528,6 +530,11 @@ def _takes_extras(client: httpx.Client) -> bool:
     return "extras" in (said.get("features") or [])
 
 
+def _label(project: Project | None) -> dict:
+    """So that the server can say to this member which project a job was for."""
+    return {} if project is None else {"project": {"id": project.id, "name": project.name}}
+
+
 def run_full_pass(
     project: Project,
     client: httpx.Client,
@@ -585,7 +592,7 @@ def run_full_pass(
         "inputs": inputs,
         "recipe": RECIPE,
         "params": {**FUSION_PARAMS, **params, "products": wanted},
-    }
+    } | _label(project)
     resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):
         try:
@@ -679,6 +686,16 @@ def _verdict(
 _LAPSES = re.compile(rf"[\w-]+/[\w-]+: {LAPSE_ERROR} \d+ times")
 
 
+def _failure(job: dict) -> ServerError:
+    """A failed job's error; one that lapses alone failed says how long it takes a late result."""
+    why = job.get("error") or "no reason given"
+    kind = LapsedError if _LAPSES.fullmatch(str(why)) else ServerError
+    error = kind(said_for_a_person(why) or f"the server's job failed: {why}")
+    if isinstance(error, LapsedError):
+        error.hours = job.get("late_result_h")
+    return error
+
+
 def follow_job(
     project: Project,
     client: httpx.Client,
@@ -716,9 +733,7 @@ def follow_job(
                 recorded = True
                 _verdict(project, client, server_job, job, job_id)
             if state == "failed":
-                why = job.get("error") or "no reason given"
-                kind = LapsedError if _LAPSES.fullmatch(str(why)) else ServerError
-                raise kind(said_for_a_person(why) or f"the server's job failed: {why}")
+                raise _failure(job)
             if state == "cancelled":
                 raise JobCancelledError("Cancelled on the Recce server")
             if state == "done":

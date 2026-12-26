@@ -7,6 +7,7 @@ taken: the certificate loaded before stays, since a new key would lock every pai
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import logging
 import ssl
@@ -112,9 +113,31 @@ def _load(cert_path: Path, key_path: Path, host: str) -> tuple[x509.Certificate,
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     try:
         context.load_cert_chain(cert_path, key_path)
+        served = _served(context)
     except (ssl.SSLError, OSError):
         raise OwnCertificateError(f"{cert_path} and {key_path} cannot be loaded.") from None
+    # The context read the files again: what it serves is what was checked, or it is not taken.
+    if served != leaf.public_bytes(serialization.Encoding.DER):
+        raise OwnCertificateError(f"{cert_path} and {key_path} changed while they were read.")
     return leaf, context
+
+
+def _served(context: ssl.SSLContext) -> bytes:
+    """The certificate a server with this context presents, from a handshake held in memory."""
+    client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client.check_hostname = False
+    client.verify_mode = ssl.CERT_NONE  # nothing is trusted here: the bytes are compared
+    to_client, to_server = ssl.MemoryBIO(), ssl.MemoryBIO()
+    from_client, from_server = ssl.MemoryBIO(), ssl.MemoryBIO()
+    server = context.wrap_bio(to_server, from_server, server_side=True)
+    peer = client.wrap_bio(to_client, from_client)
+    for _ in range(10):
+        for side in (peer, server):
+            with contextlib.suppress(ssl.SSLWantReadError):
+                side.do_handshake()
+        to_server.write(from_client.read())
+        to_client.write(from_server.read())
+    return peer.getpeercert(binary_form=True) or b""
 
 
 class OwnCertificate:

@@ -14,8 +14,9 @@ export const SWITCH_ON = 1;
 
 // `restart(network)` stops the service and starts it listening on the network or on loopback only.
 // `blocked` says why the network cannot be served now; `confirm` asks the person before it is.
-// `unserved` hears why a switch on did not happen; a start's reason is in `state`.
-export function createPhones({ wanted, save, restart, busy, blocked = async () => null, confirm = async () => true, unserved = () => {} }) {
+// `unserved` hears why phones are not served, at a start and at a switch; `changed` that the state
+// may have changed.
+export function createPhones({ wanted, save, restart, busy, blocked = async () => null, confirm = async () => true, unserved = () => {}, changed = () => {} }) {
   let listening = false;
   let problem = null;
   let queue = Promise.resolve();
@@ -23,35 +24,55 @@ export function createPhones({ wanted, save, restart, busy, blocked = async () =
 
   // Without a network the Studio still starts, on loopback, and the choice is kept for next time.
   async function bringUp() {
-    problem = wanted() ? await blocked() : null;
-    if (wanted() && !problem) {
-      try {
-        await restart(true);
-        listening = true;
-        return;
-      } catch (err) {
-        if (err.fatal) throw err;
-        problem = err.message;
-      }
-    }
+    problem = null;
     listening = false;
+    if (wanted()) {
+      const taken = await blocked();
+      if (!taken) return serve();
+      // It may be this app's own service still stopping: the start on loopback waits it out.
+      await restart(false);
+      if (!(await blocked())) return serve();
+      problem = taken;
+      unserved(problem);
+      return;
+    }
     await restart(false);
   }
 
-  const refusal = async (on, from) => {
-    const taken = on && !listening && (await blocked());
-    if (taken) unserved(taken, from);
-    return taken || (await busy());
-  };
+  async function serve() {
+    try {
+      await restart(true);
+      listening = true;
+    } catch (err) {
+      if (err.fatal) throw err;
+      problem = err.message;
+      await restart(false);
+      unserved(problem);
+    }
+  }
 
   async function change(on, from) {
-    if (on === wanted() && on === listening) return state();
-    const why = await refusal(on, from);
+    if (on === wanted() && on === listening) {
+      problem = null;
+      return state();
+    }
+    const refused = async () => {
+      if (on && !listening) {
+        const taken = await blocked();
+        if (taken) {
+          problem = taken;
+          unserved(taken, from);
+          return taken;
+        }
+      }
+      return busy();
+    };
+    const why = await refused();
     if (why) return { ...state(), problem: why };
     if (on && !listening) {
       if (!(await confirm(from))) return { ...state(), problem: NOT_CONFIRMED };
       // The question may have stood for a long while.
-      const since = await refusal(on, from);
+      const since = await refused();
       if (since) return { ...state(), problem: since };
     }
     const before = listening;
@@ -70,7 +91,7 @@ export function createPhones({ wanted, save, restart, busy, blocked = async () =
 
   // One restart at a time, whoever asks.
   const inTurn = (act) => {
-    const next = queue.then(act);
+    const next = queue.then(act).finally(changed);
     queue = next.catch(() => {});
     return next;
   };

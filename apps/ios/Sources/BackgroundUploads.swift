@@ -58,6 +58,11 @@ final class BackgroundTransport: NSObject, UploadTransport {
         cancel { $0.taskDescription?.hasPrefix(sendID + "|") == true }
     }
 
+    /// Every task the system still holds for this app, whoever made it.
+    func cancelAll() {
+        cancel { _ in true }
+    }
+
     private func cancel(where matches: @escaping @Sendable (URLSessionTask) -> Bool) {
         session.getAllTasks { all in all.filter(matches).forEach { $0.cancel() } }
     }
@@ -88,6 +93,14 @@ extension BackgroundTransport: URLSessionDataDelegate {
         }
     }
 
+    /// The system does not ask this of a background session: it follows redirects itself. It is here for the
+    /// day it does; `didCompleteWithError` refuses the answer of a task that was sent elsewhere.
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                                completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(Redirect.follows(from: task.originalRequest?.url, to: request.url) ? request : nil)
+    }
+
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                                 totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         let id = task.taskIdentifier
@@ -108,7 +121,9 @@ extension BackgroundTransport: URLSessionDataDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let failure = error.map { $0 as NSError }
         let droppedBySystem = failure?.userInfo[NSURLErrorBackgroundTaskCancelledReasonKey] != nil
-        let why = error?.localizedDescription
+        // An answer from elsewhere vouches for nothing: no photograph is deleted on its word.
+        let moved = task.currentRequest?.url.map { !Redirect.follows(from: task.originalRequest?.url, to: $0) } ?? false
+        let why = moved ? "the upload was redirected away from the Studio" : error?.localizedDescription
         MainActor.assumeIsolated {
             let data = answers.removeValue(forKey: id) ?? Data()
             let wrongKey = refusedKey.remove(id) != nil
@@ -188,6 +203,14 @@ enum Sends {
 
     static let queue = UploadQueue(transport: split.live, host: .application)
 
+    /// The paired Studio as runs remember it: a queue that sends must know it, or it would send another's runs.
+    static func studio() -> (identity: String, name: String?) {
+        let defaults = UserDefaults.standard
+        return (StudioIdentity.of(pin: Keychain.load(Keychain.pinAccount),
+                                  address: defaults.string(forKey: Prefs.addressKey) ?? ""),
+                defaults.string(forKey: Prefs.studioNameKey))
+    }
+
     /// Read each time: the phone may have been paired again since.
     static func client() -> StudioClient? {
         let defaults = UserDefaults.standard
@@ -223,11 +246,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        DemoQueue.sweep()
         _ = Sends.coordinator
         _ = Sends.queue
+        PlainPairing.dropStored()
         Self.watchTheFront(Sends.queue, on: .default)
         Sends.transport.onEventsDelivered = { [weak self] in self?.wake() }
-        Self.open(Sends.queue, client: Sends.client(), then: Sends.transport.connect)
+        let client = Sends.client()
+        Self.open(Sends.queue, client: client, studio: client == nil ? nil : Sends.studio(),
+                  then: Sends.transport.connect)
         return true
     }
 
@@ -241,8 +268,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// The queue is loaded before the session is connected, so no answer finds it empty: the system may have
     /// started the app for its answers, or the person may open it while they wait.
-    static func open(_ queue: UploadQueue, client: StudioClient?, then connect: () -> Void) {
-        queue.load(client: client)
+    static func open(_ queue: UploadQueue, client: StudioClient?,
+                     studio: (identity: String, name: String?)? = nil, then connect: () -> Void) {
+        queue.load(client: client, studio: studio?.identity, studioName: studio?.name)
         connect()
     }
 

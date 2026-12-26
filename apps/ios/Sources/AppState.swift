@@ -64,6 +64,8 @@ final class AppState: ObservableObject {
     }
     /// Why the last read of the Studio's projects failed; nil while it answers.
     @Published private(set) var unreachable: String?
+    /// The Studio did not answer because it presents another key than the pinned one.
+    @Published private(set) var keyChanged = false
     private let recents = RecentProjects()
     private let listCache = ProjectListCache()
     /// The catalog the Studio has open, as last read; nil from a Studio without catalogs.
@@ -91,14 +93,13 @@ final class AppState: ObservableObject {
     private let session: URLSession
 
     init() {
+        PlainPairing.dropStored()
         address = UserDefaults.standard.string(forKey: Prefs.addressKey) ?? ""
         studioName = UserDefaults.standard.string(forKey: Prefs.studioNameKey)
         let stored = Keychain.load()
-        let wasPaired = PairQuestion.paired(token: stored,
-                                            address: UserDefaults.standard.string(forKey: Prefs.addressKey) ?? "")
-        // A pairing made without encryption, by an earlier build, is not used.
-        let plain = wasPaired && UserDefaults.standard.string(forKey: Prefs.schemeKey) != "https"
-        token = wasPaired && !plain ? stored : nil
+        token = PairQuestion.paired(token: stored, address: UserDefaults.standard.string(forKey: Prefs.addressKey) ?? "")
+            ? stored : nil
+        DemoPrefs.restore()
         pinning = PinningDelegate(pin: Keychain.load(Keychain.pinAccount))
         session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
         queue.onAck = { [weak self] photo, ack in
@@ -110,10 +111,10 @@ final class AppState: ObservableObject {
         Self.migrate(saved)
         queue.openCatalog(catalog?.id)  // the one a later read is compared with
         let unconfirmed = UserDefaults.standard.bool(forKey: Prefs.pinUnconfirmedKey)
-        queue.load(client: token == nil || unconfirmed ? nil : client, studio: token == nil ? nil : identity,
-                   studioName: studioName)
+        queue.load(client: token == nil || unconfirmed ? nil : client,
+                   studio: token == nil || unconfirmed ? nil : identity, studioName: studioName)
         if unconfirmed { pinToCompare = pinning.pin }
-        if plain { message = StudioError.plainHTTPWords }
+        if token == nil { message = PlainPairing.words(held: heldPhotographs) }
         guard token != nil else { return }
         projects = listCache.load(in: scope)
         afterSplash = .start
@@ -148,6 +149,12 @@ final class AppState: ObservableObject {
 
     var isDemo: Bool { demo != nil }
 
+    /// Photographs of runs still on the phone, those set aside included.
+    var heldPhotographs: Int {
+        queue.stored().reduce(0) { $0 + $1.waiting + $1.rejected + $1.damaged }
+            + SetAside.all().reduce(0) { $0 + $1.files.count }
+    }
+
     /// Offered only to a phone that is not paired, so the demo never stands beside a real Studio's work.
     func enterDemo() {
         guard token == nil, demo == nil else { return }
@@ -156,6 +163,7 @@ final class AppState: ObservableObject {
             message = error.localizedDescription
             return
         }
+        DemoPrefs.keep()
         demo = sample
         queue = DemoQueue()
         clearScreens()
@@ -168,6 +176,7 @@ final class AppState: ObservableObject {
     /// Back to pairing, with what the phone had before the demo.
     func leaveDemo() {
         guard demo != nil else { return }
+        DemoPrefs.restore()
         demo = nil
         queue = Sends.queue
         clearScreens()
@@ -185,6 +194,7 @@ final class AppState: ObservableObject {
         guided = false
         message = nil
         unreachable = nil
+        keyChanged = false
         catalogNotice = nil
         path = []
     }
@@ -318,6 +328,15 @@ final class AppState: ObservableObject {
     }
 
     private func paired(_ result: PairResult, address: String, pin: String, compare: Bool) {
+        // A capture begun for another Studio ends here: its project is not at this one.
+        if let current = run, StudioIdentity.of(pin: pin, address: address) != identity {
+            if let runID = current.runID { queue.end(runID: runID) }
+            run = nil
+            live.stop()
+        }
+        if run == nil { UserDefaults.standard.removeObject(forKey: Prefs.runKey) }
+        UserDefaults.standard.removeObject(forKey: PlainPairing.droppedKey)
+        keyChanged = false
         Keychain.save(token: result.token)
         Keychain.save(pin, as: Keychain.pinAccount)
         if result.studioName != studioName || address != self.address { forgetProject(); forgetCatalog() }
@@ -418,7 +437,10 @@ final class AppState: ObservableObject {
             _ = await previous?.result
             let asked = token
             do { try await readCatalog() } catch {
-                if asked == token { unreachable = error.localizedDescription }
+                if asked == token {
+                    unreachable = error.localizedDescription
+                    if case StudioError.pinMismatch = error { keyChanged = true } else { keyChanged = false }
+                }
                 throw error
             }
         }
@@ -445,6 +467,7 @@ final class AppState: ObservableObject {
         let open = try await client.catalogs()
         guard client.base == self.client?.base, client.token == token else { return }
         unreachable = nil
+        keyChanged = false
         // Told even while the reload waits: a change is when the upload queue tries held runs again.
         queue.openCatalog(open?.id)
         guard applies else { return }

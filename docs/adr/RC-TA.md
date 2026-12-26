@@ -29,7 +29,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken; sends photographs taken elsewhere from the photo library or Files | `apps/ios/` | Built. Pairs by the Studio's QR code, pinning its certificate, or by a typed address and code; [what it sends in the background](#the-phones-sending) |
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
-| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app signed ad hoc; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)) |
+| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app signed ad hoc; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)). In it, phones are switched on from the tray or app menu or the pairing page's button, the page's bridge (`window.recceDesktop`) has only `phones`, and the packaged app starts with no command-line switch |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets, the task's earlier attempts, members' file rules and [each node's measured speed](#which-node-runs-a-task), not cost; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
@@ -116,6 +116,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
 | `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
 | `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach` and `reach_words` |
+| `GET /activity` | | `{"items": [{"kind", "label", "project": {"id", "name"} or null, "catalog": {"id", "name"} or null}]}`: the work a quit would cut, in every catalog; the Studio's own token only. `kind` is `import`, `upload_intake`, `upload_arriving` (a request being answered, or an upload touched in the last 120 s), `export`, `share` (being published), `capture_open` (an open run that had a photograph in the last 60 s; held in memory, so lost at a restart), `archive_import`, `take_in`, `move`, `check` or `full_pass_send` (a pass its server does not have yet) |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "usable_addresses": [those an iPhone can use], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and come [in the order the phone tries them](#which-addresses-a-phone-can-reach-a-studio-at); the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
@@ -138,7 +139,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /moves/{id}/abandon` | `{"confirm": "<catalog name>", "disk": "<a path in `missing`>"}` | The Move in phase `abandoned`, with `abandoned`: what was not removed and what is only on the missing disk; `409` before the switch, with no disk missing, or for another name; deletes nothing |
 | `GET /catalogs/{id}/old-copies` | | `{"items": [{"move", "kind", "disk", "cause", "removable", "files", "bytes", "paths", "takeable"?}], "measuring"?, "unreachable"?: [{"move", "kind", "disk"}]}`: what closed moves left that can be seen now; answers within 2 s, `measuring` naming the moves whose places are still walked and `unreachable` those whose places fail or give no answer for 15 s (ask again) |
 | `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove`; `{"cause"?}` for `keep`, the line to stop listing, else all of the move's | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
-| `POST /moves/{id}/old-copies/take-in` | | `{"taken", "stayed"}`: of the files in the move's old places, those the current place lacks are copied there, read back and removed from the old one, and are [listed by the catalog](#moving-a-catalog-and-its-locations) at once; a database, its log or a project record is taken only with a whole project the catalog does not hold; a second call takes nothing; `409` while a move or another copy runs |
+| `POST /moves/{id}/old-copies/take-in` | | `{"taken", "stayed", "why"?: [{"path", "why"}]}`, `why` giving [the reason a file stayed](#moving-a-catalog-and-its-locations) where there is one: of the files in the move's old places, those the current place lacks are copied there, read back and removed from the old one, and are [listed by the catalog](#moving-a-catalog-and-its-locations) at once; a database, its log or a project record is taken only with a whole project the catalog does not hold; a second call takes nothing; `409` while a move or another copy runs |
 | `POST /catalogs/{id}/leftover` | `{"path", "confirm": "<file name>"}` | `{"removed"}`; only a `.recce-part` file inside the catalog, its locations or an open move's source; else `422` |
 | `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds, and never one of `kind: "pending"` |
 | `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
@@ -187,10 +188,16 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /servers/{id}/members`, `DELETE .../{member_id}?confirm=<name>` | | The same |
 | `PATCH /servers/{id}/members/{member_id}`, `GET`, `PUT /servers/{id}/queue` | `{"weight"?, "max_running_jobs"?}`, `{"window_hours", "owner_hours"}` | A member's [limits and the queue settings](#usage-and-the-queue) passed through; the owner's link only |
 | `GET`, `PUT /servers/{id}/scores` | `{"on": true or false}` | The server's [node scoring](#which-node-runs-a-task) switch, passed through; the owner's link only. Settings shows it on each server the Studio owns |
+| `GET`, `PUT /servers/{id}/late-results` | `{"hours": 1 to 336}` | The server's [late-result window](#housekeeping-on-a-node), passed through; the owner's link only |
+| `GET /servers/{id}/holdings?member_id=` | | [What the server holds](#what-a-server-holds-and-how-it-is-removed), each job with `project` `{"state": "here", "gone" or "unknown", "id", "name"}` as this Studio knows it; `409` from a server without the route |
+| `POST /servers/{id}/holdings/delete` | As the server's | The same, passed through; `everything` needs `confirm` to be the server's name (`409`). The projects then stop saying the server has what was deleted; the catalog is not otherwise changed |
+| `GET /projects/{id}/holdings` | | `{"servers": [{"server_id", "label", "jobs", "shares", "bytes", "error"}]}`: what linked servers hold of the project |
+| `POST /projects/{id}/holdings/delete` | `{"shares"?: bool, "dry_run"?: bool}` | Deletes the project's jobs, and with `shares` its share links, on every linked server: `{"jobs", "shares", "freed_bytes", "cancelled"}` |
 | `GET /servers/{id}/usage?from=&to=&by=` | | The server's [usage](#usage-and-the-queue) passed through: everyone's for the owner's link, the member's own for a member's |
 | `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
 | `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build"}`, asked of every server at once with a short limit each; phones may read |
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
+| `POST /nodes/{node_id}/commands?server=<id>` | `{"kind", "params"?, "stop_task"?}` | A [command to the node](#housekeeping-on-a-node), the owner's link only; `422` for limits out of bounds |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
 | `DELETE /pairings/{id}` | | `{"removed": id}`; the phone's token stops working and its event streams close; `404` for an unknown one |
 | `GET /projects/{id}/runs/{run_id}/inventory?items=` | | The run's [inventory](#the-inventory); a phone sees the `unreadable/` rows of its own uploads only |
@@ -303,16 +310,18 @@ are of one run and include that photograph, and is absent otherwise.
 
 The iPhone app connects over HTTPS only and trusts the Studio's own self-signed certificate by the
 pin it got at pairing. iOS lets an app do that only where App Transport Security is relaxed
-(`apps/ios/Config/Info.plist`: `NSAllowsLocalNetworking`, and exceptions for `ts.net` and
-`100.64.0.0/10`), so with the Studio's own certificate a phone reaches it on a home network or over Tailscale only.
+(`apps/ios/Config/Info.plist`: `NSAllowsLocalNetworking`, and exceptions for `ts.net`,
+`100.64.0.0/10` and `fd7a:115c:a1e0::/48`), so with the Studio's own certificate a phone reaches it on a home network or over Tailscale only.
 `src/recon/service/phone_address.py` sorts every address the same way.
 
 | Address | Class | Phone |
 |---|---|---|
-| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local, IPv6 `fc00::/7` and `fe80::/10` | home network | works, on the same network |
+| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv4 link-local | home network | works, on the same network |
+| IPv6 `fc00::/7` and `fe80::/10` | home network | under the local-network rule; not tried on an iPhone |
 | A `.local` name, or a name without a dot | local name | works, on the same network |
 | The public name of a certificate of the person's own | public name | works if the iPhone trusts the issuer, as it does a public authority |
-| `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, a `*.ts.net` name | Tailscale | works, with Tailscale on the phone |
+| `100.64.0.0/10`, a `*.ts.net` name | Tailscale | works, with Tailscale on the phone |
+| `fd7a:115c:a1e0::/48` | Tailscale | has its own exception; not tried on an iPhone |
 | Any other DNS name (`studio.lan`, `.home.arpa`, an own or a Headscale domain) | other name | refused |
 | A public IP address | public address | refused |
 | `127.0.0.0/8`, `::1`, `0.0.0.0`, `localhost` | loopback | never offered |
@@ -323,8 +332,10 @@ takes no phone. A Studio listening on loopback only takes none either.
 The Studio offers the addresses it has: its MagicDNS name, its interfaces' IPv4 addresses, its
 tailnet addresses and, where it listens on every address and its host name ends in `.local`, that
 name. The pair code and the pairing answer list them in the order the phone tries them: Tailscale
-name, home network, `.local` name, public name (below), bare Tailscale address, then those it cannot
-use. The public name follows the home network so that a phone at home is not kept waiting for it,
+name, home network, `.local` name, public name (below), bare Tailscale address, IPv6 addresses, then
+those it cannot use. An IPv6 address is marked "not tried on an iPhone yet", is never recommended and
+is not listed under a pair code; the Studio's HTTPS listener is IPv4 only, so it offers none of its
+own. The public name follows the home network so that a phone at home is not kept waiting for it,
 and the recommendation names it for use away. A Tailscale name fails its lookup at once on a phone without Tailscale, so it may lead; a bare
 Tailscale address would be waited for, so it follows the home network. The first usable one is the
 recommended address. The pages list only usable addresses under a pair code (`usable_addresses`).
@@ -337,7 +348,9 @@ moving to or from the Studio's own certificate, means pairing again. The key is 
 start the Studio refuses, with one sentence and exit status 2: a file it cannot read, another kind
 of key, a certificate that does not belong to the key, does not cover the name or has expired. It
 warns when others can read the key file, and, at start and in `GET /pairing/addresses`, within 21
-days of expiry. A renewed file is read at the next connection; one that fails a check or has
+days of expiry. A renewed file is read at the next connection. A certificate that changes while it is being read is
+not taken: the Studio checks by a handshake in memory that what it loaded is the certificate it
+checked. One that fails a check or has
 another key is not taken, and the certificate loaded before stays. Whether the iPhone trusts the
 issuer cannot be checked from the Studio, so the page says who issued it and does not claim it; a
 self-signed one is marked as not working under the public name.
@@ -457,6 +470,7 @@ where they start with `/projects` or a name under it.
 | Routes | Anyone | A paired phone too | The Studio's own token only |
 |---|---|---|---|
 | Health and pairing | `GET /health`, `POST /pair` (with sign-in links on, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairing/addresses`, `GET /pairings`, `DELETE /pairings/{id}` |
+| The Studio's running work | | | `GET /activity` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
@@ -737,8 +751,8 @@ A project's protection switch keeps one action from losing its data. It is off a
 - deleting a set-aside file for good.
 
 Deleting a catalog with its files is refused too (`409`): the answer names the protected projects,
-and `delete-preview` lists them in `protected`. A project there whose record cannot be read refuses
-it as well. Taking the catalog off the list, files kept, is not refused.
+and `delete-preview` lists them in `protected`. A project folder there with a catalog database and
+no readable record refuses it as well, and the answer names the folder. Taking the catalog off the list, files kept, is not refused.
 
 #### Who can open a share link
 
@@ -1183,7 +1197,10 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
   file of it that the person kept, it stays where it is, and a linked folder is not followed out
   of the old place. A run made this way is ended once, from all its photographs, also when the
   take-in fails; what was taken in by then stays, the rest stays in the old place. Any other file
-  is moved as it is. A take-in from a moved catalog's old folder holds that folder's two locks,
+  is moved as it is, with these exceptions, which stay in the old place and are named in the
+  answer's `why`: a photograph that changed while it was read, one whose decoder timed out or
+  crashed, a file that could not be read, a photograph that has depth or confidence maps (with
+  them), and a map in a run's folder that no photograph names. A take-in from a moved catalog's old folder holds that folder's two locks,
   and is `409` while another Studio holds one.
 - A closed move's lists follow the catalog through every later move of it.
 - A move's request answers `409` for a database that cannot be written.
@@ -1364,7 +1381,7 @@ node's. Another member's task is leased only to a `node` token.
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
 line), then the Studios. The database records a schema number (10), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
-has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
+has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -1382,6 +1399,7 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job, or for an [extra](#extras) the stage alone; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
+| `POST /nodes/{node_id}/commands` | `{"kind": "clear_cache", "reset" or "set_limits", "params"?, "stop_task"?}` | `{"id", "kind", "cancelled_job"}`; the owner's Studio only; `409` for a node whose build takes no commands, a full queue, an unknown kind or limits out of bounds |
 | `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing; the owner's Studio only |
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; the share is the caller's member's; `400` for a bundle the member holds no grant on; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
 | `GET /shares` | | `[{"share_id", "member_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first: the member's own, and for the owner's Studio also those of members who allow it |
@@ -1390,13 +1408,13 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
 again, or fails its job with `lease lapsed 3 times` at the third attempt. A lapsed lease stays the
 agent's until another is given the task, so a late heartbeat or result counts, and takes the lapse
-out of the history. A task that a lapse failed stays open to its holders for 12 hours from that
-lapse, which is as long as a node keeps a result: a heartbeat, a claim or a result from one of them
+out of the history. A task that a lapse failed stays open to its holders for the server's late-result
+window from that lapse (24 hours unless [its owner sets another](#housekeeping-on-a-node)): a heartbeat, a claim or a result from one of them
 takes the task back, the job runs again and the stages the failure cancelled are queued. A cancel
 of such a job, while it is open, makes it `cancelled`; a cancel of any other failed job or of a done
 one changes nothing. A cancelled or deleted job takes no late result, and an [extra](#extras) the job went on without takes one only
 until the datasheet is begun. The Studio follows this: a full pass that lapsed leases alone failed
-sends no cancel, and for 12 hours from when the Studio saw it fail, the Studio asks that job's
+sends no cancel, and for as long as that window (the failed job's `late_result_h`) from when the Studio saw it fail, the Studio asks that job's
 server about it every 30 seconds, at its start and on a catalog switch; when the server's job is
 queued, running or done again, the Studio follows the same job and brings its results home. It
 starts no second job, and leaves the pass failed when the server's job is deleted or the server is
@@ -1477,7 +1495,8 @@ for 6 hours (`UPLOAD_ACTIVE_S`), so an upload that goes on for days keeps its fi
 is deleted when no other name holds it. An upload, a `HEAD` that finds the blob and a job request
 that names it make it young again. A blob that is gone answers `HEAD` with `404`, and the Studio
 sends it again with the next pass. The collection runs
-at start, after a job is deleted and, at most hourly, after a job is created.
+at start, after a job is deleted and, at most hourly, after a job is created. After the wall clock
+jumps forward, a blob's age for this rule counts from no earlier than the jump.
 
 **Upgrading.** A database from before members gives all it holds to the owner: jobs, tasks, Studio
 tokens (the two Studios that shared a server are both the owner's), shares, and, once, every blob
@@ -1536,6 +1555,9 @@ in them. The emptied task rows keep their job ids.
 | `GET /usage` | any Studio | `from`, `to` (a date or a date and time, UTC unless it says; rows that started in [`from`, `to`)), `by`: one or more of `member`, `month`, `stage`, `node`, comma-separated (default `member`) | `{"from", "to", "by", "totals", "rows"}`; a row is `{"member_id", "member", "month"?, "stage"?, "node"?}` with `attempts`, `jobs`, `wall_s`, `input_bytes`, `output_bytes`, `peak_bytes` and `outcomes`, `totals` the same without the names. Rows are always per member. The owner's Studio gets everyone's, a member its own only, in the same shape |
 | `GET`, `PUT /settings/queue` | owner's Studio | `{"window_hours": 1 to 720, "owner_hours": {"from": "HH:MM", "to": "HH:MM"} or null}` | The settings; 24 hours and none by default; `422` for hours that start and end at once |
 | `GET`, `PUT /settings/scores` | owner's Studio | `{"on": true or false}` | Whether tasks are placed [by the nodes' speed](#which-node-runs-a-task); on by default, and off whatever is stored when the server is started with `--no-scores` |
+| `GET`, `PUT /settings/late-results` | owner's Studio | `{"hours": 1 to 336}` | How long after a lapse [a late result is taken](#housekeeping-on-a-node); 24 by default; `422` outside the bounds |
+| `GET /holdings?member_id=` | a Studio | | [What the server holds](#what-a-server-holds-and-how-it-is-removed) |
+| `POST /holdings/delete` | a Studio | `{"member_id"?, "jobs"?, "shares"?, "older_than_days"?, "uploads"?, "everything"?, "confirm"?, "dry_run"?}` | `{"jobs", "shares", "uploads", "cancelled", "freed_bytes"}` |
 
 **The queue** (RFC-0021 section 3). Which tasks a node can be given is decided first: the stage at
 the server's version, a backend, the job's targets, the node's memory and
@@ -1598,7 +1620,8 @@ body (`408`), and 16 such bodies are read at once (`503`); another caller's body
 
  A Studio's code replaces only a Studio login of the owner, and
 answers any other token with `409` without spending the code. A node's code replaces the node's
-earlier login, and never a Studio's, the owner's or a member's. An agent sends its old token only
+earlier login, and never a Studio's, the owner's or a member's; the node's agents go with it to the
+new token, so what the node was given stays its own. The old token is the only proof of that. An agent sends its old token only
 when it was not pinned or pins the same key. A Studio linking an address it is linked to already sends its
 old token in either way, unless the new link is plain where the old was encrypted, or pins another
 key than the old one.
@@ -1694,10 +1717,10 @@ or `free now; no other node would finish it clearly sooner`.
 | Failures in 3 jobs, none finishing between | The machine is marked down |
 | A node's disk is too full for a task | It refuses before fetching; the refusal is forgotten after 10 minutes. A `TransferError` sends the retry elsewhere first |
 | The server has no room for a task's results | The task is not leased, and says why |
-| A result the server will not take yet | The node keeps it up to 12 hours under `results/`, over restarts, and offers it again. `POST /tasks/{task_id}/claim` `{"agent_id"}` takes the task back: `200`, `409` while another node holds it, `410` when nobody wants it. No attempt is counted |
+| A result the server will not take yet | The node keeps it under `results/` for its `keep_results_h` (24 hours unless set otherwise), over restarts, and offers it again. `POST /tasks/{task_id}/claim` `{"agent_id"}` takes the task back: `200`, `409` while another node holds it, `410` when nobody wants it. No attempt is counted |
 | The server restarts, or its clock jumps | Every lease starts again at its full length |
 | A node is stopped | It hands its task back: no attempt, no mark |
-| A node is updated while it runs a task | The installer writes `agent.drain` beside `agent.toml`, which has the agent take no more work, and waits for the running task, at most 6 hours, before it changes anything; `--now` installs at once and the task starts over. The marker is removed however the installer ends, and the agent removes one older than 6 hours. An agent from before the marker goes on taking work, so with a queue the installer gets in only between two tasks. `recon agent busy` exits `3` while a task runs |
+| A node is updated while it has work | The installer writes `agent.drain` beside `agent.toml`, which has the agent take no more work, and waits, at most 6 hours, while `recon agent busy` exits `3`: a task runs, a lease request is unanswered (`recce-leasing-<pid>`, written before the request and before the marker is read again) or a result under `results/` is not sent yet. `--now` installs at once: a running task starts over, and a kept result is offered after the new pairing. The marker is removed however the installer ends, and the agent removes one older than 6 hours. An agent from before the marker goes on taking work, so with a queue the installer gets in only between two tasks; one from before the lease flag is given 2 seconds to make its task's folder |
 
 A node keeps one row in `agents`, however often it registers. `owner.key` in the data folder
 (mode 600) is sent as `X-Recce-Owner` for a pairing code of either role and for `/local/logins`;
@@ -1714,6 +1737,55 @@ hour after it was made. `DELETE /jobs/{job_id}` (the job's member or the server'
 `{"job_id", "freed_bytes"}`. A lease answer carries `input_sizes`. `recon server backup` copies the
 database, keys and certificate. `server.log` is rotated at 10 MB and holds no token, code, share id
 or path.
+
+#### Housekeeping on a node
+
+A node says what it holds in its ordinary polls: `holds` on `POST /tasks/lease` and on a heartbeat,
+`{"cache_bytes", "cache_cap_bytes", "cache_entries", "results", "results_bytes",
+"results_oldest_s", "leftover_tasks", "disk_free_bytes", "running", "limits": {"keep_results_h",
+"cache_max_gb", "cache_max_days", "memory_gb", "threads"}}`, measured at most every 5 minutes and
+after a command. The server keeps the latest and `GET /nodes` gives it to the owner's Studio with
+`age_s`, `takes_commands`, `commands` and, where the node keeps results longer than the server takes
+them, `keep_note`. A member sees none of these.
+
+A command is one of `clear_cache`, `reset` and `set_limits`. It carries no path. It waits in the
+database until the node's next poll: a lease request is then answered `200 {"commands": [{"id",
+"kind", "params"}]}` instead of a task, paused node or not; a heartbeat answer carries only
+`clear_cache`. The node says `outcomes` `[{"id", "ok", "freed_bytes"?, "reason"?}]` in a later
+poll. At most 5 commands wait per node; the last 5 outcomes are kept; one not fetched in 7 days is
+ended as not run. Only a build that registers `machine.housekeeping` is sent any.
+
+- `clear_cache` removes every cached input no running task holds.
+- `reset` also removes task folders no agent is in, and results the server will never take. A
+  result it can still take is offered first and kept when it cannot be handed in. It waits for the
+  running task, unless sent with `stop_task`, which cancels that task's job first.
+- `set_limits` writes `keep_results_h` (1 to 336), `cache_max_gb` (0 to the room on the node's
+  disk) and `cache_max_days` (0 for none, else 1 to 90) to the node's `agent.toml`, checked by the
+  server and again by the node. Memory and threads stay install-time settings: the service file
+  caps them too.
+
+A node deletes only inside its data folder, never follows a symbolic link, and refuses a command
+when its `blobs/`, `results/` or `kept/` leads outside that folder.
+
+#### What a server holds and how it is removed
+
+`GET /holdings` answers from the database: `{"member_id", "jobs": [{"job_id", "state",
+"created_at", "ended_at", "input_bytes", "output_bytes", "only_bytes", "project"}], "shares":
+[{"handle", "share_id"?, "bytes", "kind", "views", "reach", "created_at", "expires_at"}],
+"uploads": {"count", "bytes", "oldest_s"}, "bytes", "disk_free_bytes", "deletions", "members"?}`.
+`project` is the label the Studio sent with the job (`POST /jobs` `project` `{"id", "name"}`), and
+only its own member is told it. The server's owner also gets `members` (totals) and may name one
+with `member_id`: its jobs without `project`, its shares by `handle` alone unless the member lets
+the owner open results, since a share's id is its link.
+
+`POST /holdings/delete` ends the named jobs (running ones cancelled first), jobs finished more than
+`older_than_days` ago, share links, and with `uploads` what was sent and no job names; `everything`
+(with `confirm: "everything"`) is all of the member's. `dry_run` only counts. A blob goes when no
+remaining job of the member names it, and its file when no grant and no job of anyone does. Rows
+are committed before files are removed, so a stop in between leaves at worst a file the collector
+takes. A job request whose input was removed meanwhile is refused (`409`). A node still at a
+deleted job is told it is gone, and its result is not taken. The last 200 removals are kept (who,
+whose, what, how many, bytes); a member sees those of its own data.
 
 #### A stage runs in a child process
 
@@ -1813,7 +1885,10 @@ The gateway holds what a stranger can make it do, in memory, so a restart starts
 - An address counts 10 opens of a share in an hour; later ones are served and not counted. An IPv6
   address counts by its /64, and an IPv4-mapped one as that IPv4 address. The table holds 10,000 pairs of share and address, and while it is full
   a new pair is served and not counted. Behind a reverse proxy that does not pass the client's
-  address on, all viewers are one address.
+  address on, all viewers are one address. `X-Forwarded-For` is believed from this machine only;
+  a proxy on another host or container is named with `--forwarded-allow-ips` on `recon share` or
+  `recon server` (uvicorn's option: addresses or networks, comma-separated). `*` believes anyone,
+  and lets every client choose the address it is counted by.
 - Two passwords are checked at once. A third answers `429` with `Retry-After` and is not a wrong
   password.
 
@@ -2013,7 +2088,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
-| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.3 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
+| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
 
 ### ADRs
 
@@ -2029,6 +2104,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
 | [ADR-0009](ADR-0009-the-server-serves-its-shares.md) | The server serves its share links itself, and keeps everything until deleted | Accepted; built |
 | [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine |
+| [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2143,3 +2219,18 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-26.** The Studio takes a certificate of the person's own (`--tls-cert`, `--tls-key`,
   `--public-name`) and a port of its own for phones (`--network-port`). The pair code's order puts
   a bare Tailscale address after the home network's, and offers the host's `.local` name.
+- **2026-12-26.** After the second closing review of the server and nodes: an update waits for a
+  result not yet sent and for an unanswered lease request, a node that pairs again keeps what it was
+  given, a job that lost its datasheet's base is not reopened, a clock jump withdraws no upload, and
+  `recon share` and `recon server` take `--forwarded-allow-ips`.
+- **2026-12-26.** After the second closing review of the Studio, the phone and the desktop app: a
+  take-in says why a file stayed and leaves depth maps with their photograph; a certificate that
+  changes while it is read is not taken; `GET /activity` counts a share being published and a capture
+  that is open; a project folder with a database and no record refuses the catalog's delete; the
+  phone follows a redirect only to the same scheme, host and port and has an exception for
+  Tailscale's IPv6 range; the desktop app switches phones from its menus and starts with no switch.
+- **2026-12-26.** Housekeeping on a node (commands in the poll's answer, what it holds, limits set
+  from the Studio), the late-result window a server setting with 24 hours the default on both sides,
+  and what a server holds listed and removed from the Studio. Features `housekeeping` and
+  `holdings`, schema 11; the protocol stays 2.
+- **2026-12-26.** The owner manages nodes and the server's data from the Studio (ADR-0011).

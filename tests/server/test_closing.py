@@ -632,7 +632,7 @@ def test_superseded_rows_collapse_and_keep_their_tasks(live, tmp_path):
         for n in range(50):
             coord._db.execute(
                 "INSERT INTO agents SELECT ?, name, backends, memory_gb, stages, registered_at+?,"
-                " last_seen, token_sha256, machine, versions FROM agents WHERE agent_id=?",
+                " last_seen, token_sha256, machine, versions, holds FROM agents WHERE agent_id=?",
                 (f"agt-{n}", n + 1, first),
             )
         coord._db.execute("UPDATE meta SET value='9' WHERE key='schema'")
@@ -740,7 +740,7 @@ def test_a_reserved_code_outlives_the_download(tmp_path, clock):
     assert client.post(f"{B}/pair", json={"code": code, "client_name": "n"}).status_code == 403
 
 
-def _install(tmp_path, pairs=True, args=(), extra_env=None):
+def _install(tmp_path, pairs=True, args=(), extra_env=None, busy=None):
     """The node installer against a fake build: curl serves files, tar lays out a python that
     records what it is asked."""
     home, served, bin_ = tmp_path / "home", tmp_path / "served", tmp_path / "bin"
@@ -768,15 +768,17 @@ def _install(tmp_path, pairs=True, args=(), extra_env=None):
         "while [ $# -gt 1 ]; do case $1 in -o) out=$2 ;; http*) url=$1 ;; esac; shift; done\n"
         f'cp "{served}/$(basename "$url")" "$out"\n'
     )
+    busy = busy or '[ ! -f "$HOME/busy" ] || exit 3'
     python = (
         '#!/bin/sh\\necho "$*" >> "$HOME/ran"\\ncase "$*" in *"agent pair"*) exit %d ;; '
-        '*"agent busy"*) [ ! -f "$HOME/busy" ] || exit 3 ;; esac\\n'
+        '*"agent busy"*) BUSY ;; esac\\n'
     )
+    fake = python.replace("BUSY", busy) % (0 if pairs else 3)
     (bin_ / "tar").write_text(
         '#!/bin/sh\ncase "$*" in *python.tar.gz*)\n'
         '  while [ $# -gt 1 ]; do [ "$1" = -C ] && to=$2; shift; done\n'
         '  mkdir -p "$to/python/bin"\n'
-        f"  printf '{python % (0 if pairs else 3)}' > \"$to/python/bin/python3\"\n"
+        f"  printf '{fake}' > \"$to/python/bin/python3\"\n"
         '  chmod +x "$to/python/bin/python3" ;;\nesac\n'
     )
     for tool in ("curl", "tar"):

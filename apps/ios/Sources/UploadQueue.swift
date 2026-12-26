@@ -195,6 +195,8 @@ class UploadQueue: ObservableObject {
     @Published private(set) var rejected = 0
     @Published private(set) var lastError: String?
     @Published private(set) var pairingLost = false
+    /// The pairing was lost because the Studio presents another key than the pinned one.
+    @Published private(set) var keyChanged = false
     /// Waiting photographs of runs other than the current one.
     @Published private(set) var waitingElsewhere = 0
     /// Why none of those is being sent, when all of them are held.
@@ -298,15 +300,17 @@ class UploadQueue: ObservableObject {
         }
     }
 
-    /// Whether the run belongs to another Studio than the paired one.
+    private static let unknownStudio = "unknown"
+
+    /// Whether the run belongs to another Studio than the paired one; with none paired, any Studio's does.
     private func elsewhere(_ runID: String) -> Bool {
-        guard let made = records[runID]?.studio, let studio else { return false }
+        guard let made = records[runID]?.studio else { return false }
         return made != studio
     }
 
     /// The person's explicit yes for one run.
     func sendHere(runID: String) {
-        guard var r = records[runID] else { return }
+        guard var r = records[runID], let studio else { return }
         r.studio = studio
         r.studioName = studioName
         records[runID] = r
@@ -419,14 +423,16 @@ class UploadQueue: ObservableObject {
     }
 
     func updateClient(_ client: StudioClient, studio: String? = nil, studioName: String? = nil) {
-        // What was made before this pairing keeps the identity it was made under.
-        stamp(self.studio, name: self.studioName)
+        // What was made before this pairing keeps the identity it was made under. A run with none, loaded by a
+        // phone that was not paired, is not known to be this Studio's: it waits for "Send here".
+        stamp(self.studio ?? (studio == nil ? nil : Self.unknownStudio), name: self.studioName)
         if let studio {
             self.studio = studio
             self.studioName = studioName
         }
         self.client = client
         pairingLost = false
+        keyChanged = false
         retryHeld()
     }
 
@@ -457,6 +463,7 @@ class UploadQueue: ObservableObject {
     /// A run the Studio made for a capture that is gone by the time it answers.
     func discardOrphan(_ record: RunRecord) {
         var r = record
+        if r.studio == nil { r.studio = studio; r.studioName = studioName }
         r.empty = true
         r.ended = true
         r.save()
@@ -724,6 +731,9 @@ class UploadQueue: ObservableObject {
                 } catch let err as StudioError where err.isAuth {
                     losePairing()
                     break
+                } catch StudioError.pinMismatch {
+                    loseKey()
+                    break
                 } catch {
                     if Task.isCancelled { break }
                     if !items.contains(photo) { continue }
@@ -788,6 +798,9 @@ class UploadQueue: ObservableObject {
                 } else {
                     close(records[r.runID] ?? r)
                 }
+            } catch StudioError.pinMismatch {
+                loseKey()
+                break
             } catch {
                 if Task.isCancelled { break }
                 // Behind the front one try: the system waits to be told the app is done.
@@ -836,6 +849,13 @@ class UploadQueue: ObservableObject {
     private func losePairing() {
         pairingLost = true
         lastError = "The Studio no longer accepts this phone. Pair again."
+    }
+
+    /// Another key at the Studio's address: nothing is tried again until the phone is paired again.
+    private func loseKey() {
+        pairingLost = true
+        keyChanged = true
+        lastError = "\(StudioError.pinMismatch.localizedDescription) The photographs stay on the phone."
     }
 
     /// Nothing more is asked of the Studio for this run. Photographs still here (refused or damaged) are

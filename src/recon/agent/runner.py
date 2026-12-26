@@ -19,11 +19,12 @@ from pathlib import Path
 
 import httpx
 
-from .. import SERVER_PROTOCOL, __version__
+from .. import SERVER_PROTOCOL, __version__, limits
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
 from ..stages import RESTARTED, STAGES, Stage, external
 from ..stages import child as stage_child
 from ..tlspin import ServerIsTlsError
+from . import housekeeping
 from .capabilities import Machine
 
 log = logging.getLogger("recon.agent")
@@ -44,15 +45,18 @@ TASK_ID_FILE = "recce-task-id"
 # stays; `drop/<pid>-<task>` lists what another member's task fetched, to delete when it ends.
 KEPT_DIR = "kept"
 DROP_DIR = "drop"
+# `recce-leasing-<pid>` is there from before an agent asks for work until the answer is handled.
+LEASING_PREFIX = "recce-leasing-"
 # A finished task's results stay here until the server has taken them (M3).
 RESULTS_DIR = "results"
 # As the server reads it (recon.server.coordinator).
 HANDED_BACK = "handed back: the node is being stopped"
 _RESULT_FILE = "result.json"
-# How long a result the server will not take yet is kept, and how often it is offered again: often
-# enough that a claimed lease (60 s) does not lapse.
-RESULT_KEPT_S = 12 * 3600
+# How often a result the server will not take yet is offered again: often enough that a claimed
+# lease (60 s) does not lapse. How long it is kept is the node's setting (`keep_results_h`).
 DELIVER_EVERY_S = 20.0
+# How often what the node holds is looked at and told to the server.
+MEASURE_EVERY_S = 300.0
 # A drain marker older than the installer waits was left by one that was killed.
 DRAIN_STALE_S = 6 * 3600
 # Answers that say "not now" rather than "never".
@@ -177,6 +181,25 @@ def installed_build() -> str | None:
         return None
 
 
+def busy_with(cache_dir: Path, keep_s: float = limits.RESULT_KEPT_H * 3600) -> str | None:
+    """What a restart of the agent with this cache would cut off or leave behind: a task, a lease
+    request whose answer is not handled yet, or a result the server has not taken."""
+    if task := running_task(cache_dir):
+        return f"running task {task}"
+    for flag in cache_dir.glob(f"{LEASING_PREFIX}*"):
+        owner = flag.name.removeprefix(LEASING_PREFIX)
+        if owner.isdigit() and _alive(int(owner)):
+            return "asking for work"
+    for record in sorted(cache_dir.glob(f"{RESULTS_DIR}/*/{_RESULT_FILE}")):
+        try:
+            made = float(json.loads(record.read_text())["made_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # the agent removes what it cannot read
+        if time.time() - made <= keep_s:
+            return f"sending the result of task {record.parent.name}"
+    return None
+
+
 def running_task(cache_dir: Path) -> str | None:
     """The task an agent with this cache is running: its folder carries that agent's process id.
     A result still being sent has none, and outlives a restart."""
@@ -203,6 +226,9 @@ class Agent:
         in_process: bool = False,
         node_id: str = "",
         drain: Path | None = None,
+        keep_results_h: int = limits.RESULT_KEPT_H,
+        cache_max_days: int = 0,
+        on_limits: Callable[[dict], None] | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
@@ -226,6 +252,15 @@ class Agent:
         self._peak = 0
         self.results = self.cache.parent / RESULTS_DIR
         self._offered: dict[Path, float] = {}
+        self.keep_results_h = keep_results_h
+        self.cache_max_days = cache_max_days
+        # Writes a changed limit to the node's settings file, which is the truth about them.
+        self.on_limits = on_limits
+        self._held: set[str] = set()  # the running task's inputs
+        self._running = False
+        self._outcomes: list[dict] = []
+        self._saying = threading.Lock()
+        self._measured_at = float("-inf")
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -307,10 +342,18 @@ class Agent:
             if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
                 self._drop(drop)
 
+    def _remove_lease_flags(self) -> None:
+        for flag in self.cache.parent.glob(f"{LEASING_PREFIX}*"):
+            owner = flag.name.removeprefix(LEASING_PREFIX)
+            # This process has asked for nothing yet: a flag under its id is an earlier run's.
+            if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
+                flag.unlink(missing_ok=True)
+
     def _remove_leftovers(self) -> None:
         """What an agent killed in a task left behind: its task folder, half downloads and the
         inputs of a member's task."""
         self._remove_members_files()
+        self._remove_lease_flags()
         for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
             if folder.is_symlink() or not folder.is_dir():
                 continue
@@ -417,6 +460,7 @@ class Agent:
             "python": platform.python_version(),
             # This build deletes what a member's task brought here (`keep` in the lease).
             "drops_members_files": True,
+            "housekeeping": True,  # it takes the owner's commands
         }
         if self.node_id:
             report["node_id"] = self.node_id
@@ -490,11 +534,26 @@ class Agent:
         self.deliver(due_only=True)
         if self._draining():
             return False
-        r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id})
+        # Said before the drain marker is read again: an installer writes the marker and then
+        # looks for this, so either it sees the flag or no lease is asked for.
+        flag = self.cache.parent / f"{LEASING_PREFIX}{os.getpid()}"
+        flag.touch()
+        try:
+            return not self._draining() and self._lease_and_run()
+        finally:
+            flag.unlink(missing_ok=True)
+
+    def _lease_and_run(self) -> bool:
+        said = self._to_say()
+        r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id} | said)
         r.raise_for_status()
+        self._was_said(said)
         if r.status_code == 204:
             return False
         task = r.json()
+        if "commands" in task:  # no task with them: the outcome goes with the next ask
+            self._obey(task["commands"], idle=True)
+            return False
         stop, lost = threading.Event(), threading.Event()
         beat = threading.Thread(
             target=self._heartbeat,
@@ -503,6 +562,7 @@ class Agent:
         )
         beat.start()
         self._peak = 0
+        self._running = True
         try:
             self._check_version(task)
             self._check_memory(task)
@@ -526,6 +586,7 @@ class Agent:
         finally:
             stop.set()
             beat.join(timeout=5)
+            self._running, self._measured_at = False, float("-inf")
             # After the result is in, or given up on.
             if self._dropping is not None:
                 self._drop(self._dropping)
@@ -623,6 +684,7 @@ class Agent:
             wanted = _checked_inputs(task["inputs"], folder)
             # A server from before members' tasks were told apart sends no `keep`.
             self._note_inputs(task["task_id"], set(wanted.values()), task.get("keep", True))
+            self._held = set(wanted.values())  # not for a clearing of the cache to take
             self._make_room(wanted, task.get("input_sizes") or {})
             try:
                 inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
@@ -636,6 +698,7 @@ class Agent:
                 found = {name: _within(folder, name, path) for name, path in produced.items()}
                 return self._keep_result(task, found)
             finally:
+                self._held = set()
                 self._evict(set())
 
     # results: kept until the server has them, over a full server disk, an outage or a restart
@@ -684,7 +747,7 @@ class Agent:
             log.warning("the kept result in %s cannot be read: removed", folder.name)
             shutil.rmtree(folder, ignore_errors=True)
             return
-        if time.time() - record["made_at"] > RESULT_KEPT_S:
+        if time.time() - record["made_at"] > self.keep_results_h * 3600:
             log.warning("the result of task %s was not taken in time: removed", task_id)
             shutil.rmtree(folder, ignore_errors=True)
             return
@@ -739,15 +802,177 @@ class Agent:
     ) -> None:
         while not stop.wait(max(lease_s / 3, 0.05)):
             try:
+                said = self._to_say()
                 r = self.client.post(
-                    f"{API}/tasks/{task_id}/heartbeat", json={"agent_id": self.agent_id}
+                    f"{API}/tasks/{task_id}/heartbeat", json={"agent_id": self.agent_id} | said
                 )
                 if r.status_code == 409:
                     log.warning("lease on %s was lost", task_id)
                     lost.set()
                     return
-            except httpx.HTTPError:
+                if r.status_code == 200:
+                    self._was_said(said)
+                    self._obey(r.json().get("commands"), idle=False)
+            except (httpx.HTTPError, ValueError):
                 log.warning("heartbeat for %s failed; will retry", task_id)
+
+    # housekeeping: what this node holds, and the owner's commands (recon.server.housekeeping)
+
+    def _leftovers(self) -> list[Path]:
+        """Task folders no living agent is in."""
+        found = []
+        for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
+            owner, named, _ = folder.name.removeprefix(TASK_PREFIX).partition("-")
+            if not (named and owner.isdigit() and _alive(int(owner))):
+                found.append(folder)
+        return found
+
+    def _wanted_now(self) -> set[str]:
+        return self._held | self._wanted_elsewhere(None)
+
+    def holds(self) -> dict:
+        """What this node has on its disk and the limits it works to. Cached inputs older than
+        the age limit go at the same look, while no task runs."""
+        data = self.cache.parent
+        if self.cache_max_days and not self._running:
+            wanted = self._wanted_now()
+            housekeeping.drop_unused(data, self.cache, wanted.__contains__, self.cache_max_days)
+        m = self.machine
+        found = housekeeping.measure(
+            data, self.cache, self.results, _RESULT_FILE, self._leftovers()
+        )
+        threads = os.environ.get("RECCE_THREADS", "")
+        return found | {
+            "cache_cap_bytes": self.cache_max_bytes,
+            "running": self._running,
+            "limits": {
+                "keep_results_h": self.keep_results_h,
+                "cache_max_gb": round(self.cache_max_bytes / 1e9, 3),
+                "cache_max_days": self.cache_max_days,
+                "memory_gb": (m.memory_gb or None) if m else None,
+                "threads": int(threads) if threads.isdigit() else None,
+            },
+        }
+
+    def _to_say(self) -> dict:
+        """What this poll carries: outcomes not yet told, and what the node holds when it is time
+        to look."""
+        with self._saying:
+            said: dict = {"outcomes": self._outcomes[:10]} if self._outcomes else {}
+            if time.monotonic() - self._measured_at >= MEASURE_EVERY_S:
+                try:
+                    said["holds"] = self.holds()
+                except (OSError, housekeeping.OutsideError) as exc:
+                    log.warning("what this node holds could not be measured: %s", exc)
+                    self._measured_at = time.monotonic()
+        return said
+
+    def _was_said(self, said: dict) -> None:
+        with self._saying:
+            for outcome in said.get("outcomes", []):
+                if outcome in self._outcomes:
+                    self._outcomes.remove(outcome)
+            if "holds" in said:
+                self._measured_at = time.monotonic()
+
+    def _obey(self, commands: object, idle: bool) -> None:
+        """Run the owner's commands. Only clearing the cache is safe beside a running task; the
+        server sends the others again once the node asks for work."""
+        for command in commands[:10] if isinstance(commands, list) else []:
+            if not isinstance(command, dict):
+                continue
+            number, kind = str(command.get("id"))[:64], command.get("kind")
+            params = command.get("params") or {}
+            if not idle and kind != "clear_cache":
+                continue
+            with self._saying:
+                if any(o["id"] == number for o in self._outcomes):
+                    continue  # done already, and not yet told
+            ok, freed, reason = True, None, None
+            try:
+                if kind == "clear_cache" and not params:
+                    freed = self._clear_cache()
+                elif kind == "reset" and not params:
+                    freed, reason = self._reset()
+                elif kind == "set_limits" and isinstance(params, dict):
+                    freed, reason = self._set_limits(params)
+                else:
+                    ok, reason = False, "this node does not know that command"
+            except (OSError, ValueError, httpx.HTTPError, housekeeping.OutsideError) as exc:
+                ok, reason = False, f"{exc}"[:300]
+            log.info("command %s: %s", str(kind)[:32], "done" if ok else f"refused: {reason}")
+            with self._saying:
+                self._outcomes.append(
+                    {"id": number, "ok": ok, "freed_bytes": freed, "reason": reason}
+                )
+                self._measured_at = float("-inf")
+
+    def _clear_cache(self) -> int:
+        """Every cached input no running task holds."""
+        data = self.cache.parent
+        kept = housekeeping.owned(data, self.kept)
+        wanted, freed = self._wanted_now(), 0
+        for path in housekeeping.entries(housekeeping.owned(data, self.cache)):
+            owner = path.name.rpartition(".part-")[2].partition("-")[0]
+            half = ".part-" in path.name and owner.isdigit() and _alive(int(owner))
+            if path.name in wanted or half:
+                continue
+            freed += housekeeping.remove(data, path)
+            if (kept / path.name).is_file():
+                housekeeping.remove(data, kept / path.name)
+        return freed
+
+    def _reset(self) -> tuple[int, str | None]:
+        """The cache, the task folders nothing runs in, and the results that can no longer be
+        handed in. A result the server may still take is offered first and, if not taken, kept."""
+        data = self.cache.parent
+        results = housekeeping.owned(data, self.results)
+        freed = self._clear_cache()
+        before = housekeeping.size_of(results)
+        for path in housekeeping.entries(results):
+            if path.is_symlink():
+                housekeeping.remove(data, path)
+        with contextlib.suppress(httpx.HTTPError, ServerMismatchError, OSError):
+            self.deliver()  # takes what it can; drops what the server will never take
+        for path in housekeeping.entries(results):
+            if not (path / _RESULT_FILE).is_file():
+                housekeeping.remove(data, path)
+        freed += max(before - housekeeping.size_of(results), 0)
+        for folder in self._leftovers():
+            size = housekeeping.size_of(folder)
+            if folder.is_symlink() or not folder.is_dir() or not self._keep_for_report(folder):
+                housekeeping.remove(data, folder)
+            freed += size
+        if self._abandoned:
+            with contextlib.suppress(httpx.HTTPError):
+                self._report_abandoned()
+        left = len(list(results.glob(f"*/{_RESULT_FILE}")))
+        what = (
+            "result could not be handed in yet and is kept"
+            if left == 1
+            else ("results could not be handed in yet and are kept")
+        )
+        return freed, f"{left} {what}" if left else None
+
+    def _set_limits(self, changes: dict) -> tuple[int, str | None]:
+        data = self.cache.parent
+        now = self.holds()
+        room = now["disk_free_bytes"] + now["cache_bytes"]
+        if problem := limits.node_limits_problem(changes, room):
+            raise ValueError(problem)
+        if self.on_limits:
+            self.on_limits(changes)  # written first: a limit that is not kept is not taken
+        self.keep_results_h = changes.get("keep_results_h", self.keep_results_h)
+        self.cache_max_days = changes.get("cache_max_days", self.cache_max_days)
+        if "cache_max_gb" in changes:
+            self.cache_max_bytes = int(changes["cache_max_gb"] * 1e9)
+        housekeeping.owned(data, self.cache)
+        before = housekeeping.size_of(self.cache)
+        wanted = self._wanted_now()
+        self._evict(wanted)
+        if self.cache_max_days:
+            housekeeping.drop_unused(data, self.cache, wanted.__contains__, self.cache_max_days)
+        return max(before - housekeeping.size_of(self.cache), 0), None
 
     # While the server is unreachable, the wait doubles up to this, and one line is logged per
     # change of state rather than per attempt.

@@ -42,12 +42,16 @@ build. `--ui <folder>` takes the built pages from elsewhere and `--out <folder>`
 
 The build is signed ad hoc. It runs on the Mac that built it; Gatekeeper refuses it on another.
 
-It has Electron's fuses set: it does not run as Node, takes no `--inspect` or `NODE_OPTIONS`,
-loads its code only from an unchanged `app.asar`, and gives `file:` pages no extra privileges. It
-does not start with `--remote-debugging-port`, `--remote-debugging-pipe` or
-`--remote-allow-origins`; a run from the checkout takes them. A test of the built app drives it through the
-service's HTTP API, with the token in its throwaway home; screenshots and calls into the window are
-for a run from the checkout.
+Another program cannot make it run code as itself
+([RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md#what-another-program-cannot-make-the-app-do)):
+its fuses are set, it loads its code only from an unchanged `app.asar`, it starts with no
+command-line argument at all, and its service gets the system's `PATH`. A run from the checkout
+takes any switch, so that is where a debugger or a screenshot tool is attached.
+
+To smoke-test a built app, give it throwaway folders as above and drive its service's HTTP API with
+the token in that home. A throwaway `HOME` has no keychain, so the app's cookie key makes macOS raise
+a dialog that holds up the quit: run such a test on a copy with the `EnableCookieEncryption` fuse
+off.
 
 ## Sign and notarise
 
@@ -68,12 +72,15 @@ Without one of the four it names what is missing and signs nothing. It ends with
 - Starts the service on a free loopback port for the window, the same one as last time when it is
   free. With phones on, the service also serves the network on port 8710 (`--network-port`).
 - Shows an error window with the service's last lines when it does not come up. When a Studio
-  already runs on the same home, the window says so, names its process and port and how to stop it.
+  already holds the home, it tries for 25 s, then names the holder's process and port and how to
+  stop it.
 - Signs the window in: the page holds a placeholder, and the main process puts the token on the
   wire.
-- Locks navigation to the Studio; web links go to the system browser.
+- Locks navigation to the Studio; a web link goes to the system browser on a person's click.
 - Keeps running in the menu bar when the window closes; shows a running pass there and raises a
   notice when one ends.
+- Offers "Let phones reach this Studio" in the menu bar's menu and the app menu, and on the
+  Studio's Pair page.
 - Asks before quitting while the service tells of work (`GET /api/v1/activity`): imports, uploads
   arriving or being taken in, exports, moves between disks, file checks and full passes still
   being sent.
@@ -95,22 +102,17 @@ Without one of the four it names what is missing and signs nothing. It ends with
 
 | Call | Answers |
 |---|---|
-| `chooseFolder()` | The folder's path, or `null` |
-| `notify(title, body)` | Nothing |
-| `revealPath(path)` | `true` when the path exists and is shown in Finder |
 | `phones()` | `{on, listening, problem}` |
 | `phones(true)`, `phones(false)` | The same, after the change |
 
 `on` is the choice kept; `listening` is whether the service is on the network now; `problem` says
 why they differ or why a change was not made, else `null`. `phones(true)` first asks the person in
 the app's own dialog. Phones use port 8710; when another program has it, or the service refuses to
-serve the network, the app says so and phones stay off. A change restarts the service, which takes
-a few seconds and ends the page's open requests, the event stream among them. It is refused while
-work runs. On, the service listens as `recon studio --host 0.0.0.0` does: TLS with the pin on the
-network addresses, plain HTTP on loopback for the window. The system's firewall may ask to accept
-incoming connections.
-
-The Studio's pages do not call the bridge yet.
+serve the network, the app says so and phones stay off. A change restarts the service, which takes a
+few seconds and ends the page's open requests, the event stream among them. It is refused while work
+runs. On, the service listens as `recon studio --host 0.0.0.0` does: TLS with the pin on the network
+addresses, plain HTTP on loopback for the window. The system's firewall may ask to accept incoming
+connections.
 
 ## What it does not do
 

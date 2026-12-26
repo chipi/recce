@@ -9,10 +9,23 @@ if (location.origin === origin) {
   localStorage.setItem('recce.studio.token', PLACEHOLDER);
 
   contextBridge.exposeInMainWorld('recceDesktop', {
-    chooseFolder: () => ipcRenderer.invoke('recce:choose-folder'),
-    notify: (title, body) => ipcRenderer.invoke('recce:notify', title, body),
-    revealPath: (target) => ipcRenderer.invoke('recce:reveal', target),
     // No argument reads the setting; true or false changes it and restarts the service.
     phones: (on) => ipcRenderer.invoke('recce:phones', on)
   });
+
+  // A link leaves for the system's browser only on a person's own click: a script's is not trusted,
+  // and no other way out of the Studio opens anything.
+  addEventListener(
+    'click',
+    (event) => {
+      if (!event.isTrusted) return;
+      const link = event.composedPath().find((node) => node.tagName === 'A' && node.href);
+      if (!link) return;
+      const to = new URL(link.href, location.href);
+      if (to.origin === origin || (to.protocol !== 'http:' && to.protocol !== 'https:')) return;
+      event.preventDefault();
+      ipcRenderer.send('recce:open-external', to.href);
+    },
+    true
+  );
 }

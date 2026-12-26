@@ -24,7 +24,7 @@ import httpx
 from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
 from .capabilities import probe
-from .runner import Agent, default_cache_dir, mismatch, running_task
+from .runner import Agent, busy_with, default_cache_dir, mismatch
 
 
 def _limits(p: argparse.ArgumentParser) -> None:
@@ -68,6 +68,14 @@ def _client(server: str, pin: str, token: str) -> httpx.Client:
         sys.exit(f"{exc}: pair this node again")
 
 
+def _keep_limits(changes: dict) -> None:
+    """Limits set from the Studio, written into the node's settings file."""
+    stored = settings_mod.load()
+    for name, value in changes.items():
+        setattr(stored, name, value)
+    settings_mod.save(stored)
+
+
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
@@ -100,6 +108,9 @@ def run(s: settings_mod.Settings) -> None:
         cache_max_gb=s.cache_max_gb,
         node_id=s.node_id,
         drain=settings_mod.drain_path(),
+        keep_results_h=s.keep_results_h,
+        cache_max_days=s.cache_max_days,
+        on_limits=_keep_limits,
     )
     # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -164,7 +175,7 @@ def _still_paired(server: str, pin: str, token: str) -> bool:
     return r.status_code in (200, 403, 404)
 
 
-# `busy` exits with this while a task runs; scripts/install-agent.sh reads it.
+# `busy` exits with this while a restart would cost work; scripts/install-agent.sh reads it.
 BUSY = 3
 
 
@@ -219,7 +230,7 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 -- one branch per
     _limits(ins)
     sub.add_parser("uninstall", help="stop the service and remove its file")
     sub.add_parser("show", help="print the stored settings (without the token) and this machine")
-    sub.add_parser("busy", help=f"exit {BUSY} while a task is running on this node")
+    sub.add_parser("busy", help=f"exit {BUSY} while a task runs or a result waits to be sent")
     args = p.parse_args(argv)
 
     stored = settings_mod.load()
@@ -241,8 +252,9 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 -- one branch per
         settings_mod.service_path().unlink(missing_ok=True)
         print("removed")
     elif args.command == "busy":
-        if task := running_task(Path(stored.cache) if stored.cache else default_cache_dir()):
-            print(f"running task {task}")
+        cache = Path(stored.cache) if stored.cache else default_cache_dir()
+        if what := busy_with(cache, stored.keep_results_h * 3600):
+            print(what)
             sys.exit(BUSY)
     elif args.command == "show":
         shown = {k: v for k, v in vars(stored).items() if k != "token"}

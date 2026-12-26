@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 import zipfile
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,9 +24,9 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from .. import SERVER_PROTOCOL, __version__, decode
+from .. import SERVER_PROTOCOL, __version__, decode, limits
 from ..limits import LimitError
 from ..safe import UnsafeNameError, errors_without_input, safe_name
 from ..share.access import (
@@ -56,6 +57,7 @@ from .coordinator import (
     OutputError,
     recipe_stages,
 )
+from .housekeeping import CommandError
 from .members import (
     OWNER,
     FailureLimit,
@@ -99,7 +101,16 @@ class ReplaceBody(BaseModel):
     replaces: str
 
 
+class ProjectLabel(BaseModel):
+    """What the Studio calls the project a job is of: shown back to its member alone."""
+
+    id: str = Field(max_length=64)
+    name: str = Field(max_length=200)
+    studio: str = Field(default="", max_length=64)
+
+
 class JobBody(BaseModel):
+    project: ProjectLabel | None = None
     kind: str
     inputs: dict[str, Any] = Field(default_factory=dict)
     recipe: str
@@ -117,12 +128,72 @@ class RegisterBody(BaseModel):
     versions: dict[str, str] = Field(default_factory=dict)
 
 
-class LeaseBody(BaseModel):
+class NodeLimits(BaseModel):
+    keep_results_h: int = Field(ge=0, le=_MAX_BYTES)
+    cache_max_gb: float = Field(ge=0, le=1e9)
+    cache_max_days: int = Field(ge=0, le=_MAX_BYTES)
+    memory_gb: float | None = Field(default=None, ge=0, le=1e9)
+    threads: int | None = Field(default=None, ge=0, le=_MAX_BYTES)
+
+
+class HoldsBody(BaseModel):
+    """What a node says it has on its disk."""
+
+    cache_bytes: int = Field(ge=0, le=_MAX_BYTES)
+    cache_cap_bytes: int = Field(ge=0, le=_MAX_BYTES)
+    cache_entries: int = Field(ge=0, le=_MAX_BYTES)
+    results: int = Field(ge=0, le=_MAX_BYTES)
+    results_bytes: int = Field(ge=0, le=_MAX_BYTES)
+    results_oldest_s: float | None = Field(default=None, ge=0)
+    leftover_tasks: int = Field(ge=0, le=_MAX_BYTES)
+    disk_free_bytes: int = Field(ge=0, le=_MAX_BYTES)
+    running: bool = False
+    limits: NodeLimits
+
+
+class Outcome(BaseModel):
+    id: str = Field(max_length=64)
+    ok: bool
+    freed_bytes: int | None = Field(default=None, ge=0, le=_MAX_BYTES)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class SaidByNode(BaseModel):
+    holds: HoldsBody | None = None
+    outcomes: list[Outcome] = Field(default_factory=list, max_length=10)
+
+
+class LeaseBody(SaidByNode):
     agent_id: str
 
 
 class HolderBody(BaseModel):
     agent_id: str
+
+
+class HeartbeatBody(SaidByNode, HolderBody):
+    pass
+
+
+class CommandBody(BaseModel):
+    kind: str = Field(max_length=32)
+    params: dict[str, Any] = Field(default_factory=dict, max_length=8)
+    stop_task: StrictBool = False
+
+
+class LateResultsBody(BaseModel):
+    hours: StrictInt
+
+
+class RemoveBody(BaseModel):
+    member_id: str | None = Field(default=None, max_length=64)
+    jobs: list[str] = Field(default_factory=list, max_length=10_000)
+    shares: list[str] = Field(default_factory=list, max_length=10_000)
+    older_than_days: float | None = Field(default=None, ge=0, le=100_000)
+    uploads: StrictBool = False
+    everything: StrictBool = False
+    confirm: str = Field(default="", max_length=200)
+    dry_run: StrictBool = False
 
 
 class OutputBody(BaseModel):
@@ -385,6 +456,14 @@ def _omitted(omitted: object, max_photos: int) -> list[dict]:
             safe_name(part, what=f"{what}.id")
         found.append({"id": entry["id"], "reason": _printable(entry["reason"], _MAX_TEXT)})
     return found
+
+
+def _labelled(project: ProjectLabel | None) -> dict:
+    """The job's `project` entry, printable; none where the Studio sent none."""
+    if project is None:
+        return {}
+    said = project.model_dump()
+    return {"project": {k: _printable(v, 200) for k, v in said.items()}}
 
 
 def _printable(text: str, max_len: int) -> str:
@@ -687,7 +766,15 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
-            "features": ["members", "logins", "usage", "extras", "scores"],
+            "features": [
+                "members",
+                "logins",
+                "usage",
+                "extras",
+                "scores",
+                "housekeeping",
+                "holdings",
+            ],
             "scheme": scheme,
             "fingerprint": pin,
         }
@@ -905,7 +992,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "omitted": omitted,
         }
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
-        spec |= settings
+        spec |= settings | _labelled(body.project)
         warnings += _mark_extras(spec, extras_asked)
         side, pixels = _image_size(mesh_inputs, store)
         if side:
@@ -917,7 +1004,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             coord.check_targets(spec)
             documents.check_room()
             documents.write()
-            job_id = coord.create_job(spec, mesh_inputs, params, inventory, member)
+            job_id = coord.create_job_of_stored(spec, mesh_inputs, params, inventory, member)
         except JobError as exc:
             documents.drop()
             raise HTTPException(409, str(exc)) from exc
@@ -946,7 +1033,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @caller("studio")
     def delete_job(job_id: str, request: Request) -> dict:
         job_member(request, job_id)
-        return {"job_id": job_id, "freed_bytes": coord.delete_job(job_id) or 0}
+        freed = coord.delete_job(job_id, request.state.member_id)
+        return {"job_id": job_id, "freed_bytes": freed or 0}
 
     @app.post(f"{base}/jobs/{{job_id}}/cancel")
     @caller("studio")
@@ -1007,10 +1095,30 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404, "no such node")
         return {"node": node_id, "unpaired": True}
 
+    def node_said(request: Request, body: SaidByNode, agent_id: str, busy: bool) -> list:
+        holds = body.holds.model_dump() if body.holds else None
+        outcomes = [o.model_dump() for o in body.outcomes]
+        for said in outcomes:
+            said["reason"] = said["reason"] and _printable(said["reason"], 300)
+        return coord.node_said(agent_id, owner_of(request), holds, outcomes, busy)
+
+    @app.post(f"{base}/nodes/{{node_id}}/commands")
+    @caller("admin")
+    def command_node(node_id: str, body: CommandBody) -> dict:
+        try:
+            return coord.queue_command(node_id, body.kind, body.params, body.stop_task)
+        except KeyError:
+            raise HTTPException(404, "no such node") from None
+        except CommandError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post(f"{base}/tasks/lease", response_model=None)
     @caller("node")
     def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
+            # Before any task, and for a paused node too: it still takes housekeeping.
+            if commands := node_said(request, body, body.agent_id, busy=False):
+                return {"commands": commands}
             task = coord.lease(
                 body.agent_id, owner_of(request), members=request.state.role == "node"
             )
@@ -1046,9 +1154,12 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     @app.post(f"{base}/tasks/{{task_id}}/heartbeat")
     @caller("node")
-    def heartbeat(task_id: str, body: HolderBody, request: Request) -> dict:
+    def heartbeat(task_id: str, body: HeartbeatBody, request: Request) -> dict:
         owner = owner_of(request)
-        return {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, body.agent_id, owner))}
+        said = {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, body.agent_id, owner))}
+        if commands := node_said(request, body, body.agent_id, busy=True):
+            said["commands"] = commands
+        return said
 
     @app.post(f"{base}/tasks/{{task_id}}/complete")
     @caller("node")
@@ -1121,9 +1232,20 @@ def create_app(  # noqa: C901 -- one closure holds the route table
 
     def take_down(share_id: str) -> None:
         log.info("share removed")
-        shutil.rmtree(bundles_dir / share_id)
+        # Renamed first: from then on it is not served, and a stop in the middle leaves a hidden
+        # folder that the next start removes, never a row for files that are gone.
+        folder = bundles_dir / share_id
+        going = bundles_dir / f".removing-{share_id}"
+        if folder.is_symlink():
+            folder.unlink()
+        else:
+            os.replace(folder, going)
         remove_share_files(bundles_dir, share_id)
         coord.forget_share(share_id)
+        shutil.rmtree(going, ignore_errors=True)
+
+    for left in bundles_dir.glob(".removing-*") if bundles_dir.is_dir() else []:
+        shutil.rmtree(left, ignore_errors=True)
 
     def public_url() -> str | None:
         return cfg.public_url or coord.public_url()
@@ -1223,8 +1345,153 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             raise HTTPException(404, "no such share")
         if not (bundles_dir / share_id).is_dir() or not opened(request, share_member(share_id)):
             raise HTTPException(404, "no such share")
+        member, size = share_member(share_id), share_size(share_id)
         take_down(share_id)
-        return {"ok": True}
+        coord.note_deletion(request.state.member_id, member, "shares", 1, size)
+        return {"ok": True, "freed_bytes": size}
+
+    # What the server holds and how it is removed. A member sees and removes its own; the
+    # server's owner also anyone's, by id, without what names them.
+
+    def share_size(share_id: str) -> int:
+        found = coord.share_bytes(share_id)
+        return _folder_bytes(bundles_dir / share_id) if found is None else found
+
+    def handle(share_id: str) -> str:
+        """Names a share to remove it without giving its link."""
+        return hashlib.sha256(share_id.encode()).hexdigest()[:16]
+
+    def target_member(request: Request, member_id: str | None) -> str:
+        me = request.state.member_id
+        if member_id in (None, me):
+            return me
+        if not request.state.admin:
+            raise HTTPException(403, "only the server's owner sees another member's data")
+        found = coord.member(member_id)
+        if found is None or found["removed_at"] is not None:
+            raise HTTPException(404, "no such member")
+        return member_id
+
+    def shares_of(member_id: str) -> list[str]:
+        return [i for i in share_ids() if share_member(i) == member_id]
+
+    def shown_share(request: Request, share_id: str, base_url: str | None) -> dict:
+        try:
+            meta = read_meta(bundles_dir, share_id)
+        except (MetaMissingError, ValueError):
+            meta = {}
+        said = {
+            "handle": handle(share_id),
+            "bytes": share_size(share_id),
+            "kind": meta.get("kind", "anonymous"),
+            "created_at": _iso(meta.get("created_at")),
+            "expires_at": _iso(meta.get("expires_at")),
+            "views": read_views(bundles_dir, share_id),
+            "reach": addresses.reach(base_url) if base_url else None,
+        }
+        if opened(request, share_member(share_id)):
+            said["share_id"] = share_id
+        return said
+
+    @app.get(f"{base}/holdings")
+    @caller("studio")
+    def holdings(request: Request, member_id: str | None = None) -> dict:
+        me, target = request.state.member_id, target_member(request, member_id)
+        jobs = coord.held_jobs(target)
+        for job in jobs:
+            job["created_at"], job["ended_at"] = _iso(job["created_at"]), _iso(job["ended_at"])
+            if target != me:
+                del job["project"]
+        base_url = share_base(request)
+        shares = [shown_share(request, i, base_url) for i in shares_of(target)]
+        said = {
+            "member_id": target,
+            "jobs": jobs,
+            "shares": shares,
+            "uploads": coord.held_uploads(target, time.time()),
+            "bytes": coord.stored_bytes(target),
+            "disk_free_bytes": shutil.disk_usage(cfg.root).free,
+            "deletions": [
+                d | {"at": _iso(d["at"])}
+                for d in coord.deletions(None if request.state.admin else me)
+            ],
+        }
+        if request.state.admin:
+            count = Counter(share_member(i) for i in share_ids())
+            said["members"] = [
+                {
+                    "member_id": m["member_id"],
+                    "name": m["name"],
+                    "jobs": len(coord.job_summaries(m["member_id"])),
+                    "shares": count[m["member_id"]],
+                    "bytes": coord.stored_bytes(m["member_id"]),
+                }
+                for m in coord.members()
+                if m["removed_at"] is None
+            ]
+        return said
+
+    @app.post(f"{base}/holdings/delete")
+    @caller("studio")
+    def remove_holdings(body: RemoveBody, request: Request) -> dict:
+        me, target = request.state.member_id, target_member(request, body.member_id)
+        if body.everything and not body.dry_run and body.confirm != "everything":
+            raise HTTPException(409, "removing everything needs its confirmation")
+        held = {j["job_id"] for j in coord.held_jobs(target)}
+        if set(body.jobs) - held:
+            raise HTTPException(404, "no such job")
+        jobs = set(body.jobs)
+        if body.older_than_days is not None:
+            jobs |= set(coord.finished_before(target, body.older_than_days))
+        theirs = shares_of(target)
+        named = {i: i for i in theirs} | {handle(i): i for i in theirs}
+        if set(body.shares) - set(named):
+            raise HTTPException(404, "no such share")
+        shares = {named[s] for s in body.shares}
+        uploads = body.uploads or body.everything
+        if body.everything:
+            jobs, shares = held, set(theirs)
+        sizes = {i: share_size(i) for i in shares}
+        if body.dry_run:
+            unfinished = [j for j in coord.held_jobs(target) if j["ended_at"] is None]
+            return {
+                "jobs": len(jobs),
+                "shares": len(shares),
+                "uploads": coord.held_uploads(target, time.time())["count"] if uploads else 0,
+                "cancelled": sum(j["job_id"] in jobs for j in unfinished),
+                "freed_bytes": coord.what_frees(target, jobs, uploads) + sum(sizes.values()),
+            }
+        ended, cancelled, freed = coord.remove_jobs(target, jobs, me)
+        for share_id in shares:
+            take_down(share_id)
+        if shares:
+            coord.note_deletion(me, target, "shares", len(shares), sum(sizes.values()))
+        sent = 0
+        if uploads:
+            sent, more = coord.remove_uploads(target, me)
+            freed += more
+        coord.collect_garbage()
+        return {
+            "jobs": ended,
+            "shares": len(shares),
+            "uploads": sent,
+            "cancelled": cancelled,
+            "freed_bytes": freed + sum(sizes.values()),
+        }
+
+    @app.get(f"{base}/settings/late-results")
+    @caller("admin")
+    def late_results_setting() -> dict:
+        return {"hours": coord.late_result_h()}
+
+    @app.put(f"{base}/settings/late-results")
+    @caller("admin")
+    def set_late_results(body: LateResultsBody) -> dict:
+        low, high = limits.RESULT_KEPT_H_RANGE
+        if not low <= body.hours <= high:
+            raise HTTPException(422, f"a whole number of hours from {low} to {high}")
+        coord.set_late_result_h(body.hours)
+        return {"hours": coord.late_result_h()}
 
     # Members and invitations (RFC-0021 sections 1 and 2)
 

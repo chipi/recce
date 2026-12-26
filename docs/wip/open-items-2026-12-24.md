@@ -112,7 +112,7 @@ Set aside: a camera attached by cable.
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
 | Windows: PowerShell installer | open |
 | Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008, with its switch in the Studio's Settings; open: seen on the real nodes |
-| First closing review of the server and nodes: 1 blocker, 10 majors, 11 minors (2026-12-26) | fixed and tested; open: a button to delete a job, the public address and a link's reach shown in the Studio, seen on the real nodes and a fresh install |
+| First closing review of the server and nodes: 1 blocker, 10 majors, 11 minors (2026-12-26) | fixed and tested; open: the public address and a link's reach shown in the Studio, seen on the real nodes and a fresh install |
 | What the closing review left over (2026-12-26): share views and password checks bounded; a late result after three lapses is taken, and the Studio follows it; uploads no job came for are removed after a day; the installer waits for a running task; "Take in" lists what it took in; old places are measured in the background; a damaged `catalogs.json` no longer stops the start | built and tested; open: not on the dev server yet (its first start removes every existing upload no job names: the owner's go), the share page still loads three.js from unpkg (import-map integrity, or the gateway serves it: the owner's choice), nothing seen in a browser |
 | The Studio as a desktop app: RFC-0023 and a development shell in `apps/desktop` (2026-12-26) | part: the main process is tested without Electron (30 tests) and against the real service with a stand-in for Electron; open: never run in Electron (the shell guard refuses the program), packaging, signing, updates, Windows (the engine imports `fcntl`, `resource` and process groups in 7 files) |
 
@@ -429,6 +429,9 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | `scripts/check_docs.sh` on bash 3.2 (owner, 2026-12-26) | the script works there, so `make check` can pass on a Mac | not started |
 | The app icon, chosen (owner, 2026-12-26) | D2, glass facets: a light tip, four facets in graded blues, points on the corners | not started |
 | The courtyard accuracy outlier, cause and fix (2026-12-26) | cause: a repeating-facade mismatch. One photograph (DSC_0298) is registered early on a few hundred verified matches with another stretch of the same facade, before its true neighbours are in the model; it lands 24.6% of the scene away, turned 90 degrees, with 254 points at 1.39 px against a limit of 1.49 px, and the mapper never re-examines it. Runs differ because image ids and multithreaded mapping are not deterministic; one thread is deterministic and four to five times slower, and can still pick the wrong placement. Fix in `sfm.py`: each placed photograph's verified matches with the other placed photographs are checked against the model's geometry; under 40% agreeing, it is taken out, worst first, and placed again with its neighbours present; if it still disagrees it is reported as not positioned reliably | built and tested: saved bad models go from 23.6% to 0.41-0.50% worst error; 10 of 10 courtyard runs good under load (one of them repaired); pipes and kicker unchanged. Open: the 40% threshold rests on three ETH3D sets; the kitchen sets, large sets and action cameras are not run; a group misplaced together is not caught; the phone-pose path does not use the check; the stage versions are not bumped yet |
+| Full control of a node from the Studio (owner, 2026-12-26) | what each node holds; clear the cache, reset, and set how long results are kept and the cache's size and age | built and tested; open: nothing runs against a real node until the nodes are updated; not seen in a browser; memory and threads stay install-time |
+| The 12-hour rule (owner, 2026-12-26) | configurable, 24 hours by default: per node how long a result is kept, per server how long a late one is taken | built and tested; open: as above |
+| Full control of what a server holds (owner, 2026-12-26) | list and delete jobs, share links and unused uploads from the Studio; the server's owner also any member's | built and tested; open: not seen in a browser, not run on the dev server's data |
 
 ## Closing version 1 (owner, 2026-12-26)
 
@@ -441,6 +444,18 @@ Moved to the time version 2 is built, on the owner's word: the owner's hands-on 
 phone build, a real card with RAW and action-camera files, a second disk, a friend joining a
 server, the desktop app from Finder), and signing the desktop app with a Developer ID
 certificate. The own-certificate option is validated end to end then as well.
+
+## Second closing review (2026-12-26)
+
+Four reviews: no blocker, four majors and about 26 minors, all fixed except these.
+
+| Left open | What it means |
+|---|---|
+| A background upload on the phone still follows a redirect | the photograph's body can reach a plain-HTTP address; the token does not; only the holder of the pinned key can issue the redirect |
+| Photographs with depth maps have no in-app way back from an old place | the take-in leaves them there, with their maps, and says why |
+| A library injected through `DYLD_INSERT_LIBRARIES` still loads into the unsigned desktop app's own processes | closed by signing with the hardened runtime |
+| The installer is untested under Linux's shell | open |
+| The first update of today's nodes | still relies on the 2-second guard |
 
 ## Version 2, the shape of the plan (owner, 2026-12-26)
 

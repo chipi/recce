@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { authorizationFor, contentSecurityPolicy, isExternal, isStudioUrl, mayOpenWindow, originOf, PLACEHOLDER } from '../lib/guard.mjs';
+import {
+  authorizationFor, contentSecurityPolicy, fromStudio, isExternal, isStudioUrl, mayNavigate, mayOpenExternal, mayOpenWindow, originOf,
+  PLACEHOLDER, tokenHeaders
+} from '../lib/guard.mjs';
 
 const origin = originOf(5000);
 
@@ -25,12 +28,42 @@ test('only web addresses go to the system browser', () => {
   }
 });
 
-test('a new window: the Studio and the blank one it fills stay, the web goes out, the rest is refused', () => {
-  assert.equal(mayOpenWindow('about:blank', origin), 'allow');
-  assert.equal(mayOpenWindow('', origin), 'allow');
-  assert.equal(mayOpenWindow(`${origin}/licenses/`, origin), 'allow');
-  assert.equal(mayOpenWindow('https://example.test/', origin), 'external');
-  assert.equal(mayOpenWindow('file:///etc/hosts', origin), 'deny');
+test('a new window: the Studio’s and the blank one it fills, and nothing elsewhere', () => {
+  assert.equal(mayOpenWindow('about:blank', origin), true);
+  assert.equal(mayOpenWindow('', origin), true);
+  assert.equal(mayOpenWindow(`${origin}/licenses/`, origin), true);
+  assert.equal(mayOpenWindow('https://example.test/?d=secret', origin), false);
+  assert.equal(mayOpenWindow('file:///etc/hosts', origin), false);
+  assert.equal(mayOpenWindow('about:blank', undefined), false);
+});
+
+test('a window goes nowhere but the Studio', () => {
+  assert.equal(mayNavigate(`${origin}/x`, origin), true);
+  assert.equal(mayNavigate('https://example.test/', origin), false);
+  assert.equal(mayNavigate(`${origin}/x`, undefined), false);
+});
+
+test('only a Studio page is listened to', () => {
+  assert.equal(fromStudio(`${origin}/pairing`, origin), true);
+  for (const from of [undefined, '', 'https://example.test/', 'data:text/html,x', 'about:blank']) assert.equal(fromStudio(from, origin), false);
+  assert.equal(fromStudio(`${origin}/`, undefined), false);
+});
+
+test('the browser gets a web address elsewhere, asked for by a Studio page', () => {
+  const asked = (url, senderUrl = `${origin}/`) => mayOpenExternal({ senderUrl, url }, origin);
+  assert.equal(asked('https://example.test/s/1'), true);
+  for (const url of [`${origin}/x`, 'file:///etc/hosts', 'smb://h/s', 7, undefined]) assert.equal(asked(url), false, String(url));
+  assert.equal(asked('https://example.test/', 'https://example.test/'), false);
+});
+
+test('the token goes to the Studio’s API alone', () => {
+  const service = { origin, token: 'tok' };
+  const headers = { Authorization: `Bearer ${PLACEHOLDER}` };
+  assert.deepEqual(tokenHeaders({ url: `${origin}/api/v1/projects`, requestHeaders: headers }, service), { Authorization: 'Bearer tok' });
+  for (const url of [`${origin}/pairing`, 'http://127.0.0.1:5001/api/v1/projects', 'https://example.test/api/']) {
+    assert.equal(tokenHeaders({ url, requestHeaders: headers }, service), null, url);
+  }
+  assert.equal(tokenHeaders({ url: `${origin}/api/v1/projects`, requestHeaders: headers }, null), null);
 });
 
 test('the token replaces only the placeholder the shell put there', () => {

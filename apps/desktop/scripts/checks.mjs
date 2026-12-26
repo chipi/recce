@@ -8,6 +8,14 @@ export function wheelNeeds(filename) {
 
 export const tooNew = (wheels, floor = MIN_MACOS) => wheels.filter((w) => wheelNeeds(w) > floor);
 
+// What goes into app.asar, as the packager names it (a path from apps/desktop, '' for the folder
+// itself). The app has no dependency at run time. Anything else, a key or an `.env` left lying
+// there, stays out.
+const PACKED = [/^$/, /^\/package\.json$/, /^\/main\.mjs$/, /^\/preload\.cjs$/, /^\/lib$/, /^\/lib\/[\w-]+\.mjs$/, /^\/assets$/,
+  /^\/assets\/(icon\.png|trayTemplate(@2x)?\.png)$/];
+
+export const packed = (file) => PACKED.some((allowed) => allowed.test(file));
+
 export const SIGNING = {
   RECCE_SIGN_IDENTITY: 'the "Developer ID Application: ..." identity in the keychain',
   RECCE_NOTARY_KEY: 'the path of the App Store Connect API key (.p8)',

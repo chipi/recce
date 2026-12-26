@@ -237,6 +237,17 @@ struct StudioClient: Sendable {
         return .http(status, detail(of: data))
     }
 
+    /// What a request that got no answer stands for. The pin check ends a request as "cancelled", which is
+    /// told apart from the app's own cancelling by the key the delegate saw.
+    static func unreachable(_ error: Error, session: URLSession, abandoned: Bool) -> StudioError {
+        switch (error as? URLError)?.code {
+        case .cancelled? where !abandoned && (session.delegate as? PinningDelegate)?.refusedKey == true:
+            return .pinMismatch
+        case .secureConnectionFailed?: return .transport(StudioError.noSecureConnection)
+        default: return .transport(error.localizedDescription)
+        }
+    }
+
     /// A route the Studio does not have, as against a thing it does not know.
     static func isMissingRoute(_ data: Data) -> Bool { detail(of: data) == "Not Found" }
 
@@ -263,10 +274,8 @@ struct StudioClient: Sendable {
             } else {
                 (data, resp) = try await session.data(for: req)
             }
-        } catch let error as URLError where error.code == .secureConnectionFailed {
-            throw StudioError.transport(StudioError.noSecureConnection)
         } catch {
-            throw StudioError.transport(error.localizedDescription)
+            throw Self.unreachable(error, session: session, abandoned: Task.isCancelled)
         }
         guard let http = resp as? HTTPURLResponse else { throw StudioError.transport("no HTTP answer") }
         if http.statusCode == 426 { await StudioStanding.shared.refused() }
@@ -321,7 +330,7 @@ struct StudioClient: Sendable {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, resp): (URLSession.AsyncBytes, URLResponse)
         do { (bytes, resp) = try await session.bytes(for: req) } catch {
-            throw StudioError.transport(error.localizedDescription)
+            throw Self.unreachable(error, session: session, abandoned: Task.isCancelled)
         }
         if (resp as? HTTPURLResponse)?.statusCode == 426 { await StudioStanding.shared.refused() }
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

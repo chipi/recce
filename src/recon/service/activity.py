@@ -19,6 +19,8 @@ log = logging.getLogger("recon.service")
 
 # How long a sender may be quiet between two files of an upload and still be sending it.
 ARRIVING_S = 120.0
+# And between two photographs of a capture that is still going on.
+CAPTURE_S = 60.0
 
 _PROJECT = r"/api/v1/projects/(?P<project>[^/]+)"
 # The requests that are work for as long as they are answered: no thread or record shows them.
@@ -26,8 +28,9 @@ _REQUESTS = [
     (kind, method, re.compile(pattern))
     for kind, method, pattern in (
         ("upload_arriving", "POST", _PROJECT + r"/uploads/(?P<upload>[^/]+)/(files|videos)"),
-        ("upload_arriving", "POST", _PROJECT + r"/runs/[^/]+/photos"),
-        ("export", "GET", _PROJECT + r"/(export|model-export)"),
+        ("upload_arriving", "POST", _PROJECT + r"/runs/(?P<run>[^/]+)/photos"),
+        ("export", "GET", _PROJECT + r"/(export|model-export)(/[^/]+)?"),
+        ("share", "POST", _PROJECT + r"/shares"),
         ("archive_import", "POST", r"/api/v1/projects/import-archive"),
         ("take_in", "POST", r"/api/v1/moves/[^/]+/old-copies/take-in"),
     )
@@ -43,6 +46,14 @@ class Traffic:
         self._lock = threading.Lock()
         self._inside: dict[int, tuple[str, dict]] = {}
         self._ids = count()
+        # (project, run) -> when the last photograph of it was answered.
+        self._photographs: dict[tuple[str, str], float] = {}
+
+    def captured(self, within: float) -> list[tuple[str, str]]:
+        """The runs that had a photograph in the last `within` seconds."""
+        since = time.monotonic() - within
+        with self._lock:
+            return [run for run, at in self._photographs.items() if at > since]
 
     def inside(self) -> list[tuple[str, dict]]:
         with self._lock:
@@ -68,6 +79,8 @@ class Watched:
         finally:
             with t._lock:
                 t._inside.pop(key, None)
+                if run := found[1].get("run"):
+                    t._photographs[found[1]["project"], run] = time.monotonic()
 
     @staticmethod
     def _match(scope) -> tuple[str, dict] | None:
@@ -185,6 +198,20 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
                 add(kind, arriving_text, project)
             elif kind == "export":
                 add(kind, "An export of {project} is being written", project)
+            elif kind == "share":
+                add(kind, "A share of {project} is being published", project)
+
+        # A phone between two photographs has no request here: an open run that had one lately.
+        for project_id, run_id in traffic.captured(CAPTURE_S):
+            project = by_id(project_id)
+            if project is None or any(p.get("run") == run_id for _, p in requests):
+                continue
+            try:
+                still_open = run_id in project.open_runs()
+            except (OSError, sqlite3.Error):
+                continue
+            if still_open:
+                add("capture_open", "A capture into {project} is open", project)
 
         archived = "An archive is being imported into the catalog {catalog}"
         roots = list(archiving)

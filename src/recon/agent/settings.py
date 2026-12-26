@@ -16,6 +16,8 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .. import limits
+
 
 @dataclass
 class Settings:
@@ -28,6 +30,9 @@ class Settings:
     stages: list[str] = field(default_factory=list)  # empty: every stage this machine can run
     cache: str = ""
     cache_max_gb: float = 20  # downloaded inputs kept, least recently used dropped first
+    cache_max_days: int = 0  # and those not used for this long, too; 0: no age limit
+    # How long a finished result the server has not taken is kept and offered again.
+    keep_results_h: int = limits.RESULT_KEPT_H
     # The Docker context tools run in; on the Mac mini this must be its dev engine ("dev"), never
     # the production socket (the owner's rule for that machine).
     docker_context: str = ""

@@ -47,10 +47,18 @@ export function buildArgs({ runtime, home, port, network = false }) {
   ];
 }
 
-export function childEnv(env, { packaged = false } = {}) {
-  const kept = Object.entries(env).filter(([k]) => !k.startsWith('ELECTRON_') && k !== 'PYTHONHOME' && k !== 'PYTHONPATH');
+// What launchd gives an app opened from the Finder.
+const SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+
+export function childEnv(env, { packaged = false, platform = process.platform } = {}) {
+  const kept = Object.entries(env).filter(
+    ([k]) => !k.startsWith('ELECTRON_') && k !== 'PYTHONHOME' && k !== 'PYTHONPATH' && !(packaged && k.startsWith('DYLD_'))
+  );
   // The variables reach the Pythons the service starts, which the interpreter's own flags do not.
-  const bundled = packaged ? { PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1' } : {};
+  // The service finds tools by PATH: one chosen by whoever started the app would run as the app.
+  const bundled = packaged
+    ? { PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', ...(platform === 'darwin' ? { PATH: SYSTEM_PATH } : {}) }
+    : {};
   return { ...Object.fromEntries(kept), PYTHONUNBUFFERED: '1', ...bundled };
 }
 
@@ -70,7 +78,26 @@ export function alreadyRunning(lines) {
 export function alreadyRunningMessage({ pid, port }) {
   const what = pid ? `process ${pid}${port ? `, port ${port}` : ''}` : 'another process';
   const stop = pid ? `, or run "kill ${pid}"` : '';
-  return `A Studio is already running on this computer (${what}). Stop it, then open Recce Studio again: press Ctrl+C in the Terminal window where "recon studio" runs${stop}.`;
+  return `A Studio is already running on this computer (${what}). If you have just closed Recce Studio, its service may still be stopping: open the app again in a moment. Otherwise press Ctrl+C in the Terminal window where "recon studio" runs${stop}, then open the app again.`;
+}
+
+// A shell that was killed leaves its service up to 20 s to stop (python/supervised.py), and its
+// hold on the home with it: a held home is tried again before anything is said.
+export const HELD_MS = 25_000;
+
+export async function whileHeld(
+  start,
+  { ms = HELD_MS, everyMs = 1000, now = Date.now, sleep = (t) => new Promise((r) => setTimeout(r, t)), stop = () => false } = {}
+) {
+  const deadline = now() + ms;
+  for (;;) {
+    try {
+      return await start();
+    } catch (err) {
+      if (!err.holder || now() >= deadline || stop()) throw err;
+      await sleep(everyMs);
+    }
+  }
 }
 
 // The service's own last word on why it gave up.

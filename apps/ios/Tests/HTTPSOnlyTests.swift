@@ -40,6 +40,6 @@ final class HTTPSOnlyTests: XCTestCase {
         XCTAssertNil(ats["NSAllowsArbitraryLoads"])
         XCTAssertEqual(ats["NSAllowsLocalNetworking"] as? Bool, true)
         let domains = try XCTUnwrap(ats["NSExceptionDomains"] as? [String: Any])
-        XCTAssertEqual(Set(domains.keys), ["ts.net", "100.64.0.0/10"])
+        XCTAssertEqual(Set(domains.keys), ["ts.net", "100.64.0.0/10", "fd7a:115c:a1e0::/48"])
     }
 }

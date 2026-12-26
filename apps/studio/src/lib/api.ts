@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import type { Holds, NodeCommand } from './care.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
@@ -76,6 +77,12 @@ export type RenderNode = {
   speed?: { rating: string | null; stages: { stage: string; seconds_per_photo: number; long_side: number | null; runs: number; words: string }[] };
   /** Its own failure counts against it until then; it still gets work. */
   marked_down?: { until: number; why: string; words: string };
+  /** Housekeeping, the server's owner only: whether its build takes commands, what it last said
+      it holds, the commands waiting and lately done. */
+  takes_commands?: boolean;
+  holds?: Holds;
+  commands?: NodeCommand[];
+  keep_note?: string;
 };
 export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[]; reason?: string };
 /** What this Studio is to a server: its owner, or a member who was invited (RFC-0021). */
@@ -680,6 +687,8 @@ export interface PhoneAddress {
   kind: string;
   works: boolean;
   reason: string;
+  /** Covered by the app's settings and never seen to connect. */
+  untried?: boolean;
 }
 
 export interface PhoneReach {

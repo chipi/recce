@@ -74,7 +74,7 @@ def test_every_class_of_address(host, kind, works):
 def test_the_classes_follow_what_the_app_is_configured_with():
     ats = plistlib.loads(PLIST.read_bytes())["NSAppTransportSecurity"]
     assert ats["NSAllowsLocalNetworking"] is True
-    assert set(ats["NSExceptionDomains"]) == {"ts.net", "100.64.0.0/10"}
+    assert set(ats["NSExceptionDomains"]) == {"ts.net", "100.64.0.0/10", "fd7a:115c:a1e0::/48"}
     assert "NSAllowsArbitraryLoads" not in ats
 
 
@@ -276,3 +276,42 @@ def test_a_public_name_the_studio_already_offers_keeps_its_place():
     hosts = ["192.168.1.20", "studio.tail0000.ts.net"]
     found = phone_address.entries(hosts, 8710, public)
     assert [a.host for a, _ in found] == ["studio.tail0000.ts.net", "192.168.1.20"]
+
+
+@pytest.mark.parametrize(
+    ("host", "untried"),
+    [
+        ("fd7a:115c:a1e0::1", True),
+        ("[fd12:3456::1]", True),
+        ("fe80::1%en0", True),
+        ("2001:db8::1", False),
+        ("::ffff:100.64.0.7", False),
+        ("100.64.0.5", False),
+        ("192.168.1.20", False),
+        ("studio.tail0000.ts.net", False),
+    ],
+)
+def test_no_ipv6_address_is_said_to_have_been_tried(host, untried):
+    assert classify(host).untried is untried
+
+
+def test_an_untried_address_follows_every_tried_one_and_is_never_recommended():
+    v6 = "fd7a:115c:a1e0::1"
+    hosts = [v6, "studio.lan", "100.64.0.5", "192.168.1.20"]
+    assert for_phone(hosts) == ["192.168.1.20", "100.64.0.5", v6, "studio.lan"]
+    found = phone_address.entries(hosts, 8710, _public())
+    assert [a.host for a, _ in found][-3:] == ["100.64.0.5", v6, "studio.lan"]
+    alone = reach([v6], "https", 8710, loopback_only=False)
+    assert alone["recommended"] is None and alone["addresses"][0]["untried"] is True
+    home = reach([v6, "192.168.1.20"], "https", 8710, loopback_only=False)
+    assert v6 not in home["recommended"]["why"]
+
+
+def test_an_untried_address_is_in_the_pair_code_and_not_listed_under_it(tmp_path):
+    hosts = ["fd7a:115c:a1e0::1", "192.168.1.20"]
+    ident = tls.load_or_create(tmp_path / "tls", ["192.168.1.20"])
+    app = make_app(tmp_path, tls=ident, bind_host=ANY, port=8712, hosts=lambda: hosts)
+    with TestClient(app, headers=AUTH) as c:
+        body = c.post(f"{API}/pairing/start").json()
+    assert parse_pair_url(body["pair_url"])["addr"][1] == "[fd7a:115c:a1e0::1]:8712"
+    assert body["usable_addresses"] == ["https://192.168.1.20:8712"]

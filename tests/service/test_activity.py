@@ -157,6 +157,29 @@ def test_a_phones_photograph_while_it_is_stored(live, monkeypatch, hold):
         assert hold.entered.wait(20)
         assert said(live, "upload_arriving")["project"]["id"] == pid
         hold.go.set()
+    until(lambda: [i["kind"] for i in items(live)] == ["capture_open"])
+    assert live.post(f"{API}/projects/{pid}/runs/{run}/end").is_success
+    until(lambda: not items(live))
+
+
+def test_a_capture_between_two_photographs(live, monkeypatch):
+    pid = made(live)
+    run = live.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    assert upload(live, pid, run, 1).status_code == 202
+    item = until(lambda: [i for i in items(live) if i["kind"] == "capture_open"])[0]
+    assert item["label"] == "A capture into Kitchen is open"
+    assert item["project"]["id"] == pid
+    monkeypatch.setattr(activity, "CAPTURE_S", 0.0)
+    assert items(live) == [], "quiet for longer: the capture may be over"
+
+
+def test_a_share_being_published(live, monkeypatch, hold):
+    pid = made(live)
+    monkeypatch.setattr(app_mod, "_check_share_options", hold.before(app_mod._check_share_options))
+    with aside(lambda: live.post(f"{API}/projects/{pid}/shares", json={})):
+        assert hold.entered.wait(20)
+        assert said(live, "share")["label"] == "A share of Kitchen is being published"
+        hold.go.set()
     until(lambda: not items(live))
 
 
@@ -206,6 +229,7 @@ def test_a_full_pass_until_its_server_has_it(tmp_path, monkeypatch, hold):
         run = c.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
         for i in (1, 2, 3):
             assert upload(c, pid, run, i).status_code == 202
+        assert c.post(f"{API}/projects/{pid}/runs/{run}/end").is_success
         start(c, pid)
         assert hold.entered.wait(20)
         assert said(c, "full_pass_send")["label"] == "Sending a full pass of Kitchen to its server"
@@ -241,7 +265,10 @@ def test_files_being_brought_back(app, client):
     [
         ("POST", "/api/v1/projects/p/uploads/u/videos", "upload_arriving"),
         ("GET", "/api/v1/projects/p/model-export", "export"),
-        ("GET", "/api/v1/projects/p/model-export/key", None),
+        ("GET", "/api/v1/projects/p/model-export/key", "export"),
+        ("GET", "/api/v1/projects/p/export/key", "export"),
+        ("POST", "/api/v1/projects/p/shares", "share"),
+        ("GET", "/api/v1/projects/p/shares", None),
         ("POST", "/api/v1/moves/m/old-copies/take-in", "take_in"),
         ("GET", "/api/v1/projects/p/uploads/u/files", None),
     ],

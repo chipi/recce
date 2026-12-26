@@ -1,6 +1,6 @@
 # RFC-0023: The Studio as a desktop app
 
-> Status · Draft v0.3 · 2026-12-26
+> Status · Draft v0.4 · 2026-12-26
 > TA anchor · [RC-TA §components/studio-engine](../adr/RC-TA.md#components) · §components/studio-ui · §contracts/engine-api
 > Related · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [ADR-0005](../adr/ADR-0005-where-an-import-may-read.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -39,6 +39,9 @@ beside `recon studio`, and without the window weakening what the service already
 | 2026-12-26 | Phones use the fixed port 8710. When it is taken the app says so and leaves phones off. The window keeps its own port |
 | 2026-12-26 | Electron's debugging entry points are off in the packaged app: its fuses are set with `@electron/fuses`, a further dependency, and it refuses Chromium's remote-debugging switches |
 | 2026-12-26 | The app has a new icon (`apps/desktop/assets/`) |
+
+v0.4 makes no new owner decision: it closes what a second review of the build found (the switch in
+the menus, what the packaged app starts with, what leaves the window).
 
 ## Constraints
 
@@ -117,9 +120,11 @@ linked servers and token. It never copies or forks them. What the app's person c
 update feed) is in `desktop.json` in that home; the port and the window are in Electron's user-data
 folder.
 
-When a `recon studio` already holds the home, the app does not start a Studio and does not attach:
-its error window says that a Studio is already running, names its process and port as the home's
-lock tells them, and says how to stop it.
+When a Studio already holds the home, the app does not start a second one and does not attach. It
+tries for 25 s first, since a shell that was killed leaves its service up to 20 s to stop, and only
+then shows its error window: a Studio is already running, its process and port as the home's lock
+tells them, that it may be the app's own service still stopping, and how to stop a `recon studio`.
+A phones' port held by that leftover is asked about again once the home is free.
 
 An app and a checkout can be different versions. Whether every catalog change is refused cleanly
 by an older Studio is not checked, and is part of the closing evidence.
@@ -132,14 +137,17 @@ with the same pin, when the person turns "Use the iPhone app with this Studio" o
 starts the child with `--host 0.0.0.0`, and the window stays on loopback. It is off until switched
 on.
 
-The page reaches the switch through the preload: `window.recceDesktop.phones()` reads it and
-`phones(true)` or `phones(false)` sets it, each answering `{on, listening, problem}`. Switching on
-first shows the app's own dialog, "Other devices on your network will be able to reach this
-Studio", with Cancel as the default: a script in the page can ask, and only the person can agree.
-Declined, nothing changes and `problem` says so. A change restarts the service. It is refused, with
-the reason, while work runs. When the network cannot be
-served, the setting stays as it was; at a start without a network the Studio comes up on loopback
-and keeps the choice. The Studio's pages do not call the switch yet.
+**The switch** is "Let phones reach this Studio", ticked while the network is served, in the menu
+bar's menu and in the app menu, with the reason beside it when the network cannot be served. The
+Studio's Pair page shows it as a button where it says that no phone can reach this Studio, when the
+page runs in the app. Both take the same path. The page calls it through the preload:
+`window.recceDesktop.phones()` reads it and `phones(true)` or `phones(false)` sets it, each
+answering `{on, listening, problem}`. Switching on first shows the app's own dialog, "Other devices
+on your network will be able to reach this Studio", with Cancel as the default: a script in the
+page can ask, and only the person can agree. Declined, nothing changes and `problem` says so. A
+change restarts the service. It is refused, with the reason, while work runs. When the network
+cannot be served, the setting stays as it was; at a start, and at a restart after a crash, the
+Studio comes up on loopback, keeps the choice and says why.
 
 <a id="the-phones-port"></a>**The phones' port** is 8710, so that a paired phone finds the Studio
 again. With phones on the shell starts `recon studio` with `--host 0.0.0.0`, `--port` the window's
@@ -160,26 +168,33 @@ The window is signed in without the token entering the page:
 
 The token is never in an address, on a command line or in the page's storage. A script injected
 into the page can still call the API while the window is open, as it can in a browser; it cannot
-carry the token away. This works with the UI and the service unchanged. The UI's "Sign out" means
-nothing in the app and is hidden there.
+carry the token away. This works with the service unchanged. The UI's "Sign out" means nothing in
+the app and is hidden there.
 
 ### The window
 
 | Measure | Setting |
 |---|---|
 | Renderer | `sandbox`, `contextIsolation`, no `nodeIntegration`, no `webview` |
-| Preload | Four calls: choose a folder, show a notification, reveal a path in Finder, read or set the phone switch; each checked in the main process for the sender's origin |
-| Navigation | Locked to the Studio's origin; `http` and `https` links open in the system browser; every other scheme is refused |
-| New windows | The Studio's own pages and the blank window it fills afterwards; others as for navigation |
+| Preload | One call, read or set the phone switch, and the report of a person's click on a link that leads elsewhere; both checked in the main process for the sender's origin |
+| Navigation | Locked to the Studio's origin: a navigation or a new window elsewhere is refused and opens nothing |
+| Links elsewhere | The system browser, for `http` and `https`, on a person's own click on a link |
+| New windows | The Studio's own pages and the blank window it fills afterwards |
 | Permissions | Writing the clipboard and full screen, for the Studio's origin; all else refused |
 | CSP | Added by the shell to the Studio's pages: own origin only, the page's two inline scripts by hash, WebAssembly and blob workers for the splat viewer, no `eval` |
 | Unload | A page that asks to stay (an upload is running) raises a question instead of silently blocking |
 
 The CSP belongs in the service, which also serves browsers. Until it is there the shell adds it.
 
-**The folder picker** returns any folder. ADR-0005 limits an import to named places, so a picked
-folder outside them is refused. The picker is a shortcut within the places; adding a place from the
-app is an [open question](#open-questions).
+Electron 45 does not say whether a person asked for a navigation or a new window:
+`will-navigate` and the window-open handler give no user gesture. So neither opens the browser. The
+preload, which runs apart from the page, listens for a click that the browser marks as trusted on an
+`<a>` leading elsewhere; a script's click is not trusted. A script in the page can still change
+where a link leads before the person clicks it. `window.open` of an outside address from a button
+does nothing in the app; the Studio's pages use links for those.
+
+The bridge has no folder picker, notification or "show in Finder": no page called them. A picker
+returns with the [places question](#open-questions), limited to them.
 
 ### macOS permissions
 
@@ -244,8 +259,9 @@ IPython) come with it.
   on a wheel that needs a newer macOS. The locked OpenCV wheel requires macOS 15; Open3D, pycolmap
   and rawpy have no wheel for Intel Macs.
 - **External tools are not bundled.** OpenMVS, OpenSplat, darktable and PyMeshLab stay the user's
-  own installs, run as separate processes. An app opened from the Finder has a short `PATH`;
-  whether it finds tools installed by Homebrew is not checked.
+  own installs, run as separate processes. The packaged app gives its service the system's `PATH`
+  (`/usr/bin:/bin:/usr/sbin:/sbin`), as a start from the Finder does: tools that Homebrew installs
+  are not found on it.
 - **This is the first time the project distributes binaries.** The wheels carry libraries of their
   own (FFmpeg in OpenCV, libheif and libde265 in pi-heif, LibRaw in rawpy, and what pycolmap links
   statically). Their licence texts ship with the app, and their terms are audited before the first
@@ -253,10 +269,12 @@ IPython) come with it.
 - **The node kit is not in the bundle.** The install builds the Studio serves to other machines
   are several times the app's size across platforms. Fetching them on request is not built.
 
-### Fuses
+### What another program cannot make the app do
 
-A stock Electron app can be started as a plain Node program or with a debugger, which gives another
-program the app's permissions. `package.mjs` flips these fuses before it signs:
+The system's privacy grants belong to the app, so another program that can start it must not be able
+to run code as it.
+
+**Fuses.** `package.mjs` flips these before it signs:
 
 | Fuse | Set |
 |---|---|
@@ -265,12 +283,28 @@ program the app's permissions. `package.mjs` flips these fuses before it signs:
 | `EnableCookieEncryption` | On |
 | `GrantFileProtocolExtraPrivileges` | Off. The app loads no `file:` page: the Studio comes over `http`, the error window is a `data:` address |
 
-No fuse covers Chromium's `--remote-debugging-port`, `--remote-debugging-pipe` and
-`--remote-allow-origins`, with which a program that starts the app drives its signed-in window.
-The packaged app started with one of them writes a line to stderr and ends with code 1, before a
-window or the service exists. The check is the first thing `main.mjs` does, and ends the process
-outright: Chromium opens its debugging port only after that file has run, so none is opened. A run
-from a checkout takes the switches.
+**The command line.** No fuse covers Chromium's switches. Some run a program of the caller's as the
+app's own child (`--gpu-launcher`, seen to do so on the build before this check), others drop the
+sandbox or open the window to a debugger. The packaged app takes no argument at all but the
+`-psn_` number older macOS launches add: with any other, or with `ELECTRON_DISABLE_SANDBOX` set, it
+writes a line to stderr and ends with code 1 before a window or the service exists. The check is the
+first thing `main.mjs` does and ends the process outright, before Chromium starts its GPU process or
+opens a debugging port. It is the main process's alone; Chromium starts its helpers with switches of
+its own. A run from a checkout takes any switch.
+
+**The environment.** The service finds tools by `PATH`, so a `PATH` of the caller's would run the
+caller's `tailscale` as the app: the packaged app's service gets the system's `PATH` and no `DYLD_`
+variable. `DYLD_INSERT_LIBRARIES` loads a library into the app's own processes on the ad hoc build,
+which nothing inside the app can prevent; under the hardened runtime, which the signed build has,
+it loads none (seen on an ad hoc copy with that runtime). No file of switches beside the app is read
+on macOS: the framework names none.
+
+**What is packed.** `app.asar` takes `main.mjs`, `preload.cjs`, `lib/*.mjs`, the icons the app loads
+and `package.json`, by name, so that a key or an `.env` lying in `apps/desktop` stays out.
+
+**The keychain.** With cookie encryption on, the app keeps a key in the person's login keychain,
+although it stores no cookie. Under a `HOME` that has no keychain, as a test's throwaway one, macOS
+raises a dialog and the app does not quit until it is answered.
 
 ### Signing and notarisation
 
@@ -371,7 +405,7 @@ exposes the steps serves best.
 | The running passes and their progress, in one answer | The menu bar asks each project in turn |
 | The CSP on the pages the service serves | It protects browsers too |
 | `moves.py` without a top-level `fcntl` | The Studio starts on Windows |
-| The UI: a "signed in by the app" state with no "Sign out", calls to the preload, and the phone switch | The placeholder is a stopgap for the first; the rest has no page yet |
+| The UI: a "signed in by the app" state in place of the placeholder | The placeholder is a stopgap |
 
 ## Alternatives considered
 
@@ -411,6 +445,7 @@ exposes the steps serves best.
 | Server and node on this machine | Copy the bundled Python out, then run the install commands, after asking |
 | The node kit | Fetched on request, not bundled |
 | Where the update feed and archives live | The repository's GitHub releases |
+| Cookie encryption, which puts a key in the keychain for cookies the app does not store | Off |
 | A certificate of the person's own for phones (`--tls-cert`, `--tls-key`, `--public-name` of `recon studio`) | The app does not offer it yet. It needs three values in `desktop.json` (the certificate chain's path, the key's path and the public name), passed to the service only when phones are on |
 
 ## Closing evidence

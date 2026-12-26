@@ -47,3 +47,10 @@ test('under a pair code only what a phone can use is listed', () => {
   assert.deepEqual(codeAddresses({ ...p, usable_addresses: [] }), []);
   assert.deepEqual(codeAddresses(p), ['a', 'b']);
 });
+
+test('an address never seen to connect is not said to work', () => {
+  const open = { addresses: [], recommended: null, blockers: [] };
+  const a = { ...address('u'), untried: true };
+  assert.equal(addressMark(a, open), 'Not tried on an iPhone yet');
+  assert.equal(addressMark(a, { ...open, blockers: [{ id: 'tls_off', text: 't' }] }), 'Not tried on an iPhone yet');
+});

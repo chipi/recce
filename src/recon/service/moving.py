@@ -9,6 +9,7 @@ place is used again, so a resumed move is followed by one for whatever was made 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -1684,13 +1685,28 @@ class Moves:
                 if kind != CATALOG:
                     layout.of_catalog(catalog).require(kind, write=True)
                 listed = photographs.take(catalog, path, target)
-                if listed is None and forgotten.copy_in(path, target):
-                    path.unlink()
-                    listed = True
+                if listed is None:
+                    listed = self._take_loose(path, target, photographs.why)
                 taken += bool(listed)
         finally:
             photographs.close()
-        return {"taken": taken, "stayed": len(stayed) - taken}
+        said = {"taken": taken, "stayed": len(stayed) - taken}
+        if photographs.why:
+            said["why"] = [{"path": str(p), "why": why} for p, why in photographs.why.items()]
+        return said
+
+    @staticmethod
+    def _take_loose(path: Path, target: Path, why: dict[Path, str]) -> bool:
+        try:
+            if not forgotten.copy_in(path, target):
+                return False
+            path.unlink()
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:  # not this file's fault: the take-in stops
+                raise
+            why[path] = exc.strerror or str(exc)
+            return False
+        return True
 
     def new_arrivals(self) -> list[tuple[str, str]]:
         """(catalog's name, path) of every file now in an old place of any catalog."""

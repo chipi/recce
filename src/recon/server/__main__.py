@@ -539,6 +539,11 @@ def main(argv: list[str] | None = None) -> int:
         help="how long a model waits for an unreachable node that could match guided (default 300)",
     )
     p.add_argument("--no-tls", action="store_true", help="plain HTTP: no pin, no invitations")
+    p.add_argument(
+        "--forwarded-allow-ips",
+        help="the addresses of reverse proxies whose X-Forwarded-For is believed, comma-separated"
+        " (default: uvicorn's, this machine only)",
+    )
     args = p.parse_args(argv)
     kwargs = {"bundles_dir": args.bundles, "share_base_url": args.share_base_url}
     root = service.data_dir(args.dir)
@@ -571,12 +576,14 @@ def main(argv: list[str] | None = None) -> int:
     except SchemaError as exc:
         print(exc, file=sys.stderr)
         return 1
+    proxies = {"forwarded_allow_ips": args.forwarded_allow_ips}
     # Loopback, or every address (which includes loopback): one socket is enough.
     if args.host in (LOOPBACK, "localhost", "0.0.0.0", "::"):  # noqa: S104 - compared, not bound
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info", **ssl_files)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info", **proxies, **ssl_files)
         return 0
     sockets = [_socket(args.host, args.port), _socket(LOOPBACK, args.port)]
-    uvicorn.Server(uvicorn.Config(app, log_level="info", **ssl_files)).run(sockets=sockets)
+    config = uvicorn.Config(app, log_level="info", **proxies, **ssl_files)
+    uvicorn.Server(config).run(sockets=sockets)
     return 0
 
 

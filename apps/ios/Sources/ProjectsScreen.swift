@@ -122,6 +122,9 @@ struct ProjectsScreen: View {
     @ViewBuilder private var notices: some View {
         if let unreachable = app.unreachable {
             MessageLine(text: unreachable)
+            if app.keyChanged {
+                Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }
+            }
             Button { studio = true } label: { Label("Pairing", systemImage: "qrcode") }
                 .font(.footnote.weight(.semibold))
                 .frame(minHeight: 44)
@@ -131,7 +134,7 @@ struct ProjectsScreen: View {
     }
 
     private var banners: [WorkBanner] {
-        WorkBanner.all(send: sends.record.map(\.state), waiting: queue.waitingByProject(),
+        WorkBanner.all(send: app.isDemo ? nil : sends.record.map(\.state), waiting: queue.waitingByProject(),
                        listed: app.projects.map(\.id))
     }
 

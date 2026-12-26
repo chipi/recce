@@ -10,6 +10,7 @@
   import Members from './Members.svelte';
   import MyUse from './MyUse.svelte';
   import QueueSettings from './QueueSettings.svelte';
+  import NodeCare from './NodeCare.svelte';
   import type { StandingTask, WarnedNode } from './usage.ts';
   import Icon from './Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
@@ -77,6 +78,7 @@
     <h2>{group.label}</h2>
     <span class="chip">{roleWords[group.role]}</span>
     <span class={group.reachable ? 'faint' : 'err'}>{group.reachable ? 'answering' : `not answering${group.error ? `: ${group.error}` : ''}`}</span>
+    <a class="faint" href="/settings#server">What it holds</a>
     {#if group.reachable && (can.invite || can.members)}
       <span class="tools">
         <button class="btn" aria-expanded={opened === 'invite'} onclick={() => (opened = opened === 'invite' ? null : 'invite')}><Icon of={UserPlus} />Invite a Studio</button>
@@ -141,6 +143,7 @@
           {#if n.warning}<p class="advice warn"><Icon of={Warning} /><span>{n.warning}</span></p>{/if}
           {#if n.role === null && can.pair}<p class="advice"><Icon of={Info} /><span>Paired before roles: run the install line again to renew its pairing</span></p>{/if}
           {#if can.steer}
+          <NodeCare server={group.id} node={n} {onchanged} />
           <div class="acts">
             {#if n.state === 'paused'}
               <button class="btn small" onclick={() => act(n, 'resume')}>Resume</button>

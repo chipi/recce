@@ -12,13 +12,14 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from recon import SERVER_PROTOCOL
+from recon import SERVER_PROTOCOL, limits
 from recon.server.members import address_problem
 from recon.service import install, servers
 from recon.service import nodes as nodes_mod
@@ -94,6 +95,16 @@ class QueueBody(BaseModel):
 
 class ScoresBody(BaseModel):
     on: StrictBool
+
+
+class CommandBody(BaseModel):
+    kind: Literal["clear_cache", "reset", "set_limits"]
+    params: dict[str, int | float] = Field(default_factory=dict, max_length=8)
+    stop_task: StrictBool = False
+
+
+class LateResultsBody(BaseModel):
+    hours: StrictInt
 
 
 def _text(value: object) -> str:
@@ -542,6 +553,15 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
         sent = body.model_dump()
         return links.relay(as_owner(server_id), "PUT", "settings/scores", json=sent)
 
+    @api.get("/servers/{server_id}/late-results", dependencies=owner)
+    def late_results(server_id: str) -> dict:
+        return links.relay(as_owner(server_id), "GET", "settings/late-results")
+
+    @api.put("/servers/{server_id}/late-results", dependencies=owner)
+    def set_late_results(server_id: str, body: LateResultsBody) -> dict:
+        sent = body.model_dump()
+        return links.relay(as_owner(server_id), "PUT", "settings/late-results", json=sent)
+
     @api.get("/servers/{server_id}/public-url", dependencies=owner)
     def public_url(server_id: str) -> dict:
         return links.relay(as_owner(server_id), "GET", "settings/public-url")
@@ -605,6 +625,14 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     def nodes_list() -> dict:
         built = install.manifest(agent_dist or install.default_dist())
         return {"servers": links.all_nodes(), "studio_build": built and built.get("build")}
+
+    @api.post("/nodes/{node_id}/commands", dependencies=owner)
+    def node_command(node_id: str, body: CommandBody, server: str | None = None) -> dict:
+        # The same bounds as the server and the node hold; only the node knows its disk's room.
+        if body.kind == "set_limits" and (problem := limits.node_limits_problem(body.params)):
+            raise HTTPException(422, problem)
+        path = f"nodes/{segment(node_id)}/commands"
+        return links.relay(steered(server), "POST", path, json=body.model_dump())
 
     @api.post("/nodes/{node_id}/{action}", dependencies=owner)
     def node_action(node_id: str, action: str, server: str | None = None) -> dict:

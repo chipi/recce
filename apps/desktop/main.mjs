@@ -4,13 +4,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from 'n
 import os from 'node:os';
 import path from 'node:path';
 import { findWork, quitQuestion, STOP } from './lib/activity.mjs';
-import { debuggingSwitch } from './lib/debugging.mjs';
-import { authorizationFor, contentSecurityPolicy, isExternal, isStudioUrl, mayOpenWindow, originOf } from './lib/guard.mjs';
+import { contentSecurityPolicy, fromStudio, isStudioUrl, mayNavigate, mayOpenExternal, mayOpenWindow, originOf, tokenHeaders } from './lib/guard.mjs';
 import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
-import { createPhones, phonesQuestion, SWITCH_ON } from './lib/phones.mjs';
+import { refusedStart } from './lib/launch.mjs';
+import { appMenu, phonesItems, trayItems } from './lib/menu.mjs';
+import { createPhones, NOT_CONFIRMED, phonesQuestion, SWITCH_ON } from './lib/phones.mjs';
 import { addressesOf, choosePort, isTaken, PHONE_PORT, PHONE_PORT_TAKEN } from './lib/port.mjs';
 import { quitGuard } from './lib/quit.mjs';
-import { alreadyRunning, alreadyRunningMessage, buildArgs, childEnv, healthy, lastSaid, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady } from './lib/service.mjs';
+import { alreadyRunning, alreadyRunningMessage, buildArgs, childEnv, healthy, lastSaid, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady, whileHeld } from './lib/service.mjs';
 import { readSettings, writeSettings } from './lib/settings.mjs';
 
 const START_MS = 60_000;
@@ -19,11 +20,11 @@ const STOP_MS = 30_000;
 const POLL_MS = 10_000;
 const ALLOWED = new Set(['clipboard-sanitized-write', 'fullscreen']);
 
-// Here, and ending the process outright: Chromium opens its debugging port only after this file
-// has run, and app.quit would let it get that far.
-const debugging = app.isPackaged && debuggingSwitch(process.argv, (name) => app.commandLine.hasSwitch(name));
-if (debugging) {
-  writeSync(2, `Recce Studio does not start with ${debugging}: it would let another program drive its window.\n`);
+// Here, and ending the process outright: Chromium starts its GPU process and opens its debugging
+// port only after this file has run, and app.quit would let it get that far.
+const refused = app.isPackaged && refusedStart(process.argv, process.env);
+if (refused) {
+  writeSync(2, `Recce Studio does not start with ${refused}: it could let another program act as this app.\n`);
   process.exit(1);
 }
 
@@ -63,7 +64,9 @@ function rememberedPort() {
   }
 }
 
-async function startService() {
+const startService = () => whileHeld(startServiceOnce, { stop: () => quitting });
+
+async function startServiceOnce() {
   const missing = app.isPackaged ? 'the app is incomplete: install it again' : 'run "make setup" in the repository';
   if (!existsSync(runtime.python)) throw new Error(`No Python at ${runtime.python}: ${missing}.`);
   const index = path.join(runtime.ui, 'index.html');
@@ -134,9 +137,10 @@ async function restartService(wanted) {
 }
 
 const phones = createPhones({
+  changed: () => setMenus(),
   blocked: async () => ((await isTaken(PHONE_PORT, addressesOf(os.networkInterfaces()))) ? PHONE_PORT_TAKEN : null),
   unserved: (why, from) => sayPhonesOff(why, from),
-  confirm: async (from) => (await dialog.showMessageBox(from, phonesQuestion())).response === SWITCH_ON,
+  confirm: async (from) => (await (from ? dialog.showMessageBox(from, phonesQuestion()) : dialog.showMessageBox(phonesQuestion()))).response === SWITCH_ON,
   wanted: () => readSettings(home).phones,
   save: (on) => writeSettings(home, { phones: on }),
   restart: async (on) => {
@@ -183,8 +187,7 @@ async function crashed(how, tail) {
 function guardSession(ses) {
   const filter = { urls: ['http://127.0.0.1/*'] };
   ses.webRequest.onBeforeSendHeaders(filter, (details, done) => {
-    const mine = service && isStudioUrl(details.url, service.origin) && new URL(details.url).pathname.startsWith('/api/');
-    const requestHeaders = mine && authorizationFor(details.requestHeaders, service.token);
+    const requestHeaders = tokenHeaders(details, service);
     done(requestHeaders ? { requestHeaders } : {});
   });
   ses.webRequest.onHeadersReceived(filter, (details, done) => {
@@ -209,23 +212,19 @@ const preferences = () => ({
 
 function lockContents(contents) {
   const stay = (event, url) => {
-    if (service && isStudioUrl(url, service.origin)) return;
-    event.preventDefault();
-    if (isExternal(url)) void shell.openExternal(url);
+    if (!mayNavigate(url, service?.origin)) event.preventDefault();
   };
   contents.on('will-navigate', (event) => stay(event, event.url));
   contents.on('will-redirect', (event) => stay(event, event.url));
   contents.on('will-frame-navigate', (event) => {
-    if (!event.isMainFrame && !(service && isStudioUrl(event.url, service.origin))) event.preventDefault();
+    if (!event.isMainFrame) stay(event, event.url);
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.setWindowOpenHandler(({ url }) => {
-    const answer = service ? mayOpenWindow(url, service.origin) : 'deny';
-    if (answer === 'external') void shell.openExternal(url);
-    return answer === 'allow'
+  contents.setWindowOpenHandler(({ url }) =>
+    mayOpenWindow(url, service?.origin)
       ? { action: 'allow', overrideBrowserWindowOptions: { webPreferences: preferences() } }
-      : { action: 'deny' };
-  });
+      : { action: 'deny' }
+  );
   // Without this a page that asks to stay (an upload is running) blocks closing without a word.
   contents.on('will-prevent-unload', (event) => {
     const leave = dialog.showMessageBoxSync({
@@ -313,48 +312,57 @@ function makeTray() {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('Recce Studio');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open Recce Studio', click: () => showWindow() },
-      { type: 'separator' },
-      { label: 'Quit', click: () => app.quit() }
-    ])
-  );
 }
 
+function setMenus() {
+  if (!tray) return;
+  const items = () => phonesItems(phones.state(), (on) => void switchPhones(on));
+  tray.setContextMenu(Menu.buildFromTemplate(trayItems({ phones: items(), open: () => showWindow(), quit: () => app.quit() })));
+  if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({ name: app.name, phones: items() })));
+}
+
+async function changePhones(on, from) {
+  try {
+    return await phones.set(on, from);
+  } catch (err) {
+    // Neither way started: there is no page left to tell.
+    showError(err.message, err.log);
+    throw err;
+  }
+}
+
+// From a menu: the window is shown, so that the question and the answer have a place.
+async function switchPhones(on) {
+  // The menu has ticked itself already; it says what is so until the change is made.
+  setMenus();
+  showWindow();
+  const { problem } = await changePhones(on, window).catch(() => ({}));
+  // Why the network is not served has been said; running work is said only here.
+  if (problem?.startsWith('Not changed:') && problem !== NOT_CONFIRMED) {
+    void dialog.showMessageBox(window, { type: 'info', message: problem });
+  }
+}
+
+// At a start there is no window yet: the box waits for the turn after the one that shows it.
 function sayPhonesOff(why, from) {
   const message = why === PHONE_PORT_TAKEN ? why : `Phones stay off: ${why}`;
   console.log(`[shell] ${message}`);
-  const box = { type: 'warning', message };
-  void (from ? dialog.showMessageBox(from, box) : dialog.showMessageBox(box));
+  setImmediate(() => {
+    const over = from ?? window;
+    const box = { type: 'warning', message };
+    void (over ? dialog.showMessageBox(over, box) : dialog.showMessageBox(box));
+  });
 }
 
 function bridge() {
   // Only the Studio's own page may ask, whatever else ever ends up in a window.
-  const handle = (channel, act) =>
-    ipcMain.handle(channel, (event, ...args) => {
-      if (!service || !isStudioUrl(event.senderFrame?.url ?? '', service.origin)) throw new Error('refused');
-      return act(BrowserWindow.fromWebContents(event.sender), ...args);
-    });
-  handle('recce:choose-folder', async (from) => {
-    const got = await dialog.showOpenDialog(from, { properties: ['openDirectory', 'createDirectory'] });
-    return got.canceled ? null : got.filePaths[0];
-  });
-  handle('recce:notify', (_, title, body) => notify(String(title).slice(0, 120), String(body ?? '').slice(0, 300)));
-  handle('recce:phones', async (from, on) => {
+  ipcMain.handle('recce:phones', async (event, on) => {
+    if (!fromStudio(event.senderFrame?.url, service?.origin)) throw new Error('refused');
     if (typeof on !== 'boolean') return phones.state();
-    try {
-      return await phones.set(on, from);
-    } catch (err) {
-      // Neither way started: there is no page left to tell.
-      showError(err.message, err.log);
-      throw err;
-    }
+    return changePhones(on, BrowserWindow.fromWebContents(event.sender));
   });
-  handle('recce:reveal', (_, target) => {
-    if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) return false;
-    shell.showItemInFolder(target);
-    return true;
+  ipcMain.on('recce:open-external', (event, url) => {
+    if (mayOpenExternal({ senderUrl: event.senderFrame?.url, url }, service?.origin)) void shell.openExternal(url);
   });
 }
 
@@ -419,6 +427,7 @@ if (!app.requestSingleInstanceLock()) {
     guardSession(session.fromPartition('persist:studio'));
     bridge();
     makeTray();
+    setMenus();
     try {
       await phones.start();
     } catch (err) {
@@ -426,7 +435,6 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     showWindow();
-    if (phones.state().problem) sayPhonesOff(phones.state().problem, window);
     void poll();
     watchForUpdates();
   });

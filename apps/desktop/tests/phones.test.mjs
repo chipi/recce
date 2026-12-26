@@ -4,7 +4,7 @@ import { createPhones, NOT_CONFIRMED, phonesQuestion, SWITCH_ON } from '../lib/p
 import { PHONE_PORT_TAKEN } from '../lib/port.mjs';
 
 const studio = ({ on = false, fails = () => null, running = () => null, blocked = () => null, confirm = () => true } = {}) => {
-  const did = { restarts: [], saved: [], unserved: [] };
+  const did = { restarts: [], saved: [], unserved: [], changed: 0 };
   let wanted = on;
   const phones = createPhones({
     wanted: () => wanted,
@@ -20,7 +20,8 @@ const studio = ({ on = false, fails = () => null, running = () => null, blocked 
     busy: async () => running(),
     blocked: async () => blocked(),
     confirm: async (from) => confirm(from),
-    unserved: (why, from) => did.unserved.push([why, from])
+    unserved: (why, from) => did.unserved.push([why, from]),
+    changed: () => did.changed++
   });
   return { phones, did };
 };
@@ -118,6 +119,7 @@ test('a port taken at a start leaves phones off and keeps the choice', async () 
   await phones.start();
   assert.deepEqual(did.restarts, [false]);
   assert.deepEqual(phones.state(), { on: true, listening: false, problem: PHONE_PORT_TAKEN });
+  assert.deepEqual(did.unserved, [[PHONE_PORT_TAKEN, undefined]]);
 });
 
 test('work that began while the question stood refuses the change', async () => {
@@ -159,4 +161,38 @@ test('work running and a declined question are not said a second time', async ()
     await phones.set(true);
   }
   assert.deepEqual([...busy.did.unserved, ...declined.did.unserved], []);
+});
+
+test('a start that cannot serve the network says why, as a restart after a crash does', async () => {
+  const { phones, did } = studio({ on: true, fails: (network) => (network ? new Error('no network') : null) });
+  await phones.start();
+  await phones.start();
+  assert.deepEqual(did.unserved, [['no network', undefined], ['no network', undefined]]);
+});
+
+test('a port held by the app’s own leftover service is free once the home is', async () => {
+  let restarted = false;
+  const { phones, did } = studio({ on: true, blocked: () => (restarted ? null : PHONE_PORT_TAKEN) });
+  const real = did.restarts;
+  real.push = (network) => ((restarted = true), Array.prototype.push.call(real, network));
+  await phones.start();
+  assert.deepEqual([...real], [false, true]);
+  assert.deepEqual(phones.state(), { on: true, listening: true, problem: null });
+  assert.deepEqual(did.unserved, []);
+});
+
+test('why a switch failed is kept for the menu until something else is asked', async () => {
+  const { phones } = studio({ blocked: () => PHONE_PORT_TAKEN });
+  await phones.start();
+  await phones.set(true);
+  assert.equal(phones.state().problem, PHONE_PORT_TAKEN);
+  await phones.set(false);
+  assert.equal(phones.state().problem, null);
+});
+
+test('every start and switch is told, refused ones too', async () => {
+  const { phones, did } = studio({ confirm: () => false });
+  await phones.start();
+  await phones.set(true);
+  assert.equal(did.changed, 2);
 });

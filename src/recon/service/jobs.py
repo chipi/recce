@@ -11,9 +11,9 @@ from pathlib import Path
 
 import httpx
 
+from recon import limits
 from recon.project import Project
 from recon.project.store import atomic_write
-from recon.server.late import LATE_RESULT_S
 from recon.service.fullpass import (
     ClientFactory,
     JobCancelledError,
@@ -86,7 +86,15 @@ class JobControl:
 
 
 # A job that lapsed leases alone failed is noted in the project: {"at": when the Studio saw it,
-# "cancel": true once it is not to be followed and the server has yet to be told}.
+# "hours": how long its server takes a late result, "cancel": true once it is not to be followed
+# and the server has yet to be told}.
+
+
+def _late_hours(said: object) -> int:
+    """A server's late-result window; the default for one that says none or nonsense."""
+    low, high = limits.RESULT_KEPT_H_RANGE
+    known = isinstance(said, int) and low <= said <= high
+    return said if known else limits.RESULT_KEPT_H
 
 
 def _lapse_file(project: Project, job_id: str) -> Path:
@@ -96,7 +104,11 @@ def _lapse_file(project: Project, job_id: str) -> Path:
 def lapse_note(project: Project, job_id: str) -> dict | None:
     try:
         note = json.loads(_lapse_file(project, job_id).read_bytes())
-        return {"at": float(note["at"]), "cancel": bool(note.get("cancel"))}
+        return {
+            "at": float(note["at"]),
+            "cancel": bool(note.get("cancel")),
+            "hours": _late_hours(note.get("hours")),
+        }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -111,7 +123,7 @@ def after_failure(project: Project, job_id: str, exc: Exception, client, now: fl
     """What a failed job leaves: one that lapses alone failed has nothing to stop on the server
     and is noted, since a node that comes back may yet finish it; any other is stopped there."""
     if isinstance(exc, LapsedError):
-        _write_note(project, job_id, {"at": now})
+        _write_note(project, job_id, {"at": now, "hours": _late_hours(exc.hours)})
     else:
         give_up(project, job_id, client)
 
@@ -179,7 +191,8 @@ def late_jobs(project: Project, now: float) -> tuple[list[dict], dict | None]:
             continue
         server_job = project.server_job(job["job_id"])
         # One that runs or is done again is followed already.
-        stale = job["state"] not in ("failed", "cancelled") or now - note["at"] > LATE_RESULT_S
+        late = now - note["at"] > note["hours"] * 3600
+        stale = late or job["state"] not in ("failed", "cancelled")
         if stale or not server_job:
             forget_lapse(project, job["job_id"])
             continue

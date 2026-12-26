@@ -111,3 +111,13 @@ def test_an_export_and_its_import_keep_the_protection(client, project):
     )
     assert back.status_code == 200, back.text
     assert back.json()["id"] != project and back.json()["protected"] is True
+
+
+def test_a_project_whose_record_is_gone_is_not_deleted_with_its_catalog(client, tmp_path):
+    made = ProjectStore(tmp_path / "kept").create("Church")
+    added = client.post(f"{API}/catalogs", json={"name": "Kept", "path": str(tmp_path / "kept")})
+    [catalog] = [c for c in added.json()["catalogs"] if c["name"] == "Kept"]
+    (made.recce_dir / "project.json").unlink()
+    answer = client.delete(f"{API}/catalogs/{catalog['id']}?delete_files=true&confirm=Kept")
+    assert answer.status_code == 409, answer.text
+    assert made.path.name in answer.json()["detail"] and made.catalog_path.is_file()

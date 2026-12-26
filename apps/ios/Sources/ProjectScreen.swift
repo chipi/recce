@@ -38,8 +38,8 @@ struct ProjectScreen: View {
 
     private func content(_ project: ProjectSummary) -> some View {
         let blocks = ProjectBlocks(
-            project: project, detail: detail, phone: phone, size: size, send: sends.record.map(\.state),
-            waiting: queue.waitingByProject(), keptVideos: sends.keptVideos(projectID: project.id),
+            project: project, detail: detail, phone: phone, size: size, send: app.isDemo ? nil : sends.record.map(\.state),
+            waiting: queue.waitingByProject(), keptVideos: app.isDemo ? (0, 0) : sends.keptVideos(projectID: project.id),
             reachable: app.unreachable == nil, busy: app.busy)
         return VStack(alignment: .leading, spacing: 16) {
             ProjectPicture(project: project, ratio: 16.0 / 9)
@@ -49,7 +49,8 @@ struct ProjectScreen: View {
                 Text(blocks.header).font(.footnote).foregroundStyle(Ink.dim)
             }
             if let line = StatusLine.of(captureError: nil, queueError: queue.lastError, pairingLost: queue.pairingLost,
-                                        freeBytes: Prefs.freeBytes(), waiting: queue.waiting + queue.waitingElsewhere) {
+                                        freeBytes: Prefs.freeBytes(), waiting: queue.waiting + queue.waitingElsewhere,
+                                        keyChanged: queue.keyChanged) {
                 Label(line.text, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Ink.warn)
                 if line.pairAgain {
                     Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }

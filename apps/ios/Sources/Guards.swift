@@ -81,7 +81,10 @@ struct StatusLine: Equatable {
     var pairAgain = false
 
     static func of(captureError: String?, queueError: String?, pairingLost: Bool, freeBytes: Int64,
-                   waiting: Int) -> StatusLine? {
+                   waiting: Int, keyChanged: Bool = false) -> StatusLine? {
+        if keyChanged {
+            return StatusLine(text: StudioError.pinMismatch.localizedDescription, pairAgain: true)
+        }
         if pairingLost {
             return StatusLine(text: "The Studio no longer accepts this phone. Pair again.", pairAgain: true)
         }

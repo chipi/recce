@@ -234,7 +234,7 @@ def test_a_schema_6_database_is_backed_up_and_migrated(app, owner, clock, tmp_pa
     _join(app, owner, "alice")
     _schema_6(tmp_path / "s")
     copy = backup_before_upgrade(tmp_path / "s")
-    assert copy.name.startswith("server.sqlite.before-schema10-") and SCHEMA_VERSION == 10
+    assert copy.name.startswith(f"server.sqlite.before-schema{SCHEMA_VERSION}-")
     again = create_app(app.state.config, clock)
     coord = again.state.coordinator
     assert [(m["name"], m["weight"], m["max_running_jobs"]) for m in coord.members()] == [

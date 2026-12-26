@@ -8,6 +8,30 @@
   import Banner from './ui/Banner.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
+  import Question from 'phosphor-svelte/lib/QuestionIcon';
+
+  let { onswitched }: { onswitched?: () => void } = $props();
+
+  const desktop = window.recceDesktop;
+  let switching = $state(false);
+  let refused = $state('');
+  let asked = $state(0);
+
+  async function switchOn() {
+    switching = true;
+    refused = '';
+    try {
+      const now = await desktop!.phones(true);
+      refused = now.problem ?? '';
+      // The service was restarted: a code started before it is gone.
+      if (now.listening) onswitched?.();
+    } catch (e) {
+      refused = (e as Error).message;
+    } finally {
+      switching = false;
+      asked += 1;
+    }
+  }
 
   let reach = $state<PhoneReach | null>(null);
   let notOwner = $state(false);
@@ -15,6 +39,7 @@
 
   $effect(() => {
     void auth.token;
+    void asked;
     const ctrl = new AbortController();
     api
       .pairingAddresses(ctrl.signal)
@@ -39,6 +64,10 @@
     {/each}
     {#each reach.blockers as b (b.id)}
       <Banner tone="warn">{b.text}</Banner>
+      {#if b.id === 'loopback' && desktop?.phones}
+        <button class="btn primary switch" disabled={switching} onclick={switchOn}>Let phones reach this Studio</button>
+        {#if refused}<p class="err" role="alert">{refused}</p>{/if}
+      {/if}
     {/each}
     {#if reach.recommended}
       <div class="box best" data-copyscope>
@@ -46,6 +75,8 @@
         <span class="line"><span class="mono url" data-copy>{reach.recommended.url}</span><CopyButton text={reach.recommended.url} label="Copy {reach.recommended.url}" /></span>
         <span class="note">{reach.recommended.why}</span>
       </div>
+    {:else if !reach.blockers.length && reach.addresses.some((a) => a.untried)}
+      <Banner tone="warn">No address of this Studio is known to work on an iPhone: those below marked “not tried” have never been tried on one.</Banner>
     {:else if !reach.blockers.length}
       <Banner tone="warn">None of this Studio's addresses works on an iPhone. Connect this computer to a home network or to Tailscale, then start the Studio again.</Banner>
     {/if}
@@ -53,7 +84,7 @@
       <ul class="box">
         {#each otherAddresses(reach) as a (a.url)}
           <li class={[!a.works && 'no']}>
-            <Icon of={a.works ? CheckCircle : XCircle} size={18} />
+            <Icon of={!a.works ? XCircle : a.untried ? Question : CheckCircle} size={18} />
             <div class="who">
               <span class="mono">{a.url}</span>
               <span class="note">{addressMark(a, reach)}. {a.reason}</span>
@@ -73,6 +104,7 @@
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
   h2 { font-size: var(--fs-xl); }
   .note { color: var(--text-dim); margin: 0; }
+  .switch { justify-self: start; }
   .box { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); }
   .best { display: grid; gap: var(--sp-2); padding: var(--sp-4); border-color: var(--border-strong); }
   .label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-faint); text-transform: uppercase; letter-spacing: .08em; }

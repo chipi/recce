@@ -169,7 +169,7 @@ struct CaptureView: View {
         if let hot = capture.heat.words { status(hot) }
         if let line = StatusLine.of(captureError: capture.lastError, queueError: queue.lastError,
                                     pairingLost: queue.pairingLost, freeBytes: capture.freeBytes,
-                                    waiting: queue.waiting + queue.waitingElsewhere) {
+                                    waiting: queue.waiting + queue.waitingElsewhere, keyChanged: queue.keyChanged) {
             status(line.text)
             if line.pairAgain {
                 Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }

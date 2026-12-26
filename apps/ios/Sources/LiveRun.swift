@@ -254,6 +254,10 @@ enum EventStream {
                 }
             } catch StudioError.http(404, _) where endsWhenMissing {
                 return
+            } catch StudioError.pinMismatch {
+                // Asking again meets the same key; pairing again starts the stream anew.
+                disconnected()
+                return
             } catch {
                 log.error("event stream: \(error.localizedDescription, privacy: .public)")
             }

@@ -5,6 +5,8 @@
   import Dialog from './ui/Dialog.svelte';
   import PublicAddress from './PublicAddress.svelte';
   import NodeScores from './NodeScores.svelte';
+  import LateResults from './LateResults.svelte';
+  import OnServer from './OnServer.svelte';
   import Icon from './Icon.svelte';
   import CloudCheck from 'phosphor-svelte/lib/CloudCheckIcon';
   import CloudSlash from 'phosphor-svelte/lib/CloudSlashIcon';
@@ -16,6 +18,7 @@
 
   const can = $derived(actionsFor(s.role));
   let asking = $state<'forget' | 'leave' | null>(null);
+  let holds = $state(false);
   let typed = $state('');
   let failed = $state('');
   let busy = $state(false);
@@ -63,7 +66,12 @@
     {/if}
     {#if s.role === 'owner' && s.reachable}
       <NodeScores server={s.id} />
+      <LateResults server={s.id} />
       <PublicAddress server={s.id} />
+    {/if}
+    {#if s.reachable}
+      <div class="row"><button class="btn" aria-expanded={holds} onclick={() => (holds = !holds)}>On this server</button></div>
+      {#if holds}<OnServer server={s.id} label={s.label} />{/if}
     {/if}
     <div class="row">
       {#if !s.default}<button class="btn" disabled={busy} onclick={() => run(() => api.defaultServer(s.id))}><Icon of={Star} />Make default</button>{/if}

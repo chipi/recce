@@ -62,7 +62,7 @@ def test_a_late_result_of_a_task_only_lapses_failed_is_accepted(app, studio, clo
 
 def test_a_late_result_is_refused_after_the_time_a_node_keeps_one(app, studio, clock):
     node, agent, job, task = _lapsed_out(app, studio, clock)
-    clock.now += 13 * 3600
+    clock.now += 25 * 3600
 
     said = node.post(f"{B}/tasks/{task}/heartbeat", json={"agent_id": agent})
 
@@ -192,6 +192,6 @@ def test_cancelling_a_job_its_stage_failed_changes_nothing(app, studio):
 
 def test_cancelling_after_the_late_result_time_changes_nothing(app, studio, clock):
     _node, _agent, job, _task = _lapsed_out(app, studio, clock)
-    clock.now += 13 * 3600
+    clock.now += 25 * 3600
 
     assert studio.post(f"{B}/jobs/{job}/cancel").json()["state"] == "failed"

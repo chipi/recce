@@ -785,6 +785,19 @@ class Project:
         self.write_images_json(run_id)
         return {"photo_id": name, "path": rdir / "images" / name, "record": rec}
 
+    def unstore_photo(self, run_id: str, photo_id: str) -> None:
+        """Takes back a photograph just stored from a source that turned out to be still
+        changing: its row, its inventory item and its file. Not a delete: nothing is kept."""
+        with self.db(durable_commit=True) as conn:
+            conn.execute("delete from photos where run = ? and id = ?", (run_id, photo_id))
+            conn.execute(
+                "delete from inventory where scope_id = ? and item_id = ?"
+                " and scope in ('run', 'import')",
+                (run_id, photo_id),
+            )
+        (self.originals_dir(run_id) / "images" / photo_id).unlink(missing_ok=True)
+        self.write_images_json(run_id)
+
     def _flush_folders(self, run_id: str, relatives: list[str]) -> None:
         """The folders too: a new name is not on disk until its folder is."""
         rdir, records = self.originals_dir(run_id), self.run_dir(run_id)

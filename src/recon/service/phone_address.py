@@ -29,13 +29,23 @@ class Address:
     kind: str
     works: bool
     reason: str
+    # Covered by what the app is configured with, and never seen to connect.
+    untried: bool = False
 
 
 def classify(host: str) -> Address:
     """What the iPhone makes of `host`, an IP address or a name without a port."""
     bare = host.strip().removeprefix("[").removesuffix("]").split("%")[0].rstrip(".").lower()
     kind, works, reason = _judge(bare)
-    return Address(host, kind, works, reason)
+    return Address(host, kind, works, reason, works and _is_ipv6(bare))
+
+
+def _is_ipv6(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.version == 6 and ip.ipv4_mapped is None
 
 
 def _judge(host: str) -> tuple[str, bool, str]:
@@ -72,8 +82,11 @@ def _judge_name(name: str) -> tuple[str, bool, str]:
 
 def _preference(address: Address) -> int:
     """A Tailscale name fails its lookup at once on a phone without Tailscale, so it may lead; a
-    bare Tailscale address would be waited for, so it follows the home network's."""
+    bare Tailscale address would be waited for, so it follows the home network's. One never seen
+    to connect follows all that have been."""
     if not address.works:
+        return 5
+    if address.untried:
         return 4
     if address.kind == TAILSCALE:
         return 3 if _is_ip(address.host) else 0
@@ -90,7 +103,8 @@ def _is_ip(host: str) -> bool:
 
 def for_phone(hosts: list[str]) -> list[str]:
     """`hosts` in the order a phone should try them: Tailscale name, home network, local name,
-    Tailscale address, then what it cannot use. The order within each is kept."""
+    Tailscale address, IPv6 addresses (untried), then what it cannot use. The order within each
+    is kept."""
     return sorted(hosts, key=lambda h: _preference(classify(h)))
 
 
@@ -116,7 +130,7 @@ def entries(
     rest = [entry for entry in found if entry not in same]
     if not name.works:
         return [*rest, public]
-    # 3 and up: a bare Tailscale address, then what cannot be used.
+    # 3 and up: a bare Tailscale address, an untried one, then what cannot be used.
     at = next((i for i, (a, _) in enumerate(rest) if _preference(a) >= 3), len(rest))
     return [*rest[:at], public, *rest[at:]]
 
@@ -163,7 +177,7 @@ def reach(
                 }
             )
     listed = [asdict(a) | {"url": f"{scheme}://{host_port(a.host, p)}"} for a, p in found]
-    best = next((a for a in listed if a["works"]), None)
+    best = next((a for a in listed if a["works"] and not a["untried"]), None)
     recommended = None
     if best and not blockers:
         recommended = best | {"why": _why(best, listed)}
@@ -180,7 +194,10 @@ def _why(best: dict, listed: list[dict]) -> str:
         return f"Works at home and away, with Tailscale on both.{also}"
     if public:
         return f"At home, on the same Wi-Fi; away, use {public}, {outside}."
-    away = next((a["url"] for a in listed if a["kind"] == TAILSCALE and a["works"]), None)
+    away = next(
+        (a["url"] for a in listed if a["kind"] == TAILSCALE and a["works"] and not a["untried"]),
+        None,
+    )
     if away:
         return f"At home, on the same Wi-Fi. Away from home, use {away} with Tailscale on both."
     return "Works when the phone is on the same Wi-Fi."

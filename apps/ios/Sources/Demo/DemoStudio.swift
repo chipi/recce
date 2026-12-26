@@ -61,6 +61,14 @@ struct DemoStudio: StudioBrowsing {
 /// The demo's queue: a capture writes its photographs as always, and this one removes each as soon as it is
 /// written. Nothing is recorded, queued or sent, so nothing of the demo can reach a Studio paired later.
 final class DemoQueue: UploadQueue {
+    /// A demo photograph written just before the app was ended is removed at the next launch.
+    static func sweep(base: URL = QueuedPhoto.base) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: base.path)) ?? [] where name.hasPrefix("demo-") {
+            try? fm.removeItem(at: base.appendingPathComponent(name))
+        }
+    }
+
     override func begin(_ record: RunRecord) {}
 
     override func discardOrphan(_ record: RunRecord) {}
@@ -70,6 +78,28 @@ final class DemoQueue: UploadQueue {
         try? fm.removeItem(at: photo.dir)
         let run = photo.dir.deletingLastPathComponent()
         if (try? fm.contentsOfDirectory(atPath: run.path))?.isEmpty == true { try? fm.removeItem(at: run) }
+    }
+}
+
+/// The capture and upload settings as they were before the demo, put back when it is left or, should the app
+/// end inside it, at the next launch.
+enum DemoPrefs {
+    static let key = "beforeDemo"
+    static let settings = [Prefs.formatKey, Prefs.qualityKey, Prefs.rateKey, Prefs.uploadLaterKey,
+                           "safetyLineSeen", "floorMap", "floorMapLarge", "floorMapHeadingUp"]
+
+    static func keep(_ defaults: UserDefaults = .standard) {
+        var kept: [String: Any] = [:]
+        for name in settings { kept[name] = defaults.object(forKey: name) }
+        defaults.set(kept, forKey: key)
+    }
+
+    static func restore(_ defaults: UserDefaults = .standard) {
+        guard let kept = defaults.dictionary(forKey: key) else { return }
+        for name in settings {
+            if let value = kept[name] { defaults.set(value, forKey: name) } else { defaults.removeObject(forKey: name) }
+        }
+        defaults.removeObject(forKey: key)
     }
 }
 

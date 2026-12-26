@@ -83,7 +83,7 @@
         <label class="field grow">Another token<input class="input mono" type="password" bind:value={token} /></label>
         <button class="btn" type="submit" disabled={!token.trim()}>{saved === 'token' ? 'Saved' : 'Save'}</button>
       </form>
-      {#if auth.token}<button class="btn small forget" onclick={() => setToken('')}>Sign out</button>{/if}
+      {#if auth.token && !window.recceDesktop}<button class="btn small forget" onclick={() => setToken('')}>Sign out</button>{/if}
     </Panel>
 
     <Panel title="Bundled with the Studio">

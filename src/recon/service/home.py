@@ -202,7 +202,10 @@ def protection(folder: Path) -> tuple[list[str], list[str]]:
     record cannot be read. Read from the records alone: nothing is opened."""
     protected, unknown = [], []
     for child in sorted(folder.iterdir()) if folder.is_dir() else []:
-        if child.name.startswith(".") or not is_project(child):
+        # A project whose record is gone still has its database (ProjectStore.survey).
+        if child.name.startswith(".") or not (
+            is_project(child) or (child / "recce" / "catalog.sqlite3").is_file()
+        ):
             continue
         try:
             meta = json.loads((child / "recce" / "project.json").read_text())

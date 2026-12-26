@@ -6,9 +6,9 @@ from __future__ import annotations
 # How a failure by lapses reads, and how its last attempt ended.
 LAPSE_ERROR = "lease lapsed"
 LAPSED = "stopped answering"
-# As long as a node keeps a result it could not send (recon.agent.runner.RESULT_KEPT_S).
-LATE_RESULT_S = 12 * 3600
 
+# How long after that last attempt a result is still taken is the server's setting
+# (`Housekeeping.late_result_h`).
 # Over `tasks t`, with one parameter: the earliest end of a last attempt that still counts. An
 # extra the job went on without is wanted only until the datasheet is begun.
 OPEN_TO_LATE_RESULT = f"""(t.state='failed' AND t.error LIKE '{LAPSE_ERROR} %'

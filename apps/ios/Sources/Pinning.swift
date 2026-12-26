@@ -89,7 +89,7 @@ enum Pin {
 ///
 /// With no pin yet (a typed code, no QR), it accepts the first key it sees and records it; the caller
 /// then compares that with the `fingerprint` the pairing answers, and the person with the Studio's page.
-final class PinningDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+final class PinningDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var expected: String?
     private var seen: String?
@@ -106,11 +106,34 @@ final class PinningDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
 
     func forget() { lock.withLock { seen = nil } }
 
+    /// Whether the key last presented is not the pinned one, which cancels the request.
+    var refusedKey: Bool { lock.withLock { seen != nil && expected != nil && seen != expected } }
+
+    func saw(_ presented: String) { lock.withLock { seen = presented } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(Redirect.follows(from: task.originalRequest?.url, to: request.url) ? request : nil)
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let answer = Pin.answer(challenge, expected: pin, trustFirst: true)
         if let presented = answer.presented { lock.withLock { seen = presented } }
         completionHandler(answer.disposition, answer.credential)
+    }
+}
+
+/// A redirect is followed only within the Studio's own origin: elsewhere, and over plain HTTP above all, it
+/// would repeat the body and the token where the pin does not protect them.
+enum Redirect {
+    static func follows(from: URL?, to: URL?) -> Bool {
+        func origin(_ url: URL?) -> String? {
+            guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+            return "\(scheme) \(host) \(url.port ?? (scheme == "https" ? 443 : 80))"
+        }
+        guard let was = origin(from) else { return false }
+        return origin(to) == was
     }
 }
 

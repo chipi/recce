@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .. import limits
-from .late import LATE_RESULT_S, STILL_HELD
+from .late import STILL_HELD
 from .store import StorageFullError
 
 log = logging.getLogger("recon.server")
@@ -379,7 +379,7 @@ class Ownership:
                 for r in self._db.execute(
                     "SELECT t.task_id FROM tasks t JOIN agents a ON a.agent_id = t.agent_id"  # noqa: S608
                     f" WHERE {STILL_HELD} AND a.token_sha256=?",
-                    (self._clock() - LATE_RESULT_S, token_sha256),
+                    (self._late_since(), token_sha256),
                 )
             ]
             self._db.executemany(
@@ -408,7 +408,7 @@ class Ownership:
                 "SELECT 1 FROM blob_grants WHERE sha256=? UNION ALL"  # noqa: S608
                 " SELECT 1 FROM node_uploads n JOIN tasks t ON t.task_id = n.task_id"
                 f" WHERE n.sha256=? AND {STILL_HELD} LIMIT 1",
-                (sha, sha, self._clock() - LATE_RESULT_S),
+                (sha, sha, self._late_since()),
             ).fetchone():
                 continue
             size = self._blob_size(sha) if self._blob_size else None

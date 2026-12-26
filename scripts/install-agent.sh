@@ -13,8 +13,9 @@
 # A server that serves TLS is named https:// and its line ends with `--pin sha256/...`, the key the
 # node holds it to. A Recce server serves this script too, with its own address and pin.
 #
-# While this node runs a task, an update waits for it to end before it changes anything, for up to
-# 6 hours; `--now` installs at once, and the task starts over. The node is told to take no more
+# While this node runs a task, or holds a result the server has not taken, an update waits before it
+# changes anything, for up to 6 hours; `--now` installs at once: a running task starts over, and a
+# kept result is sent after the update. The node is told to take no more
 # work meanwhile (`agent.drain` beside agent.toml, removed however this ends). An agent from before
 # that goes on taking work: with a queue for it, the update gets in only between two tasks, or with
 # `--now`.
@@ -154,7 +155,9 @@ if [ -z "$NOW" ] && [ -d "$DIR" ]; then
   waited=0
   mkdir -p "$(dirname "$DRAIN")"
   : > "$DRAIN"
-  sleep 2  # a task it was just taking has its folder by now
+  # The agent says itself that it is asking for work; one from before that needs a moment to make
+  # its task's folder.
+  sleep 2
   while :; do
     state=0
     "$PYTHON" -m recon.cli agent busy || state=$?
@@ -163,8 +166,8 @@ if [ -z "$NOW" ] && [ -d "$DIR" ]; then
       3) ;;
       *) fail "cannot tell whether a task is running here: nothing was changed (--now installs anyway)" ;;
     esac
-    [ "$waited" -lt "$limit" ] || fail "a task is still running: nothing was changed. Run the line again later, or with --now"
-    [ "$waited" != 0 ] || echo "   a task is running here: waiting for it to end (--now installs at once, and the task starts over)"
+    [ "$waited" -lt "$limit" ] || fail "a task is still running or its result is not sent yet: nothing was changed. Run the line again later, or with --now"
+    [ "$waited" != 0 ] || echo "   a task is running here or its result is not sent yet: waiting (--now installs at once, and a running task starts over)"
     sleep 10
     waited=$((waited + 10))
   done

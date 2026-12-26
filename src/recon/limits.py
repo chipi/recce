@@ -173,3 +173,38 @@ def check_pixels(
     found = image_pixels(path_or_bytes)
     refuse_over(found, what, most)
     return found
+
+
+# A render node and its server (ADR-0008, housekeeping). How long a result that could not be handed
+# in is kept by the node, and accepted late by the server; each is set apart, in these bounds.
+RESULT_KEPT_H = 24
+RESULT_KEPT_H_RANGE = (1, 14 * 24)
+CACHE_MAX_DAYS_RANGE = (1, 90)  # 0: no age limit
+
+
+def node_limits_problem(changes: dict, room_bytes: int | None = None) -> str | None:
+    """Why these limits of a render node cannot be set; None when they can. `room_bytes`: what the
+    node's disk has free, with what its cache already holds; None where it is not known."""
+    checks = {"keep_results_h": RESULT_KEPT_H_RANGE, "cache_max_days": CACHE_MAX_DAYS_RANGE}
+    if not changes:
+        return "nothing to change"
+    for name, value in changes.items():
+        if name == "cache_max_gb":
+            if not isinstance(value, int | float) or isinstance(value, bool) or not value >= 0:
+                return "the cache size is a number of GB, 0 or more"
+            if value > 1e6 or (room_bytes is not None and value * 1e9 > room_bytes):
+                return f"the node's disk has room for {(room_bytes or 0) / 1e9:.0f} GB of cache"
+            continue
+        if name not in checks:
+            return f"{str(name)[:40]!r} is not a limit of a node"
+        low, high = checks[name]
+        if name == "cache_max_days" and value == 0 and not isinstance(value, bool):
+            continue
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            what = (
+                "the time a result is kept, in hours,"
+                if name == "keep_results_h"
+                else ("the cache's age limit, in days,")
+            )
+            return f"{what} is a whole number from {low} to {high}"
+    return None

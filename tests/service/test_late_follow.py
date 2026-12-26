@@ -165,13 +165,34 @@ def test_a_job_that_failed_otherwise_stays_failed(tmp_path, clock, why):
         stays_failed(app, c, fake, pid, job)
 
 
-def test_a_lapsed_job_is_left_after_twelve_hours(tmp_path, clock):
+def test_a_lapsed_job_is_left_after_a_day(tmp_path, clock):
     fake = Lapsing()
     app, client = studio(tmp_path, fake, clock)
     with client as c:
         pid, job = failed_pass(c)
-        clock.now += 12 * 3600 + 1
+        clock.now += 24 * 3600 + 1
         stays_failed(app, c, fake, pid, job)
+
+
+class TwoDays(Lapsing):
+    """A server whose owner set its late-result window to 48 h."""
+
+    def _early_answer(self) -> httpx.Response | None:
+        if self.job_state == "failed":
+            said = {"state": "failed", "error": self.why, "late_result_h": 48}
+            return httpx.Response(200, json=said)
+        return super()._early_answer()
+
+
+def test_a_lapsed_job_is_followed_as_long_as_its_server_takes_a_result(tmp_path, clock):
+    fake = TwoDays()
+    app, client = studio(tmp_path, fake, clock)
+    with client as c:
+        pid, job = failed_pass(c)
+        clock.now += 47 * 3600
+        fake.job_state = "done"
+        followed(app)
+        assert wait_for(c, pid, job)["state"] == "done"
 
 
 def test_a_lapsed_job_deleted_from_its_server_stays_failed(tmp_path, clock):
@@ -368,3 +389,51 @@ def test_the_studio_is_not_at_rest_before_its_start_has_looked_for_late_results(
         threading.Timer(0.3, release.set).start()
         app.state.moves.wait(10)
         assert not [t for t in threading.enumerate() if t.name == "late-results"]
+
+
+def test_a_move_that_takes_the_catalog_after_the_first_check_is_not_written_under(
+    tmp_path, clock, monkeypatch
+):
+    fake = Lapsing()
+    app, client = studio(tmp_path, fake, clock)
+    with client as c:
+        failed_pass(c)
+        fake.job_state = "done"
+        followed_already = threading.enumerate()
+        for thread in followed_already:
+            if thread.name.startswith(("fullpass-", "late-results")):
+                thread.join(10)
+        root = app.state.store.root
+        real, looked = jobs_mod.noted_folders, []
+
+        def then_a_move_starts(where):
+            found = real(where)
+            app.state.moves.quiet.block(root, "mv-1")
+            return found
+
+        monkeypatch.setattr(jobs_mod, "noted_folders", then_a_move_starts)
+        monkeypatch.setattr(jobs_mod, "late_jobs", lambda *a: looked.append(a) or ([], None))
+        app.state.follow_late()
+        assert looked == [], "the move has the catalog: nothing of it is opened"
+        app.state.moves.quiet.release(root)
+
+
+def test_a_move_waits_for_the_look_for_late_results(tmp_path, clock, monkeypatch):
+    fake = Lapsing()
+    app, client = studio(tmp_path, fake, clock)
+    with client as c:
+        failed_pass(c)
+        for thread in threading.enumerate():
+            if thread.name.startswith(("fullpass-", "late-results")):
+                thread.join(10)
+        root, inside = app.state.store.root, []
+        real = jobs_mod.late_jobs
+
+        def watched(project, now):
+            inside.append(app.state.moves.quiet.answering(root))
+            return real(project, now)
+
+        monkeypatch.setattr(jobs_mod, "late_jobs", watched)
+        app.state.follow_late()
+        assert inside and all(inside), "counted while it works, so a move waits for it"
+        assert app.state.moves.quiet.answering(root) == []

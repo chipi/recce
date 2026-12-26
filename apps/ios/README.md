@@ -36,8 +36,9 @@ screens read a Studio through `StudioBrowsing`; in the demo `DemoStudio` answers
 `StudioClient`, so no request is made. A banner on every screen says "Demo · nothing is sent", with **Pair a
 Studio**. Projects shows one sample; its Results are a native SceneKit view of a small model with a made-up
 summary, not the Studio's page. Capture works as usual, and `DemoQueue` removes each photograph as soon as it is
-written: nothing is kept, queued or sent later. Adding photographs or video and making a project are off. The
-demo ends when the app is closed. `Tools/make_demo_sample.py` writes the sample (`sample-model.json`,
+written: nothing is kept, queued or sent later. Adding photographs or video and making a project are off.
+Settings changed in the demo are put back when it ends, and the phone's own photographs and sends are not
+shown in it. The demo ends when the app is closed. `Tools/make_demo_sample.py` writes the sample (`sample-model.json`,
 `sample-results.json`) from formulas: no photograph or dataset is in it. `-demo` opens it in a Debug build.
 
 **A run is made at the first photograph** (`AppState.openRun`, `RunOpening`). A capture that ends with nothing
@@ -362,8 +363,8 @@ same Wi-Fi network, the phone's hotspot or the same tailnet.
 
 ## What the phone guards
 
-- **Another Studio.** Pairing while paired, or without encryption, asks first and names both Studios and what
-  waits. Each run records the Studio it was made for; after a new pairing it is held ("made for …") until the
+- **Another Studio.** Pairing while paired asks first and names both Studios and what waits; a pairing without
+  encryption is refused. Each run records the Studio it was made for; after a new pairing it is held ("made for …") until the
   person chooses "Send here" in Settings. The queue sends nothing while a pin is not yet compared.
 - **The only copies.** A folder that holds photographs is never removed for a missing or unreadable record: it
   is set aside and listed under "On this phone". Rejected, damaged, held and set-aside photographs can be saved
@@ -395,8 +396,14 @@ The app speaks only HTTPS to a Studio, and pins the Studio's key (above) in a `U
 - **A typed address and code** use HTTPS; an address beginning `http://` is refused. This trusts the first key
   the Studio presents (trust on first use): the app keeps it only if the pairing answer's `fingerprint` names
   it, then asks the person to compare the pin with the Studio's pairing page. A QR pairing pins from the start.
-- The pin is kept in the Keychain beside the token. A phone paired without encryption by an earlier build is
-  asked to pair again.
+- The pin is kept in the Keychain beside the token.
+- **A changed key** ends the request: the app says the key does not match, sends nothing more and offers
+  **Pair again**.
+- **A phone paired without encryption by an earlier build** lets that pairing go at its first launch
+  (`Sources/PlainPairing.swift`): the background uploader's tasks are called off and the send record is
+  forgotten; captured photographs are kept, marked as that Studio's, and offered as "made for …" after the next
+  pairing. The pairing screen says how many wait and opens Settings, to save them or delete them. Tasks the
+  system already holds can go on until the app is next launched.
 
 **App Transport Security** (`Config/Info.plist`) has no blanket allowance. It is relaxed only for:
 
@@ -404,20 +411,35 @@ The app speaks only HTTPS to a Studio, and pins the Studio's key (above) in a `U
 |---|---|
 | `NSAllowsLocalNetworking` | Private and link-local IP addresses, IPv6 unique local addresses, `.local` and unqualified names |
 | `ts.net` with its subdomains, `NSExceptionAllowsInsecureHTTPLoads` | Tailscale MagicDNS names |
+| `fd7a:115c:a1e0::/48`, `NSExceptionAllowsInsecureHTTPLoads` | Tailscale's IPv6 addresses (not verified, below) |
 | `100.64.0.0/10`, `NSExceptionAllowsInsecureHTTPLoads` | Tailscale's IPv4 addresses, which local networking does not cover |
 
 There, and only there, the delegate's pin check decides on the self-signed certificate. ATS also lets plain HTTP
 through to those addresses, whatever the key is called, so the refusal of `http://` is the app's own
-(`StudioClient.apiBase`, `PairLink`, `ResultsSite`). App Review asks why: the app connects over HTTPS to a
-server the person runs, identified by a key pinned at pairing.
+(`StudioClient.apiBase`, `PairLink`, `ResultsSite`).
+
+The justification App Review asks for:
+
+> The app connects only over HTTPS, to a server the user runs on their home network or tailnet. That server
+> uses a self-signed certificate whose public key is pinned at pairing. The ts.net, 100.64.0.0/10 and
+> fd7a:115c:a1e0::/48 exceptions let the app evaluate that certificate; the app itself refuses http.
+
+**Redirects** are followed only within the same scheme, host and port (`Redirect`, `Sources/Pinning.swift`).
+The system does not ask a **background** session: it follows a redirect itself, and a 307 or 308 to `http://`
+on a local or tailnet address repeats the photograph in clear. In the simulator the body arrived and the
+`Authorization` header did not. What protects the upload is the pin: only the holder of the Studio's private
+key can answer with a redirect, and a Studio sends none. The app refuses the answer of a redirected task, so
+no photograph is deleted on its word.
 
 **A Studio reached by another DNS name** (`studio.lan`, `studio.home.arpa`, a router's or your own domain, a
 Headscale domain) or by a public IP address cannot be paired: ATS refuses its certificate.
 
 Checked on 2026-12-26 in the iOS 27.2 simulator against a server with a certificate made by
 `recon.tlspin`: the pinned connection and a pinned background upload answered for 127.0.0.1, a LAN address,
-a `.local` name, a `ts.net` name and a 100.x address. Without the two exceptions the last two failed (-1200,
--9802). Without the delegate every one failed (-1202). A phone is not checked yet.
+a `.local` name, a `ts.net` name and a 100.x address. Without the `ts.net` and 100.64.0.0/10 exceptions the
+last two failed (-1200, -9802). Without the delegate every one failed (-1202). Tailscale's IPv6 range is not
+verified: Apple documents IPv6 ranges as `NSExceptionDomains` keys from iOS 17, but the simulator's host cannot
+reach its own tailnet IPv6 address, so no connection to one was made. A phone is not checked yet.
 
 ## Not verified yet
 

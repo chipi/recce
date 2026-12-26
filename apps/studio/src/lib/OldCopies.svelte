@@ -12,6 +12,7 @@
   let asking = $state<OldCopies | null>(null);
   let typed = $state('');
   let error = $state('');
+  let unread = $state('');
   let said = $state('');
   let busy = $state(false);
 
@@ -19,10 +20,16 @@
   let asked = 0;
   async function load() {
     const turn = ++asked;
-    const answer = await stuck.oldCopies(catalog.id).catch((): OldCopiesView => ({ items: [] }));
-    if (turn !== asked) return;
-    got = answer;
-    onanswer(answer);
+    try {
+      const answer = await stuck.oldCopies(catalog.id);
+      if (turn !== asked) return;
+      unread = '';
+      got = answer;
+      onanswer(answer);
+    } catch (e) {
+      // The rows stay, and so does the asking that goes with them.
+      if (turn === asked) unread = reason(e);
+    }
   }
   // Asked again with the storage figures, which are asked for while a place is being measured.
   $effect(() => {
@@ -74,6 +81,7 @@
 {/each}
 {#if said}<p class="note" role="status">{said}</p>{/if}
 {#if error && !asking}<p class="err" role="alert">{error}</p>{/if}
+{#if unread}<p class="err" role="alert">The old copies could not be read: {unread}</p>{/if}
 
 {#if asking}
   <dialog {@attach (d: HTMLDialogElement) => d.showModal()} onclose={() => (asking = null)} aria-labelledby="old-copies">

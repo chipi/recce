@@ -60,7 +60,9 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
 The iPhone only trusts the Studio's own certificate on a home network or over Tailscale. With that
 certificate it takes an IP address of the home network, a `.local` name, or a Tailscale address or
 `*.ts.net` name, and refuses any other DNS name and a public IP address; [a certificate of your
-own](#a-certificate-of-your-own) lifts that for its name. The app always refuses plain HTTP
+own](#a-certificate-of-your-own) lifts that for its name. No IPv6 address has been tried on an iPhone, Tailscale's included
+(`fd7a:115c:a1e0::/48`): the page says so, lists such an address after those known to work and never
+recommends it. The app always refuses plain HTTP
 (`--no-tls`), and cannot reach a Studio that listens on this computer only. Phones talk to the Studio, never to the Recce server or its render nodes.
 
 The **Pair a phone** page shows the address to use and marks the others (`GET /pairing/addresses`;

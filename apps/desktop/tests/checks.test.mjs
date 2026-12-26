@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { missingSigning, tooNew, wheelNeeds } from '../scripts/checks.mjs';
+import { missingSigning, packed, tooNew, wheelNeeds } from '../scripts/checks.mjs';
 
 test('a wheel’s oldest macOS is read from its name', () => {
   assert.equal(wheelNeeds('a-1-cp312-cp312-macosx_14_0_arm64.whl'), 14);
@@ -22,4 +23,26 @@ test('signing without its inputs names each one and signs nothing', () => {
   });
   assert.equal(got.status, 2);
   assert.match(got.stderr, /nothing was signed.*RECCE_SIGN_IDENTITY.*RECCE_NOTARY_ISSUER/s);
+});
+
+test('the app’s archive takes its own files and no stray one', () => {
+  for (const file of ['', '/package.json', '/main.mjs', '/preload.cjs', '/lib', '/lib/guard.mjs', '/assets', '/assets/icon.png', '/assets/trayTemplate@2x.png']) {
+    assert.equal(packed(file), true, file);
+  }
+  for (const file of [
+    '/.env', '/AuthKey_X.p8', '/lib/.env', '/lib/key.p8', '/assets/key.p8', '/assets/icon.svg', '/tests', '/scripts/sign.mjs',
+    '/README.md', '/package-lock.json', '/node_modules', '/notes.txt', '/entitlements/electron.plist'
+  ]) {
+    assert.equal(packed(file), false, file);
+  }
+});
+
+test('every module the app imports is one it packs', () => {
+  const root = new URL('..', import.meta.url);
+  for (const file of ['main.mjs', ...readdirSync(new URL('lib/', root)).map((f) => `lib/${f}`)]) {
+    assert.equal(packed(`/${file}`), true, file);
+    for (const [, from] of readFileSync(new URL(file, root), 'utf8').matchAll(/from '([^']+)'/g)) {
+      assert.ok(from.startsWith('.') || from.startsWith('node:') || from === 'electron', `${file} imports ${from}`);
+    }
+  }
 });

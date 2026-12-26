@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { MIN_MACOS, tooNew } from './checks.mjs';
+import { MIN_MACOS, packed as isPacked, tooNew } from './checks.mjs';
 
 const desktop = path.resolve(import.meta.dirname, '..');
 const repo = path.resolve(desktop, '..', '..');
@@ -85,7 +85,7 @@ const [packed] = await packager({
   icon: path.join(desktop, 'assets', 'icon.icns'),
   asar: true,
   prune: true,
-  ignore: [/^\/(tests|scripts|python|entitlements)($|\/)/, /^\/(README\.md|\.gitignore|package-lock\.json)$/],
+  ignore: (file) => !isPacked(file),
   extendInfo: {
     LSMinimumSystemVersion: `${MIN_MACOS}.0`,
     NSDesktopFolderUsageDescription: reads('the Desktop folder'),

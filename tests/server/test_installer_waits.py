@@ -1,7 +1,9 @@
 """An update of a node does not cut off the task it is running."""
 
+import json
 import os
 import signal
+import sys
 import time
 
 import pytest
@@ -42,6 +44,33 @@ def test_the_installer_waits_for_a_running_task(tmp_path):
     assert "a task is running" in ran.stdout
     # While it waited the old install stood and the old pairing was not replaced.
     assert (home / "slept").read_text().split() == ["old-build", "old-build"]
+    assert "agent pair" in (home / "ran").read_text()
+
+
+def test_the_installer_waits_for_a_result_not_yet_sent(tmp_path):
+    """No task runs, but a finished one's result waits for the server."""
+    home, _ = _busy_node(tmp_path)
+    cache, config = tmp_path / "cache", tmp_path / "agent.toml"
+    config.write_text(f'cache = "{cache}"\n')
+    result = cache / "results" / "tsk-9" / "result.json"
+    result.parent.mkdir(parents=True)
+    result.write_text(json.dumps({"task_id": "tsk-9", "made_at": time.time()}))
+    (tmp_path / "bin" / "sleep").write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = 10 ] || exit 0\n'
+        'echo >> "$HOME/naps"\n'
+        f'[ "$(wc -l < "$HOME/naps")" -lt 2 ] || rm "{result}"\n'
+    )
+
+    ran, _ = _install(
+        tmp_path,
+        busy=f'exec "{sys.executable}" -m recon.cli agent busy',
+        extra_env={"RECCE_AGENT_CONFIG": str(config), "RECCE_INSTALL_WAIT_S": "60"},
+    )
+
+    assert ran.returncode == 0, ran.stderr + ran.stdout
+    assert "sending the result of task tsk-9" in ran.stdout
+    assert len((home / "naps").read_text().splitlines()) == 2
     assert "agent pair" in (home / "ran").read_text()
 
 

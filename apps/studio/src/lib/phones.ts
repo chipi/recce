@@ -8,7 +8,8 @@ export const codeAddresses = (p: PairingStart) => p.usable_addresses ?? p.addres
 export const otherAddresses = (r: PhoneReach) => r.addresses.filter((a) => a.url !== r.recommended?.url);
 
 /** While the Studio itself keeps phones out, a good address only works once that is fixed. */
-export const addressMark = (a: PhoneAddress, r: PhoneReach) => (!a.works ? 'Does not work' : r.blockers.length ? 'Works once fixed' : 'Works');
+export const addressMark = (a: PhoneAddress, r: PhoneReach) =>
+  !a.works ? 'Does not work' : a.untried ? 'Not tried on an iPhone yet' : r.blockers.length ? 'Works once fixed' : 'Works';
 
 const SPANS: [string, number][] = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]];
 

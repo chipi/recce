@@ -83,6 +83,7 @@ from recon.service import (
     client_json,
     develop_api,
     downloads,
+    holdings,
     home_files,
     import_api,
     importing,
@@ -1518,7 +1519,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         used_port = phone_port or request.url.port or 80
         found = phone_address.entries(offered_hosts(), used_port, public_entry())
         host_ports = [phone_address.host_port(a.host, p) for a, p in found]
-        usable = [f"{scheme}://{h}" for h, (a, _) in zip(host_ports, found, strict=True) if a.works]
+        usable = [
+            f"{scheme}://{h}"
+            for h, (a, _) in zip(host_ports, found, strict=True)
+            if a.works and not a.untried
+        ]
         return {
             "code": code,
             "expires_in_s": CODE_TTL_S,
@@ -3983,10 +3988,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if quiet.blocked(store.root):
                 return
             for folder in jobs_mod.noted_folders(store.root):
+                # Counted in like a request: a move that starts now waits for this, and one that
+                # has the catalog already is not written under.
+                if quiet.enter(folder.parent, "late-results"):
+                    continue
                 try:
                     _follow_late(Project(folder))
                 except Exception:  # one broken project does not stop the rest
                     log.exception("looking for a late result in %s failed", folder)
+                finally:
+                    quiet.leave(folder.parent, "late-results")
         finally:
             late_look.release()
 
@@ -4533,6 +4544,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if any(same_folder(u["path"].parent, folder) for u in uploads.values()):
                 raise CatalogError("an upload into this catalog is not finished")
 
+    holdings.add_routes(protected, links, catalogs, project_of, owner)
     servers_api.add_routes(
         protected,
         links,

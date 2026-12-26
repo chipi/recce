@@ -28,6 +28,13 @@ _RECORD = "recce/project.json"
 _DATABASE = "recce/catalog.sqlite3"
 _SIDECARS = ("-wal", "-shm", "-journal")
 _LEFT = ("studio.lock", "capture.lock", ".DS_Store")
+# What a photograph has beside its `images` folder, under its own number.
+_MAPS = ("depth", "confidence")
+_CHANGED = "it changed while it was being taken in: left where it is"
+_WITH_MAPS = (
+    "a photograph with depth maps cannot be taken in: it and its maps are left together, so that"
+    " they stay matched"
+)
 
 # (bytes, format, (width, height)), or None for what is not a photograph
 Read = Callable[[Path], "tuple[bytes, str, tuple[int, int]] | None"]
@@ -243,6 +250,25 @@ def _record(path: Path, fmt: str, size: tuple[int, int]) -> dict:
     return record | {"held": importing.NO_CALIBRATION}
 
 
+def _unchanged(path: Path, was: tuple | None, sha: str) -> bool:
+    """Whether the file is still what was read: checked just before it is removed."""
+    try:
+        return was is not None and _signature(path) == was and cs.sha256_file(path) == sha
+    except OSError:
+        return False
+
+
+def _maps_of(image: Path) -> list[Path]:
+    run = image.parent.parent
+    return [p for p in (run / role / f"{image.stem}.png" for role in _MAPS) if p.is_file()]
+
+
+def _named(project: Project, run_id: str, relative: str) -> bool:
+    """Whether a photograph's row says this map is its own."""
+    role = relative.partition("/")[0]
+    return any(p["record"].get(role) == relative for p in project.photos(run_id))
+
+
 class Photographs:
     """One take-in's photographs that have no row. The runs it makes or adds to are ended once,
     by `close`."""
@@ -250,11 +276,15 @@ class Photographs:
     def __init__(self, read: Read, close_run: Callable[[Project, str], None]) -> None:
         self._read, self._close_run = read, close_run
         self._runs: dict[tuple[Path, str], Project] = {}
+        # Why a file was left in the old place, for the take-in's answer.
+        self.why: dict[Path, str] = {}
 
     def take(self, catalog: Path, path: Path, target: Path) -> bool | None:
         """Stores a photograph in the run its folder names, and removes it from the old place.
         True: the project lists it now; False: it is left where it is; None: it is not such a
         file, and is moved as any other."""
+        if target.parent.name in _MAPS:
+            return self._map(catalog, path, target)
         if target.parent.name != "images" or os.path.lexists(target):
             return None
         found = _project_of(catalog, target.parent)
@@ -263,24 +293,54 @@ class Photographs:
         project, run_id = found
         if any(p["record"]["file"] == f"images/{target.name}" for p in project.photos(run_id)):
             return None  # the row's own file is missing: it goes back under its name
+        was = _signature(path)
+        read = self._source(path)
+        if read is None or isinstance(read, str):
+            return None if read is None else self._left(path, read)
+        data, fmt, size, record = read
+        sha = hashlib.sha256(data).hexdigest()
+        held = _held(project, sha)
+        if not _unchanged(path, was, sha):
+            return self._left(path, _CHANGED)
+        if held:
+            path.unlink()
+            return True
+        idx = self._add(project, run_id, target, data, fmt, sha, record, size)
+        if idx is None:
+            return False
+        if not _unchanged(path, was, sha):  # what was stored is cut short
+            project.unstore_photo(run_id, f"{idx:06d}.{fmt}")
+            return self._left(path, _CHANGED)
+        path.unlink()
+        project.log(f"took in {path.name} from {path.parent} into {run_id}")
+        return True
+
+    def _source(self, path: Path) -> tuple[bytes, str, tuple[int, int], dict] | str | None:
+        """The photograph and its record; a reason to leave the file where it is; or None for
+        what is moved as any other."""
+        if _maps_of(path):
+            return _WITH_MAPS
         try:
             photograph = self._read(path)
             if photograph is None:
                 return None
             data, fmt, size = photograph
-            record = _record(path, fmt, size)
+            return data, fmt, size, _record(path, fmt, size)
+        except (decode.DecodeTimeoutError, decode.DecodeCrashError) as exc:
+            return str(exc)  # says nothing about the file: tried again later
         except (limits.LimitError, decode.DecodeError):
             return None
-        sha = hashlib.sha256(data).hexdigest()
-        if _held(project, sha):
-            path.unlink()
-            return True
+        except OSError as exc:
+            return exc.strerror or str(exc)
+
+    def _add(self, project, run_id, target, data, fmt, sha, record, size) -> int | None:
+        """Stores it in the run; its number, or None when the run takes no more."""
         new = run_id not in project.run_ids()
         # A run a take-in made is no capture, open or not.
         ours = new or bool(project.run(run_id)["header"].get("import", {}).get("taken_in"))
         keys = project.photo_keys(run_id)
         if (not ours and run_id in project.open_runs()) or len(keys) >= limits.PHOTOGRAPHS:
-            return False
+            return None
         idx = _index(project, run_id, target, fmt, {k[0] for k in keys})
         if new:
             # "stored" so that a start after a crash only ends the run.
@@ -289,9 +349,19 @@ class Photographs:
         if ours:
             self._runs[project.path, run_id] = project
         self._store(project, run_id, idx, fmt, data, sha, record, size)
-        path.unlink()
-        project.log(f"took in {path.name} from {path.parent} into {run_id}")
-        return True
+        return idx
+
+    def _left(self, path: Path, why: str) -> bool:
+        self.why[path] = why
+        return False
+
+    def _map(self, catalog: Path, path: Path, target: Path) -> bool | None:
+        """A depth or confidence map goes only to the row that names it: under a number that is
+        another photograph's here, it would read as that one's."""
+        found = _project_of(catalog, target.parent.parent / "images")
+        if found is None or _named(*found, f"{target.parent.name}/{target.name}"):
+            return None
+        return self._left(path, _WITH_MAPS)
 
     @staticmethod
     def _store(project, run_id, idx, fmt, data, sha, record, size) -> None:

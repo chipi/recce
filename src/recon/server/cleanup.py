@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 
-from .late import LATE_RESULT_S, STILL_HELD
+from .late import STILL_HELD
 
 log = logging.getLogger("recon.server")
 
@@ -30,11 +30,17 @@ class Cleanup:
     _blob_size: Callable[[str], int | None] | None
     _blob_delete: Callable[[str], None] | None
     _clock: Callable[[], float]
+    _late_since: Callable[[], float]
+    job_member: Callable[[str], str | None]
+    remove_jobs: Callable[..., tuple[int, int, int]]
     # The store's names and their times, set by the app; None: nothing is collected.
     blob_hashes: Callable[[], Iterable[str]] | None = None
     blob_mtime: Callable[[str], float | None] | None = None
     blob_touch: Callable[[str], None] | None = None
     _collected_at = 0.0
+    # When the wall clock was last seen to have jumped forward (`_note_jump`), by that clock.
+    _jumped_at = 0.0
+    _note_jump: Callable[[float], None]
 
     def _named(self, where: str = "1", args: tuple = ()) -> set[str]:
         """The blobs the tasks and jobs matching `where` (of `member_id` and `job_id`) name."""
@@ -58,45 +64,14 @@ class Cleanup:
             found.update(v for v in outputs.values() if isinstance(v, str))
         return found
 
-    def delete_job(self, job_id: str) -> int | None:
+    def delete_job(self, job_id: str, by: str | None = None) -> int | None:
         """End the job and release what only it used; the bytes its member no longer holds. None
-        for no such job."""
-        with self._lock, self._db:
-            job = self._db.execute(
-                "SELECT member_id FROM jobs WHERE job_id=?", (job_id,)
-            ).fetchone()
-            if job is None:
+        for no such job. `by`: the member who asked, else its own."""
+        with self._lock:
+            member = self.job_member(job_id)
+            if member is None:
                 return None
-            member = job["member_id"]
-            mine = self._named("job_id=?", (job_id,))
-            self.cancel_job(job_id)
-            release = mine - self._named("member_id=? AND job_id!=?", (member, job_id))
-            freed = 0
-            for sha in release:
-                row = self._db.execute(
-                    "SELECT bytes FROM blob_grants WHERE member_id=? AND sha256=?", (member, sha)
-                ).fetchone()
-                if row is None:
-                    continue
-                freed += row["bytes"] or 0
-                self._db.execute(
-                    "DELETE FROM blob_grants WHERE member_id=? AND sha256=?", (member, sha)
-                )
-            self._db.execute(
-                "UPDATE members SET stored_bytes=MAX(COALESCE(stored_bytes, 0)-?, 0)"
-                " WHERE member_id=?",
-                (freed, member),
-            )
-            # The task rows stay, emptied, as a removed member's do: a node still at one is told
-            # it was cancelled.
-            self._db.execute(
-                "UPDATE tasks SET state='cancelled', lease_expires=NULL, inputs='{}', params='{}',"
-                " outputs=NULL, sizes=NULL, error=NULL, cache_key=NULL, produced_by=NULL"
-                " WHERE job_id=?",
-                (job_id,),
-            )
-            self._db.execute("DELETE FROM jobs WHERE job_id=?", (job_id,))
-        log.info("job %s deleted: %d bytes released", job_id, freed)
+            freed = self.remove_jobs(member, [job_id], by or member)[2]
         self.collect_garbage()
         return freed
 
@@ -129,7 +104,8 @@ class Cleanup:
                 continue
             made = self.blob_mtime(row["sha256"])
             if made is not None:
-                held = (row["sha256"], made, row["bytes"] or 0)
+                # A time from before a jump of the clock says nothing: its age counts from the jump.
+                held = (row["sha256"], max(made, self._jumped_at), row["bytes"] or 0)
                 unnamed.setdefault(row["member_id"], []).append(held)
         for member, blobs in unnamed.items():
             if now - max(made for _, made, _ in blobs) < UPLOAD_ACTIVE_S:
@@ -159,13 +135,14 @@ class Cleanup:
         count = 0
         with self._lock:
             self._collected_at = now
+            self._note_jump(self._clock())
             named = self._named()
             named.update(
                 r["sha256"]
                 for r in self._db.execute(
                     "SELECT n.sha256 FROM node_uploads n JOIN tasks t ON t.task_id = n.task_id"  # noqa: S608
                     f" WHERE {STILL_HELD}",
-                    (self._clock() - LATE_RESULT_S,),
+                    (self._late_since(),),
                 )
             )
             with self._db:

@@ -16,6 +16,7 @@ import {
   resolveHome,
   resolveRuntime,
   stopChild,
+  whileHeld,
   waitUntilReady
 } from '../lib/service.mjs';
 
@@ -64,7 +65,7 @@ test('the packaged app runs the bundled Python, isolated and writing nothing int
 test('a Studio that holds the home is recognised in the service’s own words', () => {
   const line = 'recon studio: another Studio (process 41, port 8710) is using /h; a second Studio needs its own --home';
   assert.deepEqual(alreadyRunning(['noise', line]), { pid: 41, port: 8710 });
-  assert.match(alreadyRunningMessage({ pid: 41, port: 8710 }), /process 41, port 8710.*Stop it.*kill 41/s);
+  assert.match(alreadyRunningMessage({ pid: 41, port: 8710 }), /process 41, port 8710.*just closed Recce Studio.*kill 41/s);
   const unnamed = alreadyRunning(['recon studio: another Studio (another process) is using /h; x']);
   assert.deepEqual(unnamed, { pid: null, port: null });
   assert.doesNotMatch(alreadyRunningMessage(unnamed), /kill|null/);
@@ -193,4 +194,32 @@ test('the Python child ends when the pipe to its parent closes', { skip: !exists
   const [exit] = await ended;
   clearTimeout(timer);
   assert.equal(exit, 7);
+});
+
+test('the packaged app’s service takes no PATH and no library from whoever started the app', () => {
+  const env = childEnv({ PATH: '/planted', DYLD_INSERT_LIBRARIES: '/x.dylib', HOME: '/u' }, { packaged: true, platform: 'darwin' });
+  assert.equal(env.PATH, '/usr/bin:/bin:/usr/sbin:/sbin');
+  assert.equal(env.DYLD_INSERT_LIBRARIES, undefined);
+  assert.equal(env.HOME, '/u');
+  assert.equal(childEnv({ PATH: '/mine' }).PATH, '/mine');
+});
+
+const held = () => Object.assign(new Error('held'), { holder: { pid: 1 } });
+
+test('a held home is tried again until its holder has gone', async () => {
+  let tries = 0;
+  assert.equal(await whileHeld(async () => (++tries < 4 ? Promise.reject(held()) : 'up'), clock()), 'up');
+  assert.equal(tries, 4);
+});
+
+test('a holder that stays is said after about 25 s', async () => {
+  const time = clock();
+  await assert.rejects(whileHeld(async () => Promise.reject(held()), time), /held/);
+  assert.equal(time.now(), 25_000);
+});
+
+test('another failure, and a quit, are not waited for', async () => {
+  let tries = 0;
+  await assert.rejects(whileHeld(async () => Promise.reject(new Error(`no ${++tries}`)), clock()), /no 1/);
+  await assert.rejects(whileHeld(async () => Promise.reject(held()), { ...clock(), stop: () => true }), /held/);
 });

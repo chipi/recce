@@ -1,6 +1,7 @@
 """A certificate of the person's own, and a port of its own for phones."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import socket
@@ -20,9 +21,11 @@ from fastapi.testclient import TestClient
 from svc_helpers import AUTH, TOKEN, make_app
 
 from recon.service import __main__ as cli
+from recon.service import own_cert
 from recon.service.own_cert import OwnCertificate, OwnCertificateError, covers, parse_public_name
 from recon.service.pairing import parse_pair_url
 from recon.service.serving import HttpsListener
+from recon.service.tls import spki_pin
 
 API = "/api/v1"
 ANY = "0.0.0.0"  # noqa: S104
@@ -422,3 +425,53 @@ def test_two_ports_loopback_plain_and_the_network_one_tls(authority, tmp_path, m
     assert not (home / "tls").exists()
     assert f"Phones use https://{NAME}:{network_port}" in capsys.readouterr().err
     assert json.loads((home / "lock").read_text())
+
+
+def _renewed_while_read(authority, monkeypatch, key_path):
+    """Another key's pair lands after the files were read and before anything else is done."""
+    real = own_cert._read
+    done = []
+
+    def read(path, what):
+        data = real(path, what)
+        if path == key_path and not done:
+            done.append(True)
+            authority.issue()
+        return data
+
+    monkeypatch.setattr(own_cert, "_read", read)
+
+
+def test_a_renewal_that_lands_while_the_files_are_read_is_never_served(authority, monkeypatch):
+    cert_path, key_path, key = authority.issue()
+    own = OwnCertificate(cert_path, key_path, NAME, 443)
+    authority.issue(key=key)  # the same key: a renewal the Studio takes
+    _renewed_while_read(authority, monkeypatch, key_path)
+    own.refresh()
+    assert phone_pin(key) == own.pin
+    assert served_pin(own._context) == own.pin
+    [said, *_] = own.warnings()
+    assert "another key" in said and served_pin(own._context) == own.pin
+
+
+def test_a_start_during_such_a_renewal_serves_no_key_it_does_not_name(authority, monkeypatch):
+    cert_path, key_path, _ = authority.issue()
+    _renewed_while_read(authority, monkeypatch, key_path)
+    _refused(cert_path, key_path, "changed while")
+
+
+def served_pin(context: ssl.SSLContext) -> str:
+    client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client.check_hostname, client.verify_mode = False, ssl.CERT_NONE
+    to_client, to_server = ssl.MemoryBIO(), ssl.MemoryBIO()
+    from_client, from_server = ssl.MemoryBIO(), ssl.MemoryBIO()
+    server = context.wrap_bio(to_server, from_server, server_side=True)
+    peer = client.wrap_bio(to_client, from_client)
+    for _ in range(10):
+        for side in (peer, server):
+            with contextlib.suppress(ssl.SSLWantReadError):
+                side.do_handshake()
+        to_server.write(from_client.read())
+        to_client.write(from_server.read())
+    leaf = x509.load_der_x509_certificate(peer.getpeercert(binary_form=True))
+    return spki_pin(leaf.public_key())

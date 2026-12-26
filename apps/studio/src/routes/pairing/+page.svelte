@@ -41,6 +41,11 @@
       busy = false;
     }
   }
+  function drop() {
+    clearInterval(timer);
+    pairing = null;
+    left = 0;
+  }
   onDestroy(() => {
     destroyed = true;
     clearInterval(timer);
@@ -75,7 +80,7 @@
           {#if left > 0}<span class="dim">Expires in <span class="mono">{mmss(left)}</span></span>{:else}<span class="err">The code expired. Start again.</span>{/if}
         </div>
         <span class="label">Studio addresses</span>
-        {#if !codeAddresses(pairing).length}<p class="note">No address an iPhone can use: <a href="#addresses">see why</a>.</p>{/if}
+        {#if !codeAddresses(pairing).length}<p class="note">No address known to work on an iPhone: <a href="#addresses">see why</a>.</p>{/if}
         <ul class="addr">
           {#each codeAddresses(pairing) as a (a)}
             <li data-copyscope>
@@ -101,7 +106,7 @@
     {#if error}<p class="err" role="alert">Pairing did not start: {error}</p>{/if}
   </div>
 
-  <PhoneAddresses />
+  <PhoneAddresses onswitched={drop} />
 
   <PairedPhones waiting={left > 0} />
 </section>
