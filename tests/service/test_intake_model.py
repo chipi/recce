@@ -352,7 +352,9 @@ class World:
     def intact(self) -> dict[str, list[Path]]:
         found: dict[str, list[Path]] = {}
         for path in (self.root / "projects").rglob("*"):
-            if path.is_file() and not path.name.endswith((".sqlite3", ".json")):
+            # ".datasheet.json.3d26d278.tmp" is a bookkeeping file while it is being written
+            written = path.name.startswith(".") and path.name.endswith(".tmp")
+            if path.is_file() and not written and not path.name.endswith((".sqlite3", ".json")):
                 found.setdefault(digest(path.read_bytes()), []).append(path)
         return found
 
