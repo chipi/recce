@@ -27,6 +27,7 @@ def test_project_folder_follows_rc03(client, tmp_path):
             "latest_photo": None,
             "tags": [],
             "archived": False,
+            "protected": False,
             "updated_at": listed[0]["updated_at"],
             "has_full_pass": False,
             "placed_share": None,

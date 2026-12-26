@@ -414,11 +414,11 @@ def test_what_a_killed_studio_left_is_removed_and_nothing_of_a_live_one(
     studio, tmp_path, monkeypatch
 ):
     client, app = studio
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    staging = tmp_path / "home" / "phone-staging"
     gone = subprocess.Popen([sys.executable, "-c", ""])
     gone.wait()
-    dead = tmp_path / f"recce-phone-{gone.pid}-x"
-    alive = tmp_path / f"recce-phone-{os.getpid()}-x"
+    dead = staging / f"recce-phone-{gone.pid}-x"
+    alive = staging / f"recce-phone-{os.getpid()}-x"
     dead.mkdir()
     alive.mkdir()
     phone_copies._sweep_staging()
@@ -552,15 +552,15 @@ def test_a_pass_at_the_phones_poses_goes_out_of_date(studio):
 
 
 def test_the_staging_folder_is_never_pythons_own_temporary_folder(tmp_path, monkeypatch):
-    """On Linux no TMPDIR is set: asking Python for its folder would set it for the process, and
-    the Studio keeps that one on the open catalog's disk."""
+    """Asking Python for its folder would set it for the process, and the Studio keeps that one on
+    the open catalog's disk. Copies are made under the Studio's home, or else the data folder."""
     import tempfile
 
-    for name in ("TMPDIR", "TEMP", "TMP"):
-        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tempfile, "tempdir", None)
-    assert phone_copies._staging_base() == "/tmp"  # noqa: S108
+    monkeypatch.setattr(phone_copies, "_staging", None)
+    assert phone_copies._staging_base() == tmp_path / "data" / "phone-staging"
     phone_copies._sweep_staging()
     assert tempfile.tempdir is None
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "catalog" / ".uploads" / "tmp"))
-    assert phone_copies._staging_base() == "/tmp"  # noqa: S108
+    monkeypatch.setattr(phone_copies, "_staging", tmp_path / "home" / "phone-staging")
+    assert phone_copies._staging_base() == tmp_path / "home" / "phone-staging"

@@ -6,8 +6,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   LogTail,
+  alreadyRunning,
+  alreadyRunningMessage,
   buildArgs,
   childEnv,
+  lastSaid,
   listeningLine,
   mayRestart,
   resolveHome,
@@ -35,6 +38,39 @@ test('the service is started on loopback, without a browser and with no token in
     '--home', '/h', '--ui', '/r/apps/studio/build', '--no-open'
   ]);
   assert.ok(!args.includes('--token'));
+});
+
+test('switched on, phones are served by the same command as recon studio on the network', () => {
+  const args = buildArgs({ runtime: resolveRuntime({ repoRoot: '/r' }), home: '/h', port: 5000, network: true });
+  assert.equal(args[args.indexOf('--host') + 1], '0.0.0.0');
+  assert.ok(!args.includes('--no-tls'));
+});
+
+test('the packaged app runs the bundled Python, isolated and writing nothing into itself', () => {
+  const runtime = resolveRuntime({ packaged: true, resources: '/A.app/Contents/Resources', userHome: '/u/x' });
+  assert.equal(runtime.python, '/A.app/Contents/Resources/engine/bin/python3');
+  assert.equal(runtime.ui, '/A.app/Contents/Resources/studio-ui');
+  assert.equal(runtime.cwd, '/u/x');
+  const args = buildArgs({ runtime, home: '/h', port: 5000 });
+  assert.deepEqual(args.slice(0, 5), ['-I', '-B', '-u', '/A.app/Contents/Resources/launcher/supervised.py', 'studio']);
+  const env = childEnv({}, { packaged: true });
+  assert.equal(env.PYTHONDONTWRITEBYTECODE, '1');
+  assert.equal(env.PYTHONNOUSERSITE, '1');
+});
+
+test('a Studio that holds the home is recognised in the service’s own words', () => {
+  const line = 'recon studio: another Studio (process 41, port 8710) is using /h; a second Studio needs its own --home';
+  assert.deepEqual(alreadyRunning(['noise', line]), { pid: 41, port: 8710 });
+  assert.match(alreadyRunningMessage({ pid: 41, port: 8710 }), /process 41, port 8710.*Stop it.*kill 41/s);
+  const unnamed = alreadyRunning(['recon studio: another Studio (another process) is using /h; x']);
+  assert.deepEqual(unnamed, { pid: null, port: null });
+  assert.doesNotMatch(alreadyRunningMessage(unnamed), /kill|null/);
+  assert.equal(alreadyRunning(['recon studio: no network address to serve HTTPS on']), null);
+});
+
+test('the service’s reason is its last line that is not a warning', () => {
+  assert.equal(lastSaid(['recon studio: no network address to serve HTTPS on', 'recon studio: warning: x']), 'no network address to serve HTTPS on');
+  assert.equal(lastSaid(['Traceback']), undefined);
 });
 
 test('Windows finds the venv interpreter where Windows puts it', () => {

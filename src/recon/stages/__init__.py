@@ -242,7 +242,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "10",
+            "11",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),

@@ -1,10 +1,10 @@
-# Recce Studio, desktop shell
+# Recce Studio, desktop app
 
-An Electron shell around the Studio's service, in development mode: it runs from a checkout and is
-not packaged. The design is
-[RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md).
+An Electron shell around the Studio's service. The design and its decisions are in
+[RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md). The first build serves Apple silicon
+Macs on macOS 15 or newer.
 
-## Run
+## Run from a checkout
 
 ```sh
 make setup                      # at the repository root: the .venv the shell starts
@@ -27,27 +27,84 @@ HOME=<scratch>/home RECCE_PROJECTS_DIR=<scratch>/projects RECCE_DESKTOP_HOME=<sc
 | `RECCE_STUDIO_HOME`, `RECCE_PROJECTS_DIR`, `RECCE_STUDIO_TOKEN` | As for `recon studio` |
 
 `npm test` runs the tests of the pure parts with `node --test`; no Electron is needed for them.
+`make ui` and CI's first job run them.
+
+## Build the app
+
+```sh
+cd apps/studio && npm run build
+cd ../desktop && npm ci && npm run package
+```
+
+`npm run package` writes `dist/desktop/Recce Studio.app` (about 1 GB) with its own Python, made the
+way `make dist` makes a render node's. It needs `uv`, `make setup` and the network at the first
+build. `--ui <folder>` takes the built pages from elsewhere and `--out <folder>` builds elsewhere.
+
+The build is signed ad hoc. It runs on the Mac that built it; Gatekeeper refuses it on another.
+
+## Sign and notarise
+
+This needs a Developer ID Application certificate in the keychain and an App Store Connect API key.
+It has not run: no certificate exists yet.
+
+```sh
+RECCE_SIGN_IDENTITY="Developer ID Application: ..." \
+RECCE_NOTARY_KEY=<path to the .p8> RECCE_NOTARY_KEY_ID=<id> RECCE_NOTARY_ISSUER=<id> \
+npm run sign
+```
+
+Without one of the four it names what is missing and signs nothing. It ends with
+`dist/desktop/Recce Studio-arm64.zip`.
 
 ## What it does
 
 - Starts the service on a free loopback port, the same one as last time when it is free.
-- Shows an error window with the service's last lines when it does not come up, such as when
-  another Studio holds the home.
+- Shows an error window with the service's last lines when it does not come up. When a Studio
+  already runs on the same home, the window says so, names its process and port and how to stop it.
 - Signs the window in: the page holds a placeholder, and the main process puts the token on the
   wire.
 - Locks navigation to the Studio; web links go to the system browser.
 - Keeps running in the menu bar when the window closes; shows a running pass there and raises a
   notice when one ends.
+- Asks before quitting while a move between disks, an import, an upload being taken in or the
+  sending of a full pass runs.
 - Restarts a crashed service up to three times in five minutes.
 - Stops the service on quit. If the shell is killed, the service sees its pipe close and stops.
 
-`window.recceDesktop` offers `chooseFolder()`, `notify(title, body)` and `revealPath(path)`. The
-Studio's pages do not call them yet.
+## Settings
+
+`desktop.json` in the Studio's home:
+
+| Key | Does |
+|---|---|
+| `phones` | `true` lets the iPhone app reach the Studio. Off unless switched on |
+| `updateFeed` | An `https` address of an update feed; the packaged app looks for updates only when it is set |
+
+## The page's bridge
+
+`window.recceDesktop` offers, to the Studio's own page only:
+
+| Call | Answers |
+|---|---|
+| `chooseFolder()` | The folder's path, or `null` |
+| `notify(title, body)` | Nothing |
+| `revealPath(path)` | `true` when the path exists and is shown in Finder |
+| `phones()` | `{on, listening, problem}` |
+| `phones(true)`, `phones(false)` | The same, after the change |
+
+`on` is the choice kept; `listening` is whether the service is on the network now; `problem` says
+why they differ or why a change was not made, else `null`. A change restarts the service, which
+takes a few seconds and ends the page's open requests, the event stream among them. It is refused
+while work runs. On, the service listens as `recon studio --host 0.0.0.0` does: TLS with the pin on
+the network addresses, plain HTTP on loopback for the window. The system's firewall may ask to
+accept incoming connections.
+
+The Studio's pages do not call the bridge yet.
 
 ## What it does not do
 
-- No packaging, signing or updates.
-- No attaching to a `recon studio` that already holds the home.
-- No phones: the service listens on loopback only.
-- No question before quitting while an import, upload or move runs.
+- No disk image, and no signed or notarised build yet.
+- No update feed exists.
+- The quit question misses files a phone is still sending, imports in a catalog that is not open,
+  and exports, archive imports and checks of stored files: no route tells them.
 - Nothing for Windows: `recon` does not start there yet.

@@ -27,10 +27,18 @@ jobs:
         with:
           node-version: "26"
           cache: npm
-          cache-dependency-path: apps/studio/package-lock.json
+          cache-dependency-path: |
+            apps/studio/package-lock.json
+            apps/desktop/package-lock.json
 
       - name: Setup
         run: make setup
+
+      # The desktop app's tests run without Electron: its binary is not fetched.
+      - name: Desktop app packages
+        run: npm --prefix apps/desktop ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
       - name: Lint
         run: make lint

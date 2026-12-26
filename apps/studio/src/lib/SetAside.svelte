@@ -4,11 +4,12 @@
   import { formatBytes } from './catalogs.ts';
   import { plain } from './errors.ts';
   import { setAsideText } from './importing.ts';
+  import { PROTECTED_HINT } from './projects.ts';
   import Icon from './Icon.svelte';
   import FileX from 'phosphor-svelte/lib/FileXIcon';
   import Retry from 'phosphor-svelte/lib/ArrowCounterClockwiseIcon';
 
-  let { projectId, changed }: { projectId: string; changed: unknown } = $props();
+  let { projectId, changed, locked = false }: { projectId: string; changed: unknown; locked?: boolean } = $props();
   let view = $state<SetAsideView | null>(null);
   let error = $state('');
   let asking = $state<number | null>(null);
@@ -45,6 +46,7 @@
   <section class="aside">
     <details>
       <summary><Icon of={FileX} />{setAsideText(view)}</summary>
+      {#if locked}<p class="faint">{PROTECTED_HINT}</p>{/if}
       <ul>
         {#each view.items as f (f.id)}
           <li>
@@ -58,7 +60,7 @@
             {#if asking === f.id}
               <button type="button" class="btn small danger" disabled={busy} onclick={(e) => e.detail < 2 && act(() => api.deleteSetAside(projectId, f.id))}>Delete for good</button>
             {:else}
-              <button type="button" class="btn small" onclick={() => (asking = f.id)}>Delete…</button>
+              <button type="button" class="btn small" disabled={locked} title={locked ? PROTECTED_HINT : undefined} onclick={() => (asking = f.id)}>Delete…</button>
             {/if}
           </li>
         {/each}

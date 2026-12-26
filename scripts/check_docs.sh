@@ -8,7 +8,9 @@ pass() { echo "PASS  $1"; }
 skip() { echo "SKIP  $1"; }
 bad()  { echo "FAIL  $1"; sed 's/^/        /' <<<"$2"; fail=1; }
 
-mapfile -t MD < <(find docs -name '*.md' -not -path 'docs/.*' | sort; [ -f README.md ] && echo README.md)
+# No mapfile: macOS ships bash 3.2.
+MD=()
+while IFS= read -r f; do MD+=("$f"); done < <(find docs -name '*.md' -not -path 'docs/.*' | sort; [ -f README.md ] && echo README.md)
 
 # (1) relative markdown links resolve
 out=""

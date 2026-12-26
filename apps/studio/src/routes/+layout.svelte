@@ -251,7 +251,7 @@
             {:else if auth.refused}
               <p class="note err" role="alert">The Studio did not accept this sign-in.</p>
             {/if}
-            <p class="note">Paste the Studio token it printed when it started. A Studio started with <code>--login-links</code> is opened with its link instead.</p>
+            <p class="note">A Studio with sign-in links is opened with its link: <code>recon studio --login-link</code> on its computer makes one. Else paste the token it printed when it started.</p>
             <label class="field">Studio token
               <!-- svelte-ignore a11y_autofocus -->
               <input class="input mono" type="password" bind:value={draft} autofocus />

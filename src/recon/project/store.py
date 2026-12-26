@@ -175,6 +175,13 @@ def write_original(path: Path, data: bytes) -> None:
     flush(path)
 
 
+PROTECTED = "Protected: switch protection off first"
+
+
+class ProtectedError(ProjectError):
+    """The project is protected: what would lose its data by one action is refused."""
+
+
 class CopyMismatchError(Exception):
     """A copy read back from disk is not what was written; it has been removed."""
 
@@ -293,6 +300,8 @@ class Project:
         # project without deleting it.
         self.tags: list[str] = list(meta.get("tags") or [])
         self.archived: bool = bool(meta.get("archived", False))
+        # The owner's switch against losing it by one action (owner, 2026-12-26).
+        self.protected: bool = bool(meta.get("protected", False))
         self.workflow: dict = workflow_ref(meta.get("workflow"))
         self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
         self.layout = layout.of_project(path, self.id)
@@ -384,6 +393,7 @@ class Project:
             "latest_photo": self.latest_photo(),
             "tags": self.tags,
             "archived": self.archived,
+            "protected": self.protected,
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
             "placed_share": self.placed_share(),
@@ -445,32 +455,40 @@ class Project:
         tags: list[str] | None = None,
         archived: bool | None = None,
         workflow: dict | None = None,
+        protected: bool | None = None,
     ) -> None:
-        """Rename, retag, archive or reopen; written whole, so a reader never sees half."""
-        path = self.recce_dir / "project.json"
-        meta = json.loads(path.read_text())
-        if name is not None:
-            name = name.strip()
-            if not name or len(name) > limits.PROJECT_NAME_CHARS:
-                raise ProjectError(f"name must be 1 to {limits.PROJECT_NAME_CHARS} characters")
-            meta["name"] = self.name = name
-        if tags is not None:
-            # One tag whatever its case: the first spelling given is kept.
-            seen: dict[str, str] = {}
-            for t in (t.strip() for t in tags):
-                if t:
-                    seen.setdefault(t.lower(), t)
-            clean = sorted(seen.values(), key=str.lower)
-            if any(len(t) > 40 for t in clean) or len(clean) > 30:
-                raise ProjectError("tags: at most 30, each at most 40 characters")
-            meta["tags"] = self.tags = clean
-        if archived is not None:
-            meta["archived"] = self.archived = archived
-        if workflow is not None:
-            meta["workflow"] = self.workflow = workflow_ref(workflow)
-            self.log(f"workflow: {workflow['id']} version {workflow['version']}")
-        atomic_write(path, json.dumps(meta, indent=2).encode())
-        self.log(f"catalog: name={self.name!r} tags={self.tags} archived={self.archived}")
+        """Rename, retag, archive, reopen or protect; written whole, so a reader never sees half."""
+        # The picture's writes share the file: neither may undo the other.
+        with _picture_lock:
+            path = self.recce_dir / "project.json"
+            meta = json.loads(path.read_text())
+            if name is not None:
+                name = name.strip()
+                if not name or len(name) > limits.PROJECT_NAME_CHARS:
+                    raise ProjectError(f"name must be 1 to {limits.PROJECT_NAME_CHARS} characters")
+                meta["name"] = self.name = name
+            if tags is not None:
+                # One tag whatever its case: the first spelling given is kept.
+                seen: dict[str, str] = {}
+                for t in (t.strip() for t in tags):
+                    if t:
+                        seen.setdefault(t.lower(), t)
+                clean = sorted(seen.values(), key=str.lower)
+                if any(len(t) > 40 for t in clean) or len(clean) > 30:
+                    raise ProjectError("tags: at most 30, each at most 40 characters")
+                meta["tags"] = self.tags = clean
+            if archived is not None:
+                meta["archived"] = self.archived = archived
+            if workflow is not None:
+                meta["workflow"] = self.workflow = workflow_ref(workflow)
+                self.log(f"workflow: {workflow['id']} version {workflow['version']}")
+            if protected is not None:
+                meta["protected"] = self.protected = protected
+            atomic_write(path, json.dumps(meta, indent=2).encode())
+        self.log(
+            f"catalog: name={self.name!r} tags={self.tags} archived={self.archived}"
+            f" protected={self.protected}"
+        )
 
     def latest_photo(self) -> dict | None:
         with self.db() as conn:
@@ -1118,6 +1136,8 @@ class ProjectStore:
         """Moves a project to `.trash` under the projects folder (list() skips it): deleted from
         the Studio, recoverable by hand until the folder is emptied."""
         project = self.get(project_id)
+        if project.protected:
+            raise ProtectedError(PROTECTED)
         trash = self.root / ".trash"
         trash.mkdir(exist_ok=True)
         target = trash / f"{project.path.name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"

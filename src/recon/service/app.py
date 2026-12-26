@@ -64,7 +64,14 @@ from recon.project import (
 )
 from recon.project.layout import LocationError
 from recon.project.moves import flush_to_drive
-from recon.project.store import CopyMismatchError, DamagedProjectError, atomic_write, flush
+from recon.project.store import (
+    PROTECTED,
+    CopyMismatchError,
+    DamagedProjectError,
+    ProtectedError,
+    atomic_write,
+    flush,
+)
 from recon.safe import UnsafeNameError, errors_without_input, safe_name
 from recon.server import addresses
 from recon.service import (
@@ -372,6 +379,10 @@ def _extras(repaired: int, not_supported: list[dict]) -> dict:
         out["not_supported"] = not_supported[:MAX_LISTED]
         out["not_supported_count"] = len(not_supported)
     return out
+
+
+# Beside a share's link when its address is not one of the internet's (owner, 2026-12-26).
+NETWORK_ONLY = "Opens only on your network or Tailscale"
 
 
 def _deleted(project: Project) -> set[str]:
@@ -1564,13 +1575,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         tags: list[str] | None = None
         archived: bool | None = None
         workflow: WorkflowRef | None = None
+        protected: bool | None = None
 
     @protected.patch("/projects/{project_id}", dependencies=owner)
     def project_edit(project_id: str, body: ProjectEdit) -> dict:
         project = project_of(project_id)
         chosen = _chosen(workflows, body.workflow)
         try:
-            project.update_meta(body.name, body.tags, body.archived, chosen)
+            project.update_meta(body.name, body.tags, body.archived, chosen, body.protected)
         except ProjectError as exc:
             raise HTTPException(422, str(exc)) from exc
         return _described(workflows, project.summary())
@@ -1589,6 +1601,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.delete("/projects/{project_id}", dependencies=owner)
     def project_delete(project_id: str, confirm: str = "") -> dict:
         project = project_of(project_id)
+        if project.protected:
+            raise HTTPException(409, PROTECTED)
         if confirm != project.name:
             raise HTTPException(409, "confirm with the project's exact name")
         if project.running_job():
@@ -1610,7 +1624,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 rt.shutdown()
             # Nothing looks at a deleted project: its lapsed jobs are cancelled now.
             cancel_lapsed_jobs(project)
-            moved = ProjectStore(project.path.parent).remove(project.id)
+            try:
+                moved = ProjectStore(project.path.parent).remove(project.id)
+            except ProtectedError as exc:  # switched on while this was under way
+                raise HTTPException(409, str(exc)) from exc
         return {"deleted": project.id, "kept_in": str(moved)}
 
     # Scale markers to print (recon.markers): each sheet a fresh pair of IDs, so sheets in one
@@ -3447,6 +3464,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.delete("/projects/{project_id}/set-aside/{item}", dependencies=owner)
     def set_aside_delete(project_id: str, item: int) -> dict:
         project = project_of(project_id)
+        if project.protected:
+            raise HTTPException(409, PROTECTED)
         row = aside_row(project, item)
         pending.forget_set_aside(project, row, delete_file=True)
         project.log(f"deleted {row['name']}, which could not be read")
@@ -4145,6 +4164,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.log(f"deleted job {job['job_id']} from the server")
         return freed if isinstance(freed, int) else 0
 
+    def _who_opens(url: str, judged: str | None = None) -> dict:
+        """Who can follow a share link: the server's word, else the link's own address."""
+        reach = judged if judged in addresses.WORDS else addresses.reach(url)
+        words = NETWORK_ONLY if reach == "network" else addresses.WORDS[reach]
+        return {"reach": reach, "reach_words": words}
+
     def share_link(server: str | None) -> dict | None:
         """The link to the server a share records; a share from before that is the default's."""
         if not server:
@@ -4176,7 +4201,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         for x in shares:
             x["views"] = views.get(x["share_id"]) if used[x["share_id"]] else None
             # Who can follow the link, judged from its address as the server judges its own.
-            x["reach_words"] = addresses.WORDS[addresses.reach(x["url"])]
+            x |= _who_opens(x["url"])
         return shares
 
     @protected.delete("/projects/{project_id}/shares/{share_id}", dependencies=owner)
@@ -4268,8 +4293,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         share_id = answer.get("share_id") or new_id("shr")
         project.add_share(share_id, url, body.kind, rec.name, server[0], answer.get("expires_at"))
         project.log(f"published a share of {rec.name}")
-        # Who can open it, as the server judges its own address; an older server says nothing.
-        said = {k: answer[k] for k in ("reach", "reach_words") if isinstance(answer.get(k), str)}
+        # Who can open it, as the server judges its own address; else judged from the link.
+        said = _who_opens(url, answer.get("reach"))
         return {"url": url, "share_id": answer.get("share_id"), **said}
 
     @api.get(
@@ -4601,7 +4626,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
-    phone_copies.add_routes(protected, project_of, runtime)
+    phone_copies.add_routes(protected, project_of, runtime, catalogs.home / "phone-staging")
     setup_api.add_routes(
         protected,
         catalogs,

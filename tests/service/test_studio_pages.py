@@ -21,7 +21,7 @@ def test_project_detail_and_library_rows(client, project, run):
     assert set(d) == {
         "id", "name", "created_at", "photo_count", "latest_photo", "runs", "history",
         "tags", "archived", "updated_at", "has_full_pass", "thumbnail", "workflow",
-        "rejected", "preview_stale", "picture_pinned", "scale", "placed_share",
+        "rejected", "preview_stale", "picture_pinned", "scale", "placed_share", "protected",
     }  # fmt: skip
     assert d["photo_count"] == 2 and d["latest_photo"] == {"run_id": run, "photo_id": "000002.png"}
     assert d["runs"][0]["run_id"] == run and d["runs"][0]["device"] == "test"
@@ -129,7 +129,7 @@ def test_shares_list_and_revoke(tmp_path):
         listed = c.get(f"{API}/projects/{pid}/shares").json()
         assert set(listed[0]) == {
             "share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server",
-            "expires_at", "expired", "views", "reach_words",
+            "expires_at", "expired", "views", "reach", "reach_words",
         }  # fmt: skip
         assert listed[0]["reach_words"]
         assert listed[0]["url"] == shared["url"] and listed[0]["revoked_at"] is None

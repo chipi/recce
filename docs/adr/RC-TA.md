@@ -29,14 +29,14 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken; sends photographs taken elsewhere from the photo library or Files | `apps/ios/` | Built. Pairs by the Studio's QR code, pinning its certificate, or by a typed address and code; [what it sends in the background](#the-phones-sending) |
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
-| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
+| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app signed ad hoc; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)) |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets, the task's earlier attempts, members' file rules and [each node's measured speed](#which-node-runs-a-task), not cost; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 
 Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
-imports it), the recipe loader, the Electron shell, the
+imports it), the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
 
 **Deployments** (RC-04 §3.1). The laptop alone runs the Studio engine, a Recce server and an
@@ -109,20 +109,20 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /health` | | `{"ok": true, "version": "...", "api": 1, "min_app_api": 1}`: `api` goes up when an answer a phone reads changes shape; `min_app_api` is the oldest app this Studio serves. A phone's routes take an optional `X-Recce-App-Api` header and answer `426` to one below it. `POST /pair` answers the same two fields |
-| `POST /login` | `{"code": "..."}` | Only where the Studio runs with `--login-links`: `{"token": "..."}`, the Studio's token, for the one-time code of a [login link](#signing-a-browser-in); `403` for a code that is used, expired or unknown, and from another computer unless the Studio was started for the network |
+| `POST /login` | `{"code": "..."}` | Only where the Studio serves [sign-in links](#signing-a-browser-in): `{"token": "..."}`, the Studio's token, for the one-time code of a sign-in link; `403` for a code that is used, expired or unknown, and from another computer unless the Studio was started for the network |
 | `POST /downloads` | `{"path": "/projects/{id}/export?results=true"}` | `{"url": "/api/v1/...&ticket=..."}`: the address with a [ticket](#downloads); `422` for what is not downloaded this way |
 | `GET /projects/{id}/model-export/{key}` | | The file `model-export?prepare=true` made, once |
 | `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
 | `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
-| `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach_words` |
+| `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach` and `reach_words` |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
 | `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
-| `POST /catalogs` | `{"name", "path"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters |
+| `POST /catalogs` | `{"name", "path"?, "existing"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters. With `existing: true` only a folder that holds projects is taken in, and nothing is made: `409` for one that is gone or holds none. The Studio's **Add** beside a folder found during the [repair of a damaged list](#what-a-studio-cannot-read) sends it, with the folder's name as the catalog's |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
-| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a catalog with an unfinished move, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, or a folder that holds the home |
+| `DELETE /catalogs/{id}?delete_files=&confirm=` | | As `GET /catalogs`; takes it off the list; `delete_files=true` with `confirm` as its exact name also deletes its projects, trash, exports and uploads, and the folder when nothing else is left in it; with `delete_files`, its `<location>/<uid>` folders go too, and the answer adds `deleted` (`[{"path", "bytes"}]`) and `left_behind` (`[{"path", "why"}]`: not connected, used by another copy, a marker that names another path, or holding a catalog); `409` for the open one, a catalog with an unfinished move, a wrong `confirm` or a run still open in it; with `delete_files`, also for an unfinished import or upload, a folder that holds the home, or a [protected project](#protected-projects) |
 | `DELETE /catalogs/{id}?give_up_move=true` | | For a catalog whose folder is gone and whose move renamed some files and did not finish: without it, `409` asking for the disk; with it the catalog leaves the list and the move waits for it |
 | `GET /storage?catalog=` | | `{"home": {"path", "bytes", "disk"}, "catalog": {"id", "name", "path", "bytes", "disk", "parts", "locations", "staging"}, "move"}` for the open catalog or the one named; `locations` has `catalog`, `originals`, `results` and `caches`, each `{"path", "default", "state": "ok", "missing", "copy", "moved" or "read_only", "local": true, false or null, "disk_name", "disk", "bytes", "owner"?}`; `staging` is `{"bytes", "items": [{"id", "kind", "name", "bytes", "at", "expired"?, "idle_days"?}]}`, an `upload` idle for over 7 days (`limits.UPLOAD_EXPIRY_S`) being `expired` and listed first; `forgotten` is `[{"id", "kind", "path", "at", "files", "bytes", "differs", "differ"}]`, the forgotten locations that are connected again and hold files the catalog lacks, empty to any token but the Studio's own; `kind` `pending` being an upload whose [import is not finished](#an-import-that-breaks-off), and is empty to any token but the Studio's own, since it names uploads; `bytes` and `parts` are null while they are counted or when the folder is missing; `forgotten_state` is `measuring` while the forgotten disks are first looked into and `unreachable` after 15 s without an answer, `forgotten` then being empty, and is left out otherwise |
 | `PUT /catalogs/{id}/locations/{kind}` | `{"to": Target or null, "check"?}` | Moves `originals`, `results` or `caches`, null back inside the projects. `check`: `200 {"mode": "rename" or "copy", "bytes", "files", "free_bytes", "refused", "note"}`. Else `202` with the Move; `422` for a target that will not do, `409` while something runs, `507` without room |
@@ -130,7 +130,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /catalogs/{id}/locations/{kind}/forget` | `{"confirm": "<catalog name>"}` or `{"check": true}` | [Forgets a location](#a-location-whose-disk-is-gone-for-good): `{"kind", "path", "files", "bytes", "photographs", "reconstructions", "projects": [{"id", "name", "trashed", "files", "bytes", "photographs", "names": [at most 100], "reconstructions"}]}`, with `check` what it would answer and nothing done; `409` unless the location is not connected and its folder not there, with a move open, while a thread works in the catalog, or for another name; the Studio's own token only |
 | `POST /catalogs/{id}/forgotten/{entry}/bring-back` | | `{"copied", "bytes", "differs": [path], "failed": [path]}`; `404` when its disk is not there, `507` without room, `409` while a move or another copy runs; the Studio's own token only |
 | `POST /catalogs/{id}/forgotten/{entry}/leave` | | `{"left"}`: it is no longer offered; the Studio's own token only |
-| `GET /catalogs/{id}/delete-preview` | | `{"folders": [{"path", "bytes", "state"}], "left_behind": [{"path", "why"}]}`: what a delete with files removes and leaves |
+| `GET /catalogs/{id}/delete-preview` | | `{"folders": [{"path", "bytes", "state"}], "left_behind": [{"path", "why"}], "protected"?: [name]}`: what a delete with files removes and leaves; `protected` names the catalog's [protected projects](#protected-projects) and is left out when there are none |
 | `GET /moves/{id}` | | The Move: `{"id", "catalog", "kind", "source", "target", "mode", "phase", "running", "rolled_back", "bytes_done", "bytes_total", "files_done", "files_total", "current", "seconds_left", "error", "message", "damaged", "kept"}` |
 | `POST /moves/{id}/cancel`, `/resume`, `/discard` | | The Move; `cancel` is `409` once the switch has begun or when it does not run, `resume` answers `202`, `discard` is `409` once the new place is in use |
 | `POST /moves/{id}/abandon` | `{"confirm": "<catalog name>", "disk": "<a path in `missing`>"}` | The Move in phase `abandoned`, with `abandoned`: what was not removed and what is only on the missing disk; `409` before the switch, with no disk missing, or for another name; deletes nothing |
@@ -142,7 +142,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
 | `POST /storage/staging/finish?catalog=` | `{"id"}` | `{"finishing"}`: takes up the import of a `pending` item from its staged copies; `404` when there is none, `503` while another import runs in the project; the Studio's own token only |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
-| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
+| `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "protected", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
 | `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`), oldest first, `history` (`at`, `who`, `what`), newest first, and [`preview_stale`](#the-library) |
 | `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422`; a name is 1 to 30 characters (`limits.PROJECT_NAME_CHARS`), on create and on rename, and an older longer name is kept as it is |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
@@ -203,8 +203,8 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
-| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id"}`; `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); to the [share's server](#the-linked-servers); `422` for a body that names a server; the Studio's own token only |
-| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views"}]`, newest first; `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when that server is not linked or does not say |
+| `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id", "reach", "reach_words"}`, [who can open the link](#who-can-open-a-share-link); `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); to the [share's server](#the-linked-servers); `422` for a body that names a server; the Studio's own token only |
+| `GET /projects/{id}/shares` | | `[{"share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server", "expires_at", "expired", "views", "reach", "reach_words"}]`, newest first, the last two saying [who can open the link](#who-can-open-a-share-link); `expires_at` is null for a link that never ends, `views` is the gateway's count read through the server the share lives on and null when that server is not linked or does not say |
 | `DELETE /projects/{id}/shares/{share_id}` | | `{"ok": true, "revoked_at"}`; removes the share on the Recce server it lives on first; `409` when that server is not linked, `502` when the server does not remove it; only its own "no such share" counts as gone |
 | `GET /projects/{id}/files/{path}` | | A product file (mesh) for the viewer |
 | `GET /projects/{id}/measurements` | | [`{"measurements", "current"}`](#measurements-and-scale); phones may read |
@@ -227,7 +227,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `DELETE /projects/{id}/trash/{batch}` | | `{"removed", "bytes"}`: the batch is removed for good; the Studio's own token only |
 | `PUT /projects/{id}/thumbnail?pinned=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; the Studio's own token only |
 | `DELETE /projects/{id}/thumbnail` | | `{"thumbnail": null, "picture_pinned": false}`: takes the picture and its pin off; the Studio's own token only |
-| `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422` |
+| `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}, "protected"?}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422`; `protected` is the [protection switch](#protected-projects); the Studio's own token only |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
 | `GET /workflows/{id}?version=` | | `{"id", "name", "system", "version", "versions", "description", "based_on", "server", "steps"}`; every step of the catalogue with `on`, `settings` and `nodes`; a number setting carries its range in the catalogue |
 | `POST /workflows` | `{"name", "from"?: {"id", "version"?}}` | The new workflow, a duplicate when `from` is given |
@@ -348,7 +348,8 @@ for a later pass. The products themselves are not touched.
 At most two such children run at once, and one whose copy nobody has asked about for 15 s is
 stopped. A copy that could not be made is not tried again for the same file while the Studio runs:
 the route answers `422` with the reason, and the page offers the full file. The child writes outside
-the catalog; a phone's request puts the file in, with its size beside it, and a file of
+the catalog, in `phone-staging/` of the Studio's home (`$RECCE_DATA_DIR/phone-staging` when none is
+named); a phone's request puts the file in, with its size beside it, and a file of
 another size is made again. The page marks what it shows as a light copy: clustering can close
 holes and remove thin walls. What the model is fit for comes from the datasheet, never from a copy.
 
@@ -363,14 +364,22 @@ The original is loaded only when the person asks, with its size said.
 #### Signing a browser in
 
 The Studio's token is kept in its home, in `token` (mode 0600), across starts; `--token` or
-`RECCE_STUDIO_TOKEN` gives one instead, and `--new-token` rotates the kept one. The Studio prints it
-at start and the person pastes it. With `--login-links`, off by default because it adds a route that
-needs no token (`LOGIN_ROUTE` in `auth.py`), a browser gets it from a login link, `http://<address>/#code=<code>`: the code is in the fragment, which no server or
+`RECCE_STUDIO_TOKEN` gives one instead, and `--new-token` rotates the kept one. With sign-in links
+off, the Studio prints the token at start and the person pastes it. With them on, it says where the
+token is kept, or that it was given at the start, and never prints it.
+
+Sign-in links add a route that needs no token (`LOGIN_ROUTE` in `auth.py`). They are on by default
+when the Studio serves its pages (`--ui`) and opens them in this computer's browser: with `--open`,
+or without it when started in a terminal on a desktop. They are off by default otherwise, for a
+service and with `--no-open`. `--login-links` turns them on and `--no-login-links` off. The desktop
+app starts the service with `--no-open`, so they are off there.
+
+A sign-in link is `http://<address>/#code=<code>`: the code is in the fragment, which no server or
 log receives, works once, lasts 5 minutes and is exchanged at `POST /login`; the page removes it
-from the address and the history first. The Studio prints a link at start when it serves its pages to a terminal (a service's log gets none),
-opens it (`--open`) by default when started in a terminal on a desktop, and `recon studio
---login-link` makes another for a Studio already running, a service too: it writes the code's hash
-into the home the Studio reads.
+from the address and the history first. The Studio prints a link at start when it serves its pages
+and either opens them or writes to a terminal (a service's log gets none), and `recon studio
+--login-link` makes another for a Studio already running with links on, a service too: it writes the
+code's hash into the home the Studio reads.
 
 #### Downloads
 
@@ -398,7 +407,7 @@ where they start with `/projects` or a name under it.
 
 | Routes | Anyone | A paired phone too | The Studio's own token only |
 |---|---|---|---|
-| Health and pairing | `GET /health`, `POST /pair` (with `--login-links`, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
+| Health and pairing | `GET /health`, `POST /pair` (with sign-in links on, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
@@ -621,6 +630,10 @@ unreadable with the reason. A worker that cannot start says nothing of the file:
 measure of an imported group) run in the Studio, behind the pixel limit. A PNG with no `eXIf` chunk
 is not asked for EXIF, which would decode it whole.
 
+A worker's folder, and the file that HEIC bytes held in memory are written to for it, lie in the
+scratch folder the process names: the Studio's `decode/` in its home, the server's own root. With
+none named, or one that cannot be made, they lie in `$RECCE_DATA_DIR/decode`.
+
 **Durability.** An original, its depth and confidence maps, their folders and the catalog row that
 names them are flushed to disk before the answer.
 
@@ -660,6 +673,29 @@ all is well, `1` when a file is wrong or gone and `2` when there is no such proj
 
 A staged file that the upload answers `verified` arrived intact and is flushed in the staging
 folder; it is not yet imported into the project.
+
+#### Protected projects
+
+A project's protection switch keeps one action from losing its data. It is off at first,
+`PATCH /projects/{id}` sets it with the Studio's own token, and it is kept in the project's
+`recce/project.json`, so that an export and its import carry it. While it is on, these answer `409`
+`Protected: switch protection off first`:
+
+- deleting the project;
+- deleting a run that holds anything (an empty run is still removed);
+- deleting rejected photographs;
+- emptying a trash batch for good;
+- deleting a set-aside file for good.
+
+Deleting a catalog with its files is refused too (`409`): the answer names the protected projects,
+and `delete-preview` lists them in `protected`. A project there whose record cannot be read refuses
+it as well. Taking the catalog off the list, files kept, is not refused.
+
+#### Who can open a share link
+
+Both share routes answer `reach` (`computer`, `network` or `public`) and `reach_words`. Publishing
+takes the server's `reach` and, without one, judges the link's address; the list judges the address.
+For `network` the Studio's words are "Opens only on your network or Tailscale".
 
 #### The Library
 
@@ -1130,9 +1166,13 @@ this.
 **Where a Studio keeps things.** The Studio's home (`--home`, `$RECCE_STUDIO_HOME`, default
 `~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `servers.json` (with
 `server.json`, its copy of the default link), `workflows/`,
-`develop-presets/`, `notices.jsonl`, `marker-sheets` and `catalogs.json`. A catalog's folder holds
+`develop-presets/`, `notices.jsonl`, `marker-sheets`, `catalogs.json`, `decode/` (the
+[decoder's](#decoding) scratch) and `phone-staging/` (the [light copies](#a-phones-results-page)
+while they are made). A catalog's folder holds
 its projects, `.trash`, `.exports` and `.uploads`; a multipart body spools to `.uploads/tmp` on
-that disk, not to the system's temporary folder. One Studio process serves a home, held by a
+that disk, not to the system's temporary folder. Engine code (`src/recon`) writes no temporary file
+of its own there either: it names the folder of each, and `tests/test_system_temp.py` fails a use of
+the system's. One Studio process serves a home, held by a
 lock. The first start of a home takes the projects
 folder (`--projects-dir`, else `$RECCE_PROJECTS_DIR`, default `~/Recce`) as the catalog "Default"
 and copies the files listed above from its `.studio/`, leaving the old ones. Later,
@@ -1756,7 +1796,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 10 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
+| `sfm/colmap` | 11 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 17 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -1870,7 +1910,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/dense | Dense, mesh, texture, splat | PatchMatch (CUDA, HIP), Delaunay and TSDF meshing, mvs-texturing, gsplat on CUDA, Brush on the laptop | RC-04 §2.3 | TSDF mesh built; the rest planned |
 | §stack/service | Engine service | FastAPI on Uvicorn; JSON over HTTP; server-sent events | RC-04 §2.4 | Built |
 | §stack/ui | Web UI | SvelteKit 3, Svelte 5, Vite 8, static build; three.js | owner, 2026-12-22 | Built |
-| §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Planned |
+| §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Built in `apps/desktop/`; the packaged app is signed ad hoc, signing and notarisation have not run (RFC-0023) |
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
@@ -1878,7 +1918,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
-| §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check and `node --test`), strict mkdocs build, `scripts/check_docs.sh` | AGENTS.md | Built |
+| §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check, and `node --test` for the Studio UI and the desktop app), strict mkdocs build, `scripts/check_docs.sh`. Every test runs without `TMPDIR`, `TEMP` and `TMP` (`tests/conftest.py`), and `tests/test_system_temp.py` fails engine code that uses the system's temporary folder | AGENTS.md | Built |
 
 ## Map
 
@@ -1888,7 +1928,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 ### RFCs
 
-Every RFC is Draft v0.1. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
+Each row gives its RFC's version. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
 test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app.
 
@@ -1916,7 +1956,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
-| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.1 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
+| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.2 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
 
 ### ADRs
 
@@ -2014,6 +2054,13 @@ ADR (no RFC) once the first build confirms it:
   (`keep`); `datasheet/full` is 14 and names the server and nodes.
 - **2026-12-25.** Every photograph placed by the images alone is guarded, and the camera step has a
   `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).
+- **2026-12-26.** A placed photograph must agree with its neighbours (`sfm/colmap` 11): its
+  verified matches with the other placed photographs are checked against the model's epipolar
+  geometry, within 4 px; under 40% agreeing, it is taken out, worst first, and placed again from
+  the model, and one that still disagrees is `not positioned reliably`. The cause was a
+  photograph of ETH3D courtyard registered on a repeating facade before its true neighbours, 24.6%
+  of the scene away, in 3 of 10 runs under load. The path that starts from the phone's poses does
+  not use the check.
 - **2026-12-26.** What photographs do not determine is refused or said (ADR-0010): the datasheet's
   `focal`, marker scale that must agree, no model from one spot (`sfm/colmap` 10,
   `datasheet/full` 17).
@@ -2025,3 +2072,7 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-26.** A straight open edge is a gap (`gaps-3`); a place to stand is offered only over
   floor seen (diver and drone: clear air); the advice calls nothing covered that was not measured,
   takes the workflow's mode and leads with tilting when the focal length is undetermined.
+- **2026-12-26.** A project can be protected, and `delete-preview` names the protected ones;
+  `POST /catalogs` takes `existing`; both share routes answer `reach` and `reach_words`; sign-in links
+  are on by default where the Studio opens the browser; the decoder's scratch and the phone's light
+  copies leave the system's temporary folder.

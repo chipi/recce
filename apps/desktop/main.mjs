@@ -1,12 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron';
+import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findWork, quitQuestion, STOP } from './lib/activity.mjs';
 import { authorizationFor, contentSecurityPolicy, isExternal, isStudioUrl, mayOpenWindow, originOf } from './lib/guard.mjs';
 import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
+import { createPhones } from './lib/phones.mjs';
 import { choosePort } from './lib/port.mjs';
-import { buildArgs, childEnv, healthy, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady } from './lib/service.mjs';
+import { alreadyRunning, alreadyRunningMessage, buildArgs, childEnv, healthy, lastSaid, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady } from './lib/service.mjs';
+import { readSettings, writeSettings } from './lib/settings.mjs';
 
 const START_MS = 60_000;
 // The service gives a running import 10 s and open requests 3 s; a second listener as much again.
@@ -15,7 +18,12 @@ const POLL_MS = 10_000;
 const ALLOWED = new Set(['clipboard-sanitized-write', 'fullscreen']);
 
 const here = import.meta.dirname;
-const runtime = resolveRuntime({ repoRoot: path.resolve(here, '..', '..') });
+const runtime = resolveRuntime({
+  packaged: app.isPackaged,
+  resources: process.resourcesPath,
+  userHome: os.homedir(),
+  repoRoot: path.resolve(here, '..', '..')
+});
 const home = resolveHome(process.env, os.homedir());
 
 app.setName('Recce Studio');
@@ -28,6 +36,10 @@ let window = null;
 let tray = null;
 let ui = null;
 let quitting = false;
+let quitAgreed = false;
+let asking = false;
+let network = false; // whether the service listens beyond loopback
+const retired = new WeakSet(); // children stopped on purpose, which are not restarted
 let restarts = [];
 let passes = new Map();
 let pollTimer = null;
@@ -43,7 +55,8 @@ function rememberedPort() {
 }
 
 async function startService() {
-  if (!existsSync(runtime.python)) throw new Error(`No Python at ${runtime.python}: run "make setup" in the repository.`);
+  const missing = app.isPackaged ? 'the app is incomplete: install it again' : 'run "make setup" in the repository';
+  if (!existsSync(runtime.python)) throw new Error(`No Python at ${runtime.python}: ${missing}.`);
   const index = path.join(runtime.ui, 'index.html');
   if (!existsSync(index)) throw new Error(`No built Studio at ${runtime.ui}: run "npm run build" in apps/studio.`);
   const port = await choosePort(rememberedPort());
@@ -52,9 +65,9 @@ async function startService() {
   const tail = new LogTail();
   let listening = false;
   let exited = null;
-  child = spawn(runtime.python, buildArgs({ runtime, home, port }), {
+  child = spawn(runtime.python, buildArgs({ runtime, home, port, network }), {
     cwd: runtime.cwd,
-    env: childEnv(process.env),
+    env: childEnv(process.env, { packaged: app.isPackaged }),
     stdio: ['pipe', 'pipe', 'pipe']
   });
   const started = child;
@@ -71,7 +84,8 @@ async function startService() {
     tail.push(`${err.message}\n`);
     exited = -1;
   });
-  started.once('exit', (code, signal) => (exited = code ?? signal));
+  // 'close', not 'exit': by then the last lines, which say why, have been read.
+  started.once('close', (code, signal) => (exited = code ?? signal));
   console.log(`[shell] service pid ${started.pid}, port ${port}, home ${home}`);
 
   try {
@@ -79,14 +93,54 @@ async function startService() {
     const token = process.env.RECCE_STUDIO_TOKEN || readFileSync(path.join(home, 'token'), 'utf8').trim();
     service = { port, origin: originOf(port), token };
   } catch (err) {
+    retired.add(started);
     await stopChild(started, { graceMs: STOP_MS });
-    throw Object.assign(err, { log: tail.lines() });
+    const lines = tail.lines();
+    const holder = alreadyRunning(lines);
+    const message = holder ? alreadyRunningMessage(holder) : (lastSaid(lines) ?? err.message);
+    throw Object.assign(new Error(message), { log: lines, holder });
   }
   mkdirSync(path.dirname(portFile()), { recursive: true });
   writeFileSync(portFile(), JSON.stringify({ port }));
   ui = contentSecurityPolicy(readFileSync(index, 'utf8'));
-  started.once('exit', (code, signal) => void crashed(code ?? signal, tail));
+  started.once('exit', (code, signal) => retired.has(started) || void crashed(code ?? signal, tail));
 }
+
+async function restartService(wanted) {
+  const was = service?.origin;
+  service = null;
+  if (child) {
+    retired.add(child);
+    await stopChild(child, { graceMs: STOP_MS });
+  }
+  network = wanted;
+  await startService();
+  if (was && window && service && service.origin !== was) {
+    window.destroy();
+    window = null;
+    showWindow();
+  }
+}
+
+const phones = createPhones({
+  wanted: () => readSettings(home).phones,
+  save: (on) => writeSettings(home, { phones: on }),
+  restart: async (on) => {
+    try {
+      await restartService(on);
+    } catch (err) {
+      // A held home fails the same way on loopback: keep the reason rather than try again.
+      if (err.holder) throw Object.assign(err, { fatal: true });
+      throw err;
+    }
+  },
+  busy: async () => {
+    if (!service) return null;
+    const work = await findWork(get).catch(() => null);
+    if (work && !work.length) return null;
+    return `Not changed: ${work ? work.join('; ') : 'the Studio did not say whether work is running'}. Try again when it has ended.`;
+  }
+});
 
 async function crashed(how, tail) {
   if (quitting) return;
@@ -99,7 +153,7 @@ async function crashed(how, tail) {
   }
   restarts.push(Date.now());
   try {
-    await startService();
+    await phones.start();
   } catch (err) {
     showError(err.message, err.log ?? tail.lines());
     return;
@@ -169,7 +223,7 @@ function lockContents(contents) {
       cancelId: 0
     });
     if (leave === 1) event.preventDefault();
-    else quitting = false;
+    else quitting = quitAgreed = false;
   });
 }
 
@@ -266,11 +320,50 @@ function bridge() {
     return got.canceled ? null : got.filePaths[0];
   });
   handle('recce:notify', (_, title, body) => notify(String(title).slice(0, 120), String(body ?? '').slice(0, 300)));
+  handle('recce:phones', async (_, on) => {
+    if (typeof on !== 'boolean') return phones.state();
+    try {
+      return await phones.set(on);
+    } catch (err) {
+      // Neither way started: there is no page left to tell.
+      showError(err.message, err.log);
+      throw err;
+    }
+  });
   handle('recce:reveal', (_, target) => {
     if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) return false;
     shell.showItemInFolder(target);
     return true;
   });
+}
+
+async function askToQuit() {
+  const work = service ? await findWork(get).catch(() => null) : [];
+  const question = quitQuestion(work);
+  if (question) {
+    console.log(`[shell] asking before quit: ${work ? work.join('; ') : 'the work is unknown'}`);
+    const { response } = await dialog.showMessageBox(question);
+    if (response !== STOP) {
+      // Hidden, not closed: closing would cut what the page itself is sending.
+      for (const open of BrowserWindow.getAllWindows()) open.hide();
+      return;
+    }
+  }
+  quitAgreed = true;
+  app.quit();
+}
+
+function watchForUpdates() {
+  const { updateFeed } = readSettings(home);
+  if (!app.isPackaged || !updateFeed) return;
+  autoUpdater.on('error', (err) => console.log(`[shell] update: ${err.message}`));
+  autoUpdater.on('update-downloaded', () => notify('Recce Studio has an update', 'It is applied the next time the app starts.'));
+  try {
+    autoUpdater.setFeedURL({ url: updateFeed, serverType: 'json' });
+    autoUpdater.checkForUpdates();
+  } catch (err) {
+    console.log(`[shell] update: ${err.message}`);
+  }
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -283,7 +376,16 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (!['darwin', 'win32'].includes(process.platform)) app.quit();
   });
-  app.on('before-quit', () => (quitting = true));
+  app.on('before-quit', (event) => {
+    if (quitAgreed) {
+      quitting = true;
+      return;
+    }
+    event.preventDefault();
+    if (asking) return;
+    asking = true;
+    void askToQuit().finally(() => (asking = false));
+  });
   // After the windows have closed, so a page could still hold them open.
   app.on('will-quit', (event) => {
     quitting = true;
@@ -302,12 +404,13 @@ if (!app.requestSingleInstanceLock()) {
     bridge();
     makeTray();
     try {
-      await startService();
+      await phones.start();
     } catch (err) {
       showError(err.message, err.log);
       return;
     }
     showWindow();
     void poll();
+    watchForUpdates();
   });
 }

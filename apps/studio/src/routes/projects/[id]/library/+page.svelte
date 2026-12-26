@@ -21,6 +21,7 @@
   import Menu from '#lib/library/Menu.svelte';
   import RunsList from '#lib/library/RunsList.svelte';
   import TrashPanel from '#lib/library/TrashPanel.svelte';
+  import { PROTECTED_HINT } from '#lib/projects.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -45,6 +46,7 @@
 
   const info = projectInfo();
   const lib = libraryOf(info.id);
+  const locked = $derived(!!info.detail?.protected);
   const thumbs = thumbLoader();
 
   const PREFS = 'recce.studio.library';
@@ -367,6 +369,7 @@
     inventories={lib.inventories}
     onpick={(run) => (lib.setFilter({ run }), done())}
     ondelete={(run) => (done(), ask(() => (confirmRun = run)))}
+    {locked}
   />
 {/snippet}
 
@@ -391,7 +394,8 @@
       {#snippet button()}<Icon of={Dots} />{/snippet}
       {#snippet children(close)}
         <button type="button" class="item" disabled={!lib.total} onclick={() => (close(), selectAll())}><Icon of={SelectAll} />Select all</button>
-        <button type="button" class="item danger" disabled={!rejectedTotal} onclick={() => (close(), ask(() => (confirmRejected = true)))}><Icon of={Trash} />Delete rejected…</button>
+        <button type="button" class="item danger" disabled={!rejectedTotal || locked} title={locked ? PROTECTED_HINT : undefined} onclick={() => (close(), ask(() => (confirmRejected = true)))}><Icon of={Trash} />Delete rejected…</button>
+        {#if locked}<p class="note">{PROTECTED_HINT}</p>{/if}
         <button type="button" class="item" onclick={() => (close(), (trashOpen = true))}><Icon of={Undo} />Trash</button>
         <button type="button" class="item" disabled={verify?.running} onclick={() => (close(), void verifyOriginals(info.id))}><Icon of={Shield} />Verify the originals</button>
       {/snippet}
@@ -541,7 +545,7 @@
 
 {#if trashOpen}
   <Dialog title="Trash" onclose={() => (trashOpen = false)}>
-    <TrashPanel project={info.id} onchange={() => lib.reload(true)} />
+    <TrashPanel project={info.id} {locked} onchange={() => lib.reload(true)} />
   </Dialog>
 {/if}
 

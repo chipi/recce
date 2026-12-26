@@ -100,3 +100,19 @@ def test_an_old_server_is_not_taken_to_have_deleted_the_job(tmp_path):
         answer = client.delete(f"{API}/projects/{pid}/jobs/{job['job_id']}/server")
         assert answer.status_code == 502, answer.text
         assert client.get(f"{API}/projects/{pid}/jobs").json()[0]["on_server"] is True
+
+
+def test_a_share_without_a_public_address_says_it_stays_on_the_network(tmp_path):
+    client, pid, _ = passed(tmp_path, FakeServer())
+    with client:
+        project = client.app.state.store.get(pid)
+        for share_id, host in (("s1", "192.168.1.20:8711"), ("s2", "box.tail1234.ts.net")):
+            project.add_share(share_id, f"http://{host}/s/{share_id}/", "anonymous", None)
+        shares = client.get(f"{API}/projects/{pid}/shares").json()
+        for share in shares:
+            assert share["reach"] == "network"
+            assert share["reach_words"] == "Opens only on your network or Tailscale"
+        made = client.post(f"{API}/projects/{pid}/shares", json={})
+        assert made.status_code == 200, made.text
+        said = made.json()
+        assert said["reach"] in ("computer", "network", "public") and said["reach_words"]

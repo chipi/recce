@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.10 · 2026-12-25
+> Status · v0.11 · 2026-12-26
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -80,6 +80,14 @@ A project's photographs in one grid (§surfaces/library).
 
 A click selects one, Shift-click a range, Cmd-click or Ctrl-click adds or removes one, and a
 double click opens the details.
+
+## Protected projects
+
+A project is protected from its menu on Projects (**Protect**, **Switch protection off**) or with the
+**Protection** panel of its Live page; a lock marks it on Projects. While it is on, **Delete** is
+disabled for the project, its runs, rejected photographs, trash batches and set-aside files, and
+"Protected: switch protection off first" says why. Deleting its catalog with the files names the
+protected projects and is disabled.
 
 ## Live view
 
@@ -248,6 +256,10 @@ Files found in a folder a move has left, also long after, are listed with **Take
 current folder lacks) and **Leave**. Deleting a catalog with its files names what stays on a disk it
 stopped using.
 
+After a damaged list of catalogs is made again, each folder found beside it and not added has an
+**Add** button. It adds the folder under the folder's name, and a line says that the name may differ
+from what the catalog was called before.
+
 Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
 **Give up the move and remove**.
 
@@ -290,8 +302,8 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 ## Signing in, sends and downloads
 
 - **Signing in.** The key button says whether the browser is signed in and takes the token the
-  Studio prints. A Studio run with `--login-links` is opened with the link it prints instead, or one
-  from `recon studio --login-link`.
+  Studio prints. A Studio with sign-in links on, the default when it opens the browser itself, is
+  opened with the link it prints instead, or one from `recon studio --login-link`.
 - **A send from this computer** goes on while the person looks at other pages. A chip at the bottom
   right says how far it is, with **Open** and **Cancel** (which asks). Closing the tab warns, and
   opening another catalog is refused until the send ends or is cancelled.
@@ -299,7 +311,8 @@ The summary lists each step as done, skipped or not yet, with the place that cha
   export says that it is being prepared, and names the files that were gone already.
 - **What a model does not know** stands first: on the Report above every number, in the datasheet
   panel, and on the phone's results page. A failed pass says its own sentence.
-- **Shares and servers.** Each share says who can open it. A finished job can be deleted from its
+- **Shares and servers.** Each share says who can open it; one on a local or Tailscale address says
+  "Opens only on your network or Tailscale". A finished job can be deleted from its
   server, after a question. A server's owner sets the public address of share links in Settings.
 - **Workflows** show **Housing port** (Flat, Dome, Not sure) where the workflow is under water.
 
@@ -424,6 +437,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.11, 2026-12-26.** Protected projects; **Add** beside a found catalog folder; a share link that
+  opens only on the network; sign-in links on where the Studio opens the browser.
 - **v0.10, 2026-12-25.** The words that guide a capture.
 - **v0.9, 2026-12-25.** The phone app's two levels: Projects and a project.
 - **v0.8, 2026-12-25.** A project's results on the phone.

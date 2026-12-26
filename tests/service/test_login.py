@@ -6,6 +6,7 @@ import os
 import stat
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from fastapi.routing import iter_route_contexts
@@ -185,9 +186,10 @@ def test_a_running_studio_gives_another_link_through_its_home(tmp_path, capsys):
     assert login.redeem(tmp_path, link.split("#code=")[1])
 
 
-def test_login_links_are_off_unless_asked_for(tmp_path, capsys):
-    assert studio_main._parser().parse_args([]).login_links is False
+def test_the_switch_for_login_links_is_open_until_the_start(tmp_path, capsys):
+    assert studio_main._parser().parse_args([]).login_links is None
     assert studio_main._parser().parse_args(["--login-links"]).login_links is True
+    assert studio_main._parser().parse_args(["--no-login-links"]).login_links is False
     with lock_home(tmp_path, 8710):
         assert main(["--login-link", "--home", str(tmp_path)]) == 2
     assert "--login-links" in capsys.readouterr().err
@@ -206,3 +208,34 @@ def test_a_link_goes_to_a_terminal_and_not_into_a_services_log(tmp_path, capsys,
     studio_main._show_pages(args, tmp_path, "0.0.0.0")  # noqa: S104
     said = capsys.readouterr().err
     assert "http://127.0.0.1:8710/#code=" in said and not opened
+
+
+@pytest.mark.parametrize(
+    ("flags", "desktop", "links"),
+    [
+        (["--ui", "UI"], True, True),  # started in a terminal on a desktop
+        (["--ui", "UI"], False, False),  # a service
+        (["--ui", "UI", "--open"], False, True),
+        (["--ui", "UI", "--no-open"], True, False),
+        (["--ui", "UI", "--no-open", "--login-links"], False, True),  # the desktop app
+        (["--ui", "UI", "--no-login-links"], True, False),
+        ([], True, False),  # no pages to sign in to
+    ],
+)
+def test_login_links_are_on_where_the_studio_opens_its_pages(
+    tmp_path, capsys, monkeypatch, flags, desktop, links
+):
+    made = {}
+    monkeypatch.setattr(studio_main, "_on_a_desktop", lambda: desktop)
+    monkeypatch.setattr(studio_main, "_open_when_up", lambda *a: None)
+    monkeypatch.setattr(studio_main, "import_roots", lambda extra: [])
+    monkeypatch.setattr(
+        studio_main, "create_app", lambda **kw: made.update(kw) or SimpleNamespace()
+    )
+    monkeypatch.setattr(studio_main.uvicorn, "run", lambda *a, **kw: None)
+    flags = [str(tmp_path) if f == "UI" else f for f in flags]
+    flags += ["--home", str(tmp_path / "home"), "--projects-dir", str(tmp_path / "projects")]
+    assert main(flags) == 0
+    assert made["login_links"] is links
+    token = (tmp_path / "home" / "token").read_text()
+    assert (token in capsys.readouterr().err) is not links

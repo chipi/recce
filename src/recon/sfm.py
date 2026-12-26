@@ -690,6 +690,14 @@ RELAXED_OWN_WORSE_PX = 1.0
 # set measured had a photograph under 16, or one more than 0.72 px over its model (2026-12-25).
 GUARD_MIN_POINTS = 15
 GUARD_OWN_WORSE_PX = 1.0
+# A photograph's own points say nothing of the matches the model leaves out. On a facade that
+# repeats, a photograph matched to another stretch of it is placed there, before its true neighbours
+# are in the model, on a few hundred matches that agree among themselves (ETH3D courtyard: 253
+# points at 1.4 px, 24% of the scene from its place). Its verified matches with the placed
+# photographs tell: 15 to 18% of them within AGREE_PX of the model's epipolar geometry there, 57%
+# or more for every photograph placed rightly on courtyard, kicker and pipes.
+GUARD_MIN_AGREEING = 0.4
+AGREE_PX = 4.0
 # Why a photograph is not in the model: fewer keypoints than this say nothing, and fewer verified
 # matches with one placed photograph than COLMAP's `abs_pose_min_num_inliers` cannot place it.
 FEW_FEATURES = 100
@@ -833,6 +841,100 @@ def _guard(rec: pycolmap.Reconstruction, names: set[str]) -> dict[str, tuple[int
     while found := _take_out(rec, names, GUARD_MIN_POINTS, limit_px):
         refused |= found
     return refused
+
+
+def _agreeing(rec: pycolmap.Reconstruction, db_path: Path) -> list[tuple[str, str, int, int]]:
+    """For each verified pair of placed photographs: their names, the matches that agree with the
+    model's two poses, and all of them. Angles between rays, so that any lens is measured alike."""
+    placed = {rec.image(i).name: rec.image(i) for i in rec.reg_image_ids()}
+    rays: dict[str, np.ndarray] = {}
+    found = []
+    db = pycolmap.Database.open(db_path)
+    try:
+        names = {i.image_id: i.name for i in db.read_all_images()}
+
+        def bearings(image_id: int) -> np.ndarray:
+            name = names[image_id]
+            if name not in rays:
+                camera = rec.cameras[placed[name].camera_id]
+                xy = camera.cam_from_img(db.read_keypoints(image_id)[:, :2].astype(np.float64))
+                ray = np.column_stack([xy, np.ones(len(xy))])
+                rays[name] = (ray / np.linalg.norm(ray, axis=1, keepdims=True)).astype(np.float32)
+            return rays[name]
+
+        for pair_id, count in zip(*db.read_two_view_geometry_num_inliers(), strict=True):
+            i, j = pycolmap.pair_id_to_image_pair(pair_id)
+            a, b = names[i], names[j]
+            if not count or a not in placed or b not in placed:
+                continue
+            matches = db.read_two_view_geometry(i, j).inlier_matches
+            x, y = bearings(i)[matches[:, 0]], bearings(j)[matches[:, 1]]
+            first, second = placed[a].cam_from_world(), placed[b].cam_from_world()
+            turn = second.rotation.matrix() @ first.rotation.matrix().T
+            step = second.translation - turn @ first.translation
+            step = step / max(np.linalg.norm(step), 1e-12)
+            cross = np.array(
+                [[0, -step[2], step[1]], [step[2], 0, -step[0]], [-step[1], step[0], 0]]
+            )
+            essential = cross @ turn
+            in_b, in_a = x @ essential.T, y @ essential  # each ray's epipolar plane's normal
+            product = np.abs(np.sum(y * in_b, axis=1))
+            narrower = np.minimum(np.linalg.norm(in_a, axis=1), np.linalg.norm(in_b, axis=1))
+            off = product / np.maximum(narrower, 1e-12)
+            # Where the camera only turned there is no epipolar geometry, only the turn.
+            off = np.minimum(off, np.linalg.norm(x @ turn.T - y, axis=1))
+            focal = min(rec.cameras[placed[n].camera_id].mean_focal_length() for n in (a, b))
+            found.append((a, b, int(np.sum(off * focal < AGREE_PX)), len(matches)))
+    finally:
+        db.close()
+    return found
+
+
+def _take_out_disagreeing(
+    rec: pycolmap.Reconstruction, db_path: Path
+) -> dict[str, tuple[int, float]]:
+    """Take out of `rec`, the worst first, the photographs whose pose most of their verified matches
+    with the placed ones contradict; each one's triangulated points and mean error."""
+    pairs = _agreeing(rec, db_path)
+    ids = {rec.image(i).name: i for i in rec.reg_image_ids()}
+    refused = {}
+    while True:
+        agree: dict[str, int] = {}
+        total: dict[str, int] = {}
+        for a, b, ok, count in pairs:
+            for name in (a, b):
+                agree[name] = agree.get(name, 0) + ok
+                total[name] = total.get(name, 0) + count
+        worst = min(total, key=lambda n: (agree[n] / total[n], n), default=None)
+        if worst is None or agree[worst] >= GUARD_MIN_AGREEING * total[worst]:
+            return refused
+        refused[worst] = own_fit(rec, ids[worst])
+        rec.deregister_frame(rec.image(ids[worst]).frame_id)
+        pairs = [p for p in pairs if worst not in p[:2]]
+
+
+def _place_again(
+    rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
+) -> tuple[pycolmap.Reconstruction, dict[str, tuple[int, float]]]:
+    """`rec` with every photograph its matches contradict taken out and, now that its neighbours
+    are in the model, placed afresh; and the names that could not be."""
+    first = _take_out_disagreeing(rec, db_path)
+    if not first or rec.num_reg_images() < 2:  # nothing to continue from
+        return rec, first
+    given, made = out / "replace_from", out / "replaced"
+    for path in (given, made):
+        shutil.rmtree(path, ignore_errors=True)
+        path.mkdir()
+    rec.write(given)
+    options = _pipeline(threads)
+    options.multiple_models = False
+    models = pycolmap.incremental_mapping(db_path, folder, made, options=options, input_path=given)
+    again = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
+    if again is None or again.num_reg_images() <= rec.num_reg_images():
+        return rec, first
+    refused = _take_out_disagreeing(again, db_path)
+    missing = first.keys() - _registered(again)
+    return again, {n: first[n] for n in missing} | refused
 
 
 def _extend(
@@ -1115,6 +1217,8 @@ def build_from_images(
     relaxed, refused = set(), {}
     if rec.num_reg_images() < len(images):
         rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
+    rec, contradicted = _place_again(rec, db_path, folder, out, threads)
+    refused = {n: v for n, v in refused.items() if n not in _registered(rec)} | contradicted
     # A piece the main model has since taken in is no longer a piece of its own.
     others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
     refused |= _guard(rec, _registered(rec))

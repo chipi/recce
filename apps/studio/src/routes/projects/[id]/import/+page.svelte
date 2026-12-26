@@ -173,7 +173,7 @@
     </Panel>
   {/if}
 
-  <SetAside projectId={info.id} changed={`${running}:${runs.length}`} />
+  <SetAside projectId={info.id} locked={!!info.detail?.protected} changed={`${running}:${runs.length}`} />
 
   {#if runs.length}
     <section>

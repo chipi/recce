@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from recon.project import Project, ProjectError, empty_runs, library
 from recon.project.layout import LocationError
+from recon.project.store import PROTECTED
 from recon.service import pending, turn, videos
 from recon.service.importing import capture_time, iso
 from recon.service.photo_info import photo_info
@@ -145,6 +146,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
         except ProjectError as exc:
             raise HTTPException(404, str(exc)) from exc
 
+    def keep_protected(project: Project) -> None:
+        """What would lose a protected project's photographs is refused."""
+        if project.protected:
+            raise HTTPException(409, PROTECTED)
+
     @contextmanager
     def nothing_running(project: Project) -> Iterator[ProjectRuntime]:
         """Holds off imports, uploads and full passes while files are moved; 409 when an import
@@ -242,6 +248,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         run_id = body.run if body else None
         if run_id is not None:
             run_of(project, run_id)
+        keep_protected(project)
         with nothing_running(project) as rt:
             batch = library.delete_rejected(project, run_id)
             if batch is None:
@@ -270,6 +277,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
                 empty_runs.remove(project, run_id)
                 rt.drop_run(run_id)
                 return {"deleted": 0, "bytes": 0, "trash": None}
+            keep_protected(project)  # an empty run, removed above, loses nothing
             if run["ended_at"] is None:
                 raise HTTPException(409, "the run is still open: end it first")
             videos.rehome(project, run_id)
@@ -295,6 +303,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
     @router.delete("/projects/{project_id}/trash/{batch}", dependencies=owner)
     def trash_purge(project_id: str, batch: str) -> dict:
         project = project_of(project_id)
+        keep_protected(project)
         try:
             freed = library.purge(project, batch)
         except library.UnknownPhotoError as exc:

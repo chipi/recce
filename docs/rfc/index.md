@@ -34,7 +34,7 @@ Step 0), a module's own build, or the desktop app's first signed build.
 | [RFC-0020](RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | Owner captures (the desk and the living room) |
 | [RFC-0021](RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | Two Studios joined by invitation to one server |
 | [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | A capture with corrupted transfers; a crafted archive refused |
-| [RFC-0023](RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.1 | A signed, notarised build installed on a Mac without the repository |
+| [RFC-0023](RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.2 | A signed, notarised build installed on a Mac without the repository |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on

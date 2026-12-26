@@ -3,7 +3,8 @@
   import { catalogs, openName } from '#lib/catalogs.svelte.ts';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import CopyButton from '#lib/CopyButton.svelte';
-  import { damagedText } from '#lib/projects.ts';
+  import { damagedText, PROTECTED_HINT } from '#lib/projects.ts';
+  import LockSimple from 'phosphor-svelte/lib/LockSimpleIcon';
   import { missingWords } from '#lib/download.ts';
   import { api, PROJECT_NAME_CHARS, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
   import { defaultWorkflowId } from '#lib/workflows.ts';
@@ -225,7 +226,7 @@
 
   {#if !auth.token}
     <Banner tone="warn">
-      <b>Not signed in.</b> The Studio printed its token when it started.
+      <b>Not signed in.</b> Open the Studio with its sign-in link, or paste its token.
       {#snippet action()}<button class="btn small" onclick={() => (auth.prompt = true)}><Icon of={Key} />Sign in</button>{/snippet}
     </Banner>
   {/if}
@@ -290,7 +291,9 @@
           {#if p.picture_pinned}<button role="menuitem" onclick={() => act(() => api.clearThumbnail(p.id), 'Changing the picture', `The picture of “${p.name}” was not changed`)}>Use the 3D view as the picture</button>{/if}
           <button role="menuitem" onclick={() => exportProject(p, true)}>Export with results</button>
           <button role="menuitem" onclick={() => exportProject(p, false)}>Export photographs only</button>
-          <button role="menuitem" class="danger" onclick={() => ((dialog = { kind: 'delete', p, value: '' }), (menu = null))}>Delete…</button>
+          <button role="menuitemcheckbox" aria-checked={!!p.protected} onclick={() => act(() => api.editProject(p.id, { protected: !p.protected }), 'Saving the protection', `The protection of “${p.name}” was not changed`)}>{p.protected ? 'Switch protection off' : 'Protect'}</button>
+          <button role="menuitem" class="danger" disabled={p.protected} title={p.protected ? PROTECTED_HINT : undefined} onclick={() => ((dialog = { kind: 'delete', p, value: '' }), (menu = null))}>Delete…</button>
+          {#if p.protected}<p class="hint">{PROTECTED_HINT}</p>{/if}
         </div>
       {/if}
       <a class="card" href={`/projects/${p.id}`}>
@@ -301,7 +304,7 @@
         {:else}
           <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
         {/if}
-        <span class="name">{p.name}</span>
+        <span class="name">{p.name}{#if p.protected}<span class="lock" role="img" aria-label="Protected" title="Protected"><Icon of={LockSimple} size={14} on /></span>{/if}</span>
         <span class="meta">
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
@@ -382,6 +385,9 @@
   .menu button { text-align: left; font: inherit; font-size: 13px; padding: 6px 10px; border: 0; background: transparent; color: var(--text); border-radius: var(--r-1); cursor: pointer; }
   .menu button:hover { background: var(--bg-hover); }
   .menu .danger, .btn.danger { color: var(--error-ink); }
+  .menu button:disabled { opacity: .5; cursor: default; background: transparent; }
+  .hint { margin: 0; padding: 0 10px 6px; font-size: var(--fs-xs); color: var(--text-dim); max-width: 200px; }
+  .lock { display: inline-block; vertical-align: -1px; margin-left: var(--sp-2); color: var(--text-dim); }
   .flow { font-size: var(--fs-sm); color: var(--text-dim); overflow-wrap: anywhere; }
   .badges { display: flex; flex-wrap: wrap; gap: 4px; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }

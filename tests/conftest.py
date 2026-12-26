@@ -6,6 +6,13 @@ import pytest
 
 from recon import decode
 
+# macOS sets TMPDIR and CI's Linux does not, so code that reached the system's temporary folder
+# took another path on a developer's machine than in CI. No test has these, here or there.
+_TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+for _name in _TEMP_VARIABLES:
+    os.environ.pop(_name, None)
+tempfile.tempdir = None  # pytest has asked already, and Python keeps the answer
+
 # Read once, before any test moves the variable: the datasets are read from here, never written.
 _DATASETS = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
 
@@ -22,6 +29,8 @@ def studio_home_under_tmp(tmp_path, monkeypatch) -> Path:
     # A Studio made by a test turns the decode worker on for the process: off again after it.
     monkeypatch.setattr(decode, "_isolated", False)
     monkeypatch.setattr(decode, "_scratch", None)
+    for name in _TEMP_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     # A Studio a test leaves frozen never restores Python's temporary folder.
     monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
     home = tmp_path / "home"

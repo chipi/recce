@@ -23,6 +23,7 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |
 | `scripts/` | Repo tooling, such as `check_docs.sh`, and `simulate_phone.py`, which replays a dataset as the phone |
 | `apps/studio/` | The Studio web UI (SvelteKit), served by `recon studio --ui` |
+| `apps/desktop/` | The Studio's Electron shell and its packaging ([README](apps/desktop/README.md)) |
 | `apps/ios/` | The iPhone capture app (SwiftUI, ARKit), built on a Mac with Xcode |
 | `infra/` | Later; not created yet |
 
@@ -72,6 +73,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 - Tooling: `uv`, src layout, package `recon`. The CLI will be `recon`.
 - Lint and format with `ruff`; test with `pytest`.
 - Engine code (`src/recon`) requires tests.
+- Engine code never uses the system's temporary folder: each temporary file names its folder. `tests/test_system_temp.py` fails a use. The test setup removes `TMPDIR`, `TEMP` and `TMP` for every test (`tests/conftest.py`), so that a Mac and CI's Linux take the same path.
 - Prototypes may be scrappier, but each has a README with its "proven when" criterion and its result.
 - Dependencies are added deliberately and only with the owner's approval.
 
@@ -85,7 +87,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make format` | Applies ruff formatting and safe fixes |
 | `make test` | `pytest`, every test |
 | `make test-fast`, `make test-deep` | The two halves CI runs side by side: all but the long sweeps of storage moves and intake recovery, and those sweeps (the `deep` marker, set in `tests/conftest.py`) |
-| `make ui` | The Studio UI: `svelte-check`, then `node --test` on `apps/studio/tests` |
+| `make ui` | The Studio UI: `svelte-check`, then `node --test` on `apps/studio/tests`; and the desktop app's `node --test` on `apps/desktop/tests` |
 | `make docs` | `mkdocs build --strict` into `site/` |
 | `make docs-serve` | Live-reload docs at `http://127.0.0.1:8000` |
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |

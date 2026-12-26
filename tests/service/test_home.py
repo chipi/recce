@@ -314,3 +314,25 @@ def test_the_studios_state_is_written_to_the_home(tmp_path):
 def test_a_test_cannot_reach_this_machines_projects_folder(tmp_path):
     assert Path.home().is_relative_to(tmp_path)
     assert projects_root().is_relative_to(tmp_path)
+
+
+def test_a_found_folder_is_added_under_the_usual_checks_and_never_made(tmp_path):
+    home, found = tmp_path / "home", tmp_path / "wedding"
+    home.mkdir()
+    (found / "Church" / "recce").mkdir(parents=True)
+    (found / "Church" / "recce" / "project.json").write_text("{}")
+    (home / "catalogs.json").write_text("{")
+    body = {"name": "wedding", "path": str(found), "existing": True}
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        assert client.get("/api/v1/catalogs").json()["damaged"]["found"] == [str(found)]
+        shutil.rmtree(found)  # gone since the list was read
+        answer = client.post("/api/v1/catalogs", json=body)
+        assert answer.status_code == 409 and "no projects" in answer.json()["detail"]
+        assert not found.exists(), "nothing is made where it was"
+        (found / "Church" / "recce").mkdir(parents=True)
+        (found / "Church" / "recce" / "project.json").write_text("{}")
+        said = client.post("/api/v1/catalogs", json=body).json()
+        assert [c["name"] for c in said["catalogs"]] == ["Default", "wedding"]
+        assert said["damaged"]["found"] == []
+        again = client.post("/api/v1/catalogs", json=body)
+        assert again.status_code == 409 and "already there" in again.json()["detail"]

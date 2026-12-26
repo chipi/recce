@@ -22,6 +22,7 @@
   import FullPassPanel from '#lib/live/FullPassPanel.svelte';
   import WorkflowNote from '#lib/live/WorkflowNote.svelte';
   import SharePanel from '#lib/live/SharePanel.svelte';
+  import ProtectPanel from '#lib/live/ProtectPanel.svelte';
   import ExportPanel from '#lib/live/ExportPanel.svelte';
   import DatasheetPanel from '#lib/live/DatasheetPanel.svelte';
   import MeasurePanel from '#lib/live/MeasurePanel.svelte';
@@ -247,6 +248,7 @@
     <SharePanel bind:this={sharePanel} {store} />
     <ExportPanel {store} />
     <DatasheetPanel {store} />
+    <ProtectPanel {info} />
   </aside>
 
   <div class="timeline">

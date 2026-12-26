@@ -392,22 +392,39 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 
 | Question | Decision | State |
 |---|---|---|
-| The shell guard and Electron | `electron` is allowed; it runs (`v45.8.2`) | the shell is still to be run and smoke-tested |
-| Key projects | archives of the real captures on the X3's `/work` disk with one re-import proven, and a "protected" switch on a project that makes delete refuse | not started |
+| The shell guard and Electron | `electron` is allowed; it runs (`v45.8.2`) | the packaged app, unsigned, starts |
+| Key projects | archives of the real captures on the X3's `/work` disk with one re-import proven, and a "protected" switch on a project that makes delete refuse | archives done: Kitchen-lidar, Kitchen2, Listening station, Living room and Desk in `/work/recce-archives` on the X3 with `SHA256SUMS`; Kitchen-lidar imported back, 425 of 427 files identical by checksum (the catalog database and `project.json` differ, by the new id), and that copy deleted; the switch is built, not seen in a browser |
 | Restart of the dev server on the build that removes unnamed uploads | yes, without a copy first, once CI is green | waits for CI |
 | The share page's three.js | the share gateway serves it from Recce's own files, the version the Studio uses; nothing comes from unpkg | not started |
-| The courtyard accuracy test that measured 0.895% once under load | the bound stays 0.5%; the cause is found first, by repeating the test under load on the X3 | not started |
+| The courtyard accuracy test that measured 0.895% once under load | the bound stays 0.5%; the cause is found first, by repeating the test under load on the X3 | reproduced on the X3: 3 of 10 runs under load place one photograph about 23.6% of the scene's size away (`centre_max` 23.587 against 0.386); the cause is being diagnosed |
 | `thorough` matching for photographs-only workflows | the standard mode stays the default | closed |
-| A share on a server with no public address | allowed, with a notice beside the link that it opens only on the network or Tailscale | not started |
-| The desktop app's first build | Apple silicon Macs on macOS 15 or newer; Windows is a first unsigned try afterwards; Intel Macs and macOS 14 are not served | RFC-0023 to be updated |
-| A Studio already running when the desktop app starts | the app refuses to start and says so | RFC-0023 to be updated; the dev shell attaches today |
-| Phones in the desktop app | off until switched on in the first-run setup | RFC-0023 to be updated |
-| Quitting the desktop app during local work | the app asks: keep running in the menu bar, or stop and quit | RFC-0023 to be updated |
-| The desktop app's packager | `@electron/packager` with our own signing script, and Electron's built-in updater: approved | not started; the keychain holds Apple Development and Apple Distribution certificates only, and a build outside the App Store needs a Developer ID Application certificate |
-| The desktop app's tests | part of `make ui` and CI's first job | not started |
-| Tests that behave differently here and in CI | the test setup removes TMPDIR for every test on every machine, and one check fails if engine code uses the system's temporary folder | not started |
-| Sign-in links | on when the Studio opens its own window or runs as the desktop app; off for a Studio started as a service unless switched on | not started |
+| A share on a server with no public address | allowed, with a notice beside the link that it opens only on the network or Tailscale | built |
+| The desktop app's first build | Apple silicon Macs on macOS 15 or newer; Windows is a first unsigned try afterwards; Intel Macs and macOS 14 are not served | RFC-0023 is Draft v0.2 |
+| A Studio already running when the desktop app starts | the app refuses to start and says so | RFC-0023 is Draft v0.2 |
+| Phones in the desktop app | off until switched on in the first-run setup | RFC-0023 is Draft v0.2 |
+| Quitting the desktop app during local work | the app asks: keep running in the menu bar, or stop and quit | RFC-0023 is Draft v0.2 |
+| The desktop app's packager | `@electron/packager` with our own signing script, and Electron's built-in updater: approved | the packaged app, unsigned, starts, at 1.0 GB; signing is untested; the keychain holds Apple Development and Apple Distribution certificates only, and a build outside the App Store needs a Developer ID Application certificate |
+| The desktop app's tests | part of `make ui` and CI's first job | built |
+| Tests that behave differently here and in CI | the test setup removes TMPDIR for every test on every machine, and one check fails if engine code uses the system's temporary folder | built: TMPDIR is removed in the test setup; the check found two places, `decode.py` and `phone_copies.py`, both fixed |
+| Sign-in links | on when the Studio opens its own window or runs as the desktop app; off for a Studio started as a service unless switched on | built; the desktop app starts the service with `--no-open`, links off, and signs its window in itself |
 | The phone's unencrypted connections | always TLS: the allowance for plain HTTP goes, if a pinned self-signed Studio certificate passes on the phone without it | not started; not yet tried on the phone |
 | App Review without a Studio | a built-in demo mode: capture works and results show one bundled sample project | not started |
 | A switch for node scoring | a switch in the server's settings: off, a task goes to the first free node that can run it | not started |
-| A catalog folder found while the damaged list is repaired | a one-press Add beside it, named after its folder, and the Studio says the name may differ from before | not started |
+| A catalog folder found while the damaged list is repaired | a one-press Add beside it, named after its folder, and the Studio says the name may differ from before | built |
+| The app icon (owner, 2026-12-26) | a simpler, better icon for the iPhone app, and the same one for the desktop app; candidates shown to the owner first | candidates shown; the owner chose the mesh direction; variations D1 to D6 shown, choice pending |
+
+### Open after today's work
+
+- No new Studio screen is seen in a browser.
+- The desktop app's quit question misses phone uploads in flight, imports in a catalog that is not
+  open, and archive imports and exports. It needs `GET /api/v1/activity`.
+- The development shell hung once on quit, unexplained (1 in about 33).
+- `scripts/check_docs.sh` needs bash 4 (`mapfile`) and fails on this Mac.
+| Protection and what is not in the project (owner, 2026-12-26) | protection does not block clearing abandoned uploads or deleting a server job's remote copy; a project whose record is damaged keeps blocking the delete of its catalog | closed |
+| The desktop app's quit question (owner, 2026-12-26) | a route `GET /api/v1/activity` reports all running work, so the question sees phone uploads, imports in other catalogs, archive imports and exports | not started |
+| Phones switched on from the page (owner, 2026-12-26) | the desktop app confirms with its own dialog first | not started |
+| Electron's debugging entry points (owner, 2026-12-26) | switched off in the packaged app with `@electron/fuses`: approved as a dependency | not started |
+| The port for phones in the desktop app (owner, 2026-12-26) | fixed, 8710 | not started |
+| `scripts/check_docs.sh` on bash 3.2 (owner, 2026-12-26) | the script works there, so `make check` can pass on a Mac | not started |
+| The app icon, chosen (owner, 2026-12-26) | D2, glass facets: a light tip, four facets in graded blues, points on the corners | not started |
+| The courtyard accuracy outlier, cause and fix (2026-12-26) | cause: a repeating-facade mismatch. One photograph (DSC_0298) is registered early on a few hundred verified matches with another stretch of the same facade, before its true neighbours are in the model; it lands 24.6% of the scene away, turned 90 degrees, with 254 points at 1.39 px against a limit of 1.49 px, and the mapper never re-examines it. Runs differ because image ids and multithreaded mapping are not deterministic; one thread is deterministic and four to five times slower, and can still pick the wrong placement. Fix in `sfm.py`: each placed photograph's verified matches with the other placed photographs are checked against the model's geometry; under 40% agreeing, it is taken out, worst first, and placed again with its neighbours present; if it still disagrees it is reported as not positioned reliably | built and tested: saved bad models go from 23.6% to 0.41-0.50% worst error; 10 of 10 courtyard runs good under load (one of them repaired); pipes and kicker unchanged. Open: the 40% threshold rests on three ETH3D sets; the kitchen sets, large sets and action cameras are not run; a group misplaced together is not caught; the phone-pose path does not use the check; the stage versions are not bumped yet |

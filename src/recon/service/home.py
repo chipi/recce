@@ -197,6 +197,38 @@ def recorded_workflows(folder: Path) -> list[tuple[str, str]]:
     return out
 
 
+def protection(folder: Path) -> tuple[list[str], list[str]]:
+    """The names of the protected projects in a catalog folder, and the folders of those whose
+    record cannot be read. Read from the records alone: nothing is opened."""
+    protected, unknown = [], []
+    for child in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if child.name.startswith(".") or not is_project(child):
+            continue
+        try:
+            meta = json.loads((child / "recce" / "project.json").read_text())
+            if meta.get("protected"):
+                protected.append(str(meta.get("name") or child.name))
+        except (OSError, ValueError, AttributeError):
+            unknown.append(child.name)
+    return protected, unknown
+
+
+def _refuse_protected(folder: Path) -> None:
+    """Deleting a catalog's files takes its projects with it: none may be protected, and one
+    whose record cannot be read may be."""
+    protected, unknown = protection(folder)
+    if protected:
+        raise CatalogError(
+            f"Protected projects in this catalog: {', '.join(protected)}:"
+            " switch protection off first"
+        )
+    if unknown:
+        raise CatalogError(
+            f"whether {', '.join(unknown)} in {folder} is protected cannot be read: restore its"
+            " record, or move its folder out, first"
+        )
+
+
 def _check_list(data: dict) -> None:
     entries = data["catalogs"]
     if not isinstance(entries, list) or not entries:
@@ -476,8 +508,9 @@ class Catalogs:
                 data["migrated_from"] = str(new)
             durable_write(self.file, json.dumps(data, indent=2).encode())
 
-    def create(self, name: str, path: str | None = None) -> Catalog:
-        """A new, empty catalog, or a catalog folder taken into the list."""
+    def create(self, name: str, path: str | None = None, existing: bool = False) -> Catalog:
+        """A new, empty catalog, or a catalog folder taken into the list. With `existing`, only
+        a folder that holds projects: nothing is made where one is gone."""
         name = _name(name)
         with self._lock:
             data = self._load()
@@ -491,6 +524,8 @@ class Catalogs:
                     raise InvalidCatalogError("path must be absolute")
             try:
                 self._check_free(data, folder)
+                if existing and not _holds_projects(folder):
+                    raise CatalogError(f"{folder} is not there, or holds no projects any more")
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise CatalogError(f"{folder} cannot be used: {exc.strerror}") from exc
@@ -537,6 +572,7 @@ class Catalogs:
                     e is not entry and _within(Path(e["path"]), folder) for e in data["catalogs"]
                 ):
                     raise CatalogError(f"{folder} holds another catalog")
+                _refuse_protected(folder)
                 trees = self._trees(data, entry, folder, gone)
                 try:
                     for tree in trees:
@@ -571,7 +607,10 @@ class Catalogs:
                     folders.append({"path": str(tree), "bytes": size, "state": "ok"})
             else:
                 folders.append({"path": str(folder), "bytes": None, "state": "missing"})
-            return {"folders": folders, "left_behind": gone["left_behind"]}
+            said = {"folders": folders, "left_behind": gone["left_behind"]}
+            if names := protection(folder)[0]:
+                said["protected"] = names
+            return said
 
     @staticmethod
     def _forgotten(folder: Path, gone: dict) -> set[Path]:

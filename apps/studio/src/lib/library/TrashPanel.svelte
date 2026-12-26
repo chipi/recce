@@ -5,11 +5,12 @@
   import { count, formatBytes, type TrashBatch } from '../library.ts';
   import { plain } from '../errors.ts';
   import { when } from '../stats.ts';
+  import { PROTECTED_HINT } from '../projects.ts';
   import Icon from '../Icon.svelte';
   import Undo from 'phosphor-svelte/lib/ArrowUUpLeftIcon';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
 
-  let { project, onchange }: { project: string; onchange: () => void } = $props();
+  let { project, onchange, locked = false }: { project: string; onchange: () => void; locked?: boolean } = $props();
   let batches = $state.raw<TrashBatch[] | null>(null);
   let error = $state('');
   let sure = $state<string | null>(null);
@@ -45,6 +46,7 @@
 {:else if !batches && !error}
   <p class="note" role="status">Loading…</p>
 {/if}
+{#if locked && batches?.length}<p class="note">{PROTECTED_HINT}</p>{/if}
 <ul>
   {#each batches ?? [] as b (b.id)}
     <li>
@@ -57,7 +59,7 @@
       {:else}
         <span class="acts">
           <button type="button" class="btn small" disabled={busy} onclick={() => act(() => api.restoreTrash(project, b.id))}><Icon of={Undo} />Put back</button>
-          <button type="button" class="btn small danger" disabled={busy} onclick={() => (sure = b.id)}><Icon of={Trash} />Delete for good</button>
+          <button type="button" class="btn small danger" disabled={busy || locked} title={locked ? PROTECTED_HINT : undefined} onclick={() => (sure = b.id)}><Icon of={Trash} />Delete for good</button>
         </span>
       {/if}
     </li>

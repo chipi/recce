@@ -1,6 +1,6 @@
 # RFC-0023: The Studio as a desktop app
 
-> Status · Draft v0.1 · 2026-12-26
+> Status · Draft v0.2 · 2026-12-26
 > TA anchor · [RC-TA §components/studio-engine](../adr/RC-TA.md#components) · §components/studio-ui · §contracts/engine-api
 > Related · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [ADR-0005](../adr/ADR-0005-where-an-import-may-read.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -18,16 +18,28 @@ beside `recon studio`, and without the window weakening what the service already
 - One Studio holds a home at a time, by a lock in it. The Studio's token is kept in the home.
 - The render agent build (`make dist`) already packages a standalone CPython
   (python-build-standalone) and every wheel per platform.
-- A development shell is in `apps/desktop/`. It starts the service from the repository's `.venv`,
-  signs the window in, locks navigation and shows running passes in the menu bar. It is not
-  packaged. Its main process is exercised with a stand-in for Electron; a run in Electron itself
-  is outstanding.
+- The app is in `apps/desktop/`: a shell that runs from a checkout, and a script that builds
+  `Recce Studio.app` with its own Python. The build is signed ad hoc and runs on the Mac that
+  built it. No Developer ID certificate exists yet, so signing, notarisation and updates have not
+  run.
+
+## Decisions
+
+| Date | Decision (the owner) |
+|---|---|
+| 2026-12-26 | The first build serves Apple silicon Macs on macOS 15 or newer. Windows is a later unsigned try. Intel Macs and macOS 14 are not served |
+| 2026-12-26 | A Studio already running on the computer: the app refuses to start and says so, naming what runs and how to stop it. It does not attach |
+| 2026-12-26 | Phones are off until switched on. The switch restarts the service on the network with TLS |
+| 2026-12-26 | Quitting while local work runs asks, naming it: "Keep running in the menu bar" or "Stop and quit" |
+| 2026-12-26 | The packager is `@electron/packager`, with signing and packaging scripts of our own |
+| 2026-12-26 | Updates use Electron's `autoUpdater`, inert until a feed URL is configured |
+| 2026-12-26 | The desktop app's tests are part of `make ui` and of CI's first job |
 
 ## Constraints
 
 - Copyleft tools stay external programs, installed by the user
   ([LICENSING](../LICENSING.md)).
-- No dependency beyond Electron is approved.
+- The dependencies approved are Electron and `@electron/packager`.
 - An import reads only from named places
   ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)).
 - A node downloads nothing from outside its Studio (the owner, 2026-12-24).
@@ -58,11 +70,21 @@ pipe however the parent dies, and the launcher then stops the service as SIGTERM
 outright after 20 s. It does not reach programs the service started in process groups of their
 own, such as a stage container.
 
-**Running work at quit.** A full pass runs on a server; the Studio only follows it, and follows it
-again at the next start. An import or a move that outlasts the wait is cut, and taken up or ended
-as broken off at the next start. The app asks before quitting while an import, an upload or a move
-runs, and keeps the computer from sleeping meanwhile. No route says today whether one runs (see
-[what the service needs](#what-the-service-needs)).
+**Running work at quit.** Before it quits, the app asks the service what runs and, when something
+does, names it and offers "Keep running in the menu bar" (the default; the windows are hidden) and
+"Stop and quit". An answer that does not come is asked about too.
+
+| Work | Read from |
+|---|---|
+| A move between disks, in any catalog | `GET /api/v1/catalogs`, a move with `running` |
+| An import, and an upload being taken in | `GET /api/v1/projects/{id}`, a run with `import` and no `ended_at` |
+| A full pass still being sent to its server | `GET /api/v1/projects/{id}/jobs`, `queued` or `running` without `on_server` |
+
+A full pass its server holds is not cut: the Studio only follows it, and follows it again at the
+next start. The service runs no full pass itself; a server or node installed on the same computer
+is its own service and outlives the app. What no route tells today, and so is not asked about, is
+listed under [what the service needs](#what-the-service-needs). Keeping the computer from sleeping
+while work runs is not built.
 
 **Closing the window** leaves the app and the service running, with its mark in the menu bar, so
 phones keep sending and a finished pass is still told. Quit is in that menu and in the app menu.
@@ -71,13 +93,13 @@ phones keep sending and a finished pass is still told. Quit is in that menu and 
 
 The app uses the same home as `recon studio` (`$RECCE_STUDIO_HOME`, else
 `~/.local/share/recce/studio`) and therefore the same catalogs, pairings, certificate, workflows,
-linked servers and token. It never copies or forks them. The app's own few facts (the port, the
-window) are in Electron's user-data folder.
+linked servers and token. It never copies or forks them. What the app's person chooses (phones, the
+update feed) is in `desktop.json` in that home; the port and the window are in Electron's user-data
+folder.
 
-When a `recon studio` already holds the home, the app **attaches** to it: it reads the port from
-the home's lock and the token from the home, shows that Studio in its window, and does not stop it
-on quit. If that Studio serves no pages, the app says so and names the process. The development
-shell does not attach yet; it shows the service's refusal.
+When a `recon studio` already holds the home, the app does not start a Studio and does not attach:
+its error window says that a Studio is already running, names its process and port as the home's
+lock tells them, and says how to stop it.
 
 An app and a checkout can be different versions. Whether every catalog change is refused cleanly
 by an older Studio is not checked, and is part of the closing evidence.
@@ -86,8 +108,15 @@ by an older Studio is not checked, and is part of the closing evidence.
 
 The window loads `http://127.0.0.1:<port>`. Loopback traffic does not leave the machine, and the
 service serves it this way already. Phones reach the same process over TLS on the LAN addresses,
-with the same pin, when the person turns "Let phones reach this Studio" on; the app then starts
-the child with `--host 0.0.0.0`. It is off until the phone step of the first-run setup turns it on.
+with the same pin, when the person turns "Use the iPhone app with this Studio" on; the app then
+starts the child with `--host 0.0.0.0`, and the window stays on loopback. It is off until switched
+on.
+
+The page reaches the switch through the preload: `window.recceDesktop.phones()` reads it and
+`phones(true)` or `phones(false)` sets it, each answering `{on, listening, problem}`. A change
+restarts the service. It is refused, with the reason, while work runs. When the network cannot be
+served, the setting stays as it was; at a start without a network the Studio comes up on loopback
+and keeps the choice. The Studio's pages do not call the switch yet.
 
 The window is signed in without the token entering the page:
 
@@ -107,7 +136,7 @@ nothing in the app and is hidden there.
 | Measure | Setting |
 |---|---|
 | Renderer | `sandbox`, `contextIsolation`, no `nodeIntegration`, no `webview` |
-| Preload | Three calls: choose a folder, show a notification, reveal a path in Finder; each checked in the main process for the sender's origin |
+| Preload | Four calls: choose a folder, show a notification, reveal a path in Finder, read or set the phone switch; each checked in the main process for the sender's origin |
 | Navigation | Locked to the Studio's origin; `http` and `https` links open in the system browser; every other scheme is refused |
 | New windows | The Studio's own pages and the blank window it fills afterwards; others as for navigation |
 | Permissions | Writing the clipboard and full screen, for the Studio's origin; all else refused |
@@ -137,7 +166,7 @@ carry the app's name. The bundle's `Info.plist` states why:
 The Studio's one-step permissions question (`POST /import/permissions`) stays the place where the
 person is asked. A server or node installed as a `launchd` service is not the app's child: it asks,
 if at all, in its own name. Attribution, the local-network prompt and the firewall's question for
-incoming connections are verified only on a signed build on real hardware.
+incoming connections can be checked only on a signed build on real hardware.
 
 ### The menu bar and notices
 
@@ -158,36 +187,39 @@ copies.
 
 ### Packaging
 
-The bundle holds:
+`apps/desktop/scripts/package.mjs` builds `Recce Studio.app` (`net.recce.studio`) into
+`dist/desktop/` with `@electron/packager`. The engine is made the way `make dist` makes a node's:
+`scripts/dist_platforms.py` fetches the Python and the wheels and checks them against the release's
+sums and `uv.lock`, and they are installed into that Python inside `Resources/engine`.
 
 | Part | Source | Installed size |
 |---|---|---|
-| Electron 45.8.2 (arm64) | The npm package's download | 259 MB |
-| CPython 3.12 | python-build-standalone, checked against its release's sums | 62 MB |
-| Packages | The wheels `uv.lock` names, installed into `site-packages` | 580 MB |
-| The `recon` wheel and the built UI | This repository | 5 MB |
-| **Total** | | **about 0.9 GB** |
+| Electron 45.8.2 (arm64) | The npm package's download | about 0.25 GB |
+| CPython 3.12, the wheels `uv.lock` names, the `recon` wheel | python-build-standalone and PyPI | about 0.8 GB |
+| The built UI | `apps/studio/build` | under 0.01 GB |
+| **Total** (measured 2026-12-26) | | **about 1.0 GB** |
 
-The download is about 0.33 GB: Electron 121 MB, Python 22 MB and the wheels 187 MB, before the
-disk image's own compression. The sizes are those of the macOS arm64 files in `dist/agent/` and of
-the installed Electron; compiled `.pyc` files are not counted. Open3D (136 MB), SciPy, OpenCV and
-pycolmap are the largest; Open3D's viewer requirements (plotly, dash, IPython) come with it.
+The download is estimated at about 0.33 GB; no disk image or archive has been measured. Open3D,
+SciPy, OpenCV and pycolmap are the largest packages; Open3D's viewer requirements (plotly, dash,
+IPython) come with it.
 
-- `resolveRuntime` in the shell is the one place that names the interpreter; the packaged app
-  points it into `Resources/`.
-- `.pyc` files are compiled before signing and the child runs with
-  `PYTHONDONTWRITEBYTECODE=1`: a file written into a signed bundle breaks its signature.
-- **macOS 15 or later, Apple silicon only.** The locked OpenCV wheel requires macOS 15; Open3D,
-  pycolmap and rawpy have no wheel for Intel Macs.
+- `resolveRuntime` in the shell is the one place that names the interpreter: `Resources/engine` in
+  the packaged app, the repository's `.venv` otherwise.
+- `.pyc` files are compiled at packaging and the child runs without writing more: a file written
+  into a signed bundle breaks its signature. The packaged interpreter also runs isolated (`-I`),
+  so a Python package of the person's own is never imported.
+- **macOS 15 or later, Apple silicon only.** `LSMinimumSystemVersion` is 15.0, and packaging fails
+  on a wheel that needs a newer macOS. The locked OpenCV wheel requires macOS 15; Open3D, pycolmap
+  and rawpy have no wheel for Intel Macs.
 - **External tools are not bundled.** OpenMVS, OpenSplat, darktable and PyMeshLab stay the user's
-  own installs, run as separate processes.
+  own installs, run as separate processes. An app opened from the Finder has a short `PATH`;
+  whether it finds tools installed by Homebrew is not checked.
 - **This is the first time the project distributes binaries.** The wheels carry libraries of their
   own (FFmpeg in OpenCV, libheif and libde265 in pi-heif, LibRaw in rawpy, and what pycolmap links
   statically). Their licence texts ship with the app, and their terms are audited before the first
   release. That audit is not done.
 - **The node kit is not in the bundle.** The install builds the Studio serves to other machines
-  are several times the app's size across platforms. The app fetches them on request, checked by
-  their manifest, and points `RECCE_AGENT_DIST` and `RECCE_SERVER_DIST` at them.
+  are several times the app's size across platforms. Fetching them on request is not built.
 
 ### Signing and notarisation
 
@@ -195,21 +227,20 @@ The owner supplies:
 
 - membership of the Apple Developer Program;
 - a "Developer ID Application" certificate with its private key in the build Mac's keychain;
-- an App Store Connect API key (the `.p8` file, key ID, issuer ID), stored once with
-  `xcrun notarytool store-credentials`;
-- the bundle identifier (proposed: `net.recce.studio`).
+- an App Store Connect API key (the `.p8` file, key ID, issuer ID).
 
-The build then:
+`apps/desktop/scripts/sign.mjs` reads `RECCE_SIGN_IDENTITY`, `RECCE_NOTARY_KEY`,
+`RECCE_NOTARY_KEY_ID` and `RECCE_NOTARY_ISSUER`, and signs nothing when one is absent. It:
 
-1. signs every Mach-O file inside out (each `.so` and `.dylib`, `python3`, Electron's helpers,
-   the app) with the hardened runtime and a secure timestamp;
+1. signs every Mach-O file inside out with `@electron/osx-sign`, with the hardened runtime and a
+   secure timestamp;
 2. gives Electron's processes `com.apple.security.cs.allow-jit`, and Python no entitlement unless
    a test shows one is needed;
-3. submits with `xcrun notarytool submit --wait`, staples with `xcrun stapler staple`, and builds
-   and notarises the disk image the same way;
-4. checks with `codesign --verify --deep --strict` and `spctl --assess` on a second Mac.
+3. notarises and staples with `@electron/notarize`, checks with `codesign --verify --deep --strict`
+   and `spctl --assess`, and writes the zip an update feed points at.
 
-No credential is in the repository.
+No credential is in the repository. None of this has run: there is no certificate yet. The disk
+image for the first download is not built.
 
 ### Updates
 
@@ -219,11 +250,37 @@ No credential is in the repository.
 | `electron-updater` | One package and, in practice, `electron-builder` | Both systems, differential downloads | Two dependencies |
 | A check that only says a newer version exists and opens its page | None | Works everywhere, unsigned too | The person installs by hand |
 
-Proposed: the built-in `autoUpdater` on macOS, with the feed and the archives in the repository's
-GitHub releases; the check-and-link way on Windows until Windows is more than a first pass. An
-update is applied only when no import, upload or move runs, and the previous release stays
-downloadable. Going back to it is safe only if the older version still reads the home and the
-catalogs, which the release notes state.
+The packaged app uses the built-in `autoUpdater` when `updateFeed` in `desktop.json` is an `https`
+address, and does nothing otherwise. A downloaded update is applied when the app next quits and
+starts, so the question about running work guards it too. The feed needs:
+
+- a JSON file at a fixed `https` address, in Squirrel.Mac's static form:
+
+  ```json
+  {
+    "currentRelease": "1.2.0",
+    "releases": [
+      {
+        "version": "1.2.0",
+        "updateTo": {
+          "version": "1.2.0",
+          "name": "1.2.0",
+          "notes": "What changed, and whether an older version still reads the data",
+          "pub_date": "2026-01-01T00:00:00Z",
+          "url": "https://.../Recce-Studio-1.2.0-arm64.zip"
+        }
+      }
+    ]
+  }
+  ```
+
+- the zip `sign.mjs` writes, signed by the same Developer ID as the app it replaces: an unsigned
+  app cannot update itself;
+- a version in `apps/desktop/package.json` that rises with each release (it is `0.0.0` today);
+- a release build that sets the address, since no person types it. That is not built.
+
+The previous release stays downloadable. Going back to it is safe only if the older version still
+reads the home and the catalogs.
 
 ### Windows, first pass
 
@@ -248,27 +305,27 @@ Server and node on Windows come after.
 
 | Option | Cost | Note |
 |---|---|---|
-| `@electron/packager` with a signing and disk-image script of our own | One dependency, which brings `@electron/osx-sign` and `@electron/notarize` | The script signs the Python tree explicitly; `hdiutil` makes the disk image |
+| `@electron/packager` with scripts of our own | One dependency, which brings `@electron/osx-sign` and `@electron/notarize` | The scripts place and sign the Python tree explicitly |
 | `electron-builder` | A large dependency tree | Signing, notarising, installers for both systems and updates, configured rather than written |
 | Electron Forge | The most packages | A project layout and plugins around the packager |
 
-Proposed: `@electron/packager`. The unusual part of this app is a signed Python tree, which each
-option leaves to configuration or a script, so the smallest tool that exposes the steps serves
-best. This is a new dependency and waits for the owner.
+The owner approved `@electron/packager` (2026-12-26). The unusual part of this app is a signed
+Python tree, which each option leaves to configuration or a script, so the smallest tool that
+exposes the steps serves best.
 
 ### What the service needs
 
-None of these blocks the development shell.
-
 | Change | Why |
 |---|---|
-| `GET /api/v1/activity` (the Studio's own token): running passes, imports, uploads and moves | One request for the menu bar; a question before quit or update |
+| `GET /api/v1/activity` (the Studio's own token): running passes, imports, uploads, moves, archive imports, exports and checks, in every catalog | One request for the menu bar and the quit question, which today miss: files a phone is still sending; an import in a catalog that is not open; an archive being imported, an export and a check of stored files |
 | The CSP on the pages the service serves | It protects browsers too |
 | `moves.py` without a top-level `fcntl` | The Studio starts on Windows |
-| The UI: a "signed in by the app" state with no "Sign out", and calls to the preload | The placeholder is a stopgap for the first; the picker and Finder buttons need the second |
+| The UI: a "signed in by the app" state with no "Sign out", calls to the preload, and the phone switch | The placeholder is a stopgap for the first; the rest has no page yet |
 
 ## Alternatives considered
 
+- **Attaching to a `recon studio` that holds the home.** The window would show a version other
+  than the app's, over a service the app does not stop. The owner chose refusal (2026-12-26).
 - **The Studio stays a browser tab, with a launcher that opens it.** Rejected by the owner's
   decision: no permissions in the app's name, no menu-bar mark, no updates.
 - **A native shell (SwiftUI with a web view).** Smaller, and a second shell to write for Windows.
@@ -290,24 +347,21 @@ None of these blocks the development shell.
 
 ## Trade-offs
 
-- About 0.9 GB installed, most of it the reconstruction libraries.
+- About 1.0 GB installed, most of it the reconstruction libraries.
 - The shell adds headers and a placeholder that the service and UI do not know about.
-- Attaching to a running Studio means the window can show a version other than the app's.
+- A person who runs `recon studio` stops it before the app starts.
+- Any script in the Studio's page can turn the phone switch, as it can call the API.
 
 ## Open questions
 
 | Question | Recommendation |
 |---|---|
-| Which packager | `@electron/packager` with our own scripts |
-| How updates arrive | Built-in `autoUpdater` on macOS; a notice and link on Windows |
-| A `recon studio` already running | Attach to it and leave it running |
-| Phones: on or off by default | Off; the first-run phone step turns it on |
-| A port for phones | 8710 when free, then remembered; say so when it is taken |
+| A port for phones | 8710 when free, then remembered; say so when it is taken. Today it is the port the window uses |
 | Folders outside the places | A route that adds a place, with the Studio's own token, from the native picker only; a new ADR over ADR-0005 |
 | Server and node on this machine | Copy the bundled Python out, then run the install commands, after asking |
 | The node kit | Fetched on request, not bundled |
-| Quit while work runs | Ask, naming what is cut and what resumes |
-| Intel Macs and macOS 14 | Not served |
+| Where the update feed and archives live | The repository's GitHub releases |
+| Switching off what a packaged Electron app allows by default (`--inspect`, running as Node) | Electron's fuses, before the first release: another program could otherwise use the app's permissions. `@electron/fuses` is a further dependency |
 
 ## Closing evidence
 
@@ -318,7 +372,7 @@ shows, with what was seen recorded:
 2. The window is signed in, and the token is absent from the page's storage, the process list and
    the logs.
 3. An import from Desktop, Downloads and a card asks in the app's name, once each.
-4. A phone pairs and sends over the pinned certificate.
+4. Phones switched on, a phone pairs and sends over the pinned certificate.
 5. A full pass shows in the menu bar and raises a notice when it ends.
 6. Quitting during an import, and killing the app outright, leave no Python process, and the next
    start takes the import up.

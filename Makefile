@@ -10,7 +10,7 @@ help:
 	@echo "  make test         pytest"
 	@echo "  make test-fast    pytest without the long sweeps (CI's first job)"
 	@echo "  make test-deep    the long sweeps of storage moves and intake recovery (CI's second job)"
-	@echo "  make ui           Studio UI: svelte-check + node --test"
+	@echo "  make ui           Studio UI: svelte-check + node --test, and the desktop app's node --test"
 	@echo "  make docs         mkdocs build --strict into site/"
 	@echo "  make docs-serve   live-reload docs at http://127.0.0.1:8000"
 	@echo "  make docs-check   scripts/check_docs.sh (links, voice, artifact rules, data leaks)"
@@ -48,6 +48,7 @@ test-deep:
 ui:
 	npm --prefix apps/studio run check
 	npm --prefix apps/studio test
+	npm --prefix apps/desktop test
 	@echo "ui: PASS"
 
 docs:

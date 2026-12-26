@@ -284,7 +284,7 @@ export type Move = {
 export type MoveCheck = { mode: 'rename' | 'copy' | null; bytes: number; files: number; free_bytes: number | null; refused: string | null; note: string | null };
 /** A place picked by browsing, never a typed path. */
 export type Target = { root: string; rel: string; new_folder: string | null };
-export type DeletePreview = { folders: { path: string; bytes: number | null; state: string }[]; left_behind: { path: string; why: string }[] };
+export type DeletePreview = { folders: { path: string; bytes: number | null; state: string }[]; left_behind: { path: string; why: string }[]; protected?: string[] };
 export type StorageView = {
   home: { path: string; bytes: number | null; disk: Disk | null };
   catalog: {
@@ -538,6 +538,8 @@ export interface ProjectRow {
   latest_photo?: PhotoRef | null;
   tags?: string[];
   archived?: boolean;
+  /** Deleting it, or anything in it, is refused while this is on. */
+  protected?: boolean;
   updated_at?: string;
   has_full_pass?: boolean;
   /** The share of its photographs the latest full pass placed. */
@@ -736,7 +738,8 @@ async function send(path: string, init: RequestInit): Promise<void> {
 
 export const api = {
   catalogs: (signal?: AbortSignal) => request<CatalogsView>('/catalogs', { signal }),
-  createCatalog: (name: string, path?: string) => request<CatalogsView>('/catalogs', json({ name, path })),
+  /** `existing`: only a folder that holds projects; nothing is made where it is gone. */
+  createCatalog: (name: string, path?: string, existing?: boolean) => request<CatalogsView>('/catalogs', json({ name, path, existing })),
   openCatalog: (id: string) => request<CatalogsView>(`/catalogs/${enc(id)}/open`, { method: 'POST' }),
   renameCatalog: (id: string, name: string) => send(`/catalogs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   /** Takes it off the list; with `confirm` (its name) its folder is deleted too. */
@@ -804,7 +807,7 @@ export const api = {
     const res = await fetch(`${API_BASE}/projects/${id}/thumbnail`, { headers: authHeaders(), signal });
     return res.ok ? URL.createObjectURL(await res.blob()) : null;
   },
-  editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean; workflow?: { id: string; version?: number } }) =>
+  editProject: (id: string, edit: { name?: string; tags?: string[]; archived?: boolean; protected?: boolean; workflow?: { id: string; version?: number } }) =>
     request<ProjectRow>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) }),
   deleteProject: (id: string, confirm: string) =>
     request<{ deleted: string }>(`/projects/${id}?confirm=${encodeURIComponent(confirm)}`, { method: 'DELETE' }),

@@ -2,8 +2,9 @@
   // Settings, "Catalogs and storage" (ADR-0004): the catalogs on the Studio and where it keeps things.
   import { onMount, untrack } from 'svelte';
   import { api, ApiError, type Catalog, type DeletePreview, type Disk, type Location, type LocationKind, type Move, type StorageView } from './api.ts';
-  import { damagedNotice, defaultPath, diskText, formatBytes, reason, stillMeasuring, usedShare } from './catalogs.ts';
+  import { damagedNotice, defaultPath, diskText, folderName, formatBytes, FOUND_NAME_NOTE, reason, stillMeasuring, usedShare } from './catalogs.ts';
   import MoveDialog from './MoveDialog.svelte';
+  import { PROTECTED_HINT } from './projects.ts';
   import StorageRows from './StorageRows.svelte';
   import { asksToGiveUp, moveMark, type OldCopiesView } from './storage.ts';
   import CopyButton from './CopyButton.svelte';
@@ -86,6 +87,20 @@
     return () => clearTimeout(t);
   });
 
+  let adding = $state('');
+  let addError = $state('');
+  async function addFound(folder: string) {
+    adding = folder;
+    addError = '';
+    try {
+      await api.createCatalog(folderName(folder), folder, true);
+      await refresh();
+    } catch (err) {
+      addError = reason(err);
+    } finally {
+      adding = '';
+    }
+  }
   async function create(e: Event) {
     e.preventDefault();
     creating = true;
@@ -130,7 +145,7 @@
     }
   }
   const blocked = $derived(
-    !dialog || dialog.busy || (dialog.kind === 'rename' && !dialog.value.trim()) || (dialog.kind === 'delete' && (!preview || dialog.value !== dialog.c.name))
+    !dialog || dialog.busy || (dialog.kind === 'rename' && !dialog.value.trim()) || (dialog.kind === 'delete' && (!preview || !!preview.protected?.length || dialog.value !== dialog.c.name))
   );
 </script>
 
@@ -160,9 +175,16 @@
         {@render copyable(damaged.kept)}
         {#if damaged.found.length}
           <p>Found beside it and not added:</p>
-          <ul aria-label="Folders found and not added">
-            {#each damaged.found as folder (folder)}<li>{@render copyable(folder)}</li>{/each}
+          <ul class="found" aria-label="Folders found and not added">
+            {#each damaged.found as folder (folder)}
+              <li>
+                {@render copyable(folder)}
+                <button class="btn small" type="button" aria-label="Add {folderName(folder)}" disabled={!!adding} onclick={() => addFound(folder)}><Icon of={Plus} />Add</button>
+              </li>
+            {/each}
           </ul>
+          <p>{FOUND_NAME_NOTE}</p>
+          {#if addError}<p class="err" role="alert">The catalog was not added: {addError}</p>{/if}
         {/if}
       </Banner>
     </div>
@@ -256,6 +278,9 @@
         <p>Remove <b>{dialog.c.name}</b> from the list? Its folder and everything in it stays where it is.</p>
       {:else}
         <p>Delete <b>{dialog.c.name}</b> with every project in it? This cannot be undone.</p>
+        {#if preview?.protected?.length}
+          <p class="err" role="alert">Protected projects in this catalog: {preview.protected.join(', ')}. {PROTECTED_HINT}.</p>
+        {/if}
         {#if preview}
           <ul class="going" aria-label="Folders that are deleted">
             {#each preview.folders as f (f.path)}
@@ -287,6 +312,7 @@
 <style>
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); scroll-margin-top: var(--sp-4); }
   h2 { font-size: var(--fs-xl); }
+  .found li { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
   h3 { font-size: var(--fs-lg); overflow-wrap: anywhere; }
   .damaged { overflow-wrap: anywhere; }
   .copyable { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) 0; }

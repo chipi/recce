@@ -66,9 +66,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--login-links",
-        action="store_true",
-        help="let a browser sign in with a one-time link instead of a pasted token (off by "
-        "default: it adds one route that needs no token)",
+        action=argparse.BooleanOptionalAction,
+        help="let a browser sign in with a one-time link instead of a pasted token (default: on "
+        "when the Studio opens its pages in this computer's browser, off otherwise; it adds one "
+        "route that needs no token)",
     )
     ap.add_argument(
         "--login-link",
@@ -123,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     except (CatalogError, OSError) as exc:
         print(f"recon studio: {exc}", file=sys.stderr)
         return 2
+    if args.login_links is None:
+        args.login_links = args.ui is not None and _opens_pages(args)
     with lock:
         return _serve(args, home, hw)
 
@@ -151,13 +154,17 @@ def _login_link(home: Path) -> int:
     return 0
 
 
+def _opens_pages(args: argparse.Namespace) -> bool:
+    return args.open if args.open is not None else _on_a_desktop()
+
+
 def _show_pages(args: argparse.Namespace, home: Path, host: str) -> None:
     """A login link for the pages, printed and, on a desktop, opened."""
     here = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host  # noqa: S104
     with contextlib.suppress(OSError, ValueError):
         said = json.loads((home / "lock").read_text())
         (home / "lock").write_text(json.dumps(said | {"ui": [here, args.port]}))
-    opening = args.open if args.open is not None else _on_a_desktop()
+    opening = _opens_pages(args)
     # A link signs in whoever reads it first: not into a service's log.
     if not (opening or sys.stderr.isatty()):
         print("Open the Studio with a link from: recon studio --login-link", file=sys.stderr)

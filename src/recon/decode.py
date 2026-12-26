@@ -16,6 +16,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import importlib
+import io
 import json
 import logging
 import os
@@ -73,22 +74,25 @@ def isolate(on: bool = True, scratch: Path | None = None) -> None:
     _isolated, _scratch = on, scratch
 
 
-def _system_temp() -> Path:
-    # Not `tempfile.gettempdir()`: the Studio points that at the open catalog's disk.
-    named = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
-    return Path(named or "/tmp")  # noqa: S108 - a folder of our own is made inside, mode 0700
+def _own_folder() -> Path:
+    """`scratch`; without one, or when it cannot be made, a folder in the data directory. Never
+    the system's temporary folder, and never Python's: the Studio points that at the open
+    catalog's disk."""
+    if _scratch is not None:
+        try:
+            _scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return _scratch
+        except OSError:
+            log.warning("no folder for the decoder under %s", _scratch, exc_info=True)
+    folder = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser() / "decode"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 def _workdir() -> Path:
     """A new folder for one worker, its base made if it is not there: asked at each start, so
     that a folder removed since the last one stops nothing."""
-    if _scratch is not None:
-        try:
-            _scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
-            return Path(tempfile.mkdtemp(prefix="recce-decode-", dir=_scratch))
-        except OSError:
-            log.warning("no folder for the decoder under %s", _scratch, exc_info=True)
-    return Path(tempfile.mkdtemp(prefix="recce-decode-", dir=_system_temp()))
+    return Path(tempfile.mkdtemp(prefix="recce-decode-", dir=_own_folder()))
 
 
 # the wire
@@ -449,7 +453,7 @@ def heif_header(path: str) -> dict:
     from PIL import Image
 
     limits.register_heif()
-    with Image.open(str(path)) as im:
+    with Image.open(path if isinstance(path, io.BytesIO) else str(path)) as im:
         return {"size": [im.width, im.height], "exif": im.getexif().tobytes().hex()}
 
 
@@ -457,9 +461,9 @@ def header_of(source: str | Path | bytes) -> dict:
     """`heif_header` of a file or of bytes, in the worker."""
     if not isinstance(source, bytes | bytearray | memoryview):
         return call(heif_header, source)
-    if _scratch is not None:
-        _scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(suffix=".heic", dir=_scratch, delete=False) as held:
+    if not _isolated:
+        return heif_header(io.BytesIO(source))
+    with tempfile.NamedTemporaryFile(suffix=".heic", dir=_own_folder(), delete=False) as held:
         held.write(source)
     try:
         return call(heif_header, Path(held.name))

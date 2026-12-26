@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, configureAuth } from '../src/lib/api.ts';
-import { damagedNotice, defaultPath, diskText, formatBytes, markOpen, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
+import { damagedNotice, defaultPath, diskText, folderName, formatBytes, markOpen, reason, stillMeasuring, usedShare } from '../src/lib/catalogs.ts';
 
 const entry = { id: 'a', name: 'Default', path: '/data/recce/projects', exists: true, open: true, projects: 2, bytes: 10, disk: null };
 const view = { open: 'a', catalogs: [entry, { ...entry, id: 'b', open: false }] };
@@ -102,4 +102,25 @@ test('removing only unlists; deleting files names the catalog; an empty answer i
     globalThis.fetch = real;
   }
   assert.deepEqual(calls, ['DELETE /api/v1/catalogs/cat-1', 'DELETE /api/v1/catalogs/cat-1?delete_files=true&confirm=Sea%20%26%20sand']);
+});
+
+test('a found folder is added under its own name, and only as a folder that is there', async () => {
+  assert.equal(folderName('/d/wedding'), 'wedding');
+  assert.equal(folderName('/d/sea/'), 'sea');
+  assert.equal(folderName('D:\\shoots\\Church 2024'), 'Church 2024');
+  assert.equal(folderName('/'), 'Catalog');
+  assert.equal(folderName(`/d/${'x'.repeat(300)}`).length, 200);
+  let sent = '';
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_: string, init: RequestInit) => {
+    sent = String(init.body);
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  configureAuth({ token: () => 't', refused: () => {} });
+  try {
+    await api.createCatalog('wedding', '/d/wedding', true);
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(JSON.parse(sent), { name: 'wedding', path: '/d/wedding', existing: true });
 });

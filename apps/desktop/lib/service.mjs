@@ -3,11 +3,22 @@ import path from 'node:path';
 const RESTARTS = 3;
 const RESTART_WINDOW_MS = 5 * 60_000;
 
-// The one place that knows where the interpreter is: the packaged app swaps in its bundled Python here.
-export function resolveRuntime({ repoRoot, platform = process.platform }) {
+// The one place that knows where the interpreter is: a checkout's .venv, or the Python in the bundle.
+export function resolveRuntime({ repoRoot, resources, userHome, packaged = false, platform = process.platform }) {
+  if (packaged) {
+    return {
+      python: path.join(resources, 'engine', 'bin', 'python3'),
+      // No user site-packages or PYTHON* from outside, and no .pyc written into the signed bundle.
+      flags: ['-I', '-B', '-u'],
+      cwd: userHome,
+      launcher: path.join(resources, 'launcher', 'supervised.py'),
+      ui: path.join(resources, 'studio-ui')
+    };
+  }
   const venv = platform === 'win32' ? ['.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python'];
   return {
     python: path.join(repoRoot, ...venv),
+    flags: [],
     cwd: repoRoot,
     launcher: path.join(repoRoot, 'apps', 'desktop', 'python', 'supervised.py'),
     ui: path.join(repoRoot, 'apps', 'studio', 'build')
@@ -19,11 +30,13 @@ export function resolveHome(env, userHome) {
   return path.resolve(named.replace(/^~(?=$|[/\\])/, userHome));
 }
 
-export function buildArgs({ runtime, home, port }) {
+// A host that is not loopback makes `recon studio` serve TLS there, and plain HTTP on loopback still.
+export function buildArgs({ runtime, home, port, network = false }) {
   return [
+    ...runtime.flags,
     runtime.launcher,
     'studio',
-    '--host', '127.0.0.1',
+    '--host', network ? '0.0.0.0' : '127.0.0.1',
     '--port', String(port),
     '--home', home,
     '--ui', runtime.ui,
@@ -31,14 +44,36 @@ export function buildArgs({ runtime, home, port }) {
   ];
 }
 
-export function childEnv(env) {
+export function childEnv(env, { packaged = false } = {}) {
   const kept = Object.entries(env).filter(([k]) => !k.startsWith('ELECTRON_') && k !== 'PYTHONHOME' && k !== 'PYTHONPATH');
-  return { ...Object.fromEntries(kept), PYTHONUNBUFFERED: '1' };
+  // The variables reach the Pythons the service starts, which the interpreter's own flags do not.
+  const bundled = packaged ? { PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1' } : {};
+  return { ...Object.fromEntries(kept), PYTHONUNBUFFERED: '1', ...bundled };
 }
 
 export function listeningLine(line, port) {
   return line.includes(`Uvicorn running on http://127.0.0.1:${port} `);
 }
+
+// What `recon studio` says when another holds the home (recon/service/home.py, lock_home).
+export function alreadyRunning(lines) {
+  for (const line of lines) {
+    const said = line.match(/another Studio \((?:process (\d+), port (\d+)|another process)\) is using /);
+    if (said) return { pid: said[1] ? Number(said[1]) : null, port: said[2] ? Number(said[2]) : null };
+  }
+  return null;
+}
+
+export function alreadyRunningMessage({ pid, port }) {
+  const what = pid ? `process ${pid}${port ? `, port ${port}` : ''}` : 'another process';
+  const stop = pid ? `, or run "kill ${pid}"` : '';
+  return `A Studio is already running on this computer (${what}). Stop it, then open Recce Studio again: press Ctrl+C in the Terminal window where "recon studio" runs${stop}.`;
+}
+
+// The service's own last word on why it gave up.
+export const lastSaid = (lines) => lines
+  .findLast((l) => l.startsWith('recon studio: ') && !l.startsWith('recon studio: warning: '))
+  ?.slice('recon studio: '.length);
 
 const hidden = (line) => line.replace(/(Studio token: ).*/, '$1[hidden]');
 

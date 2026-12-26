@@ -3,6 +3,7 @@
   import { count, type LibraryRun } from '../library.ts';
   import type { InventoryCounts } from '../inventory.ts';
   import { when } from '../stats.ts';
+  import { PROTECTED_HINT } from '../projects.ts';
   import InventoryLine from '../InventoryLine.svelte';
   import Icon from '../Icon.svelte';
   import Check from 'phosphor-svelte/lib/CheckIcon';
@@ -14,8 +15,9 @@
     value,
     inventories,
     onpick,
-    ondelete
-  }: { runs: LibraryRun[]; value: string | null; inventories: Map<string, InventoryCounts>; onpick: (run: string | null) => void; ondelete: (run: LibraryRun) => void } = $props();
+    ondelete,
+    locked = false
+  }: { runs: LibraryRun[]; value: string | null; inventories: Map<string, InventoryCounts>; onpick: (run: string | null) => void; ondelete: (run: LibraryRun) => void; locked?: boolean } = $props();
   let more = $state<string | null>(null);
   const total = $derived(runs.reduce((n, r) => n + r.photos, 0));
 </script>
@@ -38,7 +40,8 @@
       </button>
       <button type="button" class="iconbtn" aria-label="More for {r.label}" title="More" aria-expanded={more === r.run_id} onclick={() => (more = more === r.run_id ? null : r.run_id)}><Icon of={Dots} /></button>
       {#if more === r.run_id}
-        <button type="button" class="btn small del" onclick={() => ((more = null), ondelete(r))}><Icon of={Trash} />Delete this run…</button>
+        <button type="button" class="btn small del" disabled={locked} title={locked ? PROTECTED_HINT : undefined} onclick={() => ((more = null), ondelete(r))}><Icon of={Trash} />Delete this run…</button>
+        {#if locked}<p class="why">{PROTECTED_HINT}</p>{/if}
       {/if}
     </li>
   {/each}
@@ -52,5 +55,6 @@
   .name { display: grid; overflow-wrap: anywhere; }
   .inv { grid-column: 2 / -1; }
   .gap { width: 28px; }
+  .why { grid-column: 1 / -1; justify-self: end; margin: 0 0 var(--sp-1); font-size: var(--fs-xs); color: var(--text-dim); }
   .del { grid-column: 1 / -1; justify-self: end; color: var(--error-ink); margin: 0 0 var(--sp-1); }
 </style>

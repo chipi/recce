@@ -52,6 +52,15 @@ export function damagedNotice(view: CatalogsView | null): { text: string; kept: 
   return { text, kept, found };
 }
 
+/** Said with the folders found beside a damaged list: a folder records no catalog name. */
+export const FOUND_NAME_NOTE = 'Add takes the folder’s name, which may differ from what the catalog was called before.';
+
+/** The name a found folder is added under: its own, at the length a catalog's name may have. */
+export function folderName(path: string): string {
+  const own = path.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? '';
+  return own.slice(0, 200).trim() || 'Catalog';
+}
+
 /**
  * Whether to ask again: `rows` is each catalog's storage, `places` each catalog's old copies.
  * A missing catalog's or folder's figures stay null for good, and what is unreachable waits for

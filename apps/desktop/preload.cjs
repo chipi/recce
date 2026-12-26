@@ -11,6 +11,8 @@ if (location.origin === origin) {
   contextBridge.exposeInMainWorld('recceDesktop', {
     chooseFolder: () => ipcRenderer.invoke('recce:choose-folder'),
     notify: (title, body) => ipcRenderer.invoke('recce:notify', title, body),
-    revealPath: (target) => ipcRenderer.invoke('recce:reveal', target)
+    revealPath: (target) => ipcRenderer.invoke('recce:reveal', target),
+    // No argument reads the setting; true or false changes it and restarts the service.
+    phones: (on) => ipcRenderer.invoke('recce:phones', on)
   });
 }

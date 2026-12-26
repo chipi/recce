@@ -100,10 +100,12 @@ Or point the build at another origin: `VITE_API_BASE=http://127.0.0.1:8765/api/v
 `Authorization` header (CORS).
 
 **Signing in.** The key button takes the token `recon studio` prints (kept in the file `token` in the
-Studio's home), and the app keeps it in `localStorage` under `recce.studio.token`. With
-`--login-links` (off by default) the Studio prints a one-time link instead, opens it when started in
-a terminal on a desktop, and `recon studio --login-link` makes another; the link's code is in the
-address's fragment and is exchanged for the token.
+Studio's home), and the app keeps it in `localStorage` under `recce.studio.token`. With sign-in
+links on, the Studio prints a one-time link instead of the token, opens it when it opens the browser,
+and `recon studio --login-link` makes another; the link's code is in the address's fragment and is
+exchanged for the token. Links are on by default when the Studio serves its pages (`--ui`) and opens
+them in this computer's browser, and off for a service and with `--no-open`; `--login-links` and
+`--no-login-links` set them either way.
 
 ## Checks
 

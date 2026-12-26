@@ -128,6 +128,7 @@ def _catalog_errors() -> Iterator[None]:
 class NewCatalog(BaseModel):
     name: str
     path: str | None = None
+    existing: bool = False  # a folder found beside a damaged list: taken in, never made
 
 
 def add_routes(  # noqa: C901 - a route table
@@ -178,7 +179,7 @@ def add_routes(  # noqa: C901 - a route table
                 for held in moves.open_folders()
             ):
                 raise HTTPException(409, "a move uses that folder")
-            catalogs.create(body.name, body.path)
+            catalogs.create(body.name, body.path, body.existing)
             moves.adopt_moves()  # one given up with this catalog is its again
             return listing()
 

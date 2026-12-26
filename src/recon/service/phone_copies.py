@@ -370,14 +370,19 @@ _guard = threading.Lock()
 _install_lock = threading.Lock()
 # By the cache's path, which names the reconstruction, the product and its source's size and time.
 _making: dict[Path, _Making] = {}
+_staging: Path | None = None
 _failed: dict[Path, str] = {}
 
 
-def _staging_base() -> str:
-    # Never Python's own temporary folder: the Studio keeps that on the catalog's disk, and asking
-    # for it (`tempfile.gettempdir()`) sets it for the whole process.
-    named = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
-    return named or "/tmp"  # noqa: S108 - a folder of our own is made inside, mode 0700
+def _staging_base() -> Path:
+    """Where copies are made: a folder of the Studio's home (`add_routes`), else of the data
+    directory. Never a catalog, and never the system's temporary folder."""
+    folder = _staging
+    if folder is None:
+        data = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
+        folder = data / "phone-staging"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 class _Making:
@@ -458,7 +463,7 @@ def _sweep_staging() -> None:
     """The folders a Studio that was killed left behind; its children ended with it."""
     if sys.platform == "win32":  # there, signal 0 is not a question
         return
-    for folder in Path(_staging_base()).glob(f"{_STAGING}*"):
+    for folder in _staging_base().glob(f"{_STAGING}*"):
         pid = folder.name.removeprefix(_STAGING).split("-")[0]
         if not pid.isdigit():
             continue
@@ -713,8 +718,13 @@ def _line(sheet: dict, factor: Callable[[], float | None]) -> str | None:
 
 
 def add_routes(
-    router: APIRouter, project_of: Callable[[str], Project], runtime: Callable[[Project], object]
+    router: APIRouter,
+    project_of: Callable[[str], Project],
+    runtime: Callable[[Project], object],
+    staging: Path,
 ) -> None:
+    global _staging
+    _staging = staging
     _sweep_staging()
 
     def latest(project: Project) -> tuple[Path | None, dict | None]:
