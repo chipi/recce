@@ -109,6 +109,8 @@ class FailureLimit:
 
 PAIR_WRONG_PER_SOURCE = 5
 PAIR_WRONG_PER_CODE = 100
+# How long a code a node has reserved lasts, from when it was made.
+RESERVED_S = 3600.0
 _GB = 1024**3
 
 
@@ -126,8 +128,9 @@ class PairingGuard:
     def start(self, code: str, role: str, ttl_s: int) -> None:
         with self.lock:
             self.current.update(
-                code=code, role=role, expires=self._clock() + ttl_s, failures=0, wrong={}
-            )
+                code=code, role=role, expires=self._clock() + ttl_s, failures=0, wrong={},
+                made=self._clock(),
+            )  # fmt: skip
 
     def _live(self) -> str | None:
         now = self.current
@@ -151,6 +154,13 @@ class PairingGuard:
             self.current["code"] = None
             self._coord.drop_stored_code()
         return None, (403, "wrong pairing code")
+
+    def reserve(self, offered: str) -> None:
+        """A node that is downloading keeps its code: until an hour after it was made. Held
+        under `lock`, after `check` passed."""
+        if self._live() == offered:
+            until = self.current["made"] + RESERVED_S
+            self.current["expires"] = max(self.current["expires"], until)
 
     def spend(self, offered: str) -> None:
         if self._live() == offered:
@@ -332,8 +342,8 @@ class Ownership:
         cap = self.limits_of(member_id)["max_stored_gb"]
         if cap is not None and self.stored_bytes(member_id) + more > cap * _GB:
             raise StorageFullError(
-                f"this would take what the server has stored for you over {cap:g} GB: remove"
-                " shares, or ask the server's owner for more"
+                f"this would take what the server has stored for you over {cap:g} GB: delete"
+                " finished jobs or shares, or ask the server's owner for more"
             )
 
     def check_open_jobs(self, member_id: str) -> None:
@@ -410,6 +420,11 @@ class Ownership:
                 continue
             count, freed = count + 1, freed + size
         return count, freed
+
+    def discard(self, shas: list[str]) -> None:
+        """Delete those of `shas` that nobody holds."""
+        with self._lock:
+            self._discard(shas)
 
     def granted(self, member_id: str, shas: Iterable[str]) -> set[str]:
         """Those of `shas` the member holds a grant for."""
@@ -528,6 +543,7 @@ class Ownership:
                 " removed_bytes=? WHERE member_id=?",
                 (self._clock(), jobs, blobs, freed, member_id),
             )
+            log.info("member %s removed: %d jobs, %d blobs", member_id, jobs, blobs)
         return {"jobs": jobs, "blobs": blobs, "bytes": freed}
 
     def note_removed_shares(self, member_id: str, shares: int) -> None:
@@ -554,6 +570,7 @@ class Ownership:
                 " VALUES (?,?,?,?,?)",
                 (_hash(code), name, now, now + INVITATION_TTL_S, member_id),
             )
+        log.info("invitation made for %s", name)
         return code, now + INVITATION_TTL_S
 
     def invitations(self) -> list[dict[str, Any]]:

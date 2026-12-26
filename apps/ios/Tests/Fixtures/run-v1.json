@@ -1,0 +1,6 @@
+{"projectID": "prj-5eghqa", "projectName": "Kitchen2", "runID": "run-8as4n8", "startedAt": 788000000,
+ "ended": false, "acknowledged": ["2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+ "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"],
+ "firstIntrinsics": {"width": 1920, "height": 1440, "fx": 1450.2, "fy": 1450.2, "cx": 959.5, "cy": 719.5},
+ "ledger": [{"id": "000001.heic", "role": "image", "bytes": 1204331, "sha256": "aa"},
+  {"id": "000002.heic", "role": "image", "bytes": 1190022, "sha256": "bb", "status": "rejected", "reason": "too large"}]}

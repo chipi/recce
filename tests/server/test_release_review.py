@@ -415,7 +415,8 @@ def test_an_owner_route_refuses_another_host(app, host):
 @pytest.mark.parametrize("host", ["127.0.0.1:8711", "localhost:8711", "[::1]:8711", "localhost"])
 def test_an_owner_route_takes_the_loopback_names(app, host):
     c = TestClient(app, base_url="http://127.0.0.1:8711", client=("127.0.0.1", 5000))
-    assert c.post(f"{B}/pairing/start", headers={"Host": host}).status_code == 200
+    ours = {"X-Recce-Owner": (app.state.config.root / "owner.key").read_text()}
+    assert c.post(f"{B}/pairing/start", headers={"Host": host} | ours).status_code == 200
 
 
 def test_the_test_clients_host_is_no_name_for_a_real_caller(app):
@@ -589,7 +590,8 @@ def test_a_failed_job_cancels_the_task_still_leased(app, owner):
         assert first.complete(first.lease()).status_code == 200
     one, other = first.lease(), second.lease()
     assert {one["stage"], other["stage"]} == {"mesh/openmvs", "splat/brush"}
-    assert first.fail(one).status_code == 200
+    # An input's fault: it would fail on the other node too, so the job ends at once.
+    assert first.fail(one, "ValueError: the model is empty").status_code == 200
     assert _state(owner, job)["state"] == "failed"
     beat = second.client.post(
         f"{B}/tasks/{other['task_id']}/heartbeat", json={"agent_id": second.agent}
@@ -831,7 +833,9 @@ def test_the_camera_model_of_square_photographs_needs_what_the_node_will_find(ap
         data = io.BytesIO()
         Image.new("RGB", (3200, 3200), (i, 0, 0)).save(data, "JPEG")
         photos.append({"photo_id": f"{i:06d}.jpg", "sha256": scene.put(owner, data.getvalue())})
-    body = {"kind": "full_pass", "recipe": "e2e-1", "params": {"products": ["mesh_dense"]}}
+    # Unguided: guided matching has a need of its own, which the pixels do not move.
+    params = {"products": ["mesh_dense"], "guided": "off"}
+    body = {"kind": "full_pass", "recipe": "e2e-1", "params": params}
     r = owner.post(f"{B}/jobs", json=body | {"inputs": {"working_images": photos}})
     assert r.status_code == 200, r.text
     need = round(memory.sfm_gb(4, 3200 * 3200, 1), 2)

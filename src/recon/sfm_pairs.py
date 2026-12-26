@@ -22,6 +22,9 @@ import pycolmap
 PAIR_THREAD_SECONDS = 0.15
 THREAD_EFFICIENCY = 0.5
 MATCH_MINUTES = 30
+# What `strategy` is asked with on every node, so that a task is matched the same way wherever it
+# runs: its own size decides, not the node's threads.
+NOMINAL_THREADS = 8
 # Never exhaustive beyond this whatever the budget says: the database alone grows with the pairs.
 MAX_EXHAUSTIVE_PAIRS = 200_000
 

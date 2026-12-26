@@ -29,8 +29,8 @@ import pycolmap
 from pi_heif import register_heif_opener
 from PIL import Image
 
+from recon import decode, limits
 from recon import gaps as gap_rules
-from recon import limits
 from recon import model as model_view
 from recon import quality as quality_state
 from recon import surface as surf
@@ -114,7 +114,7 @@ def _median_depth(path: Path | None) -> float:
         return LOOK_AT_DEFAULT_M
     if path not in _DEPTH_CACHE:
         try:
-            d = np.asarray(Image.open(path)).astype(np.float32) / 1000.0
+            d = np.asarray(Image.open(path, formats=("PNG",))).astype(np.float32) / 1000.0
             valid = d[(d > 0.1) & (d < 10)]
             _DEPTH_CACHE[path] = float(np.median(valid)) if valid.size else LOOK_AT_DEFAULT_M
         except OSError:
@@ -525,7 +525,7 @@ class PreviewSession:
     def _prepare_image(self, src: Path, meta: PhotoMeta, name: str) -> None:
         try:
             limits.check_pixels(src, what=f"{meta.uid}: the photograph")
-            with Image.open(src) as im:
+            with decode.open_still(src) as im:
                 im.load()
                 scale = self._scale_of(meta)
                 working = (round(meta.width * scale), round(meta.height * scale))
@@ -537,7 +537,13 @@ class PreviewSession:
                 if im.size != working:
                     im = im.resize(working, Image.Resampling.LANCZOS)
                 im.convert("RGB").save(self._images_dir / name, quality=95)
-        except (OSError, limits.LimitError, Image.DecompressionBombError) as exc:
+        except (
+            OSError,
+            limits.LimitError,
+            decode.DecodeError,
+            decode.DecodeUnavailableError,
+            Image.DecompressionBombError,
+        ) as exc:
             raise PreviewError(f"{meta.uid}: unreadable image: {exc}") from exc
 
     def _principal_point_offset(self, meta: PhotoMeta) -> float:
@@ -1055,10 +1061,10 @@ class PreviewSession:
         """Fuse the photograph's depth into the surface; `refresh_surface` extracts it."""
         if meta.depth_path is None or not Path(meta.depth_path).is_file():
             return
-        depth = np.asarray(Image.open(meta.depth_path))
+        depth = np.asarray(Image.open(meta.depth_path, formats=("PNG",)))
         conf = None
         if meta.confidence_path is not None and Path(meta.confidence_path).is_file():
-            conf = np.asarray(Image.open(meta.confidence_path))
+            conf = np.asarray(Image.open(meta.confidence_path, formats=("PNG",)))
         depth = surf.masked_depth(depth, conf, surf.MIN_CONFIDENCE)
         with Image.open(self._images_dir / name) as im:
             rgb = np.asarray(im.convert("RGB"))

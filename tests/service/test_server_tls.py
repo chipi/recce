@@ -41,7 +41,9 @@ def build(tmp_path):
     return d
 
 
-def test_a_studio_links_by_the_pin_and_hands_it_to_new_nodes(tmp_path):
+def test_a_studio_links_by_the_pin_and_hands_it_to_new_nodes(tmp_path, monkeypatch):
+    # The Studio reads the secret of the server on this machine from its data folder.
+    monkeypatch.setenv("RECCE_SERVER_DIR", str(tmp_path / "server"))
     dist = build(tmp_path)
     ident, server_app = tls_server(tmp_path, dist)
     app = make_app(tmp_path, agent_dist=dist, hosts=lambda: ["10.0.0.2"], port=8710)

@@ -1,4 +1,4 @@
-"""Gap rules `gaps-2` for the preview.
+"""Gap rules `gaps-3` for the preview.
 
 The thresholds are placeholders until RC-P3 measures them; they are stated in the output
 (`ruleset`, each gap's `close_when`) so a reader never has to guess them.
@@ -6,6 +6,8 @@ The thresholds are placeholders until RC-P3 measures them; they are stated in th
 With a depth surface (ADR-0001) the region rules read the surface's coverage
 (`recon.surface.coverage`), sampled every `COVERAGE_SAMPLE_M` and grouped in cells of `CELL_M`:
 
+- Edge points within `EDGE_LINK_M` of one another are one stretch of edge; it is measured and cut
+  into pieces along itself.
 - `not_seen` (scope region): where the surface stops because no photograph looked past it from
   near enough, or too few did for fusion to keep it (`recon.surface.classify_edges`, FRONTIER
   and SURFACE), a connected group of boundary edges at least `NOT_SEEN_MIN_EXTENT_M` across,
@@ -59,6 +61,7 @@ import numpy as np
 from scipy import ndimage
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 from scipy.spatial.distance import pdist, squareform
 
 from recon import model as mv
@@ -68,7 +71,7 @@ from recon.gaps import words as wording
 from recon.quality import frame_id
 
 GAP_LIST_VERSION = 1
-RULESET = "gaps-2"
+RULESET = "gaps-3"
 THIN_ANGLE_DEG = 15.0
 FEW_PHOTOS_MAX_OBS = 2
 CELL_MIN_POINTS = 20
@@ -78,6 +81,10 @@ HOLD_GRACE = 3
 CELL_M = 0.15
 CELL_MIN_SAMPLES = 8
 EDGE_PIECE_M = 1.0
+# Neighbours along an open edge: a few voxels, so a sensor's ragged edge holds together.
+EDGE_LINK_M = 0.075
+# The share of an edge gap's edge that must still be open for a stretch to carry it on.
+EDGE_SAME_SHARE = 0.2
 EDGE_PIECE_MIN_VERTICES = 20
 # About 0.1 m2 of surface at the 5 cm coverage sampling.
 REGION_MIN_SAMPLES = 40
@@ -93,6 +100,15 @@ GRAZING_DEG = 75.0
 FAR_M = 3.0
 # Flagged photographs this close to one another (device centres) are one stretch of the walk.
 DISAGREEMENT_LINK_M = 1.0
+
+
+def _still_open(known: dict, edge: np.ndarray | None) -> bool:
+    """Whether some of a known edge gap's edge is in this stretch: an edge the photographs have
+    since covered closes, though another now runs close by."""
+    before = known.get("edge")
+    if edge is None or before is None:
+        return True
+    return float((cKDTree(edge).query(before)[0] <= EDGE_LINK_M).mean()) >= EDGE_SAME_SHARE
 
 
 class GapTracker:
@@ -133,11 +149,13 @@ class GapTracker:
         radius: float,
         photo: str | None,
         near: float | None = None,
+        edge: np.ndarray | None = None,
     ) -> str:
         """The id of the known gap this one continues, or a new id.
 
         Regions match when they overlap; with `near`, only when their centres are within the
-        smaller radius plus `near`, so one long region cannot inherit every gap it touches.
+        smaller radius plus `near`, so one long region cannot inherit every gap it touches. An
+        `edge` gap also needs some of its own edge still open (`_still_open`).
         """
         best, best_d = None, None
         for k in self._known:
@@ -148,7 +166,7 @@ class GapTracker:
                 break
             d = float(np.linalg.norm(k["centre"] - centre))
             limit = k["radius"] + radius if near is None else min(k["radius"], radius) + near
-            if d <= limit and (best_d is None or d < best_d):
+            if d <= limit and (best_d is None or d < best_d) and _still_open(k, edge):
                 best, best_d = k, d
         if best is None:
             best = {
@@ -163,9 +181,17 @@ class GapTracker:
             self._known.append(best)
             self.first_seen[best["id"]] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         best["centre"], best["radius"], best["claimed"] = centre, radius, True
+        best["edge"] = edge
         return best["id"]
 
-    def keep(self, kind: str, centre: np.ndarray, radius: float, near: float) -> str | None:
+    def keep(
+        self,
+        kind: str,
+        centre: np.ndarray,
+        radius: float,
+        near: float,
+        edge: np.ndarray | None = None,
+    ) -> str | None:
         """The id of a listed, unclaimed gap this region continues, or None; never a new id."""
         best, best_d = None, None
         for k in self._known:
@@ -173,10 +199,12 @@ class GapTracker:
                 continue
             d = float(np.linalg.norm(k["centre"] - centre))
             if d <= min(k["radius"], radius) + near and (best_d is None or d < best_d):
-                best, best_d = k, d
+                if _still_open(k, edge):
+                    best, best_d = k, d
         if best is None:
             return None
         best["centre"], best["radius"], best["claimed"] = centre, radius, True
+        best["edge"] = edge
         return best["id"]
 
     def remember(self, gap: dict) -> None:
@@ -500,13 +528,15 @@ def _candidates(
     tracker: GapTracker,
     near: float,
     weak: list[np.ndarray] = (),
+    edges: bool = False,
 ) -> list[dict]:
     """Every group that meets the minimum gets an id; a `weak` one, under it but over
     `KEEP_SHARE` of it, only continues a gap already listed."""
     out = []
     for members in sorted(groups, key=len, reverse=True):
         region, centre, radius = _region(xyz[members])
-        gid = tracker.assign(kind, centre, radius, None, near=near)
+        line = xyz[members] if edges else None
+        gid = tracker.assign(kind, centre, radius, None, near=near, edge=line)
         out.append(
             {
                 "id": gid,
@@ -518,7 +548,7 @@ def _candidates(
         )
     for members in sorted(weak if not tracker.strict else [], key=len, reverse=True):
         region, centre, radius = _region(xyz[members])
-        gid = tracker.keep(kind, centre, radius, near)
+        gid = tracker.keep(kind, centre, radius, near, xyz[members] if edges else None)
         if gid is None:
             continue
         out.append(
@@ -559,7 +589,7 @@ def _outlined(outline: list | None) -> dict:
 def _scene(inp: mv.Inputs) -> geometry.Scene | None:
     if inp.coverage is None or not inp.views:
         return None
-    return geometry.Scene(inp.coverage.xyz, inp.views, inp.floor_z)
+    return geometry.Scene(inp.coverage.xyz, inp.coverage.normal, inp.views, inp.mode)
 
 
 def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
@@ -645,7 +675,7 @@ def _edge_gaps(
         if not len(mine):
             continue
         pieces, weak = [], []
-        for group in _cell_groups(edge[mine], np.ones(len(mine), bool)):
+        for group in _edge_groups(edge[mine]):
             members = mine[group]
             span = float(np.linalg.norm(edge[members].max(axis=0) - edge[members].min(axis=0)))
             if span < KEEP_SHARE * NOT_SEEN_MIN_EXTENT_M:
@@ -653,12 +683,26 @@ def _edge_gaps(
             for piece in _pieces(edge, members, KEEP_SHARE * EDGE_PIECE_MIN_VERTICES):
                 strong = span >= NOT_SEEN_MIN_EXTENT_M and len(piece) >= EDGE_PIECE_MIN_VERTICES
                 (pieces if strong else weak).append(piece)
-        cands = _candidates(edge, pieces, kind, tracker, CELL_M, weak)
+        cands = _candidates(edge, pieces, kind, tracker, CELL_M, weak, edges=True)
         out += [
             _edge_gap(inp, tracker, edge, kind, c, scene)
             for c in _shown(cands, kind, tracker, left_out)
         ]
     return out
+
+
+def _edge_groups(xyz: np.ndarray) -> list[np.ndarray]:
+    """Edge points that follow one another along an open edge, one array per stretch. A line
+    fills a cell of space too thinly for the area rule (`_cell_groups`): a clean 3 m edge fell
+    into stretches of 16 points and vanished."""
+    if not len(xyz):
+        return []
+    pairs = cKDTree(xyz).query_pairs(EDGE_LINK_M, output_type="ndarray")
+    n = len(xyz)
+    links = csr_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+    _, label = connected_components(links, directed=False)
+    order = np.argsort(label, kind="stable")
+    return np.split(order, np.flatnonzero(np.diff(label[order])) + 1)
 
 
 def _pieces(
@@ -845,6 +889,8 @@ def build_gaps(
             "not_seen_min_extent_m": NOT_SEEN_MIN_EXTENT_M,
             "edge_piece_m": EDGE_PIECE_M,
             "edge_piece_min_vertices": EDGE_PIECE_MIN_VERTICES,
+            "edge_link_m": EDGE_LINK_M,
+            "edge_same_share": EDGE_SAME_SHARE,
             "region_min_samples": REGION_MIN_SAMPLES,
             "max_per_kind": MAX_PER_KIND,
             "shown_bonus": SHOWN_BONUS,

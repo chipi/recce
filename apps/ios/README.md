@@ -42,6 +42,13 @@ change together.
 - Where the Studio sends a gap's `outline` (in the world `region.centre` is in), the marker, the outline on the
   photograph and the maps follow that boundary: a line for an edge, a filled loop for a region. Where it sends
   `viewpoints`, the floor ring stands under the first one the room's mesh does not hide.
+- **Where to stand is never guessed for a new Studio.** A gap that carries `viewpoints`, even empty, gets a
+  standing place only from that list; with none there is no ring and no path, and "in position" is the gap seen
+  from 0.5 to 3 m within 30 degrees. A gap without the key (an older Studio) gets one only on floor ARKit has
+  detected under the spot and scanned (`StandingPlace`). The "i" sheet and the first capture say to look where
+  you walk. The path to the ring is drawn only when every point of the straight line from under the phone, one
+  each 0.25 m, is on a plane ARKit classifies as floor with no step over 0.3 m; otherwise there is no path, and
+  it is never routed around anything (`FloorPath`).
 - The marker (`Sources/GapMarkers.swift`) is SceneKit objects in the AR view: the boundary, or corner brackets
   of the gap's sphere, with a leader to a label (the Studio's `short`, else its title, and the distance), a ring
   on the floor toward the photograph that saw the gap, which fills as the phone gets there, and chevrons to it.
@@ -214,14 +221,14 @@ unreachable; nothing is lost to a dropped connection or a relaunch (`Sources/Upl
 **The ledger** (`Sources/Ledger.swift`, RFC-0022) lists every file the app made: the photograph's id
 (`000001.heic`), its role (`image`, `depth`, `confidence`), bytes and SHA-256, and why any of it is not being
 sent. A photograph's folder is deleted once the Studio's answer lists every file sent as `verified` or
-`duplicate` with the phone's own hash; an older Studio lists no files, and then its acknowledgement is enough.
+`duplicate` with the phone's own hash. An answer that lists no files is not arrival: the phone keeps its copy.
 
 **What does not go.** A photograph the Studio rejects (a 4xx other than 401, 404, 408 and 429) is parked as
 `.rejected`. One that arrives damaged (422 `hash_mismatch`, or an answer that does not match) is sent three
 more times and then parked as `.damaged`. A run that holds either keeps its folder, however the run closed.
 Only the person removes them, with "Delete rejected photographs" or "Delete damaged photographs" in Settings.
 
-**The end of a run.** End never waits: the run is marked ended on the phone, and the queue ends it at the
+**The end of a run.** End waits only for a photograph still being written ("Saving the last photograph"): the run is marked ended on the phone, and the queue ends it at the
 Studio once its last photograph is there, then deletes the run's folder unless it holds parked photographs.
 The end sends the ledger as `manifest.items`, beside the `sha256` list an older Studio compares; a damaged or
 lost file is declared `dropped`, a refused one `rejected`. A 409 `incomplete` leaves the run open: what the
@@ -343,6 +350,29 @@ Without the camera, enter an address such as `192.168.1.20:8710` and the code; t
 the app shows the pin the Studio's pairing page prints for a person to compare. The phone and the Mac need the
 same Wi-Fi network, the phone's hotspot or the same tailnet.
 
+## What the phone guards
+
+- **Another Studio.** Pairing while paired, or without encryption, asks first and names both Studios and what
+  waits. Each run records the Studio it was made for; after a new pairing it is held ("made for …") until the
+  person chooses "Send here" in Settings. The queue sends nothing while a pin is not yet compared.
+- **The only copies.** A folder that holds photographs is never removed for a missing or unreadable record: it
+  is set aside and listed under "On this phone". Rejected, damaged, held and set-aside photographs can be saved
+  to Photos or Files; each delete says the count and that there is no other copy.
+- **Camera, room, heat, storage.** A refused camera shows a screen with Open Settings. The tracking dot is green
+  only while frames arrive. After an interruption ARKit looks for the room for 15 s, then a new run starts; a
+  relaunch during a capture starts a new run too. A hot phone takes fewer Video frames, a too hot one pauses.
+  Capture is held upright and keeps the screen on.
+- **Release metadata.** `Sources/PrivacyInfo.xcprivacy` declares no tracking and no collected data, and the
+  required reasons CA92.1 (own preferences), E174.1 (free space checked before writing) and 35F9.1 (time
+  elapsed since a frame). `ITSAppUsesNonExemptEncryption` is false: system TLS and SHA-256 hashing only.
+
+## App and Studio versions
+
+Every request carries `X-Recce-App-Api: 1`. The app reads `api` and `min_app_api` from `/health` and the pairing
+answer. A `min_app_api` above 1, or a 426 from any route, shows "update the app"; an `api` below 1 shows "update
+the Studio". While either shows, nothing is sent and nothing is deleted. A Studio that sends neither number
+blocks nothing (`Sources/ApiVersion.swift`). The Results page's own requests do not carry the header.
+
 ## HTTPS and the pin
 
 The app speaks HTTPS to a Studio that serves TLS, and pins the Studio's key (above) in a `URLSessionDelegate`
@@ -370,6 +400,9 @@ simulator opened the links with `simctl launch … -pairURL '<url>'`, a Debug-on
 ## Not verified yet
 
 These need a real device and are checked on the first run:
+
+- the camera refusal and its return from Settings, interruption and relocalisation, the plane detection the
+  older-Studio standing place relies on, portrait lock on rotation, heat, Save to Photos and the share sheet;
 
 - whether `sceneDepth` is present on the high-resolution still (the app falls back to the video frame's depth
   and marks `depth_source: video`); the still is 2016 × 1512 on the iPhone 15 Pro (first run, 2026-12-23), not

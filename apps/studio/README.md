@@ -16,8 +16,8 @@ tokens in a dark and a light theme (the sun or moon button; the choice stays in 
 weight for a selected state. The licences ship in the build at `/licenses/`.
 
 - **Top bar**: where you are, a project's pages as tabs (Live, Report, Jobs, Shares, Import), the state
-  chips, the command palette (Ctrl K or Cmd K), the theme and the Studio token. A 401 from the engine
-  opens the token prompt.
+  chips, the command palette (Ctrl K or Cmd K), the theme and sign-in. A 401 from the Studio
+  opens sign-in.
 - **Projects** (`/`): the library as cards with each project's latest photograph, newest first, and a card
   to create a project.
 - **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows a QR code (`GET /pairing/qr`, the
@@ -51,7 +51,7 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   run, the duplicates left out and the unreadable files. Each photograph is calibrated from its
   EXIF focal length and placed by the images; one without a focal length is held, and stays in
   "Not placed" after a reload.
-- **Settings** (`/settings`): theme, reduced motion (`data-motion`), the Studio token and the Recce server
+- **Settings** (`/settings`): theme, reduced motion (`data-motion`), sign-in and the Recce server
   address. Everything stays in this browser.
 
 ## How the code is laid out
@@ -99,9 +99,11 @@ Or point the build at another origin: `VITE_API_BASE=http://127.0.0.1:8765/api/v
 `VITE_API_BASE` defaults to `/api/v1` on the same origin. A cross-origin API must allow the
 `Authorization` header (CORS).
 
-**Token.** In E2E-1 the Studio window on loopback does not yet get its own token from the engine (that
-comes in E2E-2). Until then the key button in the top bar takes a token pasted by hand, which the
-app keeps in `localStorage` under `recce.studio.token`. Pair a phone, or ask the service for a token, to get one.
+**Signing in.** The key button takes the token `recon studio` prints (kept in the file `token` in the
+Studio's home), and the app keeps it in `localStorage` under `recce.studio.token`. With
+`--login-links` (off by default) the Studio prints a one-time link instead, opens it when started in
+a terminal on a desktop, and `recon studio --login-link` makes another; the link's code is in the
+address's fragment and is exchanged for the token.
 
 ## Checks
 

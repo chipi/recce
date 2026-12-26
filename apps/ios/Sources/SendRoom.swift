@@ -39,6 +39,11 @@ struct StudioFull: Codable, Equatable {
         return "\(many) from this phone \(uploads.count == 1 ? "holds" : "hold") \(total) there."
     }
 
+    var confirmWords: String {
+        let total = ByteCountFormatter.string(fromByteCount: uploads.reduce(0) { $0 + $1.bytes }, countStyle: .file)
+        return "Delete \(uploads.count) unfinished upload\(uploads.count == 1 ? "" : "s") (\(total)) on the Studio?"
+    }
+
     /// From a 507's body; nil when it names none but the upload being sent.
     static func from(_ data: Data, current: String) -> StudioFull? {
         struct Body: Decodable { let unfinishedUploads: [Upload] }

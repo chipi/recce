@@ -22,12 +22,19 @@ def default_server_dir() -> Path:
 class ServerConfig:
     root: Path = field(default_factory=default_server_dir)
     bundles_dir: Path | None = None
-    share_base_url: str = "http://127.0.0.1:8712"
+    # The base of share links where no public address is stored; None: the address the server was
+    # asked at, which serves them itself.
+    share_base_url: str | None = None
+    # `recon server --public-url`: wins over what is stored.
+    public_url: str | None = None
     server_name: str = "recce-server"
     lease_s: int = 60
     max_attempts: int = 3
     # False: every task goes to the node that asks first, whatever is stored (ADR-0008).
     score_nodes: bool = True
+    # How long an sfm task waits, with no node for guided matching reachable, before it is made
+    # without.
+    guided_wait_s: float = 300.0
     pairing_ttl_s: int = 300
     max_bundle_bytes: int = 200 * 1024 * 1024
     # One blob (RFC-0022 section 7). A photograph or a depth map, whoever sends it; anything else

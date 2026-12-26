@@ -9,7 +9,7 @@
   import Icon from '../Icon.svelte';
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
 
-  let { store, name }: { store: ProjectStore; name: string } = $props();
+  let { store }: { store: ProjectStore } = $props();
   const plain = [
     { id: 'obj', label: 'OBJ', note: 'with textures: Blender, Sketchfab, most tools' },
     { id: 'glb', label: 'GLB', note: 'one file, textures inside' },
@@ -58,7 +58,7 @@
     busy = true;
     try {
       const asked = formats.filter((f) => f !== 'points' || hasCloud);
-      report = await api.modelExport(store.id, name, { formats: asked, ...(sized && trueMode ? { scale_ratio: ratio! } : { size_mm: size }), fill, wall_mm: wall, bed_mm: bed.trim() || undefined });
+      report = await api.modelExport(store.id, { formats: asked, ...(sized && trueMode ? { scale_ratio: ratio! } : { size_mm: size }), fill, wall_mm: wall, bed_mm: bed.trim() || undefined }, (said) => (error = `The export was not downloaded: ${said}`));
     } catch (err) {
       error = `No export: ${(err as Error).message}`;
     } finally {
@@ -78,7 +78,7 @@
         {#if hasCloud}
           <label class="opt"><input type="checkbox" checked={formats.includes('points')} onchange={() => toggle('points')} /> <b>Point cloud PLY</b> <span class="faint">every dense point, in the model's units</span></label>
           {#if cloud && !printing}
-            <label class="opt"><input type="checkbox" disabled={!known} checked={trueMode} onchange={() => (mode = trueMode ? 'fit' : 'true')} /> Points in millimetres at true size 1:N</label>
+            <label class="opt"><input type="checkbox" disabled={!known} checked={trueMode} onchange={() => (mode = trueMode ? 'fit' : 'true')} /> Points in millimetres at scale 1:N</label>
             {#if !known}<p class="note">{NO_SIZE}</p>{/if}
             {#if trueMode}
               <label class="field">Scale 1:N<input class="input" inputmode="numeric" bind:value={ratioText} aria-invalid={ratio === null} /></label>
@@ -97,7 +97,7 @@
             label="Print size"
             options={[
               { id: 'fit', label: 'Fit to a size', title: 'The longest side as you say' },
-              { id: 'true', label: 'True size 1:N', title: known ? 'The real size divided by N' : NO_SIZE, disabled: !known }
+              { id: 'true', label: 'At scale 1:N', title: known ? 'The real size divided by N' : NO_SIZE, disabled: !known }
             ]}
             value={trueMode ? 'true' : 'fit'}
             onchange={(id) => (mode = id as 'fit' | 'true')}

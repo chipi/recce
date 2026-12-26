@@ -31,8 +31,9 @@ test('the scale bar takes the longest round length under the limit', () => {
 
 test('every scale state has a short form, never a fake metre', () => {
   assert.equal(scaleShort('metric-from-priors'), "Size from the phone's positions");
-  assert.equal(scaleShort('scaled-by-markers'), 'True size from a scale bar');
-  assert.equal(scaleShort('metric'), 'True size');
+  assert.equal(scaleShort('scaled-by-markers'), 'Sized from markers');
+  assert.equal(scaleShort('from-markers'), 'Sized from markers');
+  assert.equal(scaleShort('metric'), 'In metres');
   assert.equal(scaleShort('arbitrary'), 'Size unknown');
 });
 

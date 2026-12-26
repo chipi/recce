@@ -122,7 +122,7 @@
     <FolderBrowser projectId={info.id} {workflow} {running} active={shownSource === 'studio'} onlocal={(l) => (local = l)} onadded={added} />
   </div>
   <div hidden={shownSource !== 'here'}>
-    <FromThisComputer projectId={info.id} {workflow} {running} onadded={added} />
+    <FromThisComputer projectId={info.id} projectName={info.name || info.id} {workflow} {running} onadded={added} />
   </div>
   <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time, and videos (MP4, MOV, M4V, MKV, AVI) up to 8 GB and 2 hours each: sharp frames of a video become photographs. A photograph or video the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
 

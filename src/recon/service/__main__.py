@@ -1,16 +1,21 @@
 """`python -m recon.service`: run the Studio engine."""
 
 import argparse
+import contextlib
+import json
 import logging
 import os
-import secrets
 import socket
 import sys
+import threading
+import time
+import webbrowser
 from pathlib import Path
 
 import uvicorn
 
 from recon.preview import compute
+from recon.service import login
 from recon.service.app import create_app
 from recon.service.home import CatalogError, Catalogs, lock_home, studio_home
 from recon.service.network import is_loopback_host, plan_addresses
@@ -26,7 +31,7 @@ def import_roots(extra: list[Path]) -> list[Path]:
     return [r.expanduser() for r in [*env, *extra]]
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m recon.service", description=__doc__)
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to let a phone reach it")
     ap.add_argument("--port", type=int, default=8710)
@@ -44,7 +49,32 @@ def main(argv: list[str] | None = None) -> int:
         "(default: $RECCE_STUDIO_HOME or ~/.local/share/recce/studio); one Studio per home",
     )
     ap.add_argument("--name", help="the Studio's name, shown to a phone when it pairs")
-    ap.add_argument("--token", help="the launch token (default: $RECCE_STUDIO_TOKEN or random)")
+    ap.add_argument(
+        "--token",
+        help="the Studio's token (default: $RECCE_STUDIO_TOKEN, or the one kept in --home)",
+    )
+    ap.add_argument(
+        "--new-token",
+        action="store_true",
+        help="keep a new token in --home; browsers signed in with the old one sign in again",
+    )
+    ap.add_argument(
+        "--open",
+        action=argparse.BooleanOptionalAction,
+        help="open the Studio in this computer's browser, signed in (default: when started in a "
+        "terminal on a desktop)",
+    )
+    ap.add_argument(
+        "--login-links",
+        action="store_true",
+        help="let a browser sign in with a one-time link instead of a pasted token (off by "
+        "default: it adds one route that needs no token)",
+    )
+    ap.add_argument(
+        "--login-link",
+        action="store_true",
+        help="print a link that signs a browser in to the Studio already running with --home",
+    )
     ap.add_argument("--pair", action="store_true", help="print a pairing code at startup")
     ap.add_argument(
         "--no-tls",
@@ -72,7 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=["auto", "on", "off"],
         help="use the GPU where pycolmap has CUDA (default: $RECCE_GPU or auto)",
     )
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
     try:
         hw = compute.configure(args.threads, args.gpu)
     except ValueError as exc:
@@ -81,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO)
     home = (args.home or studio_home()).expanduser().absolute()
+    if args.login_link:
+        return _login_link(home)
     try:
         # Before anything reads the home.
         lock = lock_home(home, args.port)
@@ -89,6 +125,79 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     with lock:
         return _serve(args, home, hw)
+
+
+def _login_link(home: Path) -> int:
+    """For a Studio that runs already, as a service too: the link is made through its home."""
+    if sys.platform != "win32":  # there, a home is not locked
+        try:
+            lock = lock_home(home, 0)
+        except (CatalogError, OSError):
+            pass  # held: a Studio is running
+        else:
+            lock.close()
+            print(f"recon studio: no Studio is running with {home}", file=sys.stderr)
+            return 2
+    try:
+        where = json.loads((home / "lock").read_text())["ui"]
+    except (OSError, ValueError, KeyError, TypeError):
+        print(
+            "recon studio: the running Studio gives no login links: start it with --ui and"
+            " --login-links",
+            file=sys.stderr,
+        )
+        return 2
+    print(login.link(home, where[0], where[1]))
+    return 0
+
+
+def _show_pages(args: argparse.Namespace, home: Path, host: str) -> None:
+    """A login link for the pages, printed and, on a desktop, opened."""
+    here = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host  # noqa: S104
+    with contextlib.suppress(OSError, ValueError):
+        said = json.loads((home / "lock").read_text())
+        (home / "lock").write_text(json.dumps(said | {"ui": [here, args.port]}))
+    opening = args.open if args.open is not None else _on_a_desktop()
+    # A link signs in whoever reads it first: not into a service's log.
+    if not (opening or sys.stderr.isatty()):
+        print("Open the Studio with a link from: recon studio --login-link", file=sys.stderr)
+        return
+    url = login.link(home, here, args.port)
+    print(f"Open the Studio (the link works once, for 5 minutes):\n  {url}", file=sys.stderr)
+    print("Another link later: recon studio --login-link", file=sys.stderr)
+    if opening:
+        threading.Thread(target=_open_when_up, args=(url, here, args.port), daemon=True).start()
+
+
+def _on_a_desktop() -> bool:
+    """Started by a person at this computer's screen: a browser can be shown to them."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()) or os.environ.get("SSH_CONNECTION"):
+        return False
+    if sys.platform in ("darwin", "win32"):
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _open_when_up(url: str, host: str, port: int) -> None:
+    for _ in range(100):
+        try:
+            socket.create_connection((host, port), timeout=0.2).close()
+        except OSError:
+            time.sleep(0.2)
+            continue
+        webbrowser.open(url)
+        return
+
+
+def _say_token(args: argparse.Namespace, home: Path, token: str) -> None:
+    """With login links, where the token is and never the token itself. Without them the person
+    pastes it, so it is printed."""
+    if not args.login_links:
+        print(f"Studio token: {token}", file=sys.stderr)
+        return
+    given = args.token or os.environ.get("RECCE_STUDIO_TOKEN")
+    where = "the one given at the start" if given else f"kept in {home / 'token'}"
+    print(f"Studio token: {where}", file=sys.stderr)
 
 
 def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
@@ -103,7 +212,9 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
         print(f"recon studio: warning: {warning}", file=sys.stderr)
     missing = "" if opened.path.is_dir() else " (its folder is not there: connect the disk)"
     print(f"Catalog: {opened.name} at {opened.path}{missing}", file=sys.stderr)
-    token = args.token or os.environ.get("RECCE_STUDIO_TOKEN") or secrets.token_urlsafe(24)
+    token = args.token or os.environ.get("RECCE_STUDIO_TOKEN")
+    if not token:
+        token = login.launch_token(home, rotate=args.new_token)
     use_tls = not args.no_tls and not is_loopback_host(args.host)
     identity = None
     hosts = bind_ips = None
@@ -127,6 +238,7 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
         tls=identity,
         hosts=(lambda: hosts) if hosts else None,
         import_from=import_roots(args.import_from),
+        login_links=args.login_links,
     )
     listener = None
     if identity:
@@ -139,7 +251,9 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
     else:
         host = args.host
         print(f"Studio engine on http://{host}:{args.port}/api/v1", file=sys.stderr)
-    print(f"Studio token: {token}", file=sys.stderr)
+    _say_token(args, home, token)
+    if args.ui and args.login_links:
+        _show_pages(args, home, host)
     gpu = "on" if hw.gpu else "off"
     print(f"Preview compute: {hw.threads} threads, GPU {gpu}", file=sys.stderr)
     if args.pair:

@@ -16,18 +16,23 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from recon.project.store import atomic_write
+
 log = logging.getLogger("recon.service")
 
 CODE_TTL_S = 300
 MAX_OUTSTANDING_CODES = 5
+# Wrong codes of one address lock that address out; those of all addresses slow everyone down.
+# A code is one in 10**6: at 100 wrong per 600 s, the 300 s it lives gives a guesser 1 in 20,000.
 MAX_FAILURES = 5
+MAX_FAILURES_ALL = 100
+FAILURE_WINDOW_S = 600
 LOCKOUT_S = 60
 # last_used_at is written to disk at most this often: every request passes through here.
 LAST_USED_SAVE_S = 60
@@ -71,6 +76,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{project_id}/thumbs/{run_id}/{photo_id}"): "phone",
     ("GET", "/api/v1/projects/{project_id}/files/{path:path}"): "phone",
     ("GET", "/api/v1/projects/{project_id}/model-export"): "phone",
+    ("GET", "/api/v1/projects/{project_id}/model-export/{key}"): "phone",
+    ("POST", "/api/v1/downloads"): "phone",
     ("GET", "/api/v1/projects/{project_id}/jobs"): "phone",
     ("GET", "/api/v1/projects/{project_id}/jobs/{job_id}"): "phone",
     ("GET", "/api/v1/projects/{project_id}/shares"): "phone",
@@ -109,6 +116,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/projects/{project_id}/runs/{run_id}"): "phone",
     ("PUT", "/api/v1/projects/{project_id}/thumbnail"): "owner",
     ("GET", "/api/v1/projects/{project_id}/export"): "owner",
+    ("GET", "/api/v1/projects/{project_id}/export/{key}"): "owner",
     ("POST", "/api/v1/projects/import-archive"): "owner",
     ("POST", "/api/v1/projects/{project_id}/import"): "owner",
     ("POST", "/api/v1/projects/{project_id}/import/cancel"): "owner",
@@ -156,6 +164,9 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/servers/{server_id}/members/{member_id}"): "owner",
     ("PATCH", "/api/v1/servers/{server_id}/members/{member_id}"): "owner",
     ("GET", "/api/v1/servers/{server_id}/usage"): "owner",
+    ("GET", "/api/v1/servers/{server_id}/public-url"): "owner",
+    ("PUT", "/api/v1/servers/{server_id}/public-url"): "owner",
+    ("DELETE", "/api/v1/projects/{project_id}/jobs/{job_id}/server"): "owner",
     ("GET", "/api/v1/servers/{server_id}/queue"): "owner",
     ("PUT", "/api/v1/servers/{server_id}/queue"): "owner",
     ("GET", "/api/v1/servers/{server_id}/logins"): "owner",
@@ -197,6 +208,11 @@ ROUTES: dict[tuple[str, str], str] = {
 }
 
 
+# Public, and registered, only where the Studio is started with login links (`--login-links`):
+# adding a public route to the table above is the owner's decision.
+LOGIN_ROUTE = ("POST", "/api/v1/login")
+
+
 class PairingLockedError(Exception):
     """Too many wrong codes; pairing refuses everything until the lockout ends."""
 
@@ -216,13 +232,13 @@ class Auth:
         self._clock = clock
         self._lock = threading.Lock()
         self._codes: dict[str, float] = {}
-        self._failures = 0
-        self._locked_until = 0.0
+        self._failures: dict[str, list[float]] = {}  # by address: when, within the window
+        self._locked_until: dict[str, float] = {}
         self.launch_token = launch_token
         self._tokens: dict[str, dict] = {}
         self._used_saved: dict[str, float] = {}
         if tokens_file.is_file():
-            self._tokens = json.loads(tokens_file.read_text())
+            self._tokens = self._read(tokens_file)
         # A pairing kept before they were listed has no id and no dates.
         for digest, entry in self._tokens.items():
             entry.setdefault("id", digest[:12])
@@ -247,23 +263,30 @@ class Auth:
             live = {c: exp for c, exp in self._codes.items() if exp > now}
             return max(live, key=live.__getitem__) if live else None
 
-    def pair(self, code: str, client_name: str) -> str | None:
-        """Exchange a live code for a token; None for a wrong, expired or used code."""
+    def pair(self, code: str, client_name: str, source: str = "") -> str | None:
+        """Exchange a live code for a token; None for a wrong, expired or used code. `source` is
+        the address asking: its wrong codes are its own, and never end another's code."""
         with self._lock:
             now = self._clock()
-            if now < self._locked_until:
+            since = now - FAILURE_WINDOW_S
+            self._failures = {
+                who: kept
+                for who, times in self._failures.items()
+                if (kept := [t for t in times if t > since])
+            }
+            everyone = sum(len(times) for times in self._failures.values())
+            if now < self._locked_until.get(source, 0.0) or everyone >= MAX_FAILURES_ALL:
                 raise PairingLockedError
             self._codes = {c: exp for c, exp in self._codes.items() if exp > now}
             match = next((c for c in self._codes if hmac.compare_digest(c, code)), None)
             if match is None:
-                self._failures += 1
-                if self._failures >= MAX_FAILURES:
-                    self._codes.clear()
-                    self._failures = 0
-                    self._locked_until = now + LOCKOUT_S
+                mine = self._failures.setdefault(source, [])
+                mine.append(now)
+                if len(mine) >= MAX_FAILURES:
+                    self._locked_until[source] = now + LOCKOUT_S
                 return None
             del self._codes[match]
-            self._failures = 0
+            self._failures.pop(source, None)
             token = secrets.token_urlsafe(32)
             digest = _digest(token)
             self._tokens[digest] = {
@@ -331,10 +354,19 @@ class Auth:
             return False
         return hmac.compare_digest(token, self.launch_token)
 
+    def _read(self, file: Path) -> dict[str, dict]:
+        """The pairings; a file that is not one is kept aside, and the Studio starts without."""
+        try:
+            found = json.loads(file.read_bytes())
+            if all(isinstance(e.get("client_name"), str) for e in found.values()):
+                return found
+        except (ValueError, AttributeError):
+            pass
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+        aside = file.with_name(f"{file.name}.damaged-{stamp}-{secrets.token_hex(2)}")
+        file.replace(aside)
+        log.warning("%s cannot be read: kept as %s, and no phone is paired", file, aside.name)
+        return {}
+
     def _save(self) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._file.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            json.dump(self._tokens, fh)
-        tmp.replace(self._file)
+        atomic_write(self._file, json.dumps(self._tokens).encode(), 0o600)

@@ -43,6 +43,25 @@ TASK_ID_FILE = "recce-task-id"
 # stays; `drop/<pid>-<task>` lists what another member's task fetched, to delete when it ends.
 KEPT_DIR = "kept"
 DROP_DIR = "drop"
+# A finished task's results stay here until the server has taken them (M3).
+RESULTS_DIR = "results"
+# As the server reads it (recon.server.coordinator).
+HANDED_BACK = "handed back: the node is being stopped"
+_RESULT_FILE = "result.json"
+# How long a result the server will not take yet is kept, and how often it is offered again: often
+# enough that a claimed lease (60 s) does not lapse.
+RESULT_KEPT_S = 12 * 3600
+DELIVER_EVERY_S = 20.0
+# Answers that say "not now" rather than "never".
+_LATER = (401, 408, 425, 429)
+
+
+# Left free on the node's disk beyond what a task's inputs and results are taken to need.
+ROOM_MARGIN = 10**9
+
+
+def free_bytes(path: Path) -> int:
+    return shutil.disk_usage(path).free
 
 
 class ServerMismatchError(Exception):
@@ -124,6 +143,23 @@ def _retried(call: Callable[[], httpx.Response], what: str) -> httpx.Response:
     return call()
 
 
+def _unpaired(exc: Exception) -> bool:
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401
+
+
+def _say_outage(exc: Exception) -> None:
+    """One line for the change to "cannot work with the server", saying what would mend it."""
+    if _unpaired(exc):
+        log.error(
+            "this node was unpaired from the server: pair it again with the install line from the"
+            " Studio's Render nodes page"
+        )
+    elif isinstance(exc, ServerMismatchError | ServerIsTlsError):
+        log.error("%s", exc)
+    else:
+        log.warning("server unreachable: %s; retrying with backoff", exc)
+
+
 def default_cache_dir() -> Path:
     data = Path(os.environ.get("RECCE_DATA_DIR", "~/.cache/recce")).expanduser()
     return data / "agent"
@@ -149,10 +185,12 @@ class Agent:
         allowed: list[str] | None = None,
         cache_max_gb: float = 20,
         in_process: bool = False,
+        node_id: str = "",
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
         self.in_process = in_process
+        self.node_id = node_id
         self.client = client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -167,6 +205,8 @@ class Agent:
         self.drops = self.cache.parent / DROP_DIR
         self._dropping: Path | None = None
         self._peak = 0
+        self.results = self.cache.parent / RESULTS_DIR
+        self._offered: dict[Path, float] = {}
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -269,8 +309,10 @@ class Agent:
             if not (owner.isdigit() and int(owner) != os.getpid() and _alive(int(owner))):
                 part.unlink(missing_ok=True)
 
-    def _evict(self, held: set[str]) -> None:
-        """Drop the least recently used blobs until the cache is within its cap; never `held`."""
+    def _evict(self, held: set[str], keep_bytes: int | None = None) -> None:
+        """Drop the least recently used blobs until the cache is within its cap (or
+        `keep_bytes`); never `held`."""
+        cap = self.cache_max_bytes if keep_bytes is None else keep_bytes
         found = []
         for path in self.cache.iterdir():
             if is_sha256(path.name) and path.is_file():
@@ -278,12 +320,30 @@ class Agent:
                 found.append((stat.st_mtime, stat.st_size, path))
         total = sum(size for _, size, _ in found)
         for _, size, path in sorted(found):
-            if total <= self.cache_max_bytes:
+            if total <= cap:
                 return
             if path.name not in held:
                 path.unlink(missing_ok=True)
                 (self.kept / path.name).unlink(missing_ok=True)
                 total -= size
+
+    def _make_room(self, wanted: dict[str, str], sizes: dict[str, int | None]) -> None:
+        """Before anything is fetched: the cache gives way first, and a disk still too full
+        refuses the task, which is then another node's (M2)."""
+        if not sizes:  # an older server sends none
+            return
+        self._evict(set(wanted.values()))
+        fetch = sum(
+            sizes.get(name) or 0 for name, sha in wanted.items() if not (self.cache / sha).is_file()
+        )
+        # The results are taken to be about as large as the inputs.
+        need = fetch + sum(n or 0 for n in sizes.values()) + ROOM_MARGIN
+        if free_bytes(self.cache) < need:
+            self._evict(set(wanted.values()), keep_bytes=0)
+        if (free := free_bytes(self.cache)) < need:
+            raise NotThisNodeError(
+                f"no room on its disk: {free / 1e9:.1f} GB free, the task needs {need / 1e9:.1f} GB"
+            )
 
     def offered(self) -> list[str]:
         """The stages this agent registers: those its machine runs, narrowed by its owner."""
@@ -339,6 +399,8 @@ class Agent:
             # This build deletes what a member's task brought here (`keep` in the lease).
             "drops_members_files": True,
         }
+        if self.node_id:
+            report["node_id"] = self.node_id
         if m is not None:
             report |= {"os": m.os, "arch": m.arch, "cores": m.cores, "tools": list(m.tools),
                        "memory_total_gb": round(total_memory_gb(), 1)}  # fmt: skip
@@ -388,6 +450,7 @@ class Agent:
         """Lease one task and run it. False when the server had nothing for this agent."""
         if self.agent_id is None:
             self.register()
+        self.deliver(due_only=True)
         r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id})
         r.raise_for_status()
         if r.status_code == 204:
@@ -400,16 +463,19 @@ class Agent:
             daemon=True,
         )
         beat.start()
-        done = f"{API}/tasks/{task['task_id']}/complete"
         self._peak = 0
         try:
             self._check_version(task)
             self._check_memory(task)
             with external.stoppable(lost):
-                outputs = self._execute(task, lost)
+                result = self._execute(task, lost)
             # The heartbeat goes on until the result is in, however long that takes.
-            body = {"agent_id": self.agent_id, "outputs": outputs} | self._measured()
-            _retried(lambda: self.client.post(done, json=body), "complete").raise_for_status()
+            self._offer(result, claim=False)
+        except SystemExit:
+            # Stopped for an update or a shutdown: said, so that it is no death (m6).
+            stop.set()
+            self._hand_back(task["task_id"])
+            raise
         except Exception as exc:
             stop.set()
             if lost.is_set():
@@ -426,6 +492,13 @@ class Agent:
                 self._drop(self._dropping)
                 self._dropping = None
         return True
+
+    def _hand_back(self, task_id: str) -> None:
+        body = {"agent_id": self.agent_id, "error": HANDED_BACK, "retryable": True}
+        try:
+            self.client.post(f"{API}/tasks/{task_id}/fail", json=body, timeout=10)
+        except httpx.HTTPError as exc:
+            log.warning("could not hand task %s back: %s", task_id, exc)
 
     def _measured(self) -> dict[str, int]:
         return {"peak_rss_bytes": self._peak} if self._peak else {}
@@ -499,7 +572,7 @@ class Agent:
             measured=self._note_memory,
         )
 
-    def _execute(self, task: dict, stop: threading.Event) -> dict:
+    def _execute(self, task: dict, stop: threading.Event) -> Path:
         stage = STAGES.get(task["stage"])
         if stage is None:
             raise KeyError(f"agent has no stage {task['stage']!r}")
@@ -511,6 +584,7 @@ class Agent:
             wanted = _checked_inputs(task["inputs"], folder)
             # A server from before members' tasks were told apart sends no `keep`.
             self._note_inputs(task["task_id"], set(wanted.values()), task.get("keep", True))
+            self._make_room(wanted, task.get("input_sizes") or {})
             try:
                 inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
             except (httpx.HTTPError, OSError) as exc:
@@ -521,16 +595,99 @@ class Agent:
                 produced = self._run_stage(stage, inputs, task["params"], folder, stop)
                 external.check()
                 found = {name: _within(folder, name, path) for name, path in produced.items()}
-                return self._send(found, sized=bool(task.get("sized_outputs")))
+                return self._keep_result(task, found)
             finally:
                 self._evict(set())
 
+    # results: kept until the server has them, over a full server disk, an outage or a restart
+
+    def _keep_result(self, task: dict, produced: dict[str, Path]) -> Path:
+        """Move the outputs out of the task's folder, which is deleted when the task ends. The
+        record is written last: a folder without one is not a result."""
+        folder = self.results / safe_name(task["task_id"], what="a task id")
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        files = {}
+        for number, (name, path) in enumerate(produced.items()):
+            files[name] = f"{number}-{path.name}"
+            os.replace(path, folder / files[name])
+        record = {
+            "task_id": task["task_id"],
+            "sized": bool(task.get("sized_outputs")),
+            "files": files,
+            "measured": self._measured(),
+            "made_at": time.time(),
+        }
+        part = folder / f"{_RESULT_FILE}.part"
+        part.write_text(json.dumps(record))
+        os.replace(part, folder / _RESULT_FILE)
+        return folder
+
+    def deliver(self, due_only: bool = False) -> None:
+        """Offer the server the results it has not taken yet."""
+        for record in sorted(self.results.glob(f"*/{_RESULT_FILE}")):
+            folder = record.parent
+            if due_only and time.monotonic() - self._offered.get(folder, -1e9) < DELIVER_EVERY_S:
+                continue
+            if self.agent_id is None:
+                self.register()
+            self._offer(folder, claim=True)
+
+    def _offer(self, folder: Path, claim: bool) -> None:
+        """Send one kept result. It is removed once the server has it, or has said it never
+        will; anything else leaves it for the next offer and reports no failure."""
+        self._offered[folder] = time.monotonic()
+        try:
+            record = json.loads((folder / _RESULT_FILE).read_text())
+            task_id = safe_name(record["task_id"], what="a task id")
+            files = {name: _within(folder, name, folder / f) for name, f in record["files"].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            log.warning("the kept result in %s cannot be read: removed", folder.name)
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        if time.time() - record["made_at"] > RESULT_KEPT_S:
+            log.warning("the result of task %s was not taken in time: removed", task_id)
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        task = f"{API}/tasks/{task_id}"
+        try:
+            if claim and (answer := self._claim(task_id)) != "ours":
+                if answer == "unwanted":
+                    shutil.rmtree(folder, ignore_errors=True)
+                return
+            outputs = self._send(files, sized=record["sized"])
+            body = {"agent_id": self.agent_id, "outputs": outputs} | record["measured"]
+            _retried(lambda: self.client.post(f"{task}/complete", json=body), "complete")\
+                .raise_for_status()  # fmt: skip
+        except httpx.TransportError as exc:
+            log.warning("the result of task %s is kept: %s", task_id, exc)
+            return
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status >= 500 or status in _LATER:
+                log.warning("the result of task %s is kept: HTTP %s", task_id, status)
+                return
+            if status != 409:  # 409: cancelled, or another node's by now
+                log.error("the server will not take the result of task %s: %s", task_id, exc)
+                self._report_failure(task_id, TransferError(f"uploading outputs: {exc}"))
+        shutil.rmtree(folder, ignore_errors=True)
+
+    def _claim(self, task_id: str) -> str:
+        """Ask for the task back: "ours", "busy" (another node is at it, and may yet fail
+        there) or "unwanted"."""
+        r = self.client.post(f"{API}/tasks/{task_id}/claim", json={"agent_id": self.agent_id})
+        if r.status_code == 409:
+            return "busy"
+        if r.status_code == 410:
+            log.info("task %s no longer wants a result: removed", task_id)
+            return "unwanted"
+        if r.status_code != 404:  # 404: a server from before claims
+            r.raise_for_status()
+        return "ours"
+
     def _send(self, produced: dict[str, Path], sized: bool) -> dict:
         """Upload the outputs; the answer's form is the one the server said it reads."""
-        try:
-            hashes = {name: self.upload(path) for name, path in produced.items()}
-        except (httpx.HTTPError, OSError) as exc:
-            raise TransferError(f"uploading outputs: {type(exc).__name__}: {exc}") from exc
+        hashes = {name: self.upload(path) for name, path in produced.items()}
         if not sized:
             return hashes
         return {
@@ -574,12 +731,16 @@ class Agent:
                 wait, down = self.poll_s, False
             except (httpx.HTTPError, ServerMismatchError) as exc:
                 if not down:
-                    if isinstance(exc, ServerMismatchError | ServerIsTlsError):
-                        log.error("%s", exc)
-                    else:
-                        log.warning("server unreachable: %s; retrying with backoff", exc)
+                    _say_outage(exc)
                 wait, down = min(wait * 2, self.MAX_BACKOFF_S), True
-                self.agent_id = None  # a restarted server may not know this agent
+                # A restarted server may not know this agent; one that answered with an error
+                # does, and registering again would say nothing new.
+                gone = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                    401,
+                    404,
+                )
+                if gone or not isinstance(exc, httpx.HTTPStatusError):
+                    self.agent_id = None
             if max_idle_s is not None and time.monotonic() - idle_since > max_idle_s:
                 return
             time.sleep(wait)

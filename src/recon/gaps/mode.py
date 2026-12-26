@@ -15,7 +15,7 @@ _SYSTEM = {
 }
 
 
-def mode_of(workflow_id: str | None, record: Callable[[str], dict | None]) -> str:
+def mode_of(workflow_id: str | None, record: Callable[[str], dict | None]) -> str | None:
     """A copy of a system workflow keeps its mode; `record` gives a person's own workflow."""
     for _ in range(10):
         if workflow_id in _SYSTEM:
@@ -24,11 +24,12 @@ def mode_of(workflow_id: str | None, record: Callable[[str], dict | None]) -> st
         if not based:
             break
         workflow_id = based["id"]
-    return "phone"
+    return None
 
 
-def capture_mode(project: Project, record: Callable[[str], dict | None]) -> str:
-    """By the workflow of the latest run, else the project's as it is now."""
+def capture_mode(project: Project, record: Callable[[str], dict | None]) -> str | None:
+    """By the workflow of the latest run, else the project's as it is now; None when no workflow
+    says."""
     runs = project.run_ids()
     latest = project.run(runs[-1])["header"].get("workflow") if runs else None
     return mode_of((latest or Project(project.path).workflow).get("id"), record)

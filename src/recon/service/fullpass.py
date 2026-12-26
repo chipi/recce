@@ -29,6 +29,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -706,7 +707,7 @@ def follow_job(
                 _verdict(project, client, server_job, job, job_id)
             if state == "failed":
                 why = job.get("error") or "no reason given"
-                raise ServerError(f"the server's job failed: {why}")
+                raise ServerError(said_for_a_person(why) or f"the server's job failed: {why}")
             if state == "cancelled":
                 raise JobCancelledError("Cancelled on the Recce server")
             if state == "done":
@@ -878,14 +879,22 @@ def _describe(
     return changed
 
 
+def said_for_a_person(error: object) -> str | None:
+    """A stage's own sentence for the person who took the photographs, without the stage and the
+    exception it travels in; None for a failure that is the program's."""
+    found = re.fullmatch(r"[\w-]+/[\w-]+: ValueError: (.+)", str(error or ""), re.DOTALL)
+    return _said(found[1]) or None if found else None
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
     outputs = job.get("outputs") or {}
     # Without depth there is no fused mesh: the dense one is the project's mesh.
     mesh_name = "mesh" if outputs.get("mesh") else "mesh_dense_glb"
-    if not outputs.get(mesh_name) or "datasheet" not in outputs:
-        raise ServerError("the job finished without a mesh and a datasheet")
+    # A pass asked for a splat alone has no mesh of either kind.
+    if not (outputs.get(mesh_name) or outputs.get("splat_ply")) or "datasheet" not in outputs:
+        raise ServerError("the job finished without a model and a datasheet")
     datasheet_bytes = get_blob(client, outputs["datasheet"])
     try:
         datasheet = json.loads(datasheet_bytes)
@@ -895,21 +904,23 @@ def _store_outputs(
     extras = ("mesh_textured", "mesh_dense_glb", "splat_ply")
     got = {
         name: _checked_product(project, client, outputs, name, datasheet, job_id)
-        for name in dict.fromkeys([mesh_name, *(k for k in extras if outputs.get(k))])
+        for name in dict.fromkeys(k for k in (mesh_name, *extras) if outputs.get(k))
     }
-    mesh = got[mesh_name]
+    mesh = got.get(mesh_name)
     cameras = _cameras(project, client, outputs, datasheet, job_id)
     asked = extras_mod.recall(project, job_id)
     rec_id, folder = project.new_reconstruction("full", RECIPE)
-    ext = mesh_extension(mesh)
     products = folder / "products"
     products.mkdir()
-    (products / f"mesh.{ext}").write_bytes(mesh)
     extras_mod.keep_asked(folder, asked)
     if cameras is not None:
         (folder / "cameras.json").write_bytes(_json_bytes(cameras))
     base = Path("recce") / "reconstructions" / rec_id / "products"
-    result = {"reconstruction": rec_id, "mesh": (base / f"mesh.{ext}").as_posix()}
+    result = {"reconstruction": rec_id}
+    if mesh is not None:
+        ext = mesh_extension(mesh)
+        (products / f"mesh.{ext}").write_bytes(mesh)
+        result["mesh"] = (base / f"mesh.{ext}").as_posix()
     # The textured mesh, beside the plain one; a share carries it (RC-04 section 3.2).
     for key, name in (
         ("mesh_textured", "mesh_textured.glb"),

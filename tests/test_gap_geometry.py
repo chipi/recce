@@ -94,6 +94,8 @@ def in_hole(p):
 
 WALL = box((-2, 0, 0), (2, 0.1, 2.2))
 WALL_CAMERAS = [((x, -2.6, z), (x, 0, z)) for x in (-1.2, -0.4, 0.4, 1.2) for z in (0.8, 1.5)]
+# The same walk looking down: a place to stand needs floor the photographs saw.
+WALL_CAMERAS += [((x, -2.6, 1.5), (x, -1.4, 0)) for x in (-1.6, -0.6, 0.6, 1.6)]
 
 
 @pytest.fixture(scope="module")
@@ -141,6 +143,10 @@ def test_a_hole_in_a_wall_is_viewed_from_the_free_side(wall):
 
 BOX = box((-0.4, -0.4, 0), (0.4, 0.4, 1.0))
 BOX_CAMERAS = [((x, -2.4, 1.3), (0, 0, 0.6)) for x in (-1.6, -0.9, 0.0, 0.9, 1.6)]
+# The floor in front of it and beside it, seen without seeing past its sides.
+BOX_CAMERAS += [
+    ((x, y, 1.6), (x * 1.3, y + 0.9, 0)) for x in (-2.0, 2.0) for y in (-2.4, -1.5, -0.7, 0.0)
+]
 
 
 def behind(p):

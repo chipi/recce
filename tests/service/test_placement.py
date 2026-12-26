@@ -188,7 +188,7 @@ def test_the_unplaced_say_why_and_sort_by_it(client, pid, fake):
     wait_for(client, pid, start(client, pid))
     left = photos(client, pid, status="unplaced", sort="why")["photos"]
     assert [(p["said"], p["why"], p["best_inliers"]) for p in left] == [
-        ("Too little texture: a plain surface fills the frame", "too few matches", 2),
+        ("Looks plain: little texture to match on", "too few matches", 2),
         ("Too few matches with the others (best: 4)", "too few matches", 4),
     ]
     first = photos(client, pid)["photos"][0]
@@ -198,7 +198,7 @@ def test_the_unplaced_say_why_and_sort_by_it(client, pid, fake):
     got = client.get(f"{API}/projects/{pid}/full-pass/cameras").json()["photographs"]
     assert [u["said"] for u in got["unplaced"]] == [
         "Too few matches with the others (best: 4)",
-        "Too little texture: a plain surface fills the frame",
+        "Looks plain: little texture to match on",
     ]
     assert got["relaxed"] == [{"run_id": first["run_id"], "photo_id": first["photo_id"]}]
 

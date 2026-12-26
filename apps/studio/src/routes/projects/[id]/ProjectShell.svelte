@@ -6,6 +6,7 @@
   import { api } from '#lib/api.ts';
   import { NO_FILTER } from '#lib/library.ts';
   import { lostText } from '#lib/storage.ts';
+  import Banner from '#lib/ui/Banner.svelte';
 
   let { id, children }: { id: string; children: Snippet } = $props();
   // The layout's {#key} makes a new shell for a new id; this one keeps its own.
@@ -31,6 +32,12 @@
   });
 </script>
 
+{#if info.error}
+  <Banner>
+    The project did not load: {info.error}
+    {#snippet action()}<button class="btn small" onclick={() => info.reload()}>Try again</button>{/snippet}
+  </Banner>
+{/if}
 {#if info.detail?.lost?.length}
   <ul class="lost" aria-label="Reconstructions that are lost">
     {#each lostText(info.detail.lost) as line}<li>{line}</li>{/each}

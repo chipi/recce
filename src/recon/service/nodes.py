@@ -48,16 +48,34 @@ def loopback(server: str) -> str:
     return urlunsplit((parts.scheme or "http", host, "", "", ""))
 
 
+def _owner() -> dict[str, str]:
+    """The secret of a server on this machine, run by this user: what shows that the request is
+    theirs and not another local user's. Empty where its data folder cannot be read."""
+    # Here, not at the top: the server is not otherwise part of the Studio.
+    from recon.server.access import OWNER_HEADER, OWNER_KEY
+    from recon.server.service import data_dir
+
+    try:
+        return {OWNER_HEADER: (data_dir(None) / OWNER_KEY).read_text().strip()}
+    except (OSError, ValueError):
+        return {}
+
+
 def pair_code(server: str, pin: str = "", timeout: float = 5.0) -> dict:
     """A pairing code for a new node, when the server runs on this machine; else an error that
     says to run `recon server pair-code` on the server's machine."""
     try:
         with server_client(server, pin, timeout=timeout) as client:
-            r = client.post(loopback(server) + "/server/v1/pairing/start")
+            r = client.post(loopback(server) + "/server/v1/pairing/start", headers=_owner())
     except httpx.HTTPError as exc:
         raise NoServerError(
             "The Recce server is not on this machine: run `recon server pair-code` where it runs."
         ) from exc
+    if r.status_code == 403:
+        raise NoServerError(
+            "This Studio cannot read that server's data folder: run `recon server pair-code` as"
+            " the user the server runs as."
+        )
     if r.status_code != 200:
         raise NoServerError(f"The server refused a pairing code: HTTP {r.status_code}")
     return r.json()

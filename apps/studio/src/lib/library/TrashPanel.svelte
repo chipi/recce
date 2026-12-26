@@ -52,7 +52,7 @@
       {#if sure === b.id}
         <span class="acts">
           <button type="button" class="btn small" onclick={() => (sure = null)}>Cancel</button>
-          <button type="button" class="btn small danger" disabled={busy} onclick={() => act(() => api.deleteTrash(project, b.id))}>Free {formatBytes(b.bytes)} for good</button>
+          <button type="button" class="btn small danger" disabled={busy} onclick={(e) => e.detail < 2 && act(() => api.deleteTrash(project, b.id))}>Free {formatBytes(b.bytes)} for good</button>
         </span>
       {:else}
         <span class="acts">

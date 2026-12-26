@@ -3,24 +3,22 @@
   import Icon from '../Icon.svelte';
   import Check from 'phosphor-svelte/lib/CheckIcon';
   import Copy from 'phosphor-svelte/lib/CopyIcon';
+  import { COPY_WORDS, copyText, selectText, type Copied } from '../clipboard.ts';
 
   let { line }: { line: string } = $props();
-  let copied = $state(false);
+  let copied = $state<Copied | null>(null);
+  let text = $state<HTMLElement>();
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(line);
-      copied = true;
-      setTimeout(() => (copied = false), 2000);
-    } catch {
-      /* clipboard refused: the line stays selectable */
-    }
+    copied = await copyText(line, () => selectText(text));
+    setTimeout(() => (copied = null), 4000);
   }
 </script>
 
 <div class="line">
-  <pre class="mono">{line}</pre>
-  <button type="button" class="btn" onclick={copy}><Icon of={copied ? Check : Copy} />{copied ? 'Copied' : 'Copy'}</button>
+  <pre class="mono" bind:this={text}>{line}</pre>
+  <button type="button" class="btn" onclick={copy}><Icon of={copied === 'copied' ? Check : Copy} />{copied === 'copied' ? COPY_WORDS.copied : 'Copy'}</button>
+  {#if copied === 'select'}<span class="note" role="status">{COPY_WORDS.select}</span>{/if}
 </div>
 
 <style>

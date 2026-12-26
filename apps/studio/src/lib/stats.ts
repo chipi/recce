@@ -34,9 +34,9 @@ export function isMetric(scaleState: string) {
 /** RC-05 section 7.7, the scale chip's short form. */
 export function scaleShort(scaleState: string) {
   if (scaleState === 'metric-from-priors') return "Size from the phone's positions";
-  if (scaleState === 'scaled-by-markers' || scaleState === 'from-markers') return 'True size from a scale bar';
+  if (scaleState === 'scaled-by-markers' || scaleState === 'from-markers') return 'Sized from markers';
   if (scaleState === 'from-reference') return 'From your distance';
-  if (scaleState.startsWith('metric')) return 'True size';
+  if (scaleState.startsWith('metric')) return 'In metres';
   if (scaleState === 'unknown') return 'Scale not read yet';
   return 'Size unknown';
 }

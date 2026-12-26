@@ -109,8 +109,9 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
         piece["registered"] = [photo(n) for n in piece["registered"]]
     for entry in result.get("unplaced", []):
         entry["photo"] = photo(entry.pop("name"))
-    if "relaxed" in result:
-        result["relaxed"] = [photo(n) for n in result["relaxed"]]
+    for key in ("relaxed", "one_spot"):
+        if key in result:
+            result[key] = [photo(n) for n in result[key]]
     if (left := result.get("unregistered")) and result["registered"] < LOW_SHARE * result["photos"]:
         result["warning"] = f"{left} of {result['photos']} photographs were not placed"
 
@@ -171,6 +172,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     for name in sorted(n for n in inputs if n.startswith(("image/", "look/"))):
         limits.check_pixels(inputs[name], what=name)
     sift = params.get("sift", "standard")
+    guided = params.get("guided")
+    underwater = {"port": params.get("port"), "wide_lens": params.get("lens") == "wide"}
     fitting = _fitting(images) | {"sift": sift}
     # A capture with depth has one frame, the phone's: the mesh is fused in it, so the dense
     # products are solved in it too, however few of the photographs carry a pose.
@@ -202,6 +205,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 match_minutes=match_minutes,
                 camera_model=camera_model,
                 allowed_gb=_allowed_gb() or None,
+                guided=guided,
                 **fitting,
             )
             _by_photo_id(result, names)
@@ -223,6 +227,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             looks=looks,
             match_minutes=match_minutes,
             allowed_gb=_allowed_gb() or None,
+            guided=guided,
+            **underwater,
             **fitting,
         )
         _by_photo_id(result, names)

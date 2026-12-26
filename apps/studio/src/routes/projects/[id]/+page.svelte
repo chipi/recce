@@ -129,7 +129,7 @@
   $effect(() => {
     frame.commands = [
       { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => view?.fit() },
-      { id: 'markers', label: 'Print scale markers (A4, true size)', run: () => void api.markerSheet() },
+      { id: 'markers', label: 'Print scale markers (A4, at 100%)', run: () => void api.markerSheet().catch((e) => (store.error = `No marker sheet: ${(e as Error).message}`)) },
       { id: 'measure', label: measurer.tool.on ? 'Stop measuring' : 'Measure between two points', hint: 'M', run: () => measurer.send({ type: 'toggle' }) },
       { id: 'top', label: 'View from above', run: () => view?.viewFrom([0, 0, 1]) },
       { id: 'front', label: 'View from the front', run: () => view?.viewFrom([0, -1, 0.35]) },
@@ -156,7 +156,7 @@
       },
       { id: 'full', label: 'Start a full pass on the Recce server', run: () => ((fullOpen = true), (sheet = 'right')) },
       ...(s.job?.state === 'queued' || s.job?.state === 'running'
-        ? [{ id: 'cancel', label: 'Cancel the running full pass', run: () => void store.cancelJob() }]
+        ? [{ id: 'cancel', label: 'Cancel the running full pass', run: () => void (confirm('Cancel the running full pass? The stage it is in is lost.') && store.cancelJob()) }]
         : []),
       { id: 'jobs', label: 'Open the jobs of this project', run: () => goto(`/projects/${info.id}/jobs`) },
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
@@ -245,7 +245,7 @@
     <WorkflowNote {info} />
     <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />
     <SharePanel bind:this={sharePanel} {store} />
-    <ExportPanel {store} name={info.detail?.name ?? 'model'} />
+    <ExportPanel {store} />
     <DatasheetPanel {store} />
   </aside>
 

@@ -34,9 +34,14 @@ def identity_in(folder, hosts=("render.example.net",)):
     return tlspin.load_or_create(folder, list(hosts), "Recce server")
 
 
+# Each test server's secret by its pin: what `recon server pair-code` reads in its data folder.
+_OWNER_KEYS = {}
+
+
 def app_for(tmp_path, identity=None, name="s", **kw):
     if identity:
         kw |= {"tls_cert": identity.cert_path, "tls_key": identity.key_path}
+        _OWNER_KEYS[identity.pin] = tmp_path / name / "owner.key"
     return create_app(ServerConfig(root=tmp_path / name, bundles_dir=tmp_path / "b", **kw))
 
 
@@ -51,7 +56,8 @@ def pinned(url, pin, token=""):
 
 def pair_over(url, pin, role):
     with pinned(url, pin) as c:
-        code = c.post("/pairing/start", json={"role": role}).json()["code"]
+        ours = {"X-Recce-Owner": _OWNER_KEYS[pin].read_text()} if pin in _OWNER_KEYS else {}
+        code = c.post("/pairing/start", json={"role": role}, headers=ours).json()["code"]
         return c.post("/pair", json={"code": code, "client_name": role}).json()
 
 
@@ -198,7 +204,8 @@ def agent_config(tmp_path, monkeypatch):
 
 def code_from(url, pin):
     with pinned(url, pin) as c:
-        return c.post("/pairing/start").json()["code"]
+        ours = {"X-Recce-Owner": _OWNER_KEYS[pin].read_text()}
+        return c.post("/pairing/start", headers=ours).json()["code"]
 
 
 def test_a_node_pairs_with_the_pin_and_registers(tmp_path, agent_config):
@@ -254,7 +261,8 @@ def test_a_node_paired_before_tls_logs_one_line_and_sends_nothing(tmp_path, capl
 def test_a_node_paired_before_tls_works_on_against_a_plain_server(tmp_path, agent_config):
     with serve(app_for(tmp_path)) as server:
         with tlspin.server_client(server.url, timeout=10) as c:
-            code = c.post(server.url + B + "/pairing/start").json()["code"]
+            ours = {"X-Recce-Owner": (tmp_path / "s" / "owner.key").read_text()}
+            code = c.post(server.url + B + "/pairing/start", headers=ours).json()["code"]
         agent_cli.pair(server.url, code, settings.Settings())
         back = settings.load()
         assert back.pin == "" and "pin" not in agent_config.read_text()

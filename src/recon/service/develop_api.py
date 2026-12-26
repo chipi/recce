@@ -693,8 +693,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
         try:
             limits.check_pixels(source, what="the photograph")
             if recipe is None and not develop.is_raw(source):
-                with Image.open(source) as im:
-                    image = ImageOps.exif_transpose(im).convert("RGB")
+                if limits.is_heif(source):
+                    image = Image.fromarray(decode.call(decode.heif_rgb, source, True))
+                else:
+                    with Image.open(source, formats=limits.IN_PROCESS_FORMATS) as im:
+                        image = ImageOps.exif_transpose(im).convert("RGB")
                 image.thumbnail((side, side), Image.Resampling.LANCZOS)
             else:
                 recipe = recipe or Recipe()

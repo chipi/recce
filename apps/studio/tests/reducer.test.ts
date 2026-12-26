@@ -188,3 +188,12 @@ test('a preview rebuild is followed and ends with its last photograph', () => {
   applyEvent(s, p, { type: 'preview_rebuild', data: { done: 800, total: 800 } });
   assert.equal(s.rebuilding, null);
 });
+
+test("a failed job's own reason is kept, and a later status without one does not lose it", () => {
+  const s = emptyState();
+  const spot = 'These photographs were taken from one spot: move between photographs so the model has depth.';
+  applyEvent(s, emptyPoints(), { type: 'job_status', data: { job_id: 'j', state: 'failed', progress: 0.2, error: spot } });
+  assert.equal(s.job?.error, spot);
+  applyEvent(s, emptyPoints(), { type: 'job_status', data: { job_id: 'j', state: 'failed', progress: 0.2 } });
+  assert.equal(s.job?.error, spot);
+});

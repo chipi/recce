@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { LICENCES } from '#lib/licences.ts';
   // Settings: how the Studio looks and moves, which engine and Recce server it talks to, and what
   // ships inside it, all kept in this browser; above them the catalogs, which the Studio keeps.
   import { onMount } from 'svelte';
@@ -31,12 +32,6 @@
     saved = what;
     setTimeout(() => saved === what && (saved = ''), 1500);
   }
-  const licences = [
-    ['IBM Plex Sans', 'SIL Open Font License 1.1', '/licenses/IBM-Plex-sans-OFL-1.1.txt'],
-    ['IBM Plex Mono', 'SIL Open Font License 1.1', '/licenses/IBM-Plex-mono-OFL-1.1.txt'],
-    ['IBM Plex Serif', 'SIL Open Font License 1.1', '/licenses/IBM-Plex-serif-OFL-1.1.txt'],
-    ['Phosphor icons (phosphor-svelte)', 'MIT', '/licenses/phosphor-svelte-MIT.txt']
-  ];
 </script>
 
 <Page
@@ -69,12 +64,12 @@
       <p class="note">Reduced stops the interface's transitions and animations; "as the system" does the same when the system asks for less motion.</p>
     </Panel>
 
-    <Panel title="Studio engine">
+    <Panel title="Studio">
       <dl class="kv">
         <dt>Connection</dt>
         <dd>{#if health}<span class="ok">answering</span>{:else if healthError}<span class="err">{healthError}</span>{:else}<span class="unit">checking</span>{/if}</dd>
         {#if health}<dt>Version</dt><dd>{health.version}</dd>{/if}
-        <dt>Token</dt><dd>{auth.refused ? 'refused' : auth.token ? 'set' : 'none'}</dd>
+        <dt>Signed in</dt><dd>{auth.refused ? 'no' : auth.token ? 'yes' : 'no'}</dd>
       </dl>
       <form
         class="row"
@@ -85,15 +80,15 @@
           flash('token');
         }}
       >
-        <label class="field grow">New token<input class="input mono" type="password" placeholder="paste a token" bind:value={token} /></label>
+        <label class="field grow">Another token<input class="input mono" type="password" bind:value={token} /></label>
         <button class="btn" type="submit" disabled={!token.trim()}>{saved === 'token' ? 'Saved' : 'Save'}</button>
       </form>
-      {#if auth.token}<button class="btn small forget" onclick={() => setToken('')}>Forget the token</button>{/if}
+      {#if auth.token}<button class="btn small forget" onclick={() => setToken('')}>Sign out</button>{/if}
     </Panel>
 
     <Panel title="Bundled with the Studio">
       <ul class="lic">
-        {#each licences as [name, licence, href] (name)}<li><span>{name}</span><a href={href}>{licence}</a></li>{/each}
+        {#each LICENCES as l (l.from)}<li><span>{l.name}</span><a href={l.href}>{l.licence}</a></li>{/each}
       </ul>
       <p class="note">The Studio itself is MIT, as the rest of Recce.</p>
     </Panel>

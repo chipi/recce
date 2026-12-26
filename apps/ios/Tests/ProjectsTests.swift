@@ -209,7 +209,8 @@ final class ProjectScreenTests: XCTestCase {
     }
 
     func testTheSizeWordsAreTheResultsPages() {
-        XCTAssertEqual(SizeState(state: "scaled-by-markers").words, "size checked")
+        XCTAssertEqual(SizeState(state: "scaled-by-markers").words, "sized from markers")
+        XCTAssertEqual(SizeState(state: "scaled-by-markers", checked: true).words, "sized from markers")
         XCTAssertEqual(SizeState(state: "from-reference").words, "size from a given distance")
         XCTAssertEqual(SizeState(state: "metric-from-priors").words, "size from the phone's positions")
         XCTAssertEqual(SizeState(state: "relative", checked: true).words, "size checked")

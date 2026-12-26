@@ -24,6 +24,7 @@ enum Prefs {
     static let projectKey = "lastProject"
     static let catalogKey = "openCatalog"
     static let uploadLaterKey = "uploadLater"
+    static let pinUnconfirmedKey = "pinUnconfirmed"
 
     /// Upload later: Video keeps frames whatever the queue holds; the phone stores them until they are sent.
     static var uploadLater: Bool {

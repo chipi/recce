@@ -3,6 +3,7 @@
   // as the server reports them, and a new one.
   import { onMount } from 'svelte';
   import { api, type Job } from '#lib/api.ts';
+  import { freedWords } from '#lib/servers.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
@@ -41,6 +42,19 @@
       await api.cancelJob(info.id, jobId);
     } catch (e) {
       cancelError = `The job was not cancelled: ${(e as Error).message}`;
+    }
+    await load();
+  }
+  // Deleting from the server asks first; what it freed is said under the job.
+  let doomed = $state('');
+  let freed = $state<Record<string, string>>({});
+  async function forget(jobId: string) {
+    doomed = '';
+    cancelError = '';
+    try {
+      freed[jobId] = freedWords((await api.deleteServerJob(info.id, jobId)).freed_bytes);
+    } catch (e) {
+      cancelError = `The job was not deleted from the server: ${(e as Error).message}`;
     }
     await load();
   }
@@ -117,6 +131,18 @@
           {#if j.created_at}<dt>Started</dt><dd>{when(j.created_at)}</dd>{/if}
           {#if j.server}<dt>Server</dt><dd title={j.server}>{j.server_label ?? `${j.server} (not linked)`}</dd>{/if}
         </dl>
+        {#if j.job_id && freed[j.job_id]}<p class="note" role="status">{freed[j.job_id]}</p>{/if}
+        {#if j.job_id && j.on_server && j.state !== 'queued' && j.state !== 'running'}
+          {#if doomed === j.job_id}
+            <p class="note">Delete this job from the server? Its uploaded photographs and results there go, and the space they take is freed. What is in this project stays.</p>
+            <div class="acts">
+              <button class="btn small" onclick={() => (doomed = '')}>Keep it</button>
+              <button class="btn small danger" onclick={(e) => e.detail < 2 && forget(j.job_id!)}>Delete from the server</button>
+            </div>
+          {:else}
+            <div class="acts"><button class="btn small" onclick={() => (doomed = j.job_id!)}>Delete from the server…</button></div>
+          {/if}
+        {/if}
         {#if j.state === 'done'}
           <p class="note"><a href={`/projects/${info.id}`}>See the mesh in the live view</a> · <a href={`/projects/${info.id}/report`}>Read the report</a></p>
         {:else if j.state === 'failed'}
@@ -132,4 +158,6 @@
   .list :global(.sec) { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); }
   .facts { margin-top: var(--sp-3); }
   .note { margin-top: var(--sp-3); }
+  .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+  .danger { color: var(--error-ink); }
 </style>

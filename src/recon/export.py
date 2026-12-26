@@ -3,7 +3,7 @@ section 5).
 
 Plain exports are OBJ with its material and texture, PLY with vertex colours, and GLB.
 
-Units, one rule for every plain file of an archive, so that they overlay: with a true size asked,
+Units, one rule for every plain file of an archive, so that they overlay: with a scale of 1:N asked,
 millimetres at 1:N; without, the model's units. STL and 3MF are prints, in millimetres always.
 
 The dense point cloud (`products/points.ply`, z-up) goes out as PLY beside them, y-up like the
@@ -69,7 +69,7 @@ class PrintSpec:
     fill: str = "shell"
     wall_mm: float = 2.0
     # Millimetres of print to one model unit: the print is then the model's own size times this
-    # (true size 1:N) and `size_mm` is not read.
+    # (scale 1:N) and `size_mm` is not read.
     mm_per_unit: float | None = None
     scale_ratio: int | None = None  # the N of 1:N, for the report
 
@@ -435,7 +435,7 @@ def _print(meshes: list[trimesh.Trimesh], spec: PrintSpec) -> tuple[dict, list]:
 
 
 def _plain(meshes: list[trimesh.Trimesh], mm_per_unit: float | None) -> list[trimesh.Trimesh]:
-    """The z-up meshes as the plain formats write them: y-up, and in millimetres at true size."""
+    """The z-up meshes as the plain formats write them: y-up, and in millimetres at scale 1:N."""
     upright = _turned(meshes, np.array(YUP_TO_ZUP).T)
     for mesh in upright:
         mesh.apply_scale(mm_per_unit or 1.0)

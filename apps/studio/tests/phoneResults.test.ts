@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  firstShown, framing, fullLabel, glbBox, isBare, isDoubleTap, lightLabel, refusedWords, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
+  firstShown, framing, fullLabel, glbBox, isBare, isDoubleTap, lightLabel, limitsOf, limitsWords, refusedWords, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
   unplacedRows, warningLines, type PhoneProduct, type PhoneSummary, type ProductId
 } from '../src/lib/phone/results.ts';
 
@@ -48,7 +48,9 @@ test("the summary line says how many were placed and where the size comes from",
     "11 of 12 photographs placed · size from the phone's positions"
   );
   assert.equal(summaryLine({ scale: { state: 'arbitrary' } }, { state: 'from-reference', checked: false }, null), 'size from a given distance');
-  assert.equal(sizeWords('scaled-by-markers'), 'size checked');
+  assert.equal(sizeWords('scaled-by-markers'), 'sized from markers');
+  assert.equal(sizeWords('scaled-by-markers', true), 'sized from markers');
+  assert.equal(sizeWords('metric-checked'), 'size checked');
   assert.equal(summaryLine(null, null, photographs), '');
 });
 
@@ -150,4 +152,12 @@ test("the phone's pages are bare: no bars, keys or command palette", () => {
   assert.ok(!isBare('/'));
   assert.ok(!isBare('/projects/prj-1'));
   assert.ok(!isBare('/phones'));
+});
+
+test('the limits of a pass are listed as the datasheet says them', () => {
+  assert.deepEqual(limitsOf({ limits: ['Size unknown.', 3, ''] }), ['Size unknown.']);
+  assert.deepEqual(limitsOf({}), []);
+  assert.deepEqual(limitsOf(null), []);
+  assert.equal(limitsWords(1), '1 thing this model does not know');
+  assert.equal(limitsWords(3), '3 things this model does not know');
 });

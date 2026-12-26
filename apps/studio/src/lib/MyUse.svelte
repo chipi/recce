@@ -9,13 +9,16 @@
   let { server, queue }: { server: string; queue: StandingTask[] } = $props();
 
   let used = $state<Sums | null>(null);
+  let failed = $state('');
 
   async function load() {
     try {
       used = (await usageApi.usage(server, 'member', monthStart())).totals;
-    } catch {
-      // A server from before usage records: nothing to say.
+      failed = '';
+    } catch (e) {
+      // A server from before usage records has no such route: nothing to say.
       used = null;
+      failed = (e as { status?: number }).status === 404 ? '' : `Your use this month did not load: ${(e as Error).message}`;
     }
   }
   onMount(() => {
@@ -25,6 +28,7 @@
   });
 </script>
 
+{#if failed}<p class="standing" role="status">{failed}</p>{/if}
 {#if used}<p class="use"><b>Your use this month</b> <span>{sumsWords(used)}</span></p>{/if}
 {#each standingLines(queue) as line (line)}<p class="standing" role="status"><Icon of={Hourglass} />{line}</p>{/each}
 

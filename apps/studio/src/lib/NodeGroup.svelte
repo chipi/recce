@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyButton from './CopyButton.svelte';
   // One server's group on the Render nodes page: which node runs each stage, every node's health
   // and work, the queue and, for the server's owner, its members and pairing a new node. A node is
   // never reached directly: what is asked goes to its server.
@@ -25,13 +26,7 @@
   let opened = $state<'invite' | 'members' | 'queue' | null>(null);
   let refused = $state('');
   let pairing = $state<Awaited<ReturnType<typeof api.nodePairCode>> | null>(null);
-  let copied = $state('');
   let pairError = $state('');
-  async function copy(line: string) {
-    await navigator.clipboard.writeText(line);
-    copied = line;
-    setTimeout(() => (copied = ''), 2000);
-  }
   // The full pass in order: what each stage makes, and which products need it.
   const pipeline = [
     { stage: 'mesh/tsdf', what: 'Fuse the depth into a surface', product: 'Textured mesh' },
@@ -192,9 +187,9 @@
           {#each pairing.install as i, k (i.studio)}
             {#if i.via === 'server'}<p class="note">Or, for a node that reaches only the Recce server{pairing.server.startsWith('http://') ? ' (not encrypted by Recce: for a private network)' : ''}:</p>
             {:else if k === 1}<p class="note">Or, if the node reaches this Studio at another address:</p>{/if}
-            <div class="line">
-              <pre class="mono cmd">{i.line}</pre>
-              <button class="btn small" onclick={() => copy(i.line)}>{copied === i.line ? 'Copied' : 'Copy'}</button>
+            <div class="line" data-copyscope>
+              <pre class="mono cmd" data-copy>{i.line}</pre>
+              <CopyButton text={i.line} />
             </div>
           {/each}
           {#if pairing.install.every((i) => /\/\/(127\.|localhost|\[::1\])/.test(i.studio))}

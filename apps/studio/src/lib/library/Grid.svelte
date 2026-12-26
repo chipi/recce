@@ -1,6 +1,7 @@
 <script lang="ts">
   // The photographs as a virtual grid: a spacer as tall as all of them, and only the cells in view
   // and a margin around it. The focus cell stays rendered, so the keyboard never loses its place.
+  import { middle } from '../names.ts';
   import { tick, untrack } from 'svelte';
   import { cellAt, describe, gridHeight, heldOnly, isSelected, keyOf, layout, move, pagesFor, saidHeight, visible } from '../library.ts';
   import type { Library } from './store.svelte.ts';
@@ -138,7 +139,9 @@
             {#if p.attention}<span class={['why', !heldOnly(p) && 'err']}>{p.attention}</span>{/if}
           {/if}
         </div>
-        {#if names}<span class="name">{p?.name ?? ''}</span>{/if}
+        <!-- The end of a file's name holds the camera's number: the middle gives way, and the whole
+             name shows on hover and while the cell has the keyboard. -->
+        {#if names}<span class="name"><span class="short">{middle(p?.name ?? '', Math.floor(grid.cell / 7))}</span><span class="whole">{p?.name ?? ''}</span></span>{/if}
         {#if why}<span class="said" style:height="{why}px">{p?.said ?? ''}</span>{/if}
       </div>
     {/each}
@@ -166,5 +169,10 @@
   .cell:hover .why, .cell:focus-visible .why, .cell.gone .why { display: block; }
   .cell.gone .pic { opacity: .25; filter: grayscale(1); }
   .said { display: block; line-height: 14px; font-size: var(--fs-xs); color: var(--warn-ink); text-align: center; overflow-wrap: anywhere; }
-  .name { display: block; height: 20px; line-height: 20px; font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+  .name { display: block; height: 20px; line-height: 20px; font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-align: center; }
+  .whole { display: none; }
+  .cell:focus-visible { z-index: 1; }
+  .cell:focus-visible .short { display: none; }
+  .cell:focus-visible .whole { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 14px; background: var(--bg-label); }
+  .cell:focus-visible .name { overflow: visible; }
 </style>

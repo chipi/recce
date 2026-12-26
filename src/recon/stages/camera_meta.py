@@ -7,8 +7,10 @@ COLMAP reads, and in ImageDescription what EXIF cannot hold after a resize (the 
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 
 from PIL import ExifTags, Image
@@ -30,6 +32,10 @@ FISHEYE_CAMERAS = (
 FISHEYE_UNDER_MM = 14
 # A set this small of a camera nothing is known about cannot constrain tangential terms.
 SMALL_SET = 30
+# In a set of several cameras, one of this few photographs cannot constrain them whatever is known
+# about it.
+FEW_PHOTOGRAPHS = 3
+_RAW = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw"}
 
 
 def _text(value: object) -> str | None:
@@ -68,6 +74,38 @@ def _taken(detail: dict) -> str | None:
     return f"{said}.{part}" if part else said
 
 
+def raw_identity(path: str) -> dict:
+    """What LibRaw says of a RAW file: the EXIF of the JPEG it carries, and where that is silent
+    the lens and the shot data (rawpy names no camera). Runs in the decode worker
+    (recon.decode.call)."""
+    import rawpy
+
+    found: dict = {}
+    with rawpy.RawPy() as raw:
+        raw.open_file(str(path))
+        with contextlib.suppress(Exception):  # no carried JPEG, or one without EXIF
+            thumb = raw.extract_thumb()
+            if thumb.format == rawpy.ThumbFormat.JPEG:
+                with Image.open(io.BytesIO(bytes(thumb.data))) as im:
+                    exif = im.getexif()
+                    detail = exif.get_ifd(ExifTags.IFD.Exif)
+                found = {
+                    "make": _text(exif.get(_TAG.Make)),
+                    "model": _text(exif.get(_TAG.Model)),
+                    "lens": _text(detail.get(_TAG.LensModel)),
+                    "focal_mm": _number(detail.get(_TAG.FocalLength)),
+                    "f35": _number(detail.get(_TAG.FocalLengthIn35mmFilm)),
+                    "taken": _taken(detail),
+                }
+        with contextlib.suppress(Exception):
+            found["lens"] = found.get("lens") or _text(raw.lens.model)
+            found["focal_mm"] = found.get("focal_mm") or _number(raw.other.focal_length)
+            if not found.get("taken") and raw.other.timestamp:
+                when = datetime.fromtimestamp(raw.other.timestamp, UTC)
+                found["taken"] = when.strftime("%Y:%m:%d %H:%M:%S")
+    return {k: v for k, v in found.items() if v}
+
+
 def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
     """`make`, `model`, `lens`, `focal_mm`, `f35` (each None when unsaid), `original`, the
     long and short side as taken, and `taken` where the file says when."""
@@ -81,16 +119,23 @@ def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
     if carried.startswith(_PREFIX):
         return json.loads(carried.removeprefix(_PREFIX))
     size = size or (0, 0)
-    taken = _taken(detail)
-    return {
-        **({"taken": taken} if taken else {}),
+    said = {
+        "taken": _taken(detail),
         "make": _text(exif.get(_TAG.Make)),
         "model": _text(exif.get(_TAG.Model)),
         "lens": _text(detail.get(_TAG.LensModel)),
         "focal_mm": _number(detail.get(_TAG.FocalLength)),
         "f35": _equivalent_focal(detail, size),
-        "original": [max(size), min(size)],
     }
+    # Pillow opens no RAF, CR3, ORF or RW2, and reads only part of some others.
+    if Path(path).suffix.lower() in _RAW and not (said["make"] and said["focal_mm"]):
+        from recon import decode  # recon.decode imports this package
+
+        with contextlib.suppress(Exception):
+            raw = decode.call(raw_identity, str(path))
+            said = {k: v or raw.get(k) for k, v in said.items()}
+    taken = said.pop("taken")
+    return {**({"taken": taken} if taken else {}), **said, "original": [max(size), min(size)]}
 
 
 def to_exif(meta: dict) -> Image.Exif:
@@ -114,15 +159,18 @@ def to_exif(meta: dict) -> Image.Exif:
 def is_fisheye(meta: dict) -> bool:
     make, model = ("".join((meta.get(k) or "").lower().split()) for k in ("make", "model"))
     named = any(m in make and part in model for m, part in FISHEYE_CAMERAS)
+    named = named or "fisheye" in (meta.get("lens") or "").lower()
     f35 = meta.get("f35")
     return named or bool(f35 and f35 < FISHEYE_UNDER_MM)
 
 
-def colmap_model(meta: dict, photographs: int) -> str:
+def colmap_model(meta: dict, photographs: int, split: bool = False) -> str:
+    """`split`: the set holds more than one camera (a zoom step, the camera turned on end)."""
     if is_fisheye(meta):
         return "OPENCV_FISHEYE"
     unknown = not any(meta.get(k) for k in ("make", "model", "focal_mm", "f35"))
-    return "SIMPLE_RADIAL" if unknown and photographs < SMALL_SET else "OPENCV"
+    few = (split and photographs <= FEW_PHOTOGRAPHS) or (unknown and photographs < SMALL_SET)
+    return "SIMPLE_RADIAL" if few else "OPENCV"
 
 
 def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inventoryParts, verifySummary, type InventoryCounts } from '../src/lib/inventory.ts';
-import { errorText, plain } from '../src/lib/errors.ts';
+import { detailsOf, errorText, plain } from '../src/lib/errors.ts';
 
 const zero: InventoryCounts = { declared: 0, received: 0, verified: 0, rejected: 0, omitted: 0, missing: 0, mismatch: 0, dropped: 0, unverified: 0 };
 
@@ -22,6 +22,11 @@ test('refusals for load, size and disk read as sentences', () => {
   assert.equal(errorText(429, '2 uploads are already open: finish one first'), 'Try again in a moment: 2 uploads are already open: finish one first');
   assert.match(errorText(507, 'x'), /disk is full/);
   assert.equal(errorText(413, 'a.jpg is larger than 200 MB'), 'Too large: a.jpg is larger than 200 MB');
-  assert.equal(errorText(409, 'busy'), '409 busy');
+  assert.equal(errorText(409, 'busy'), 'Busy');
+  assert.equal(detailsOf('Delete failed: Busy'), '');
+  assert.equal(errorText(404, 'Not Found'), 'That is no longer there. Reload the page.');
+  assert.equal(detailsOf('The report did not load: That is no longer there. Reload the page.'), '404 Not Found');
+  assert.match(errorText(500, 'KeyError: x'), /went wrong in the Studio/);
+  assert.equal(detailsOf(errorText(500, 'KeyError: x')), '500 KeyError: x');
   assert.equal(plain(new Error('403 this token is a phone’s')), 'this token is a phone’s');
 });

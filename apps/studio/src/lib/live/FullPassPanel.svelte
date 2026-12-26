@@ -75,7 +75,7 @@
     const t = setInterval(async () => {
       try {
         const j = await api.job(store.id, id);
-        if (store.s.job?.id === id) store.s.job = { id, state: j.state, progress: j.progress, stages: j.stages ?? store.s.job.stages };
+        if (store.s.job?.id === id) store.s.job = { id, state: j.state, progress: j.progress, stages: j.stages ?? store.s.job.stages, ...(j.error ? { error: j.error } : {}) };
         if (j.state === 'done') void store.loadDatasheet();
       } catch {
         /* the next tick tries again */
@@ -94,7 +94,7 @@
       stages={job.stages}
       oncancel={() => store.cancelJob()}
       error={job.state === 'failed'
-        ? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.'
+        ? (job.error ?? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.')
         : job.state === 'cancelled'
           ? 'The job was cancelled. Finished stages are reused by the next full pass.'
           : null}
@@ -134,7 +134,7 @@
   {:else}
     <div class="acts">
       <button class="btn primary" onclick={() => (open = true)} disabled={busy || !photographs}><Icon of={HardDrives} />Start a full pass</button>
-      <button class="btn" onclick={() => api.markerSheet().catch((e) => (error = (e as Error).message))} title="A sheet of two markers 150 mm apart: lay it in view and the model comes out in metres">Print scale markers</button>
+      <button class="btn" onclick={() => api.markerSheet().catch((e) => (error = `No marker sheet: ${(e as Error).message}`))} title="A sheet of two markers 150 mm apart: lay it in view and the model comes out in metres">Print scale markers</button>
     </div>
   {/if}
   {#if error}<p class="note err">{error}</p>{/if}

@@ -1,11 +1,12 @@
 <script lang="ts">
   // Workflows: the named bundles of settings from input to delivery, drawn as a flow of six phases.
   // Those shipped with Recce are read only; a person's are edited as a draft and saved as a new version.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { catalogs } from '#lib/catalogs.svelte.ts';
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type NodesView, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { changed, choiceOptions, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { changed, choiceOptions, choiceWords, shownSettings, SETTING_WHY, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import { chosenServer, nodesOf } from '#lib/servers.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
@@ -79,7 +80,10 @@
   }
   $effect(() => {
     void auth.token;
-    void load();
+    // Which projects use a workflow is the open catalog's to say.
+    void catalogs.generation;
+    // A draft being edited is not replaced by the reload.
+    untrack(() => void (dirty ? guarded(loadList, 'The workflows did not load') : load()));
   });
 
   let asking = false;
@@ -357,18 +361,19 @@
           <p class="note">{step.sub}</p>
         </div>
         <div class="fields">
-          {#each step.settings as f (step.id + f.key)}
+          {#each shownSettings(step.settings, state.settings) as f (step.id + f.key)}
             {const value = $derived(state.settings[f.key] ?? '')}
             {const num = $derived(f.type === 'number' ? numberField(f) : null)}
             <label class="field">{num?.label ?? f.label}
               {#if f.type === 'choice'}
                 <select class="input" value={String(value)} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)}>
-                  {#each choiceOptions(f, String(value)) as c (c)}<option value={c}>{c || 'None'}</option>{/each}
+                  {#each choiceOptions(f, String(value)).filter((c) => c || (f.key !== 'port' && f.key !== 'lens')) as c (c)}<option value={c}>{choiceWords(f.key, c) || 'None'}</option>{/each}
                 </select>
               {:else}
                 <input class="input" type={f.type === 'number' ? 'number' : 'text'} step={num ? (Number.isInteger(num.min) ? 1 : 'any') : undefined} min={num?.min} max={num?.max} {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
                 {#if num?.hint}<small class="faint">{num.hint}</small>{/if}
               {/if}
+              {#if SETTING_WHY[f.key]}<small class="faint">{SETTING_WHY[f.key]}</small>{/if}
             </label>
           {/each}
           {#if nodeStep(step)}

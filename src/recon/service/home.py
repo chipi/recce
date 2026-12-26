@@ -37,6 +37,7 @@ _DELETABLE = (
 )  # fmt: skip
 _STAGING = (".creating-", ".importing-")
 _KEPT = ("imports",)
+VERSION = 1  # of catalogs.json
 
 
 class CatalogError(Exception):
@@ -62,16 +63,32 @@ def studio_home() -> Path:
     return Path(os.environ.get("RECCE_STUDIO_HOME") or "~/.local/share/recce/studio").expanduser()
 
 
+# Windows locks bytes, and a locked one cannot be read by others: far past what is written.
+_LOCK_AT = 1 << 30
+
+
+def _lock_file(held: IO[str]) -> None:
+    """Held until the file is closed or the process ends; OSError when another holds it."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+
+        held.seek(_LOCK_AT)
+        try:
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        finally:
+            held.seek(0)
+    else:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def lock_home(home: Path, port: int) -> IO[str]:
     """One Studio per home: held until the answer is closed or the process ends."""
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     held = os.fdopen(os.open(home / "lock", os.O_RDWR | os.O_CREAT, 0o600), "r+")
     try:
-        import fcntl
-    except ImportError:  # Windows
-        return held
-    try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _lock_file(held)
     except OSError as exc:
         try:
             holder = json.loads(held.read())
@@ -187,8 +204,11 @@ class Catalogs:
             for entry in data["catalogs"]:
                 str(entry["id"]), str(entry["name"]), str(entry["path"])
             str(data["open"])
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+            newer = int(data.get("version", VERSION)) > VERSION
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise CatalogError(f"{self.file} cannot be read; repair or remove it: {exc}") from exc
+        if newer:
+            raise CatalogError(f"{self.file} was made by a newer Recce: update the Studio")
         return data
 
     def _save(self, data: dict) -> None:

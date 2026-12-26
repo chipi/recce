@@ -1,48 +1,40 @@
 <script lang="ts">
+  import CopyButton from '../CopyButton.svelte';
   // A quick anonymous share from the live view; choosing and revoking is on the Shares page.
   import { api } from '../api.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Icon from '../Icon.svelte';
   import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
-  import Copy from 'phosphor-svelte/lib/CopyIcon';
-  import Check from 'phosphor-svelte/lib/CheckIcon';
 
   let { store }: { store: ProjectStore } = $props();
   let url = $state('');
   let error = $state('');
   let busy = $state(false);
-  let copied = $state(false);
 
+  let who = $state('');
   export async function make() {
     error = '';
     busy = true;
     try {
-      url = (await api.share(store.id)).url;
+      const made = await api.share(store.id);
+      url = made.url;
+      who = made.reach_words ?? '';
     } catch (err) {
       error = `No share link: ${(err as Error).message}`;
     } finally {
       busy = false;
     }
   }
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch {
-      /* clipboard refused: the link stays selectable */
-    }
-  }
 </script>
 
 <Panel title="Share">
   {#if url}
-    <div class="share">
-      <a class="mono url" href={url} target="_blank" rel="noreferrer">{url}</a>
-      <button class="iconbtn" onclick={copy} aria-label="Copy the link" title="Copy"><Icon of={copied ? Check : Copy} on={copied} /></button>
+    <div class="share" data-copyscope>
+      <a class="mono url" data-copy href={url} target="_blank" rel="noreferrer">{url}</a>
+      <CopyButton text={url} label="Copy the link" />
     </div>
-    <p class="note">Anyone with the link sees the model and its About card.</p>
+    <p class="note">{who || 'Anyone with the link sees the model and its About card.'}</p>
   {:else}
     <p class="note first">A share needs a finished full pass: it publishes that mesh and its About card on the Recce server.</p>
     <div class="acts"><button class="btn" onclick={make} disabled={busy || !store.fullMeshPath}><Icon of={ShareNetwork} />Make a share link</button></div>

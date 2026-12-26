@@ -55,6 +55,36 @@ class LimitError(ValueError):
     """Something is over a limit; the message says which."""
 
 
+# What Pillow may parse in the Studio's own process. HEIC is read by the decode worker, and a
+# file that is none of these, whatever it is named, is not parsed at all.
+IN_PROCESS_FORMATS = ("JPEG", "PNG", "MPO")
+
+
+def read_here(source: str | Path) -> bool:
+    """Whether the Studio's own process may parse this file: a JPEG or a PNG by its bytes."""
+    try:
+        with open(source, "rb") as held:
+            head = held.read(8)
+    except OSError:
+        return False
+    return head.startswith((b"\xff\xd8\xff", b"\x89PNG"))
+
+
+def is_heif(source: str | Path | bytes) -> bool:
+    """By the bytes, not the name: a file is what Pillow would take it for."""
+    if isinstance(source, bytes | bytearray | memoryview):
+        head = bytes(source[:12])
+    else:
+        try:
+            with open(source, "rb") as held:
+                head = held.read(12)
+        except OSError:
+            return False
+    return head[4:8] == b"ftyp" and head[8:12] in (
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
+    )  # fmt: skip
+
+
 def register_heif() -> None:
     global _heif_ready
     with _heif_lock:
@@ -89,10 +119,15 @@ def image_pixels(path_or_bytes: str | Path | bytes) -> int:
     try:
         if not data and Path(path_or_bytes).suffix.lower() in RAW_SUFFIXES:
             return _raw_pixels(Path(path_or_bytes))
-        register_heif()
+        if is_heif(path_or_bytes):
+            from recon import decode
+
+            width, height = decode.header_of(path_or_bytes)["size"]
+            return width * height
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(path_or_bytes) if data else path_or_bytes) as im:
+            source = io.BytesIO(path_or_bytes) if data else path_or_bytes
+            with Image.open(source, formats=IN_PROCESS_FORMATS) as im:
                 return im.width * im.height
     except Image.DecompressionBombError as exc:
         # Pillow refuses before it says the size anywhere but in its message.

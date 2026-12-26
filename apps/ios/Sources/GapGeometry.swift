@@ -192,6 +192,14 @@ enum GapGeometry {
         return SIMD3(gap.x + side.x * away, floor ?? seenFrom.y - holding, gap.z + side.y * away)
     }
 
+    /// At a distance depth works at and looking at the gap, wherever that is.
+    static func facing(phone: SIMD3<Float>, forward: SIMD3<Float>, gap: SIMD3<Float>) -> Bool {
+        let to = gap - phone
+        let distance = simd_length(to)
+        guard usableDistance.contains(distance), simd_length(forward) > 0 else { return false }
+        return acos(max(-1, min(1, simd_dot(simd_normalize(forward), to / distance)))) * 180 / .pi <= usableAngle
+    }
+
     /// Near the standing place, at a distance depth works at, and looking at the gap.
     static func usable(phone: SIMD3<Float>, forward: SIMD3<Float>, gap: SIMD3<Float>, stand: SIMD3<Float>) -> Bool {
         let to = gap - phone
@@ -262,5 +270,81 @@ struct TopDownMap {
         let cut = points.count / 50
         let x = xs[cut]...xs[points.count - 1 - cut], y = ys[cut]...ys[points.count - 1 - cut]
         return points.filter { x.contains($0.x) && y.contains($0.y) }
+    }
+}
+
+/// A level surface ARKit has found: its transform and its outline in its own x and z.
+struct FloorPlane {
+    let transform: simd_float4x4
+    let boundary: [SIMD3<Float>]
+    let isFloor: Bool
+    let isUnclassified: Bool
+
+    /// How far under the phone a floor the person can walk to lies: lower is past an edge.
+    static let under: ClosedRange<Float> = 0.8...1.9
+
+    /// The floor's height at this spot, when it reaches it and is the floor the person stands on.
+    func height(at spot: SIMD3<Float>, phoneY: Float) -> Float? {
+        let y = transform.columns.3.y
+        guard isFloor || (isUnclassified && phoneY - y >= 1), Self.under.contains(phoneY - y) else { return nil }
+        return reach(SIMD2(spot.x, spot.z))
+    }
+
+    /// Its height when its outline holds the spot.
+    func reach(_ spot: SIMD2<Float>) -> Float? {
+        let y = transform.columns.3.y
+        let local = transform.inverse * SIMD4(spot.x, y, spot.y, 1)
+        var inside = false
+        for (i, a) in boundary.enumerated() {
+            let b = boundary[(i + 1) % boundary.count]
+            if (a.z > local.z) != (b.z > local.z), local.x < (b.x - a.x) * (local.z - a.z) / (b.z - a.z) + a.x {
+                inside.toggle()
+            }
+        }
+        return inside ? y : nil
+    }
+}
+
+/// Where to stand and what to face: the Studio's viewpoint. Only for a Studio that sends no list at all does
+/// the phone work one out, and then only on floor it has both detected and scanned.
+enum StandingPlace {
+    static func of(gap: GapItem, viewpoint: Int?, floor: Float?, seenFrom: SIMD3<Float>?, phoneY: Float,
+                   planes: [FloorPlane], scanned: (SIMD3<Float>) -> Bool) -> (place: SIMD3<Float>, aim: SIMD3<Float>)? {
+        if gap.sendsViewpoints {
+            guard let viewpoint, gap.viewpoints.indices.contains(viewpoint) else { return nil }
+            return GapGeometry.stand(at: gap.viewpoints[viewpoint], floor: floor)
+        }
+        guard let centre = gap.centre, let seenFrom,
+              var spot = GapGeometry.stand(gap: centre, seenFrom: seenFrom, floor: floor),
+              let y = planes.lazy.compactMap({ $0.height(at: spot, phoneY: phoneY) }).first else { return nil }
+        spot.y = y
+        guard scanned(spot) else { return nil }
+        return (spot, centre)
+    }
+}
+
+/// Whether the straight line from under the phone to the ring is floor all the way.
+enum FloorPath {
+    static func clear(from start: SIMD2<Float>, to end: SIMD3<Float>, phoneY: Float,
+                      floors: (SIMD2<Float>) -> [Float]) -> Bool {
+        let target = SIMD2(end.x, end.z)
+        let samples = max(1, Int((simd_distance(start, target) / spacing).rounded(.up)))
+        // Under the phone it must be the floor the person stands on.
+        guard var last = floors(start).filter({ FloorPlane.under.contains(phoneY - $0) }).max() else { return false }
+        for i in 1...samples {
+            let at = start + (target - start) * (Float(i) / Float(samples))
+            guard let next = floors(at).min(by: { abs($0 - last) < abs($1 - last) }), abs(next - last) <= step
+            else { return false }
+            last = next
+        }
+        return abs(end.y - last) <= step
+    }
+
+    static let spacing: Float = 0.25
+    static let step: Float = 0.3
+
+    /// The floors ARKit has detected that reach this spot; an unclassified surface does not count.
+    static func heights(at spot: SIMD2<Float>, planes: [FloorPlane]) -> [Float] {
+        planes.compactMap { $0.isFloor ? $0.reach(spot) : nil }
     }
 }

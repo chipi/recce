@@ -107,10 +107,12 @@ enum Ledger {
         return out
     }
 
-    /// Why the Studio's answer does not vouch for what was sent; nil when it does, and for an older Studio,
-    /// which says nothing per file.
+    /// Why the Studio's answer does not vouch for what was sent; nil when it does. An answer that lists no
+    /// files is not arrival: the phone's copy may be the only one.
     static func doubt(_ ack: PhotoAck, sent: [LedgerItem]) -> String? {
-        guard let files = ack.files else { return nil }
+        guard let files = ack.files else {
+            return sent.isEmpty ? nil : "the Studio's answer does not say which files arrived: update the Studio"
+        }
         for item in sent {
             let vouched = files.contains {
                 $0.role == item.role.rawValue && ["verified", "duplicate"].contains($0.status) && $0.sha256 == item.sha256

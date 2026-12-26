@@ -48,7 +48,15 @@
         {onstand}
       />
     {:else}
-      <p class="note">{store.s.received ? 'No open gaps: every part the photographs reached is covered.' : 'Gaps appear once photographs arrive.'}</p>
+      <p class="note">
+        {#if !store.s.received}
+          Gaps appear once photographs arrive.
+        {:else if store.s.surface}
+          No open gaps: every part the photographs reached is covered.
+        {:else}
+          No gaps listed. Coverage was not measured for this capture.
+        {/if}
+      </p>
     {/each}
   </div>
   {#if store.closedGaps.length}

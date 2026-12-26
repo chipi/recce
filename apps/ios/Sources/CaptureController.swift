@@ -11,6 +11,13 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var trackingText = "Starting"
     @Published private(set) var taken = 0
     @Published private(set) var capturing = false
+    @Published private(set) var access = CameraAccess(AVCaptureDevice.authorizationStatus(for: .video))
+    /// When a frame last arrived; nil until one has.
+    @Published private(set) var lastFrame: Date?
+    @Published private(set) var relocalisation = Relocalisation()
+    @Published private(set) var heat = Heat(ProcessInfo.processInfo.thermalState)
+    /// Upload later was switched on by the app, so it switches back.
+    private var fellBehind = false
     @Published private(set) var lastError: String?
     @Published var auto = false {
         didSet { auto ? startTimer() : stopTimer() }
@@ -65,8 +72,45 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     func bind(_ app: AppState) { self.app = app }
 
+    /// Looks at what the person allowed, asking the first time; called again when the app comes back.
+    func checkAccess() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-cameraRefused") { access = .refused; return }
+        #endif
+        access = CameraAccess(AVCaptureDevice.authorizationStatus(for: .video))
+        // Not asked for where nothing can be captured.
+        guard supported, access == .notAsked else { return }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkAccess()
+                self?.start()
+            }
+        }
+    }
+
+    /// Another world: nothing placed in the old one holds in it.
+    func resetWorld() {
+        running = false
+        veil.reset()
+        positions = [:]
+        session.run(Self.configuration(depth: hasDepth), options: [.resetTracking, .removeExistingAnchors])
+        running = true
+    }
+
+    private static func configuration(depth: Bool) -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        if depth { config.frameSemantics.insert(.sceneDepth) }
+        if CoverageVeil.supported { config.sceneReconstruction = .mesh }
+        config.environmentTexturing = .none
+        // For where the phone may tell a person to stand.
+        config.planeDetection = [.horizontal]
+        return config
+    }
+
     func start() {
-        guard !running else { return }
+        checkAccess()
+        freeBytes = Prefs.freeBytes()
+        guard !running, access == .allowed || !supported else { return }
         guard supported else {
             trackingText = "ARKit is not available on this device"
             #if DEBUG
@@ -80,13 +124,9 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             #endif
             return
         }
-        let config = ARWorldTrackingConfiguration()
-        if hasDepth { config.frameSemantics.insert(.sceneDepth) }
-        if CoverageVeil.supported { config.sceneReconstruction = .mesh }
-        config.environmentTexturing = .none
         // No reset options: after a pause ARKit relocalizes into the same world, so the next run's poses and
         // the Studio's gaps share one frame.
-        session.run(config)
+        session.run(Self.configuration(depth: hasDepth))
         running = true
         if motion.isDeviceMotionAvailable {
             motion.deviceMotionUpdateInterval = 1.0 / 30
@@ -197,7 +237,17 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             doneAt = t
             return true
         }
+        let normal = frame.camera.trackingState == .normal
         Task { @MainActor in
+            self.lastFrame = Date()
+            self.heat = Heat(ProcessInfo.processInfo.thermalState)
+            if self.relocalisation.looking {
+                switch self.relocalisation.frame(normal: normal, at: t) {
+                case .found: self.lastError = nil
+                case .giveUp: self.app?.newWorld()
+                case .nothing: break
+                }
+            }
             self.centreDepth = depth
             self.debug = fields
             self.exposure = exposure
@@ -242,6 +292,23 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             "lens position": String(format: "%.2f", d.lensPosition),
             "focus": d.isAdjustingFocus ? "adjusting" : "locked",
         ]
+    }
+
+    nonisolated func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { true }
+
+    nonisolated func sessionWasInterrupted(_ session: ARSession) {
+        Task { @MainActor in
+            self.relocalisation.interrupted()
+            self.lastError = "The camera was interrupted."
+        }
+    }
+
+    nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+        let now = ProcessInfo.processInfo.systemUptime
+        Task { @MainActor in
+            self.lastError = nil
+            self.relocalisation.resumed(at: now)
+        }
     }
 
     nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
@@ -339,13 +406,20 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             freeBytes = Prefs.freeBytes()
         }
         guard freeBytes > Self.stopBelowBytes else { pacing = "phone storage full"; return }
+        heat = Heat(ProcessInfo.processInfo.thermalState)
+        guard let rate = heat.rate(Prefs.autoRate) else { pacing = "too hot"; return }
+        if fellBehind, app.queue.waiting <= Self.maxWaiting {
+            fellBehind = false
+            Prefs.uploadLater = false
+        }
         if !Prefs.uploadLater, app.queue.waiting > Self.switchToLaterAfter {
             Prefs.uploadLater = true
+            fellBehind = true
             note = "The upload fell behind: frames are stored on the phone and sent when they can be."
         }
         guard Self.mayTake(later: Prefs.uploadLater, waiting: app.queue.waiting, held: app.queue.heldCurrent != nil)
         else { pacing = "waiting for upload"; return }
-        guard frame.timestamp - lastKeptAt >= 1 / Prefs.autoRate else { return }
+        guard frame.timestamp - lastKeptAt >= 1 / rate else { return }
         if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }
         pacing = nil
         nextProgress = 0
@@ -402,13 +476,15 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
 
     /// One photograph: a high-resolution still (Photo mode), or the given video frame (Record mode).
     func capture(frame given: ARFrame? = nil) async {
-        guard let app, !capturing, app.run != nil else { return }
+        guard let app, !capturing, app.run != nil, !app.saving, heat != .tooHot else { return }
         #if DEBUG
         if !supported, !replay.isEmpty {
             capturing = true
             defer { capturing = false }
             let runID: String
             do { runID = try await app.openRun() } catch { return noRun(error, video: nil) }
+            app.queue.captureBegan(runID: runID)
+            defer { app.queue.captureEnded(runID: runID) }
             let shot = replay.removeFirst()
             guard let index = app.takeIndex() else { return }
             do {
@@ -427,6 +503,8 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             return
         }
         #endif
+        freeBytes = Prefs.freeBytes()
+        guard freeBytes > Self.stopBelowBytes else { return }
         guard supported, session.currentFrame != nil else {
             lastError = "The camera is not ready."
             return
@@ -439,6 +517,9 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         defer { capturing = false }
         let runID: String
         do { runID = try await app.openRun() } catch { return noRun(error, video: given) }
+        // Until the photograph is written, the run is neither ended nor removed.
+        app.queue.captureBegan(runID: runID)
+        defer { app.queue.captureEnded(runID: runID) }
 
         // Photo mode: the high-resolution still carries its own pose; where it fails, the video frame stands in.
         let still: ARFrame? = given == nil ? try? await session.captureHighResolutionFrame() : nil

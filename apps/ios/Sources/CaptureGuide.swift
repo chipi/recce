@@ -61,6 +61,8 @@ extension GapItem {
 
 /// What everything on the capture screen means, behind its "i".
 struct CaptureLegend: View {
+    /// Without LiDAR there is no shading and no share of the room, so neither is explained.
+    var depth = true
     let debug: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -70,6 +72,8 @@ struct CaptureLegend: View {
         var colour = Color.white
         let meaning: String
     }
+
+    static let safety = "Look where you walk: the markers do not know about steps, edges or obstacles."
 
     static let sections: [(String, [Entry])] = [
         ("Top bar", [
@@ -104,7 +108,7 @@ struct CaptureLegend: View {
             Entry(id: "Yellow frame in the room", symbol: "viewfinder.rectangular", colour: Ink.warn,
                   meaning: "The missing part itself. Faint: something is in front of it. A tick: closed."),
             Entry(id: "Ring on the floor", symbol: "figure.stand", colour: Ink.warn,
-                  meaning: "Stand in it and face the arrowhead. It fills as you get there; green: shoot."),
+                  meaning: "Shown where the floor is known: stand in it and face the arrowhead. It fills as you get there; green: shoot."),
             Entry(id: "Floor map", symbol: "map", meaning: "You, your path and the gaps from above. Tap to enlarge."),
         ]),
         ("Bottom", [
@@ -121,12 +125,17 @@ struct CaptureLegend: View {
         ]),
     ]
 
+    static func shown(_ entries: [Entry], depth: Bool) -> [Entry] {
+        depth ? entries : entries.filter { !["Ring and %", "Shading on surfaces"].contains($0.id) }
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                Label(Self.safety, systemImage: "figure.walk").font(.subheadline.weight(.semibold))
                 ForEach(Self.sections, id: \.0) { title, entries in
                     Section(title) {
-                        ForEach(entries) { entry in
+                        ForEach(Self.shown(entries, depth: depth)) { entry in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Image(systemName: entry.symbol).foregroundStyle(entry.colour).frame(width: 24)
                                     .accessibilityHidden(true)

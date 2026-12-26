@@ -8,6 +8,7 @@ told to stop, and learns that its parent is gone, over its stdin.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import importlib
 import json
 import logging
@@ -92,9 +93,58 @@ def _tree(root: int, processes: dict[int, tuple[int, int, int]]) -> set[int]:
     return found
 
 
+# proc_pid_rusage's second layout: a 16-byte uuid, then 64-bit counters, of which the eighth is
+# the physical footprint: what the process costs the machine, its compressed and swapped pages
+# included, which the resident size leaves out (M8 of the first closing review).
+_RUSAGE_INFO_V2 = 2
+_FOOTPRINT_AT = 16 + 7 * 8
+_RUSAGE_BYTES = 16 + 18 * 8
+# kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical.
+_CRITICAL = 4
+# Under that pressure, a stage holding more than this is stopped.
+_PRESSED_STOPS_BYTES = 300_000_000
+
+
+def footprint(pid: int) -> int:
+    """macOS: the process's physical footprint; 0 where it cannot be read."""
+    buffer = ctypes.create_string_buffer(_RUSAGE_BYTES)
+    try:
+        failed = ctypes.CDLL(None).proc_pid_rusage(int(pid), _RUSAGE_INFO_V2, buffer)
+    except (OSError, AttributeError):
+        return 0
+    if failed:
+        return 0
+    return int.from_bytes(buffer.raw[_FOOTPRINT_AT : _FOOTPRINT_AT + 8], sys.byteorder)
+
+
+def pressure_level() -> int:
+    """macOS: how short of memory the whole machine is; 0 where it cannot be read."""
+    value, size = ctypes.c_int(0), ctypes.c_size_t(4)
+    try:
+        failed = ctypes.CDLL(None).sysctlbyname(
+            b"kern.memorystatus_vm_pressure_level",
+            ctypes.byref(value),
+            ctypes.byref(size),
+            None,
+            ctypes.c_size_t(0),
+        )
+    except (OSError, AttributeError):
+        return 0
+    return 0 if failed else value.value
+
+
+def _held(pid: int, processes: dict[int, tuple[int, int, int]]) -> int:
+    """What a process holds: on a Mac its footprint, elsewhere its resident size (/proc's rss;
+    a Linux node's service also has a cgroup limit)."""
+    resident = processes.get(pid, (0, 0, 0))[2]
+    if sys.platform != "darwin":
+        return resident
+    return footprint(pid) or resident
+
+
 def own_resident_bytes() -> int:
-    """This process's resident memory now; 0 where it cannot be read."""
-    return _processes().get(os.getpid(), (0, 0, 0))[2]
+    """This process's memory now, by the same measure as a stage's; 0 where it cannot be read."""
+    return _held(os.getpid(), _processes())
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -153,10 +203,10 @@ def run(
     entry: str | None = None,
     measured: Callable[[int], None] | None = None,
 ) -> dict[str, Path]:
-    """The stage's outputs, by name. `memory_gb` bounds the resident memory of the child and all
+    """The stage's outputs, by name. `memory_gb` bounds the memory (`_held`) of the child and all
     it starts; `allowed_gb` is what the stage is told it may size itself to. `entry`
     (`module:function`, instead of the registered one) is for tests and the Studio's own fixed
-    callers: never from a task. `measured` is given the resident bytes at each look."""
+    callers: never from a task. `measured` is given the those bytes at each look."""
     spec = workdir / _SPEC
     result = workdir / _RESULT
     result.unlink(missing_ok=True)
@@ -191,6 +241,48 @@ def run(
     return _outcome(proc.returncode, result)
 
 
+class _Gauge:
+    """One stage's memory, looked at while it runs."""
+
+    def __init__(self) -> None:
+        self.unmeasured = False
+        self.pressed = 0  # looks in a row at which the machine was critically short of memory
+
+    def look(
+        self,
+        proc: subprocess.Popen,
+        memory_gb: float | None,
+        measured: Callable[[int], None] | None,
+    ) -> None:
+        """Raises after ending a stage that holds more than it may."""
+        processes = _processes()
+        used = sum(_held(p, processes) for p in _tree(proc.pid, processes) if p in processes)
+        if measured is not None:
+            measured(used)
+        if memory_gb is not None and (why := self._over(used, memory_gb)):
+            _kill_tree(proc)
+            raise StageMemoryError(why)
+        if not processes and not self.unmeasured:
+            self.unmeasured = True
+            log.warning("process memory cannot be read here: the stage has no memory limit")
+
+    def _over(self, used: int, memory_gb: float) -> str | None:
+        if used > memory_gb * 1e9:
+            return (
+                f"the stage used {used / 1e9:.2f} GB and may use {memory_gb:.2f} GB here:"
+                " it was stopped"
+            )
+        if sys.platform == "darwin":
+            self.pressed = self.pressed + 1 if pressure_level() >= _CRITICAL else 0
+            # Two looks, and only a stage that holds much: it is not every process's fault.
+            if self.pressed >= 2 and used > _PRESSED_STOPS_BYTES:
+                return (
+                    "the Mac was critically short of memory while the stage held"
+                    f" {used / 1e9:.2f} GB: it was stopped"
+                )
+        return None
+
+
 def _watch(
     proc: subprocess.Popen,
     memory_gb: float | None,
@@ -200,7 +292,7 @@ def _watch(
 ) -> None:
     """Until the child ends by itself; raises after ending one that may not go on."""
     deadline = time.monotonic() + time_s
-    unmeasured = False
+    gauge = _Gauge()
     while proc.poll() is None:
         if stop is not None and stop.is_set():
             _stop_child(proc)
@@ -209,19 +301,7 @@ def _watch(
             _stop_child(proc)
             raise StageTimeoutError(f"the stage ran past its limit of {time_s:g} s and was stopped")
         if memory_gb is not None or measured is not None:
-            processes = _processes()
-            used = sum(processes[p][2] for p in _tree(proc.pid, processes) if p in processes)
-            if measured is not None:
-                measured(used)
-            if memory_gb is not None and used > memory_gb * 1e9:
-                _kill_tree(proc)
-                raise StageMemoryError(
-                    f"the stage used {used / 1e9:.2f} GB and may use {memory_gb:.2f} GB here:"
-                    " it was stopped"
-                )
-            if not processes and not unmeasured:
-                unmeasured = True
-                log.warning("process memory cannot be read here: the stage has no memory limit")
+            gauge.look(proc, memory_gb, measured)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=_POLL_S)
     if stop is not None and stop.is_set():

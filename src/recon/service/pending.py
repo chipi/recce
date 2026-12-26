@@ -64,8 +64,12 @@ def remove(project: Project, import_id: str) -> None:
 
 
 def of_project(project: Project) -> list[dict]:
+    return _records(_folder(project))
+
+
+def _records(folder: Path) -> list[dict]:
     out = []
-    for path in sorted(_folder(project).glob("*.json")):
+    for path in sorted(folder.glob("*.json")):
         try:
             record = json.loads(path.read_bytes())
             if not isinstance(record, dict) or record.get("id") != path.stem:
@@ -77,14 +81,19 @@ def of_project(project: Project) -> list[dict]:
     return out
 
 
-def uploads_of(catalog: Path) -> dict[str, tuple[Project, dict]]:
+def uploads_of(catalog: Path) -> dict[str, tuple[Project | None, dict]]:
     """By upload id, the unfinished imports that have staged copies, those of deleted projects
     among them: what a record names is never offered for clearing."""
     out = {}
     for root in (catalog / ".trash", catalog):
-        for project in ProjectStore(root, create=False).list():
+        projects, damaged = ProjectStore(root, create=False).survey()
+        for project in projects:
             for record in of_project(project):
                 out[record["id"]] = (project, record)
+        # A damaged project's records still name its staging: it is not there to be cleared.
+        for fault in damaged:
+            for record in _records(fault.path / "recce" / "imports"):
+                out[record["id"]] = (None, record)
     return out
 
 
@@ -93,7 +102,7 @@ def find(catalogs: list[Path], project_id: str, upload_id: str) -> dict | None:
         if not catalog.is_dir():
             continue
         found = uploads_of(catalog).get(upload_id)
-        if found and found[0].id == project_id:
+        if found and found[0] is not None and found[0].id == project_id:
             return found[1]
     return None
 
@@ -395,17 +404,24 @@ def _try_lock(held: IO) -> bool:
     return True
 
 
+# Held by the one instance that writes: a second one, of the same home or not, in this process
+# or another, is refused until it is let go.
+IMPORTS = ".uploads/studio.lock"
+CAPTURE = ".uploads/finished/capture.lock"  # with the receipts, which no move takes
+
+
 class Locks:
     """The catalogs this Studio may import into: a lock on `.uploads/studio.lock` in each, kept
     until the Studio ends, so that a second Studio neither takes up this one's imports nor runs
     its own beside them. The system releases it with the process."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str = IMPORTS) -> None:
+        self.name = name
         self._guard = threading.Lock()
         self._held: dict[Path, IO] = {}
 
     def hold(self, catalog: Path) -> bool:
-        path = catalog / ".uploads" / "studio.lock"
+        path = catalog / self.name
         with self._guard:
             held = self._held.get(catalog)
             if held is not None:

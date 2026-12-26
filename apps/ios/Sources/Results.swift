@@ -79,7 +79,6 @@ struct ResultsView: View {
     @State private var load = 0
     @State private var problem: String?
     @State private var unloaded = false
-    @State private var wasAwake = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -110,10 +109,9 @@ struct ResultsView: View {
         .background(Ink.bg.ignoresSafeArea())
         .foregroundStyle(.white)
         .onAppear {
-            wasAwake = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
+            Awake.shared.set("results", true)
         }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = wasAwake }
+        .onDisappear { Awake.shared.set("results", false) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             unloaded = true
         }
@@ -149,9 +147,10 @@ private struct ResultsWeb: UIViewRepresentable {
         #if DEBUG
         web.isInspectable = true
         #endif
-        let page = url
-        context.coordinator.addressWatch = site.watch(web) { [weak web] in web?.load(URLRequest(url: page)) }
-        web.load(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        StudioClient.identify(&request, token: nil)
+        context.coordinator.addressWatch = site.watch(web) { [weak web, request] in web?.load(request) }
+        web.load(request)
         return web
     }
 

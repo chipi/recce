@@ -27,9 +27,9 @@ def said(grey, why="too few matches", best=7):
         (
             np.full((480, 640), 128, np.uint8),
             "plain",
-            "Too little texture: a plain surface fills the frame",
+            "Looks plain: little texture to match on",
         ),
-        (cv2.GaussianBlur(textured(), (0, 0), 2.5), "blurred", "Blurred"),
+        (cv2.GaussianBlur(textured(), (0, 0), 2.5), "blurred", "Looks blurred"),
         (textured() // 16, "dark", "Too dark"),
         (np.full((480, 640), 255, np.uint8), "bright", "Blown out"),
         (textured(2), "few_matches", "Too few matches with the others (best: 7)"),

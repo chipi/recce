@@ -21,6 +21,11 @@ struct RecceApp: App {
                     let args = ProcessInfo.processInfo.arguments
                     if let i = args.firstIndex(of: "-pairURL"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
                         app.open(url)
+                        // `-agree` answers yes to the pairing question, and `-compared` to the pin.
+                        if args.contains("-agree") {
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            app.answerPairing(true)
+                        }
                     }
                     // `-addPhotographs` opens that sheet, for simulator checks.
                     if args.contains("-addPhotographs") { app.splashDone() }
@@ -58,22 +63,37 @@ struct RootView: View {
     @EnvironmentObject var app: AppState
 
     var body: some View {
-        Group {
-            // The home has its own stack: a pushed project would otherwise cover the capture screen.
-            if app.stage == .start {
-                HomeView()
-            } else {
-                NavigationStack {
-                    switch app.stage {
-                    case .splash: SplashView()
-                    case .pair: PairView()
-                    case .start: EmptyView()
-                    case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
-                    case .end: EndRunView()
+        // Its own row, not an overlay: it must not cover the bars' buttons.
+        VStack(spacing: 0) {
+            ApiNotice()
+            Group {
+                // The home has its own stack: a pushed project would otherwise cover the capture screen.
+                if app.stage == .start {
+                    HomeView()
+                } else {
+                    NavigationStack {
+                        switch app.stage {
+                        case .splash: SplashView()
+                        case .pair: PairView()
+                        case .start: EmptyView()
+                        case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
+                        case .end: EndRunView()
+                        }
                     }
                 }
             }
         }
         .preferredColorScheme(.dark)
+        // Here, so that they are asked whatever screen is up, a capture included.
+        .alert(app.pairQuestion?.title ?? "", isPresented: Binding(
+            get: { app.pairQuestion != nil }, set: { if !$0 { app.answerPairing(false) } })) {
+            Button("Pair", role: .destructive) { app.answerPairing(true) }
+            Button("Cancel", role: .cancel) { app.answerPairing(false) }
+        } message: {
+            Text(app.pairQuestion?.message ?? "")
+        }
+        .fullScreenCover(isPresented: Binding(get: { app.pinToCompare != nil }, set: { _ in })) {
+            PinCompare().environmentObject(app)
+        }
     }
 }

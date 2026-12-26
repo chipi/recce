@@ -16,6 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
+from recon.advice import advise
 from recon.gaps.mode import capture_mode
 from recon.gaps.reword import reworded
 from recon.project import Project, ProjectError, library
@@ -112,11 +113,23 @@ class ProjectRuntime:
             self._marks[key] = mark
         cam.update(self._marks[key])
 
-    def _mode(self) -> str:
+    def _workflow_mode(self) -> str | None:
         try:
             return capture_mode(self.project, self._workflow_record)
         except (ProjectError, sqlite3.Error, OSError):
-            return "phone"
+            return None
+
+    def _mode(self) -> str:
+        return self._workflow_mode() or "phone"
+
+    def advice(self, kind: str | None) -> dict:
+        """What to change in the next capture (recon.advice)."""
+        try:
+            sheet = self.full_datasheet()
+        except (LocationError, OSError, ValueError):
+            sheet = None
+        mode = self._workflow_mode()
+        return advise(self.snapshot(), self.gaps(), kind, mode=mode, datasheet=sheet)
 
     def publish(self, event_type: str, data: dict) -> None:
         self._bus.publish(self.project.id, event_type, data)

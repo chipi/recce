@@ -48,7 +48,8 @@ _HEADERS = {
 # The viewer page's inline module and its pinned three.js CDN are the only code it may run.
 _VIEWER_CSP = (
     "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; "
-    "style-src 'unsafe-inline'; connect-src 'self' https://unpkg.com; img-src 'self' data: blob:"
+    "style-src 'unsafe-inline'; connect-src 'self' https://unpkg.com; img-src 'self' data: blob:;"
+    " frame-ancestors 'none'"
 )
 
 # At most 5 wrong passwords per share in any 5 minutes, whoever sends them: the limit is per link,
@@ -60,7 +61,11 @@ FAILURE_WINDOW_S = 300
 # The cookie says "this browser knew the password" for one hour, then the form returns.
 COOKIE_LIFETIME_S = 3600
 _COOKIE = "recce_share"
-_PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"
+_PAGE_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+)
+# The password form's whole body, from anyone: read no further than this.
+_MAX_FORM_BYTES = 4096
 _PAGE = (
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
     "<title>{title}</title><style>body{{font:16px system-ui;max-width:26rem;margin:4rem auto;"
@@ -91,10 +96,14 @@ def _form(message: str = "", status: int = 401) -> HTMLResponse:
 
 
 def create_gateway(  # noqa: C901 -- one closure holds the route table
-    bundles_dir: Path, clock: Callable[[], float] = time.time, secure_cookie: bool | None = None
+    bundles_dir: Path,
+    clock: Callable[[], float] = time.time,
+    secure_cookie: bool | None = None,
+    prefix: str = "/s",
 ) -> FastAPI:
-    """`secure_cookie` None means Secure when the request came over TLS (directly or as the
-    proxy's X-Forwarded-Proto)."""
+    """`prefix` "": the app is mounted at `/s` of a server."""
+    # `secure_cookie` None means Secure when the request came over TLS (directly or as the
+    # proxy's X-Forwarded-Proto).
     root = Path(bundles_dir).resolve()
     key = load_gateway_key(root)
     adopt_legacy_bundles(root)
@@ -165,13 +174,18 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         )
         return resp
 
-    @app.post("/s/{share_id}")
-    @app.post("/s/{share_id}/")
+    @app.post(prefix + "/{share_id}")
+    @app.post(prefix + "/{share_id}/")
     async def unlock(share_id: str, request: Request):
         _bundle, meta = settings(share_id)
         if meta.get("kind") != "protected":
             raise HTTPException(405)
-        form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > _MAX_FORM_BYTES:
+                raise HTTPException(413, "the form is too large")
+        form = parse_qs(body.decode("utf-8", "replace"))
         password = (form.get("password") or [""])[0]
         secure = (
             secure_cookie
@@ -182,9 +196,9 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         # scrypt takes ~0.1 s of CPU: off the event loop, so other viewers are not stalled.
         return await run_in_threadpool(attempt, share_id, meta, password, secure)
 
-    @app.get("/s/{share_id}")
-    @app.get("/s/{share_id}/")
-    @app.get("/s/{share_id}/{path:path}")
+    @app.get(prefix + "/{share_id}")
+    @app.get(prefix + "/{share_id}/")
+    @app.get(prefix + "/{share_id}/{path:path}")
     def serve(share_id: str, request: Request, path: str = ""):
         bundle, meta = settings(share_id)
         # Pages and files of a share that can be revoked by time or password are not kept by

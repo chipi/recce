@@ -13,6 +13,7 @@ import argparse
 import logging
 import os
 import platform
+import signal
 import socket
 import subprocess
 import sys
@@ -82,6 +83,11 @@ def run(s: settings_mod.Settings) -> None:
         os.environ["RECCE_MAX_MEMORY_GB"] = str(s.max_memory_gb)  # for tools run in containers
     if s.docker_context:
         os.environ["DOCKER_CONTEXT"] = s.docker_context  # the docker CLI reads it
+    if not s.node_id:
+        settings_mod.node_id(s)
+        stored = settings_mod.load()
+        stored.node_id = s.node_id
+        settings_mod.save(stored)
     machine = probe(s.max_memory_gb)
     client = _client(s.server, s.pin, s.token)
     logging.getLogger("recon.agent").info("machine %s", machine)
@@ -92,7 +98,10 @@ def run(s: settings_mod.Settings) -> None:
         machine=machine,
         allowed=s.stages,
         cache_max_gb=s.cache_max_gb,
+        node_id=s.node_id,
     )
+    # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     agent.loop()
 
 
@@ -131,9 +140,27 @@ def pair(server: str, code: str, s: settings_mod.Settings) -> Path:
             hint = "" if pin or not server.startswith("https:") else " (its own certificate: --pin)"
             sys.exit(f"cannot reach {server}: {exc}{hint}")
     if r.status_code != 200:
-        sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")
+        if "replaces" not in body or not _still_paired(server, pin, s.token):
+            sys.exit(f"pairing refused: HTTP {r.status_code} {r.text}")
+        # An update run with the line it was installed with: the pairing it has goes on.
+        print("the code is spent; this node's pairing still works and is kept")
+        s.server, s.name, s.pin = server, name, pin
+        return settings_mod.save(s)
     s.server, s.token, s.name, s.pin = server, r.json()["token"], name, pin
     return settings_mod.save(s)
+
+
+def _still_paired(server: str, pin: str, token: str) -> bool:
+    """Whether the server still knows the token: it says "no such blob", not "who are you"."""
+    try:
+        with server_client(server, pin, timeout=30) as http:
+            r = http.head(
+                f"{server}/server/v1/blobs/{'0' * 64}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except (httpx.HTTPError, ValueError):
+        return False
+    return r.status_code in (200, 403, 404)
 
 
 def install(s: settings_mod.Settings, start: bool) -> Path:

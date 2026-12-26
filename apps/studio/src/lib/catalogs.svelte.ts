@@ -2,6 +2,7 @@
 // A Studio without /catalogs leaves `view` null and every surface as it was.
 import { api, ApiError, subscribeStudio, type CatalogsView } from './api.ts';
 import { markOpen, reason } from './catalogs.ts';
+import { job } from './uploads.svelte.ts';
 
 export const catalogs = $state<{ view: CatalogsView | null; generation: number; refused: string; switching: boolean }>({
   view: null,
@@ -39,6 +40,11 @@ export async function loadCatalogs(): Promise<'ok' | 'absent' | 'failed'> {
 export async function openCatalog(id: string) {
   const name = catalogs.view?.catalogs.find((c) => c.id === id)?.name ?? id;
   catalogs.refused = '';
+  // The send is into the open catalog: another one would break it.
+  if (job.running()) {
+    catalogs.refused = `“${name}” was not opened: photographs are being sent to “${job.state().name}”. Let the send end, or cancel it, first.`;
+    return;
+  }
   catalogs.switching = true;
   try {
     const view = await api.openCatalog(id);

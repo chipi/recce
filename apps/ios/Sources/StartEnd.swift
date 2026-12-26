@@ -11,7 +11,7 @@ struct EndRunView: View {
         let s = app.summary
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("RUN ENDED · \(s?.runID ?? "")").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
+                Text("RUN ENDED").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
                 if let s { EndTitle(queue: app.queue, summary: s) }
                 SendingLine(queue: app.queue)
                 section("This run")
@@ -23,7 +23,7 @@ struct EndRunView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("How the Studio placed them").font(.subheadline.weight(.semibold))
                         GeometryReader { g in
-                            let held = s.held.values.reduce(0, +), total = CGFloat(max(1, s.taken))
+                            let held = s.held.values.reduce(0, +), total = CGFloat(max(1, s.taken, s.confirmed + s.placed + held))
                             HStack(spacing: 0) {
                                 Ink.truth.frame(width: g.size.width * CGFloat(s.confirmed) / total)
                                 Ink.accent.frame(width: g.size.width * CGFloat(s.placed) / total)

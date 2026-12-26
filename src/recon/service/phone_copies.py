@@ -1,10 +1,11 @@
 """What a paired phone's results page reads: the latest finished full pass in short, and a light
 copy of each of its products.
 
-A copy is made when a full pass comes home, or else at first request, in a limited child
+A copy is made when a full pass comes home (the pass does not wait for it), or else at first
+request, in a limited child
 (recon.stages.child), and kept with the project's caches under
 `recce/renditions/phone/<reconstruction>/`: it moves as the caches do and stays out of an export.
-The child writes outside the catalog; only a request or the pass's own job puts the file in, so
+The child writes outside the catalog; only a phone's request puts the file in, so
 nothing is written into a catalog that is being moved.
 
 The mesh is clustered on a grid, its positions quantised
@@ -382,13 +383,13 @@ def _staging_base() -> str:
 class _Making:
     """One copy being made, in a folder outside the catalog."""
 
-    def __init__(self, out: Path, product: str, source: Path) -> None:
+    def __init__(self, out: Path, product: str, source: Path, held: int = 0) -> None:
         self.out, self.product, self.source = out, product, source
         self.stop, self.done = threading.Event(), threading.Event()
         self.made: Path | None = None
         self.error: str | None = None
         self.asked = time.monotonic()
-        self.held = 0  # callers that wait for it to the end
+        self.held = held  # wanted though nobody asks: set before the thread looks
         self.work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
         threading.Thread(target=self._run, name="phone-copy", daemon=True).start()
 
@@ -428,6 +429,7 @@ class _Making:
             with _guard:
                 _failed[self.out] = self.error
         except Exception as exc:  # a full temporary disk, and the like: the next request tries
+            log.warning("no light copy of %s: %s", self.source.name, exc)
             self.error = str(exc)[:200]
         finally:
             if self.made is None:
@@ -445,9 +447,10 @@ def _job(out: Path, product: str, source: Path, hold: bool = False) -> _Making:
     with _guard:
         job = _making.get(out)
         if job is None or job.stop.is_set() or (job.done.is_set() and job.made is None):
-            job = _making[out] = _Making(out, product, source)
+            job = _making[out] = _Making(out, product, source, held=int(hold))
+        else:
+            job.held += hold
         job.asked = time.monotonic()
-        job.held += hold
         return job
 
 
@@ -545,22 +548,30 @@ def _sources(folder: Path, sheet: dict) -> list[tuple[str, Path]]:
 
 
 def after_pass(project: Project, folder: Path, sheet: dict) -> None:
-    """Make the light copies of a pass that has come home, before its job ends. Never raises:
-    the pass is whole without them, and a request makes what is missing."""
+    """Start the light copies of a pass that has come home. The pass does not wait for them:
+    a phone's request puts in what is ready, so that nothing is written into a catalog by a
+    thread a move knows nothing of, and makes what is missing. Never raises."""
     try:
         for product, source in _sources(folder, sheet):
             out = project.layout.where(_named(folder, product, source))
-            if out in _failed or _cached(project, folder, product, source):
-                continue
-            job = _job(out, product, source, hold=True)
-            job.done.wait()
-            if job.made is not None:
-                _install(project, folder, job)
-            else:
-                log.warning("%s: no light copy of the %s: %s", project.id, product, job.error)
-                job.drop()
+            if out not in _failed and not _cached(project, folder, product, source):
+                # Held: nobody asks about it yet, and it is wanted all the same.
+                _job(out, product, source, hold=True)
     except Exception:  # whatever it is, not the pass's failure
-        log.warning("%s: the light copies were not made", project.id, exc_info=True)
+        log.warning("%s: the light copies were not started", project.id, exc_info=True)
+
+
+def _ready(project: Project, rec: Path, product: str, source: Path) -> Path | None:
+    """The copy in the cache, one made and waiting put in first. For a request only."""
+    out = project.layout.where(_named(rec, product, source))
+    job = _making.get(out)
+    if job is not None and job.done.is_set() and job.made is not None:
+        if project.layout.available("caches", write=True):
+            try:
+                return _install(project, rec, job)
+            except OSError:
+                log.warning("%s: a light copy was not put in", project.id, exc_info=True)
+    return _cached(project, rec, product, source)
 
 
 def _listed(sheet: dict, product: str) -> dict | None:
@@ -593,7 +604,7 @@ def _products(project: Project, rec: Path, sheet: dict, job: dict | None) -> lis
             source = project.layout.where(found["path"])
             # What "Full quality" loads: the copy the Studio itself draws, where there is one.
             full = found.get("view_path") or found["path"]
-            light = _cached(project, rec, product, source)
+            light = _ready(project, rec, product, source)
             out.append(
                 {
                     "id": product,
@@ -661,7 +672,7 @@ def _viewpoint(project: Project, rec: Path) -> dict | None:
 def _asked(project: Project, rec: Path, product: str, source: Path) -> Path | None:
     """The copy for a request, or None while it is being made; 422 with the reason when it
     cannot be."""
-    if out := _cached(project, rec, product, source):
+    if out := _ready(project, rec, product, source):
         return out
     wanted = project.layout.where(_named(rec, product, source))
     if reason := _failed.get(wanted):

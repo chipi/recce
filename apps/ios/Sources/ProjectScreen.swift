@@ -48,6 +48,13 @@ struct ProjectScreen: View {
                 Text(project.name).font(.title.weight(.heavy)).accessibilityAddTraits(.isHeader)
                 Text(blocks.header).font(.footnote).foregroundStyle(Ink.dim)
             }
+            if let line = StatusLine.of(captureError: nil, queueError: queue.lastError, pairingLost: queue.pairingLost,
+                                        freeBytes: Prefs.freeBytes(), waiting: queue.waiting + queue.waitingElsewhere) {
+                Label(line.text, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Ink.warn)
+                if line.pairAgain {
+                    Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }
+                }
+            }
             MessageLine(text: app.unreachable)
             if app.message != app.unreachable { MessageLine(text: app.message) }
             MessageLine(text: app.catalogNotice)

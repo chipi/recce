@@ -71,7 +71,7 @@
   });
 </script>
 
-<Page title="Quality report" lede="What this reconstruction is, what it is fit for and what it does not know. Every line comes from the engine's datasheet.">
+<Page title="Quality report" lede="What this reconstruction is, what it is fit for and what it does not know. Every line comes from the reconstruction's datasheet.">
   {#snippet actions()}
     {#if sheet}<button class="btn" onclick={() => (raw = !raw)} aria-pressed={raw}><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>{/if}
   {/snippet}
@@ -96,6 +96,16 @@
         {#if statement}<p class="lead">{statement}</p>{/if}
         <PlacementLine project={info.id} registration={reg} />
 
+        <!-- The point of the report: said before any number. -->
+        <section class="unknown" aria-label="What it does not know">
+          <h3>What it does not know</h3>
+          {#if limits.length}
+            <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
+          {:else}
+            <p class="note">The datasheet lists no limits.</p>
+          {/if}
+        </section>
+
         <h3>What it holds</h3>
         <dl class="kv">
           {#if reg}
@@ -107,13 +117,6 @@
           {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{factor === null ? 'model units' : 'm'}</span></dd>{/if}
           {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
         </dl>
-
-        <h3>What it does not know</h3>
-        {#if limits.length}
-          <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
-        {:else}
-          <p class="note">The datasheet lists no limits.</p>
-        {/if}
 
         <h3>What to shoot next</h3>
         {#if open.length}
@@ -164,6 +167,8 @@
   .lead { font-size: var(--fs-xl); color: var(--text); max-width: 62ch; }
   .doc h3, .side, .hist h3 { font-family: var(--ui); margin-top: var(--sp-4); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
   .side { margin-top: 0; }
+  .unknown { border: 1px solid var(--warn); border-left-width: 3px; border-radius: var(--r-2); padding: var(--sp-3) var(--sp-4); }
+  .unknown h3 { margin-top: 0; }
   .limits { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); max-width: 64ch; }
   .gaps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); counter-reset: g; }
   .gaps li { display: grid; gap: 2px; padding-left: var(--sp-6); position: relative; counter-increment: g; max-width: 64ch; }

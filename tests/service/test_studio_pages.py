@@ -71,8 +71,9 @@ def test_jobs_list_and_stages(tmp_path):
         assert [j["job_id"] for j in listed] == [second["job_id"], job_id]
         assert set(listed[0]) == {
             "job_id", "kind", "state", "progress", "created_at", "server", "error", "stages",
-                "warnings", "server_label",
+                "warnings", "server_label", "on_server",
         }  # fmt: skip
+        assert listed[0]["on_server"] is True
         assert listed[0]["kind"] == "full_pass"
 
 
@@ -128,8 +129,9 @@ def test_shares_list_and_revoke(tmp_path):
         listed = c.get(f"{API}/projects/{pid}/shares").json()
         assert set(listed[0]) == {
             "share_id", "url", "kind", "created_at", "reconstruction", "revoked_at", "server",
-            "expires_at", "expired", "views",
+            "expires_at", "expired", "views", "reach_words",
         }  # fmt: skip
+        assert listed[0]["reach_words"]
         assert listed[0]["url"] == shared["url"] and listed[0]["revoked_at"] is None
         assert listed[0]["reconstruction"].startswith("rec-")
         gone = c.delete(f"{API}/projects/{pid}/shares/{shared['share_id']}")

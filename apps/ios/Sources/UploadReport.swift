@@ -295,6 +295,7 @@ enum FileVerdict: Equatable {
         switch status {
         case 401: return .stop("This phone is no longer paired with the Studio. Pair it again.")
         case 404: return .gone
+        case 426: return .stop("This Studio needs a newer Recce app: update the app.")
         case 413: return .skip(.tooLarge)
         case 422: return .skip(reason.contains("not a photograph") ? .notPhotograph : .refused(reason))
         case 503: return .stop("The Studio is not ready: \(detail).")

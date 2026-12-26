@@ -26,7 +26,39 @@ _NEXT = {"phone": "walk", "drone": "flight", "diver": "dive", "camera": "shoot"}
 # finding -> kind -> (short, title, do, why). `short` is the line for a narrow strip; `title` says
 # what to do; `do` how; `why` what goes wrong in the result otherwise. A kind a finding says
 # nothing to is left out of it.
+_TILT_WHY = "Shot straight on only, heights and depths can come out badly wrong."
+
 _WORDS = {
+    # A full pass could not tell the focal length: the photographs all look the same way.
+    "tilt": {
+        kind: (short, title, do, _TILT_WHY)
+        for kind, short, title, do in (
+            (
+                "phone",
+                "Tilt the camera, add a round",
+                "Tilt the camera: add a round at 20 to 30 degrees",
+                "Go round once more with the camera tilted 20 to 30 degrees from before.",
+            ),
+            (
+                "drone",
+                "Fly a pass with the camera tilted",
+                "Fly an oblique pass: camera tilted 20 to 30 degrees",
+                "Fly the area once more with the camera tilted 20 to 30 degrees.",
+            ),
+            (
+                "diver",
+                "Add a pass with the camera tilted",
+                "Add a pass with the camera tilted 20 to 30 degrees",
+                "Swim the subject once more with the camera tilted 20 to 30 degrees from before.",
+            ),
+            (
+                "camera",
+                "Tilt the camera, add a round",
+                "Tilt the camera: add a round at 20 to 30 degrees",
+                "Go round once more with the camera tilted 20 to 30 degrees from before.",
+            ),
+        )
+    },
     "unmatched": {
         "phone": (
             "Walk that stretch again, slowly",
@@ -269,11 +301,17 @@ def _from_photographs(cams: list[dict], held: list[dict]) -> list[Finding]:
     return out
 
 
+def _too_few(gap: dict) -> bool:
+    """The gap that says nothing can be judged yet: no place of its own."""
+    return gap["kind"] == "few_photos" and gap.get("scope") == "reconstruction"
+
+
 def gap_counts(gaps: dict) -> dict[str, int]:
-    """Gaps per kind: those shown and those the list left out."""
+    """Open gaps per kind: those shown and those the list left out."""
     counts = {k: int(v) for k, v in (gaps.get("left_out") or {}).items()}
     for g in gaps.get("gaps") or []:
-        counts[g["kind"]] = counts.get(g["kind"], 0) + 1
+        if (g.get("status") or {}).get("state") != "closed" and not _too_few(g):
+            counts[g["kind"]] = counts.get(g["kind"], 0) + 1
     return counts
 
 
@@ -298,12 +336,87 @@ def _from_gaps(counts: dict[str, int], cams: list[dict], held: list[dict]) -> li
     return out
 
 
-def advise(snapshot: dict, gaps: dict, kind: str | None = None) -> dict:
-    kind = kind if kind in KINDS else guess_kind(snapshot)
+# A kind of open place, as it is counted in a sentence; ties are named in this order.
+_PLACES = {
+    "not_seen": "with a hidden side",
+    "few_photos": "in too few photos",
+    "far": "shot from too far",
+    "grazing": "seen only from the side",
+    "no_depth": "shiny or dark",
+    "thin_angle": "seen from one side only",
+    "pose_disagreement": "where photos may be misplaced",
+}
+_NAMED = 3
+
+
+def _places(counts: dict[str, int]) -> str:
+    """How many places remain and of which kinds, the largest first; empty when none does."""
+    found = [(counts[k], words) for k, words in _PLACES.items() if counts.get(k)]
+    if not found:
+        return ""
+    total = sum(n for n, _ in found)
+    named = [f"{n} {words}" for n, words in sorted(found, key=lambda f: -f[0])[:_NAMED]]
+    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    still = "place still needs" if total == 1 else "places still need"
+    return f"{total} {still} photos: {listed}."
+
+
+def _placed(cams: list[dict], held: list[dict]) -> str:
+    """What the photographs alone say: how many of them are placed."""
+
+    def name(p: dict) -> tuple:
+        return p.get("run_id"), p["photo_id"]
+
+    placed = {name(c) for c in cams if c.get("position") or c.get("registered")}
+    every = placed | {name(c) for c in cams} | {name(h) for h in held}
+    return f"{len(placed)} of {len(every)} photos are placed." if every else ""
+
+
+def _summary(
+    items: list[dict], kind: str, snapshot: dict, gaps: dict, cams: list[dict], held: list[dict]
+) -> str:
+    """What is left to do, and "covered" only for a surface that was measured and has no open
+    place."""
+    counts = gap_counts(gaps)
+    measured = bool(snapshot.get("surface"))
+    said = []
+    if not measured:
+        said += ["Coverage was not measured for this capture.", _placed(cams, held)]
+    said.append(_places(counts))
+    if out := counts.get("photo_not_joined", 0):
+        said.append("1 photo is left out." if out == 1 else f"{out} photos are left out.")
+    if any(_too_few(g) for g in gaps.get("gaps") or []):
+        said.append("Too few photos to say what is missing.")
+    if items:
+        things = _count(len(items), "thing", "things")
+        said.append(f"{things} to do differently on your next {_NEXT[kind]}. Start with the first.")
+    return " ".join(filter(None, said)) or "Nothing to change: what you photographed is covered."
+
+
+def _parallel(datasheet: dict | None) -> list[Finding]:
+    focal = (datasheet or {}).get("focal")
+    if isinstance(focal, dict) and focal.get("state") == "undetermined":
+        return [("tilt", 0, {}, {})]
+    return []
+
+
+def advise(
+    snapshot: dict,
+    gaps: dict,
+    kind: str | None = None,
+    mode: str | None = None,
+    datasheet: dict | None = None,
+) -> dict:
+    """`kind` is what the person chose, `mode` what the workflow says; without either, a guess
+    from the photographs. `datasheet` is the latest full pass's."""
+    kind = next((k for k in (kind, mode) if k in KINDS), None) or guess_kind(snapshot)
     cams = [c for c in snapshot.get("cameras") or [] if c.get("photo_id")]
     held = snapshot.get("held") or []
-    counts = gap_counts(gaps)
-    findings = _from_photographs(cams, held) + _from_gaps(counts, cams, held)
+    findings = (
+        _parallel(datasheet)
+        + _from_photographs(cams, held)
+        + _from_gaps(gap_counts(gaps), cams, held)
+    )
     items = []
     for key, prio, named, evidence in findings:
         if kind not in _WORDS[key]:
@@ -321,10 +434,5 @@ def advise(snapshot: dict, gaps: dict, kind: str | None = None) -> dict:
             }
         )
     items.sort(key=lambda i: i["priority"])
-    things = _count(len(items), "thing", "things")
-    summary = (
-        f"{things} to do differently on your next {_NEXT[kind]}. Start with the first."
-        if items
-        else "Nothing to change: what you photographed is covered."
-    )
+    summary = _summary(items, kind, snapshot, gaps, cams, held)
     return {"kind": kind, "summary": summary, "items": items, "photos": len(cams)}

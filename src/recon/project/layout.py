@@ -25,6 +25,7 @@ from recon.safe import UnsafeNameError, resolve_within, safe_name
 KINDS = ("originals", "results", "caches")
 CONFIG = "catalog.json"
 MARKER = ".recce-location.json"
+VERSION = 1  # of catalog.json
 # `unreadable` is what an import could not read: it may be the only copy.
 ORIGINAL_FOLDERS = ("images", "depth", "confidence", "video", "unreadable")
 CACHE_FOLDERS = ("renditions", "thumbs")
@@ -112,6 +113,8 @@ def read_config(catalog: Path) -> Config:
         return held[1]
     try:
         data = json.loads(path.read_bytes())
+        if int(data.get("version", VERSION)) > VERSION:
+            raise ValueError("it was made by a newer Recce: update the Studio")
         locations = {}
         for kind, named in (data.get("locations") or {}).items():
             if named is None:
@@ -216,7 +219,7 @@ def configure(catalog: Path, locations: dict[str, str | os.PathLike | None]) -> 
         (folder / uid).mkdir(exist_ok=True)
         durable_write(folder / uid / MARKER, _marker_bytes(uid, catalog))
     said = {kind: str(merged[kind]) if kind in merged else None for kind in KINDS}
-    text = json.dumps({"uid": uid, "locations": said}, indent=2)
+    text = json.dumps({"version": VERSION, "uid": uid, "locations": said}, indent=2)
     durable_write(catalog / CONFIG, text.encode())
     return read_config(catalog)
 

@@ -86,7 +86,8 @@ final class UploadHoldTests: XCTestCase {
     /// Takes every photograph and every end.
     nonisolated private static func accept(_ path: String) -> (Int, String) {
         path.hasSuffix("/photos")
-            ? (202, #"{"photo_id": "p.jpg", "sha256": "\#(UUID().uuidString)"}"#)
+            // The files as the Studio lists them: the three bytes the helper writes.
+            ? (202, #"{"photo_id": "p.jpg", "sha256": "\#(UUID().uuidString)", "files": [{"role": "image", "status": "verified", "sha256": "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"}]}"#)
             : (200, "{}")
     }
 

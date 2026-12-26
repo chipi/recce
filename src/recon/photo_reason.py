@@ -26,11 +26,15 @@ TEXTURE_STEP = 3.0
 MOSTLY = 0.5
 # Plain: less than this share of the set's median is textured, and no more than the ceiling; under
 # the floor it is plain whatever the set is like. Kitchen2's median is 0.20 and its tenth
-# percentile 0.13 (149 photographs, 2026-12-25).
+# percentile 0.13 (149 photographs, 2026-12-25). The share of the median and the ceiling are chosen,
+# not measured, so the sentence says "looks".
 PLAIN_OF_MEDIAN = 0.6
 PLAIN_CEILING = 0.2
 PLAIN_FLOOR = 0.02
-# Blurred: under this share of the set's median sharpness, with texture present.
+# Blurred: under this share of the set's median sharpness, with texture present. Of 83 sharp
+# photographs (ETH3D kicker, pipes, courtyard) none is under 0.50 of its set's median, and a
+# Gaussian blur of 0.75 px on the 640 px copy leaves 0.14 to 0.17 (2026-12-26). A photograph of a
+# plainer part of the scene reads lower too, so the sentence says "looks".
 BLURRED_OF_MEDIAN = 0.35
 
 MEASURES = ("sharpness", "textured_share", "clipped_dark", "clipped_bright")
@@ -111,8 +115,8 @@ def reason(
     said = {
         "dark": "Too dark",
         "bright": "Blown out",
-        "plain": "Too little texture: a plain surface fills the frame",
-        "blurred": "Blurred",
+        "plain": "Looks plain: little texture to match on",
+        "blurred": "Looks blurred",
         "separate": "Belongs to a separate piece that did not join",
     }.get(cause)
     return cause, said or why[:1].upper() + why[1:]

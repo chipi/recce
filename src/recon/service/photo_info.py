@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import ExifTags, Image, ImageOps
 
-from recon import develop
+from recon import decode, develop, limits
 from recon.service import renditions
 
 _TAG = ExifTags.Base
@@ -51,15 +51,35 @@ def _tidy(value: float | None) -> float | int | None:
 def _size(path: Path) -> tuple[int, int]:
     if develop.is_raw(path):
         return renditions.upright_size(path)
-    with Image.open(path) as im:
+    if limits.is_heif(path):
+        header = decode.header_of(path)
+        width, height = header["size"]
+        turned = decode.exif_of(path).get(ExifTags.Base.Orientation) in (5, 6, 7, 8)
+        return (height, width) if turned else (width, height)
+    with Image.open(path, formats=limits.IN_PROCESS_FORMATS) as im:
         return ImageOps.exif_transpose(im).size
 
 
 def _exif(path: Path) -> dict:
+    """What the file says of how it was taken. A RAW file's EXIF is a TIFF: the worker's."""
+    if limits.read_here(path) or limits.is_heif(path):
+        return exif_fields(path)
     try:
-        with Image.open(path) as im:
-            exif = im.getexif()
-            detail = exif.get_ifd(ExifTags.IFD.Exif)
+        return decode.call(exif_fields, path)
+    except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
+        return {}
+
+
+def exif_fields(path: str | Path) -> dict:
+    try:
+        if limits.is_heif(path):
+            exif = decode.exif_of(path)
+        else:
+            # Any format: a file that is not ours to read here has been sent to the worker.
+            with Image.open(path) as im:
+                exif = im.getexif()
+                exif.get_ifd(ExifTags.IFD.Exif)
+        detail = exif.get_ifd(ExifTags.IFD.Exif)
     except Exception:
         return {}
     iso = detail.get(_TAG.ISOSpeedRatings)

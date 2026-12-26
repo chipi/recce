@@ -1,18 +1,16 @@
 <script lang="ts">
+  import CopyButton from '#lib/CopyButton.svelte';
   import { api, type PairingStart } from '#lib/api.ts';
   import { onDestroy } from 'svelte';
   import Icon from '#lib/Icon.svelte';
   import PairedPhones from '#lib/PairedPhones.svelte';
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
-  import Copy from 'phosphor-svelte/lib/CopyIcon';
-  import Check from 'phosphor-svelte/lib/CheckIcon';
   import ArrowClockwise from 'phosphor-svelte/lib/ArrowClockwiseIcon';
 
   let pairing = $state<PairingStart | null>(null);
   let error = $state('');
   let busy = $state(false);
   let left = $state(0);
-  let copied = $state<string | null>(null);
   let qr = $state<string | null>(null);
   let qrError = $state('');
   let destroyed = false;
@@ -39,15 +37,6 @@
       error = (e as Error).message;
     } finally {
       busy = false;
-    }
-  }
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = text;
-      setTimeout(() => (copied = null), 1500);
-    } catch {
-      /* clipboard refused: the address stays selectable */
     }
   }
   onDestroy(() => {
@@ -86,9 +75,9 @@
         <span class="label">Studio addresses</span>
         <ul class="addr">
           {#each pairing.addresses as a (a)}
-            <li>
-              <span class="mono">{a}</span>
-              <button class="iconbtn" onclick={() => copy(a)} aria-label="Copy {a}"><Icon of={copied === a ? Check : Copy} on={copied === a} /></button>
+            <li data-copyscope>
+              <span class="mono" data-copy>{a}</span>
+              <CopyButton text={a} label="Copy {a}" />
             </li>
           {/each}
         </ul>

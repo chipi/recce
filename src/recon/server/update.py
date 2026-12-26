@@ -182,7 +182,10 @@ def update(url: str, pin: str = "", insecure: bool = False) -> str:
     if not service.wait_until_serving(installed):
         raise InstallError(
             f"build {m['build']} is installed and does not answer; see"
-            f" {Path(installed.dir) / 'server.log'}. The build before it is in {old}"
+            f" {Path(installed.dir) / 'server.log'}. The build before it is in {old}. To go back:"
+            f" stop the service, move {program} aside, move {old} to {program}, and start it. If"
+            " the new build changed the database, put back the copy it made first,"
+            f" {Path(installed.dir) / 'server.sqlite'}.before-schema*, as server.sqlite."
         )
     shutil.rmtree(old, ignore_errors=True)
     return f"updated to build {m['build']}; the server answers"

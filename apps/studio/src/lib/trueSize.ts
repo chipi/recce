@@ -1,4 +1,4 @@
-// A print at true size 1:N, told before it is made: the model's own extents at its scale.
+// A print at scale 1:N of the real thing, told before it is made: the model's own extents at its scale.
 
 export const RATIOS = [1, 10, 20, 50, 100];
 /** As the Studio refuses them (recon.export). */

@@ -40,7 +40,7 @@ def test_a_photo_only_pass_sized_by_markers_says_so(tmp_path):
     assert sheet["scale"]["state"] == "scaled-by-markers"
     assert sheet["scale"]["markers"]["metres_per_unit"] == 0.4
     assert sheet["mesh"]["unit"] == "m"
-    assert any("agree with it within 0.4%" in line for line in sheet["limits"])
+    assert "agree within 0.4%" in sheet["scale"]["statement"]
 
 
 @pytest.mark.parametrize("workflow", [{"id": "drone", "version": 2}, None])
@@ -87,7 +87,8 @@ def test_a_pass_that_places_few_of_its_photographs_says_so_first(tmp_path):
     sheet = _sheet_of(tmp_path, {"images": 31, "models": models}, 155)
     assert sheet["limits"][0] == (
         "Only 31 of 155 photographs could be placed: the others did not connect to them. The "
-        "model covers what those 31 saw. They fall into 3 separate pieces."
+        "model covers what those 31 saw. The photographs fell into 3 pieces that do not connect; "
+        "the model is the largest (31 photographs); the others hold 40 and 12."
     )
     assert sheet["registration"] == {"photos": 155, "registered": 31, "share": 0.2, "pieces": 3}
 
@@ -212,3 +213,86 @@ def test_the_datasheet_says_the_feature_search_and_what_the_guard_left_out(
 def test_the_datasheet_says_when_the_graphics_card_was_not_used_to_look(tmp_path):
     stats = {"images": 9, "models": [{"images": 9}], "sift": "thorough", "sift_on_cpu": True}
     assert any("processor" in line for line in _sheet_of(tmp_path, stats, 9)["limits"])
+
+
+def _sheet_with(tmp_path, sfm: dict, params: dict | None = None) -> dict:
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    stats = tmp_path / "sfm.json"
+    stats.write_text(json.dumps(sfm))
+    out = datasheet.run({"mesh_dense_glb": glb, "sfm_stats": stats}, params or {}, tmp_path)
+    return json.loads(out["datasheet"].read_text())
+
+
+def test_a_marker_scale_states_what_it_assumes_and_never_true_size(tmp_path):
+    sheet = _sheet_with(tmp_path, {"images": 40, "scale": "scaled-by-markers", "markers": {
+        "metres_per_unit": 0.4, "spread": None, "from": "bars", "bars": 1, "markers": 2,
+        "check": 0.004}})  # fmt: skip
+    assert sheet["scale"]["statement"] == (
+        "Sized from 2 printed markers, assuming the sheet was printed at 100% and lies flat;"
+        " they agree within 0.4%."
+    )
+    assert "True size" not in json.dumps(sheet)
+
+
+def test_a_refused_marker_scale_is_said_in_plain_words(tmp_path):
+    sheet = _sheet_with(tmp_path, {"images": 40, "scale": "arbitrary", "marker_check": {
+        "refused": True, "check": 1.4, "markers": 2, "bars": 1,
+        "disagreeing": ["the bar between markers 0 and 1 (140.0% off)"]}})  # fmt: skip
+    assert sheet["scale"]["state"] == "arbitrary" and "markers" not in sheet["scale"]
+    assert any(
+        "not used" in line and "the bar between markers 0 and 1" in line for line in sheet["limits"]
+    )
+
+
+def test_any_photograph_left_out_and_any_second_piece_is_said(tmp_path):
+    """82 of 100 placed in two pieces held only the coverage and scale limits (review, M3)."""
+    models = [{"images": 82}, {"images": 15}]
+    sheet = _sheet_with(tmp_path, {"images": 82, "models": models}, {"counts": {"photos": 100}})
+    assert "18 of 100 photographs are not in the model." in sheet["limits"]
+    assert (
+        "The photographs fell into 2 pieces that do not connect; the model is the largest (82"
+        " photographs); the other holds 15." in sheet["limits"]
+    )
+    nine = {"images": 9, "models": [{"images": 9}]}
+    one = _sheet_with(tmp_path, nine, {"counts": {"photos": 10}})
+    assert "1 of 10 photographs is not in the model." in one["limits"]
+
+
+def test_an_undetermined_focal_length_is_a_limit_and_weakens_the_size(tmp_path):
+    focal = {"state": "undetermined", "pixels": 1150.0, "parallel_views": True}
+    sheet = _sheet_with(tmp_path, {"images": 12, "scale": "scaled-by-markers", "focal": focal,
+        "markers": {"markers": 2, "check": 0.004, "bars": 1, "from": "bars",
+                    "metres_per_unit": 0.4}})  # fmt: skip
+    assert sheet["focal"]["state"] == "undetermined"
+    assert (
+        "These photographs all look the same way, so the focal length and with it depths and"
+        " heights are not determined: they may be off by tens of percent. Add photographs tilted"
+        " 20 to 30 degrees." in sheet["limits"]
+    )
+    assert sheet["scale"]["statement"].endswith("heights and depths do not.")
+
+
+def test_an_underwater_workflow_says_refraction_is_not_modelled(tmp_path):
+    focal = {"state": "from-prior", "pixels": 900.0}
+    params = {"workflow": {"id": "uw-dslr", "version": 1}}
+    sheet = _sheet_with(tmp_path, {"images": 12, "focal": focal}, params)
+    assert any(line.startswith("Refraction at the housing's port") for line in sheet["limits"])
+    assert sheet["focal"]["state"] == "undetermined"  # the file's focal length is the in-air one
+
+
+def test_a_pass_without_a_mesh_states_nothing_of_one(tmp_path):
+    out = datasheet.run({}, {}, tmp_path)
+    assert "mesh" not in json.loads(out["datasheet"].read_text())
+
+
+def test_video_estimated_up_and_skipped_guided_matching_are_said(tmp_path):
+    upright = {"determined": True, "method": "level camera axes", "confidence": 0.9,
+               "from": "how the camera was held"}  # fmt: skip
+    sheet = _sheet_with(tmp_path, {"images": 12, "upright": upright, "video_frames": 12,
+                                   "matching": {"guided": False, "strategy": "exhaustive"},
+                                   "versions": {"pycolmap": "4.2.1"}})  # fmt: skip
+    said = " ".join(sheet["limits"])
+    assert "estimated from how the camera was held (confidence 90%), not measured" in said
+    assert "read line by line" in said and "second search for matches" in said
+    assert sheet["provenance"]["versions"] == {"pycolmap": "4.2.1"}

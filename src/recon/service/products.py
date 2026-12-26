@@ -46,7 +46,7 @@ _WHAT = {
     "splat/brush": "The splat",
 }
 # The job's settings that change what the fusion and the camera model make.
-_SETTINGS = ("min_confidence", "working_size", "camera_model", "sift")
+_SETTINGS = ("min_confidence", "working_size", "camera_model", "sift", "port", "lens")
 NO_SIZE = (0, 0, 0)
 # The step a pass's product came from, by the datasheet's kind.
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}

@@ -4,6 +4,7 @@
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
+import { download } from './download.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
@@ -194,7 +195,7 @@ export type ModelExportReport = {
     connected_parts?: number;
     /** Null when the grid is too coarse to tell. */
     thinner_than_wall?: boolean | null;
-    /** At true size: the N of 1:N, and the model's own sides at it. */
+    /** At scale 1:N: the N of 1:N, and the model's own sides at it. */
     scale_ratio?: number;
     true_size_mm?: number[];
     /** Set when no print file was written, with the reason. */
@@ -300,6 +301,12 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const res = await fetch(API_BASE + path, { ...init, headers });
   if (!res.ok) await fail(res);
   return (await res.json()) as T;
+}
+
+/** The address with a one-time ticket, for the browser to fetch by itself. */
+async function ticketed(path: string): Promise<string> {
+  const { url } = await request<{ url: string }>('/downloads', { method: 'POST', body: JSON.stringify({ path }) });
+  return API_BASE.replace(/\/api\/v1$/, '') + url;
 }
 
 export type Vec3 = [number, number, number];
@@ -492,6 +499,8 @@ export interface Job {
   progress: number;
   created_at?: string;
   server?: string;
+  /** Whether the server it ran on still holds it. */
+  on_server?: boolean;
   /** The label of the linked server at that address; null when none is linked. */
   server_label?: string | null;
   error?: string | null;
@@ -508,6 +517,8 @@ export interface PhotoRef {
 export interface ProjectRow {
   id: string;
   name: string;
+  /** The project cannot be opened: why, and where it is. */
+  damaged?: { reason: string; path: string };
   created_at: string;
   photo_count: number;
   latest_photo?: PhotoRef | null;
@@ -640,6 +651,8 @@ export interface Share {
   /** When the link stops working; null for one that never does. */
   expires_at?: string | null;
   expired?: boolean;
+  /** Who can open the link, in words. */
+  reach_words?: string;
   /** Opens of the share's page, counted by the gateway; null when the server did not say. */
   views?: number | null;
 }
@@ -684,7 +697,7 @@ export type StudioEvent =
   | { type: 'gaps_updated'; data: { count: number; gaps: Gap[]; left_out?: Record<string, number>; photo_id?: string; latency_ms?: number } }
   | { type: 'run_ended'; data: { run_id?: string } }
   | { type: 'preview_rebuild'; data: Rebuild }
-  | { type: 'job_status'; data: { job_id: string; state: JobState; progress: number; stages?: JobStage[] } };
+  | { type: 'job_status'; data: { job_id: string; state: JobState; progress: number; stages?: JobStage[]; error?: string } };
 
 /** An event as it came off the stream, with the engine's sequence number when it sent one. */
 export type Sequenced = StudioEvent & { seq?: number };
@@ -755,14 +768,19 @@ export const api = {
   pairings: (signal?: AbortSignal) => request<{ pairings: PairedPhone[] }>('/pairings', { signal }),
   removePairing: (id: string) => send(`/pairings/${enc(id)}`, { method: 'DELETE' }),
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
-  /** A sheet of scale markers (recon.markers), opened for printing; each sheet a new pair of IDs. */
+  /** A sheet of scale markers (recon.markers), opened for printing; each sheet a new pair of IDs.
+      The window is opened at once, in the click: a browser blocks one opened after a wait. */
   async markerSheet(first?: number) {
-    const q = first === undefined ? '' : `?first=${first}`;
-    const res = await fetch(`${API_BASE}/markers/sheet.pdf${q}`, { headers: authHeaders() });
-    if (!res.ok) await fail(res);
-    const url = URL.createObjectURL(await res.blob());
-    window.open(url, '_blank');
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    const sheet = window.open('', '_blank');
+    try {
+      const q = first === undefined ? '' : `?first=${first}`;
+      const url = await ticketed(`/markers/sheet.pdf${q}`);
+      if (sheet) sheet.location.href = url;
+      else window.location.assign(url);
+    } catch (e) {
+      sheet?.close();
+      throw e;
+    }
   },
   setThumbnail: (id: string, jpeg: Blob, pinned = false) =>
     fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
@@ -776,35 +794,29 @@ export const api = {
     request<ProjectRow>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(edit) }),
   deleteProject: (id: string, confirm: string) =>
     request<{ deleted: string }>(`/projects/${id}?confirm=${encodeURIComponent(confirm)}`, { method: 'DELETE' }),
-  /** The project as one zip, saved by the browser (the bearer header rules out a plain link). */
-  async exportProject(id: string, name: string, results = true) {
-    const res = await fetch(`${API_BASE}/projects/${id}/export?results=${results}`, { headers: authHeaders() });
-    if (!res.ok) await fail(res);
-    const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement('a'), { href: url, download: `${name}.recce.zip` });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  /** The project as one zip: written by the Studio, which says what of it was gone already,
+      then saved by the browser itself. */
+  async exportProject(id: string, results: boolean, refused: (said: string) => void) {
+    const made = await request<{ missing: number; files: string[]; download: string }>(`/projects/${id}/export?results=${results}&prepare=true`);
+    download(await ticketed(made.download), refused);
+    return made;
   },
-  /** The model as a zip of the asked formats, saved by the browser; returns what was made. */
+  /** The model as a zip of the asked formats: made first, with what was made told at once, then
+      saved by the browser itself. */
   async modelExport(
     id: string,
-    name: string,
-    opts: { formats: string[]; size_mm?: number; scale_ratio?: number; fill?: string; wall_mm?: number; bed_mm?: string }
+    opts: { formats: string[]; size_mm?: number; scale_ratio?: number; fill?: string; wall_mm?: number; bed_mm?: string },
+    refused: (said: string) => void
   ): Promise<ModelExportReport> {
-    const q = new URLSearchParams({ formats: opts.formats.join(',') });
+    const q = new URLSearchParams({ formats: opts.formats.join(','), prepare: 'true' });
     if (opts.size_mm) q.set('size_mm', String(opts.size_mm));
     if (opts.scale_ratio) q.set('scale_ratio', String(opts.scale_ratio));
     if (opts.fill) q.set('fill', opts.fill);
     if (opts.wall_mm) q.set('wall_mm', String(opts.wall_mm));
     if (opts.bed_mm) q.set('bed_mm', opts.bed_mm);
-    const res = await fetch(`${API_BASE}/projects/${id}/model-export?${q}`, { headers: authHeaders() });
-    if (!res.ok) await fail(res);
-    const report = JSON.parse(res.headers.get('X-Recce-Export') ?? '{}') as ModelExportReport;
-    const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement('a'), { href: url, download: `${name}-model.zip` });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    return report;
+    const made = await request<{ report: ModelExportReport; download: string }>(`/projects/${id}/model-export?${q}`);
+    download(await ticketed(made.download), refused);
+    return made.report;
   },
   async importProject(file: File): Promise<ProjectRow> {
     const form = new FormData();
@@ -863,6 +875,9 @@ export const api = {
   withdrawInvitation: (id: string, invitation: string) =>
     request<unknown>(`/servers/${enc(id)}/invitations/${enc(invitation)}`, { method: 'DELETE' }),
   members: (id: string) => request<Member[]>(`/servers/${enc(id)}/members`),
+  publicUrl: (id: string) => request<{ url: string | null }>(`/servers/${enc(id)}/public-url`),
+  setPublicUrl: (id: string, url: string | null) => request<{ url: string | null }>(`/servers/${enc(id)}/public-url`, { method: 'PUT', body: JSON.stringify({ url }) }),
+  deleteServerJob: (id: string, jobId: string) => request<{ freed_bytes: number }>(`/projects/${id}/jobs/${enc(jobId)}/server`, { method: 'DELETE' }),
   logins: (id: string) => request<Login[]>(`/servers/${enc(id)}/logins`),
   removeLogin: (id: string, login: string) =>
     request<{ removed: boolean }>(`/servers/${enc(id)}/logins/${enc(login)}`, { method: 'DELETE' }),
@@ -891,7 +906,7 @@ export const api = {
   job: (id: string, jobId: string, signal?: AbortSignal) => request<Job>(`/projects/${id}/jobs/${jobId}`, { signal }),
   shares: (id: string, signal?: AbortSignal) => request<Share[]>(`/projects/${id}/shares`, { signal }),
   share: (id: string, options?: ShareOptions) =>
-    request<{ url: string; share_id?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
+    request<{ url: string; share_id?: string; reach_words?: string }>(`/projects/${id}/shares`, json(shareBody(options))),
   revokeShare: (id: string, shareId: string) =>
     request<{ ok: boolean; revoked_at: string }>(`/projects/${id}/shares/${enc(shareId)}`, { method: 'DELETE' }),
   addPhotographs: (id: string, body: { root: string; rel: string; workflow?: { id: string }; include_deleted?: boolean }) =>

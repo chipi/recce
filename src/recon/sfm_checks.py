@@ -1,0 +1,333 @@
+"""What a set of photographs does not determine (ADR-0010).
+
+A low reprojection error says a model agrees with the photographs, not that the photographs allow
+only that model. Two things are asked of them here: whether there is any baseline (else no depth),
+and whether the focal length is held by anything but the solver's start.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pycolmap
+
+# Matching pairs with fewer verified matches than this are not asked.
+MIN_MATCHES = 30
+_MATCHES_ASKED = 200
+# A pair is explained by turning alone when three in four of its matches land within this of where
+# a pure rotation puts them: 2 px, or 0.2% of the long side. On the synthetic scenes
+# (tests/preview/survey_scene.py, 1000 px) turning alone leaves 0.5 to 1.4 px, the narrowest
+# baseline measured 2.6 px and above (2026-12-26).
+ROTATION_PX = 2.0
+ROTATION_SHARE_OF_SIDE = 0.002
+# Matches that move less than this between two photographs: the same picture.
+STILL_PX = 0.5
+# The focal lengths and the radial distortions a rotation is tried with, about the file's focal
+# length where it names one, else about the long side.
+_NEAR_PRIOR = np.geomspace(1 / 1.6, 1.6, 11)
+_ANY = np.geomspace(0.4, 2.0, 21)
+_DISTORTION = (0.0, -0.2, -0.1, -0.05, 0.05, 0.1, 0.2)
+_PAIRS_TO_CHOOSE_BY = 40
+# Camera centres closer together than this share of the distance to what they see: one spot.
+SPREAD_OF_DEPTH = 0.02
+
+# The focal length test. A fixed number of points, so that the figures mean the same for a set of
+# twelve photographs and of a thousand.
+MAX_TEST_POINTS = 5000
+FOCAL_FACTORS = (0.8, 1.25)
+# The reprojection error must rise by this share when the focal length is held 20% short or 25%
+# long. Straight-down grid: 0%; the same with 1 to 2 degrees of tilt: 5% and 10%, focal right
+# within 1%; tilted 9 degrees: 270%. Turned on one spot: 1 to 2%, focal 33% off.
+MIN_RISE = 0.03
+# The bundle adjustment's own uncertainty of the focal length, per pixel of noise, as a share of
+# it: straight-down grid: none (singular) or 114% over uneven ground; 1 to 2 degrees of tilt: 3.5%.
+MAX_RELATIVE_STD = 0.05
+# Holding the file's focal length may not fit this much worse than leaving it free.
+PRIOR_MAX_RISE = 0.2
+# A camera with fewer photographs than this share of the model's does not decide the set's state.
+MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
+
+
+@dataclass
+class Lens:
+    """What is known of a photograph's lens before mapping: its focal length in pixels from the
+    file (None when unsaid) and whether it is a fisheye."""
+
+    focal_px: float | None
+    fisheye: bool
+    long_side: int
+
+
+@dataclass
+class Pair:
+    a: str
+    b: str
+    p: np.ndarray  # matched pixels from the image centre, in a
+    q: np.ndarray  # and in b
+
+
+def _pairs(db_path: Path) -> list[Pair]:
+    rng = np.random.default_rng(0)
+    db = pycolmap.Database.open(db_path)
+    try:
+        images = {i.image_id: i for i in db.read_all_images()}
+        cameras = {c.camera_id: c for c in db.read_all_cameras()}
+        points: dict[int, np.ndarray] = {}
+
+        def centred(image_id: int) -> np.ndarray:
+            if image_id not in points:
+                camera = cameras[images[image_id].camera_id]
+                xy = db.read_keypoints(image_id)[:, :2].astype(float)
+                points[image_id] = xy - [camera.width / 2, camera.height / 2]
+            return points[image_id]
+
+        found = []
+        # One pair's matches at a time: every pair's of a large set do not fit in memory.
+        for pair_id, count in zip(*db.read_two_view_geometry_num_inliers(), strict=True):
+            if count < MIN_MATCHES:
+                continue
+            a, b = pycolmap.pair_id_to_image_pair(pair_id)
+            matches = np.asarray(db.read_two_view_geometry(a, b).inlier_matches)
+            if len(matches) > _MATCHES_ASKED:
+                matches = matches[rng.choice(len(matches), _MATCHES_ASKED, replace=False)]
+            found.append(
+                Pair(
+                    images[a].name,
+                    images[b].name,
+                    centred(a)[matches[:, 0]],
+                    centred(b)[matches[:, 1]],
+                )
+            )
+        return found
+    finally:
+        db.close()
+
+
+def _turn_residual(pair: Pair, a: Lens, b: Lens, factor: float, distortion: float) -> float:
+    """The 75th percentile, in pixels, of what the best pure rotation leaves of the pair's
+    matches with both focal lengths `factor` times their start."""
+
+    def rays(xy: np.ndarray, lens: Lens) -> tuple[np.ndarray, np.ndarray, float]:
+        focal = factor * (lens.focal_px or lens.long_side * (0.5 if lens.fisheye else 1.0))
+        if lens.fisheye:  # equidistant: the angle from the axis goes with the radius
+            radius = np.linalg.norm(xy, axis=1)
+            angle = radius / focal
+            unit = xy / np.maximum(radius, 1e-9)[:, None]
+            found = np.c_[unit * np.sin(angle)[:, None], np.cos(angle)]
+            return found, xy, focal
+        flat = xy / (1 + distortion * np.sum((xy / lens.long_side) ** 2, axis=1))[:, None]
+        found = np.c_[flat / focal, np.ones(len(flat))]
+        return found / np.linalg.norm(found, axis=1)[:, None], flat, focal
+
+    x, _, _ = rays(pair.p, a)
+    y, seen, focal = rays(pair.q, b)
+    u, _, vt = np.linalg.svd(y.T @ x)
+    rotation = u @ np.diag([1.0, 1.0, np.linalg.det(u @ vt)]) @ vt
+    z = x @ rotation.T
+    if b.fisheye:
+        angle = np.arccos(np.clip(z[:, 2], -1, 1))
+        unit = z[:, :2] / np.maximum(np.linalg.norm(z[:, :2], axis=1), 1e-12)[:, None]
+        at = unit * (focal * angle)[:, None]
+    else:
+        at = z[:, :2] / np.maximum(z[:, 2:], 1e-6) * focal
+    return float(np.percentile(np.linalg.norm(at - seen, axis=1), 75))
+
+
+def turning_pairs(db_path: Path, lenses: dict[str, Lens]) -> dict:
+    """The matched pairs in `db_path`: `turning` (explained by a rotation alone), `moving` (they
+    are not: there is a baseline), and `still` (every turning pair shows the same picture)."""
+    pairs = _pairs(db_path)
+    if not pairs:
+        return {"turning": set(), "moving": set(), "still": False}
+    named = all(lenses[n].focal_px for p in pairs for n in (p.a, p.b))
+    pinhole = not any(lens.fisheye for lens in lenses.values())
+    factors = _NEAR_PRIOR if named else _ANY
+
+    def residual(pair: Pair, factor: float, distortion: float) -> float:
+        return _turn_residual(pair, lenses[pair.a], lenses[pair.b], factor, distortion)
+
+    def limit(pair: Pair) -> float:
+        return max(ROTATION_PX, ROTATION_SHARE_OF_SIDE * lenses[pair.a].long_side)
+
+    # One focal length and distortion for the set, chosen by the pairs most like turning.
+    likely = sorted(pairs, key=lambda p: residual(p, 1.0, 0.0))[:_PAIRS_TO_CHOOSE_BY]
+
+    def score(choice: tuple[float, float]) -> tuple[int, float]:
+        left = [residual(p, *choice) for p in likely]
+        return sum(r < limit(p) for r, p in zip(left, likely, strict=True)), -float(np.median(left))
+
+    choices = [(f, d) for f in factors for d in (_DISTORTION if pinhole else (0.0,))]
+    best = max(choices, key=score)
+    turning = {(p.a, p.b) for p in pairs if residual(p, *best) < limit(p)}
+    moving = {(p.a, p.b) for p in pairs} - turning
+    still = all(
+        np.median(np.linalg.norm(p.p - p.q, axis=1)) < STILL_PX
+        for p in pairs
+        if (p.a, p.b) in turning
+    )
+    return {"turning": turning, "moving": moving, "still": bool(turning) and still}
+
+
+def _components(pairs: set[tuple[str, str]]) -> list[set[str]]:
+    group: dict[str, set[str]] = {}
+    for a, b in pairs:
+        joined = group.get(a, {a}) | group.get(b, {b})
+        for name in joined:
+            group[name] = joined
+    return list({id(g): g for g in group.values()}.values())
+
+
+def refuse_without_baseline(found: dict) -> None:
+    """Raises when no three photographs are linked by any baseline and most of those that matched
+    only turned."""
+    turning, moving = found["turning"], found["moving"]
+    if any(len(group) >= 3 for group in _components(moving)):
+        return
+    seen = {name for pair in turning | moving for name in pair}
+    largest = max((len(g) for g in _components(turning)), default=0)
+    if largest < max(3, len(seen) / 2):
+        return
+    if found["still"] and not moving:
+        raise ValueError("These photographs are the same picture: move between photographs.")
+    raise ValueError(
+        "These photographs were taken from one spot: move between photographs so the model has"
+        " depth."
+    )
+
+
+def one_spot(found: dict) -> list[str]:
+    """The photographs that only turn among themselves: three or more, with no baseline to any
+    other. Those of a panorama that also match across a baseline are not among them."""
+    moved = {name for pair in found["moving"] for name in pair}
+    return sorted(
+        name
+        for group in _components(found["turning"])
+        if len(group) >= 3 and not group & moved
+        for name in group
+    )
+
+
+def centres_in_one_spot(rec: pycolmap.Reconstruction) -> bool:
+    """Whether the model's cameras sit within `SPREAD_OF_DEPTH` of one another, as their distance
+    to what they see goes."""
+    ids = sorted(rec.reg_image_ids())
+    centres = np.array([rec.image(i).projection_center() for i in ids])
+    spread = float(np.sqrt(np.mean(np.sum((centres - centres.mean(axis=0)) ** 2, axis=1))))
+    xyz = np.array([p.xyz for p in rec.points3D.values()])
+    if not len(xyz):
+        return False
+    depth = float(np.median(np.linalg.norm(xyz - centres.mean(axis=0), axis=1)))
+    return spread < SPREAD_OF_DEPTH * depth
+
+
+# the focal length
+
+
+def _copy(rec: pycolmap.Reconstruction, folder: Path) -> pycolmap.Reconstruction:
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    rec.write(folder)
+    return pycolmap.Reconstruction(folder)
+
+
+def _adjuster(rec: pycolmap.Reconstruction, focal: bool, threads: int):
+    options = pycolmap.BundleAdjustmentOptions()
+    options.refine_focal_length = focal
+    options.refine_principal_point = False
+    options.ceres.solver_options.num_threads = threads
+    config = pycolmap.BundleAdjustmentConfig()
+    for image_id in rec.reg_image_ids():
+        config.add_image(image_id)
+    config.fix_gauge(pycolmap.BundleAdjustmentGauge.THREE_POINTS)
+    return pycolmap.create_default_ceres_bundle_adjuster(options, config, rec)
+
+
+def _error(rec: pycolmap.Reconstruction) -> float:
+    rec.update_point_3d_errors()
+    return float(rec.compute_mean_reprojection_error())
+
+
+def _set_focal(rec: pycolmap.Reconstruction, camera_id: int, focal) -> None:
+    camera = rec.cameras[camera_id]
+    params = camera.params.copy()
+    for i in camera.focal_length_idxs():
+        params[i] = focal(params[i])
+    camera.params = params
+
+
+def _rises(rec: pycolmap.Reconstruction, work: Path, threads: int) -> list[float]:
+    """The share by which the error rises with every focal length held at each of
+    `FOCAL_FACTORS`, over the error with them held where they are."""
+
+    def held_at(factor: float) -> float:
+        copy = _copy(rec, work)
+        for camera_id in copy.cameras:
+            _set_focal(copy, camera_id, lambda f: f * factor)
+        _adjuster(copy, False, threads).solve()
+        return _error(copy)
+
+    before = held_at(1.0)
+    return [held_at(f) / max(before, 1e-9) - 1 for f in FOCAL_FACTORS]
+
+
+def _uncertainty(covariance, camera: pycolmap.Camera) -> float | None:
+    """The focal length's standard deviation as a share of it; None where it is singular."""
+    cov = None if covariance is None else covariance.get_other_params_cov(camera.params)
+    if cov is None or not np.isfinite(cov[0][0]) or cov[0][0] < 0:
+        return None
+    return float(np.sqrt(cov[0][0]) / camera.params[0])
+
+
+def determine_focal(
+    rec: pycolmap.Reconstruction, priors: dict[int, float], work: Path, threads: int
+) -> tuple[pycolmap.Reconstruction, dict]:
+    """Whether the photographs hold the focal length, and the model to use: `rec`, or where they
+    do not and the files name one (`priors`, pixels by camera id), `rec` adjusted with that held.
+
+    The block: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels`
+    of the camera with most photographs, `relative_uncertainty` (None: singular) and
+    `error_rise`, the least the error rose with the focal length held wrong."""
+    test = _copy(rec, work)
+    ids = sorted(test.points3D)
+    if len(ids) > MAX_TEST_POINTS:
+        rng = np.random.default_rng(0)
+        for i in rng.choice(ids, len(ids) - MAX_TEST_POINTS, replace=False):
+            test.delete_point3D(int(i))
+    held = work.parent / "focal_held"
+    rises = _rises(test, held, threads)
+    covariance = pycolmap.estimate_ba_covariance(
+        pycolmap.BACovarianceOptions(), test, _adjuster(test, True, threads)
+    )
+    images = {c: 0 for c in rec.cameras}
+    for image_id in rec.reg_image_ids():
+        images[rec.image(image_id).camera_id] += 1
+    main = max(images, key=images.get)
+    few = max(MAJOR_IMAGES, MAJOR_SHARE * sum(images.values()))
+    major = [c for c, n in images.items() if n >= few] or [main]
+    uncertainty = [_uncertainty(covariance, test.cameras[c]) for c in major]
+    worst = None if None in uncertainty else max(uncertainty)
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(held, ignore_errors=True)
+    determined = worst is not None and worst <= MAX_RELATIVE_STD and min(rises) >= MIN_RISE
+    state = "determined" if determined else "undetermined"
+    if not determined and main in priors:
+        given = _copy(rec, work)
+        for camera_id, focal in priors.items():
+            if camera_id in given.cameras:
+                _set_focal(given, camera_id, lambda _, k=focal: k)
+        _adjuster(given, False, threads).solve()
+        if _error(given) <= _error(_copy(rec, held)) * (1 + PRIOR_MAX_RISE):
+            rec, state = given, "from-prior"
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(held, ignore_errors=True)
+    prior = priors.get(main)
+    return rec, {
+        "state": state,
+        "pixels": round(float(rec.cameras[main].params[0]), 1),
+        "prior_pixels": None if prior is None else round(float(prior), 1),
+        "relative_uncertainty": None if worst is None else round(worst, 4),
+        "error_rise": round(float(min(rises)), 4),
+    }

@@ -23,9 +23,11 @@
   // What a stage already says under itself is not said again below.
   const rest = $derived(warnings.filter((w) => !stages.some((s) => s.warning === w)));
   let cancelling = $state(false);
+  let asking = $state(false);
   const icon = (s: string) =>
     s === 'done' ? CheckCircle : s === 'failed' ? XCircle : s === 'cancelled' ? MinusCircle : s === 'running' ? CircleNotch : s === 'waiting for a node' ? Hourglass : CircleDashed;
   async function cancel() {
+    asking = false;
     cancelling = true;
     try {
       await oncancel?.();
@@ -65,7 +67,13 @@
   {#each rest as w, i (i)}<p class="note warned">{w}</p>{/each}
   {#if error}<p class={['note', jobState !== 'cancelled' && 'err']}>{error}</p>{/if}
   {#if oncancel && (jobState === 'queued' || jobState === 'running')}
-    <button class="btn small stop" type="button" onclick={cancel} disabled={cancelling}>{cancelling ? 'Cancelling' : 'Cancel the job'}</button>
+    {#if asking}
+      <p class="note">Cancel this job? The stage it is in is lost.</p>
+      <button class="btn small stop" type="button" onclick={() => (asking = false)}>Keep it running</button>
+      <button class="btn small stop" type="button" onclick={(e) => e.detail < 2 && cancel()}>Cancel it</button>
+    {:else}
+      <button class="btn small stop" type="button" onclick={() => (asking = true)} disabled={cancelling}>{cancelling ? 'Cancelling' : 'Cancel the job'}</button>
+    {/if}
   {/if}
 </div>
 

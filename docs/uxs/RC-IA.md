@@ -192,6 +192,10 @@ a shoot, often under water.
   side", a drone's "ground" and "fly"; the workflow decides.
 - **Out of date.** Every full pass, one at the phone's poses too, says what has changed since:
   "Out of date: 12 photographs added since".
+- **Never send a person somewhere unsafe.** A place to stand is shown only over floor the
+  photographs saw, with a way there; without one the card says what to shoot and no more.
+- **"Covered" is measured.** No surface says "Coverage was not measured"; an open gap says how many
+  places remain.
 
 ## Servers
 
@@ -283,6 +287,22 @@ on a narrow window.
 
 The summary lists each step as done, skipped or not yet, with the place that changes it.
 
+## Signing in, sends and downloads
+
+- **Signing in.** The key button says whether the browser is signed in and takes the token the
+  Studio prints. A Studio run with `--login-links` is opened with the link it prints instead, or one
+  from `recon studio --login-link`.
+- **A send from this computer** goes on while the person looks at other pages. A chip at the bottom
+  right says how far it is, with **Open** and **Cancel** (which asks). Closing the tab warns, and
+  opening another catalog is refused until the send ends or is cancelled.
+- **Downloads** (export, model export, marker sheet) are the browser's own, with its progress. An
+  export says that it is being prepared, and names the files that were gone already.
+- **What a model does not know** stands first: on the Report above every number, in the datasheet
+  panel, and on the phone's results page. A failed pass says its own sentence.
+- **Shares and servers.** Each share says who can open it. A finished job can be deleted from its
+  server, after a question. A server's owner sets the public address of share links in Settings.
+- **Workflows** show **Housing port** (Flat, Dome, Not sure) where the workflow is under water.
+
 ## Navigation
 
 - From Projects a person opens a project, creates one, or opens pairing or settings. On the phone a
@@ -357,6 +377,7 @@ hint goes in the control's title, not in a sentence beside it.
 | What | Where | Key |
 |---|---|---|
 | The Studio token | Browser `localStorage` | `recce.studio.token` |
+| The send of photographs from this computer | The page's memory, outside any page | Ends with the tab, which warns first |
 | Theme | Browser `localStorage` | `recce.studio.theme` |
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
 | The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |

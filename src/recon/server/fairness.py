@@ -20,6 +20,21 @@ DEFAULT_WINDOW_HOURS = 24.0
 _STARTED_S = 0.001
 # What a stage is taken to last, for a member's place in line, before any has finished.
 _TYPICAL_S = 60.0
+# About what a stage's results take on the server, a flat part and a part per photograph, in MB.
+# The model's tar holds every photograph twice; meshes and splats do not grow without bound.
+_RESULT_MB = {
+    "sfm/colmap": (50, 12),
+    "mesh/tsdf": (300, 0.5),
+    "mesh/textured": (300, 0.5),
+    "mesh/openmvs": (500, 1),
+    "splat/brush": (600, 0.5),
+    "datasheet/full": (5, 0.05),
+}
+
+
+def results_bytes(stage: str, photos: int | None) -> int:
+    flat, each = _RESULT_MB.get(stage, (100, 1))
+    return int((flat + each * max(photos or 0, 0)) * 1e6)
 
 
 class Queueing:
@@ -75,10 +90,24 @@ class Queueing:
         rows = self._db.execute("SELECT member_id, weight, max_running_jobs FROM members")
         return {r["member_id"]: r for r in rows}
 
+    # The server's disk, as the app knows it: whether it has room for this many bytes more.
+    room: Callable[[int], bool] | None = None
+
+    def _room_for(self) -> Callable[[sqlite3.Row], bool]:
+        """Whether there is room for a task's results beside those of the tasks already out."""
+        if self.room is None:
+            return lambda task: True
+        out = sum(
+            results_bytes(r["stage"], r["photos"])
+            for r in self._db.execute("SELECT stage, photos FROM tasks WHERE state='leased'")
+        )
+        return lambda task: self.room(out + results_bytes(task["stage"], task["photos"]))
+
     def _holds(self, viewer: str | None = None) -> Callable[[sqlite3.Row], str | None]:
         """For one look at the queue: why a queued task is held back now, as `viewer` is told;
         None when it is not."""
         until, running, limits = self._owners_hours_until(), self._running_jobs(), self._limits()
+        room = self._room_for()
 
         def held(task: sqlite3.Row) -> str | None:
             member = task["member_id"]
@@ -89,6 +118,8 @@ class Queueing:
             if cap is not None and task["job_id"] not in jobs and len(jobs) >= cap:
                 whose = "your" if viewer == member else "the member's"
                 return f"waiting: {whose} limit of {cap} running job{'' if cap == 1 else 's'}"
+            if not room(task):
+                return "waiting: the server's disk has no room for this step's results"
             return None
 
         return held

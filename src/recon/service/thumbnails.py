@@ -26,13 +26,13 @@ def name_of(stem: str, size: int, recipe: str | None) -> str:
 
 def stored_turned(source: Path) -> bool:
     """Whether the file's EXIF orientation asks for its pixels to be turned or mirrored."""
-    if source.suffix.lower() in limits.HEIF_SUFFIXES:
+    if not limits.read_here(source):
         try:
             return decode.call(decode.heif_orientation, source) in range(2, 9)
         except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
             return False
     try:
-        with Image.open(source) as im:
+        with Image.open(source, formats=limits.IN_PROCESS_FORMATS) as im:
             return im.getexif().get(0x0112) in range(2, 9)
     except (OSError, Image.DecompressionBombError):
         return False

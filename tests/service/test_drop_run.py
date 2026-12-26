@@ -150,3 +150,12 @@ def test_the_gaps_speak_as_the_projects_workflow_does(studio):
     app.state.drain(pid)
     rt = app.state.runtime(app.state.store.get(pid))
     assert rt._session.capture_mode == "diver"
+
+
+def test_the_advice_takes_its_mode_from_the_workflow(studio):
+    client, _ = studio
+    pid = _project(client)
+    body = {"workflow": {"id": "uw-dslr"}}
+    client.patch(f"{API}/projects/{pid}", json=body).raise_for_status()
+    got = client.get(f"{API}/projects/{pid}/advice").json()
+    assert got["kind"] == "diver" and "covered" not in got["summary"]

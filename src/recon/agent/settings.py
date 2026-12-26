@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import platform
+import secrets
 import sys
 import tomllib
 from dataclasses import asdict, dataclass, field
@@ -30,6 +31,15 @@ class Settings:
     # The Docker context tools run in; on the Mac mini this must be its dev engine ("dev"), never
     # the production socket (the owner's rule for that machine).
     docker_context: str = ""
+    # This node's own id, which outlives a new pairing: two machines of one name stay two (m8).
+    node_id: str = ""
+
+
+def node_id(settings: Settings) -> str:
+    """The node's id, made the first time it is asked for."""
+    if not settings.node_id:
+        settings.node_id = secrets.token_hex(8)
+    return settings.node_id
 
 
 def config_path() -> Path:
@@ -85,6 +95,12 @@ def run_command() -> list[str]:
     return [sys.executable, "-m", "recon.cli", "agent", "run"]
 
 
+def _unit_arg(value: str) -> str:
+    """Quoted as the server's unit quotes: a home folder may hold a space."""
+    value = value.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + value.replace("%", "%%").replace("$", "$$") + '"'
+
+
 def systemd_unit(settings: Settings, config: Path) -> str:
     """A systemd user unit. With a memory cap the kernel holds the agent to it, without swap, so a
     shared machine is never pushed into swap by a render task (RFC-0020)."""
@@ -94,8 +110,8 @@ def systemd_unit(settings: Settings, config: Path) -> str:
         "After=network-online.target",
         "",
         "[Service]",
-        "ExecStart=" + " ".join(run_command()),
-        f"Environment=RECCE_AGENT_CONFIG={config}",
+        "ExecStart=" + " ".join(_unit_arg(a) for a in run_command()),
+        f"Environment={_unit_arg(f'RECCE_AGENT_CONFIG={config}')}",
         "Restart=on-failure",
         "RestartSec=10",
         "Nice=15",

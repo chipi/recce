@@ -180,7 +180,7 @@ def test_gap_list_names_its_ruleset_and_thresholds(no_priors):
     session, _ = no_priors
     g = session.gaps()
     assert g["gap_list"] == 1
-    assert g["ruleset"] == "gaps-2"
+    assert g["ruleset"] == "gaps-3"
     assert g["thresholds"]["thin_angle_deg"] == 15.0
     assert g["frame"]["scale_state"] == "arbitrary"
     for gap in g["gaps"]:

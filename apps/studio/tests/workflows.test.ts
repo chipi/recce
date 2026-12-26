@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, offers, usedWords, skipNote } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -109,4 +109,16 @@ test('a step a pass goes without says so: a splat, and a dense mesh only beside 
   assert.equal(skipNote('dense', 's/dense', draft(false), []), null);
   assert.equal(skipNote('splat', 's/dense', draft(true), [node('a', 'busy')]), null);
   assert.equal(skipNote('fused', 's/dense', draft(true), []), null);
+});
+
+test('the housing port and the lens show only where the workflow says something of them', () => {
+  const port = { key: 'port', label: 'Housing port', type: 'choice' as const, choices: ['flat', 'dome', 'unknown'], default: null };
+  const lens = { key: 'lens', label: 'Lens', type: 'choice' as const, choices: ['auto', 'wide'], default: null };
+  const pairs = { key: 'pairs', label: 'Pairs', type: 'choice' as const, choices: ['auto'], default: 'auto' };
+  const keys = (values: Record<string, unknown>) => shownSettings([pairs, port, lens], values).map((f) => f.key);
+  assert.deepEqual(keys({ port: null, lens: null }), ['pairs']);
+  assert.deepEqual(keys({ port: 'unknown', lens: null }), ['pairs', 'port']);
+  assert.deepEqual(keys({ port: null, lens: 'wide' }), ['pairs', 'lens']);
+  assert.deepEqual(['flat', 'dome', 'unknown'].map((v) => choiceWords('port', v)), ['Flat', 'Dome', 'Not sure']);
+  assert.equal(choiceWords('pairs', 'auto'), 'auto');
 });

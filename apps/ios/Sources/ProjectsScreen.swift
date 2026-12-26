@@ -16,13 +16,6 @@ struct HomeView: View {
             ProjectsScreen(queue: app.queue)
                 .navigationDestination(for: String.self) { ProjectScreen(projectID: $0, queue: app.queue) }
         }
-        .alert("Check the Studio's pin", isPresented: Binding(
-            get: { app.pinToCompare != nil }, set: { if !$0 { app.pinToCompare = nil } })) {
-            Button("It matches") { app.pinToCompare = nil }
-            Button("It does not match", role: .destructive) { app.pinToCompare = nil; app.unpair() }
-        } message: {
-            Text("The Studio's pairing page shows its pin. It should read:\n\n\(app.pinToCompare ?? "")")
-        }
     }
 }
 
@@ -98,9 +91,11 @@ struct ProjectsScreen: View {
         }
         .fullScreenCover(item: $results) { ResultsView(project: $0).environmentObject(app) }
         .confirmationDialog(app.studioName ?? "Studio", isPresented: $studio, titleVisibility: .visible) {
-            Button("Pair another Studio", role: .destructive) { app.unpair() }
+            Button("Pair another Studio") { app.pairAnother() }
         } message: {
-            Text("This phone is paired with \(app.studioName ?? "a Studio") at \(app.address). Pairing another replaces it.")
+            Text("This phone is paired with \(app.studioName ?? "a Studio") at \(app.address)."
+                 + (app.isEncrypted ? "" : " The connection is not encrypted.")
+                 + " It stays paired until another pairing succeeds.")
         }
     }
 
@@ -111,6 +106,10 @@ struct ProjectsScreen: View {
                 Text([app.studioName ?? "Studio", app.catalog?.name].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote.weight(.semibold))
                     .multilineTextAlignment(.leading)
+                if !app.isEncrypted {
+                    Label("not encrypted", systemImage: "lock.open").font(.caption2.weight(.semibold))
+                        .foregroundStyle(Ink.warn)
+                }
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Ink.dim)
             }
             .padding(.horizontal, 14)
@@ -121,7 +120,8 @@ struct ProjectsScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Studio \(app.studioName ?? ""), catalog \(app.catalog?.name ?? "none"), "
-                            + (app.unreachable == nil ? "connected" : "not reachable"))
+                            + (app.unreachable == nil ? "connected" : "not reachable")
+                            + (app.isEncrypted ? "" : ", not encrypted"))
     }
 
     @ViewBuilder private var notices: some View {
@@ -194,6 +194,7 @@ struct ProjectsScreen: View {
         if args.contains("-showProjects") { app.path = [] }
         if let text = value("-search") { query = text; searching = true }
         if args.contains("-newProject") { naming = true }
+        if args.contains("-settings") { settings = true }
         if args.contains("-addPhotographs") { status = .photographs }
         if let id = value("-openProject"), let p = app.projects.first(where: { $0.id == id }) { app.enter(p) }
         if args.contains("-showResults") { results = app.projects.first { $0.hasFullPass == true } }
@@ -211,9 +212,10 @@ struct ProjectCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             ProjectPicture(project: project, ratio: ratio)
             VStack(alignment: .leading, spacing: 4) {
+                // Two lines and a smaller face before any letter is lost; the space is kept for a level row.
                 Text(card.name).font(.subheadline.weight(.semibold))
-                    .lineLimit(type.isAccessibilitySize ? nil : 1)
-                    .minimumScaleFactor(0.7)
+                    .lineLimit(type.isAccessibilitySize ? 20 : 2, reservesSpace: !type.isAccessibilitySize)
+                    .minimumScaleFactor(0.8)
                 if let line = card.photographs { Text(line).font(.caption).foregroundStyle(Ink.dim) }
                 // Kept when there is no mark, so the cards of a row are one height.
                 mark(card.mark ?? .fullPass)

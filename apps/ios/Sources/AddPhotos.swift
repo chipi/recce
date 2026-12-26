@@ -43,6 +43,7 @@ struct AddPhotosView: View {
     @State private var message: String?
     @State private var outcomeSeen = false
     @State private var clearing = false
+    @State private var confirmClear = false
 
     static let fileTypes: [UTType] = [.rawImage, .image]
         + ["dng", "nef", "arw", "raf", "cr2", "cr3", "orf", "rw2", "heic", "jpg", "jpeg", "png"]
@@ -197,11 +198,14 @@ struct AddPhotosView: View {
                         .font(.caption).foregroundStyle(Ink.dim)
                 }
             }
-            Button {
-                clearing = true
-                Task { await sends.clearUnfinished(); clearing = false }
-            } label: { PrimaryLabel(title: "Clear them", icon: "trash") }
-            .disabled(clearing)
+            Button { confirmClear = true } label: { PrimaryLabel(title: "Clear them", icon: "trash") }
+                .disabled(clearing)
+                .confirmationDialog(full.confirmWords, isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("Clear them", role: .destructive) {
+                        clearing = true
+                        Task { await sends.clearUnfinished(); clearing = false }
+                    }
+                }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(14)

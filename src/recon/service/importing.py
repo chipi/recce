@@ -91,9 +91,9 @@ def read_header(path: str) -> dict | None:
         with contextlib.suppress(Exception), Image.open(source) as im:
             shape = list(im.size)
     if shape and fmt:
-        found["intrinsics"] = intrinsics_from_exif(source.read_bytes(), *shape)
+        found["intrinsics"] = intrinsics_from_exif(source.read_bytes(), *shape, formats=None)
         if found["intrinsics"] is None and preview:
-            found["intrinsics"] = intrinsics_from_exif(preview, *shape)
+            found["intrinsics"] = intrinsics_from_exif(preview, *shape, formats=None)
     return found
 
 

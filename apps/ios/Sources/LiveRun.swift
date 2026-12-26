@@ -47,6 +47,8 @@ struct GapItem: Identifiable, Equatable {
     let outline: [SIMD3<Double>]
     /// Where the Studio says to stand and look.
     let viewpoints: [Viewpoint]
+    /// A Studio that sends the list, even empty, has judged where it is safe to stand: the phone does not guess.
+    let sendsViewpoints: Bool
 
     struct Viewpoint: Equatable {
         let position: SIMD3<Double>
@@ -87,6 +89,7 @@ struct GapItem: Identifiable, Equatable {
             (value as? [Double]).flatMap { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : nil }
         }
         outline = Array(((g["outline"] as? [Any]) ?? []).compactMap(point).prefix(64))
+        sendsViewpoints = g["viewpoints"] != nil
         viewpoints = ((g["viewpoints"] as? [[String: Any]]) ?? []).compactMap { view in
             guard let from = point(view["position"]), let to = point(view["look_at"]) else { return nil }
             return Viewpoint(position: from, lookAt: to)

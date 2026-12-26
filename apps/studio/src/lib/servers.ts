@@ -83,3 +83,12 @@ export function unusedWords(l: Pick<Login, 'created_at' | 'last_used' | 'current
 }
 
 export const deletedWords = (d: Deleted) => `${count(d.jobs, 'job')}, ${count(d.shares, 'share')} and ${count(d.blobs, 'stored file')} (${formatBytes(d.bytes)})`;
+
+export function freedWords(bytes: number) {
+  if (!bytes) return 'Deleted from the server. Nothing else of it was held there.';
+  const size = bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+  return `Deleted from the server: ${size} freed.`;
+}
+
+/** Without a set address the server builds share links from the one it was asked at. */
+export const NO_PUBLIC_URL = 'No public address is set: share links start with the address this Studio reaches the server by, so others may not be able to open them.';

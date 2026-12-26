@@ -33,7 +33,7 @@ final class BackgroundTransport: NSObject, UploadTransport {
     func start(_ job: UploadJob) -> Int {
         var request = URLRequest(url: job.url)
         request.httpMethod = "POST"
-        if let token = job.token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        StudioClient.identify(&request, token: job.token)
         request.setValue(job.contentType, forHTTPHeaderField: "Content-Type")
         let task = session.uploadTask(with: request, fromFile: job.body)
         task.taskDescription = TransportTask(id: 0, sendID: job.sendID, index: job.index, serial: job.serial).label
@@ -193,7 +193,9 @@ enum Sends {
         let defaults = UserDefaults.standard
         let scheme = defaults.string(forKey: Prefs.schemeKey) ?? "http"
         let pin = Keychain.load(Keychain.pinAccount)
-        guard let token = Keychain.load(), scheme != "https" || pin != nil,
+        // Nothing is sent to a Studio whose pin the person has not yet compared.
+        guard !defaults.bool(forKey: Prefs.pinUnconfirmedKey),
+              let token = Keychain.load(), scheme != "https" || pin != nil,
               let base = StudioClient.apiBase(from: defaults.string(forKey: Prefs.addressKey) ?? "",
                                               scheme: scheme) else { return nil }
         pinning.pin = pin
@@ -202,6 +204,20 @@ enum Sends {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// The capture screen is held upright: its guides are drawn for one way round.
+    private static var portraitOnly = false
+
+    static func lockPortrait(_ on: Bool) {
+        portraitOnly = on
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            if on { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+        }
+    }
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?)
+        -> UIInterfaceOrientationMask { Self.portraitOnly ? .portrait : .allButUpsideDown }
+
     private var eventsDone: (() -> Void)?
     /// The session had handed everything over before the system gave the handler to call.
     private var delivered = false

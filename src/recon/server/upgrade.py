@@ -4,6 +4,7 @@ opened by an older one."""
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import time
 from contextlib import closing
@@ -69,3 +70,22 @@ def backup_before_upgrade(root: Path, schema: int = SCHEMA_VERSION) -> Path | No
         source.backup(copy)
     part.replace(target)
     return target
+
+
+def backup(root: Path, out: Path) -> None:
+    """The database, consistent while the server runs (sqlite's backup API), with what else a
+    restore needs: the settings, keys and certificate. Not the blobs. Mode 700."""
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    source = sqlite3.connect(f"file:{root / 'server.sqlite'}?mode=ro", uri=True)
+    target = sqlite3.connect(out / "server.sqlite")
+    try:
+        source.backup(target)
+    finally:
+        source.close()
+        target.close()
+    os.chmod(out / "server.sqlite", 0o600)
+    for name in ("owner.key", "server.json"):
+        if (root / name).is_file():
+            shutil.copy2(root / name, out / name)
+    if (root / "tls").is_dir():
+        shutil.copytree(root / "tls", out / "tls")

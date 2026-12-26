@@ -91,7 +91,7 @@ export function nextFilter(f: Filter, change: Partial<Filter>): Filter {
 }
 
 /** The longest sentence said of a photograph that was not placed (recon.photo_reason). */
-const LONGEST_SAID = 'Too little texture: a plain surface fills the frame'.length;
+const LONGEST_SAID = 'Belongs to a separate piece that did not join'.length;
 
 /** The room under a cell this wide for that sentence, wrapped and never cut off: 11 px type is
     at most 6.5 px a character, and wrapping at words can cost one line more. */

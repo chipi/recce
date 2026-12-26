@@ -444,6 +444,49 @@ def heif_rgb(path: str, upright: bool):
         return np.asarray((ImageOps.exif_transpose(im) if upright else im).convert("RGB"))
 
 
+def heif_header(path: str) -> dict:
+    """A HEIC file's size, as stored, and its EXIF block, in hex."""
+    from PIL import Image
+
+    limits.register_heif()
+    with Image.open(str(path)) as im:
+        return {"size": [im.width, im.height], "exif": im.getexif().tobytes().hex()}
+
+
+def header_of(source: str | Path | bytes) -> dict:
+    """`heif_header` of a file or of bytes, in the worker."""
+    if not isinstance(source, bytes | bytearray | memoryview):
+        return call(heif_header, source)
+    if _scratch is not None:
+        _scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".heic", dir=_scratch, delete=False) as held:
+        held.write(source)
+    try:
+        return call(heif_header, Path(held.name))
+    finally:
+        os.unlink(held.name)
+
+
+def exif_of(source: str | Path | bytes):
+    """A HEIC file's EXIF tags, read from the block the worker hands over: a TIFF structure that
+    Python alone parses."""
+    from PIL import Image
+
+    exif = Image.Exif()
+    exif.load(bytes.fromhex(header_of(source)["exif"]))
+    return exif
+
+
+def open_still(path: Path):
+    """A photograph as a Pillow image, for a `with`: a JPEG or PNG opened here, a HEIC decoded
+    by the worker."""
+    from PIL import Image
+
+    if limits.is_heif(path):
+        return Image.fromarray(call(heif_rgb, path, False))
+    return Image.open(path, formats=limits.IN_PROCESS_FORMATS)
+
+
 def heif_orientation(path: str) -> int | None:
     from PIL import Image
 

@@ -22,7 +22,7 @@ enum StudioError: LocalizedError {
     /// A photograph the Studio rejects is not sent again; a lost connection or a busy Studio is.
     var isPermanent: Bool {
         guard case .http(let status, _) = self else { return false }
-        return (400..<500).contains(status) && ![401, 408, 429].contains(status)
+        return (400..<500).contains(status) && ![401, 408, 426, 429].contains(status)
     }
 
     var isNotFound: Bool {
@@ -41,6 +41,13 @@ struct PairResult: Decodable {
     let studioName: String?
     let fingerprint: String?
     let scheme: String?
+    var api: Int? = nil
+    var minAppApi: Int? = nil
+}
+
+struct StudioHealth: Decodable {
+    var api: Int? = nil
+    var minAppApi: Int? = nil
 }
 
 struct ProjectSummary: Codable, Identifiable, Hashable {
@@ -170,6 +177,18 @@ struct ImportRun: Decodable {
 
 /// The Studio's HTTP API (`/api/v1`): the same request shapes scripts/simulate_phone.py sends.
 struct StudioClient {
+    typealias Session = URLSession
+
+    /// What this app speaks, and the oldest Studio it can work with.
+    nonisolated static let appApi = 1
+    nonisolated static let minStudioApi = 1
+    nonisolated static let apiHeader = "X-Recce-App-Api"
+
+    static func identify(_ request: inout URLRequest, token: String?) {
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.setValue(String(appApi), forHTTPHeaderField: apiHeader)
+    }
+
     let base: URL
     var token: String?
     var session: URLSession = .shared
@@ -225,7 +244,7 @@ struct StudioClient {
         if !query.isEmpty { url.append(queryItems: query) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
-        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        Self.identify(&req, token: token)
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         let data: Data
         let resp: URLResponse
@@ -241,6 +260,7 @@ struct StudioClient {
             throw StudioError.transport(error.localizedDescription)
         }
         guard let http = resp as? HTTPURLResponse else { throw StudioError.transport("no HTTP answer") }
+        if http.statusCode == 426 { await StudioStanding.shared.refused() }
         return (http.statusCode, data)
     }
 
@@ -288,12 +308,13 @@ struct StudioClient {
     func eventLines(projectID: String? = nil) async throws -> URLSession.AsyncBytes {
         let path = projectID.map { "projects/\($0)/events" } ?? "events"
         var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 60)
-        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        Self.identify(&req, token: token)
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, resp): (URLSession.AsyncBytes, URLResponse)
         do { (bytes, resp) = try await session.bytes(for: req) } catch {
             throw StudioError.transport(error.localizedDescription)
         }
+        if (resp as? HTTPURLResponse)?.statusCode == 426 { await StudioStanding.shared.refused() }
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw StudioError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "events")
         }
@@ -319,6 +340,10 @@ struct StudioClient {
     func pair(code: String, clientName: String) async throws -> PairResult {
         let body = try jsonBody(["code": code, "client_name": clientName])
         return try json(PairResult.self, try await send("pair", body: body, contentType: "application/json"))
+    }
+
+    func health() async throws -> StudioHealth {
+        try json(StudioHealth.self, try await send("health", method: "GET"))
     }
 
     func projects() async throws -> [ProjectSummary] {
@@ -389,7 +414,10 @@ struct StudioClient {
         let body = try jsonBody(["kind": "capture_set", "device": device, "manifest": manifest])
         let data = try await send("projects/\(projectID)/runs", body: body, contentType: "application/json",
                                   timeout: 8)
-        return try json(StartedRun.self, data)
+        let made = try json(StartedRun.self, data)
+        // The id becomes a folder on the phone, which is later removed.
+        guard SafeID.valid(made.runId) else { throw StudioError.transport("unexpected answer: the run's id") }
+        return made
     }
 
     static func photosPath(projectID: String, runID: String) -> String {

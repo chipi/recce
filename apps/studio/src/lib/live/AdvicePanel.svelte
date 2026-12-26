@@ -33,7 +33,7 @@
   });
 </script>
 
-<Panel title="Next capture" meta={advice ? `${advice.items.length} to change` : ''}>
+<Panel title="Next capture" meta={advice?.items.length ? `${advice.items.length} to change` : ''}>
   {#if store.pass}<p class="note">From the preview</p>{/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
     {#each kinds as k (k.id)}

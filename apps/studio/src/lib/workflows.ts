@@ -90,6 +90,19 @@ export function olderRuns(used: UsedBy, latest: number): { version: number; proj
 
 /** A choice's options. One that defaults to nothing keeps "nothing" (the empty string) on offer,
     and a saved value the catalogue does not list still shows, so a select never silently rewrites it. */
+/** The port and the lens are shown where the workflow says something of them: an underwater
+    workflow has a port, an action camera's a lens. */
+export function shownSettings(settings: SettingSpec[], values: Record<string, unknown>): SettingSpec[] {
+  return settings.filter((f) => (f.key !== 'port' && f.key !== 'lens') || values[f.key] != null);
+}
+
+const CHOICE_WORDS: Record<string, Record<string, string>> = {
+  port: { flat: 'Flat', dome: 'Dome', unknown: 'Not sure' },
+  lens: { auto: 'As the files say', wide: 'Wide (fisheye)' }
+};
+export const choiceWords = (key: string, value: string) => CHOICE_WORDS[key]?.[value] ?? value;
+export const SETTING_WHY: Record<string, string> = { port: 'A flat port magnifies by about a third under water.' };
+
 export function choiceOptions(f: SettingSpec, value: string): string[] {
   const all = [...(f.default === null ? [''] : []), ...(f.choices ?? [])];
   return all.includes(value) ? all : [value, ...all];

@@ -1,11 +1,11 @@
 <script lang="ts">
   // Add photographs and videos from the computer the browser runs on: chosen or dropped, sent to the Studio
-  // a few at a time, then imported there.
-  import { onMount } from 'svelte';
-  import { api, type ImportAnswer } from './api.ts';
-  import { plain } from './errors.ts';
+  // a few at a time, then imported there. The send itself lives outside the page (uploads.svelte.ts).
+  import { untrack } from 'svelte';
+  import type { ImportAnswer } from './api.ts';
   import { addText } from './browse.ts';
-  import { fileHasher, isVideo, itemsOf, progressOf, retrying, sendAll, sieve, SUFFIXES, unverified, VIDEO_SUFFIXES, walkEntries, type Chosen, type Entry, type Item, type Skipped } from './uploading.ts';
+  import { job, sending } from './uploads.svelte.ts';
+  import { isVideo, progressOf, itemsOf, sieve, SUFFIXES, unverified, VIDEO_SUFFIXES, walkEntries, type Chosen, type Entry, type Skipped } from './uploading.ts';
   import Banner from './ui/Banner.svelte';
   import Icon from './Icon.svelte';
   import FilesIcon from 'phosphor-svelte/lib/FilesIcon';
@@ -16,26 +16,29 @@
 
   let {
     projectId,
+    projectName,
     workflow,
     running,
     onadded
-  }: { projectId: string; workflow: string; running: boolean; onadded: (answer: ImportAnswer, bringBack?: () => void) => void } = $props();
+  }: { projectId: string; projectName: string; workflow: string; running: boolean; onadded: (answer: ImportAnswer, bringBack?: () => void) => void } = $props();
 
   let chosen = $state.raw<Chosen[]>([]);
   let skipped = $state.raw<Skipped[]>([]);
-  let items = $state<Item[]>([]);
-  let phase = $state<'choosing' | 'sending' | 'stopped' | 'finishing'>('choosing');
-  let error = $state('');
+  let dismissed = $state(false);
   let over = $state(false);
+  let asking = $state(false);
   let files = $state<HTMLInputElement>();
   let folder = $state<HTMLInputElement>();
-  let upload = '';
-  let onlyNew = true;
-  let abort = new AbortController();
-  const sha256 = fileHasher(globalThis.crypto?.subtle);
 
+  const sent = $derived(sending());
+  const mine = $derived(sent.projectId === projectId && sent.phase !== 'done');
+  const phase = $derived(mine && sent.running ? sent.phase : 'choosing');
+  const items = $derived(mine && sent.running ? sent.items : itemsOf(chosen));
   const progress = $derived(progressOf(items));
   const busy = $derived(phase !== 'choosing');
+  /** Another project's send: this one waits. */
+  const elsewhere = $derived(sent.running && !mine);
+  const error = $derived(dismissed ? '' : sent.projectId === projectId || !sent.projectId ? sent.error : '');
   const now = $derived(items.filter((i) => i.state === 'sending'));
   const failed = $derived(items.filter((i) => i.state === 'failed'));
   const LISTED = 200;
@@ -43,12 +46,37 @@
   const accept = [...SUFFIXES, ...VIDEO_SUFFIXES].join(',');
   const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
+  // What a send that ended while the page was elsewhere, or here, added.
+  $effect(() => {
+    if (sent.phase !== 'done' || sent.projectId !== projectId) return;
+    untrack(() => {
+      const done = job.take(projectId);
+      if (!done) return;
+      const { answer } = done;
+      const back = new Set(answer.deleted_indices ?? []);
+      chosen = [];
+      skipped = [];
+      onadded(
+        {
+          found: answer.photos,
+          runs: answer.runs,
+          already: answer.already,
+          deleted: answer.deleted,
+          unreadable: answer.unreadable,
+          not_imported_files: answer.not_imported_files,
+          unverified: unverified(answer),
+          repaired: answer.repaired
+        },
+        back.size ? () => void begin(done.sent.filter((_, i) => back.has(i + 1)), false) : undefined
+      );
+    });
+  });
+
   function take(list: Chosen[]) {
-    error = '';
+    dismissed = true;
     const got = sieve(list);
     chosen = got.take;
     skipped = got.skipped;
-    items = itemsOf(chosen);
   }
 
   function picked(e: Event) {
@@ -67,106 +95,29 @@
     take(entries.length ? await walkEntries(entries) : loose);
   }
 
-  async function send() {
-    const mine = abort;
-    const id = upload;
-    phase = 'sending';
-    error = '';
-    const outcome = await sendAll(items, {
-      cancelled: () => mine.signal.aborted,
-      send: async (item, sent) => {
-        const { file } = chosen[item.index - 1];
-        await api.sendUpload(projectId, id, file, item.name, item.index, await sha256(file), sent, mine.signal);
-      }
-    });
-    if (mine.signal.aborted) return;
-    if (outcome === 'sent') return finish(false);
-    phase = 'stopped';
-    if (outcome === 'full') error = "The Studio's disk is full. Free some space, then try again.";
-  }
-
-  async function finish(partial: boolean) {
-    const mine = abort;
-    phase = 'finishing';
-    error = '';
-    try {
-      // 503 is another import of this project still running: it ends by itself.
-      const answer = await retrying(() => api.finishUpload(projectId, upload, partial, onlyNew), { tries: 60, cancelled: () => mine.signal.aborted });
-      const sent = chosen;
-      const back = new Set(answer.deleted_indices ?? []);
-      upload = '';
-      clear();
-      onadded(
-        {
-          found: answer.photos,
-          runs: answer.runs,
-          already: answer.already,
-          deleted: answer.deleted,
-          unreadable: answer.unreadable,
-          not_imported_files: answer.not_imported_files,
-          unverified: unverified(answer),
-          repaired: answer.repaired
-        },
-        back.size ? () => void begin(sent.filter((_, i) => back.has(i + 1)), false) : undefined
-      );
-    } catch (err) {
-      if (mine.signal.aborted) return;
-      phase = 'stopped';
-      error = plain(err);
-    }
-  }
-
-  async function begin(list: Chosen[], leaveOut: boolean) {
-    if (busy || !list.length) return;
-    chosen = list;
-    items = itemsOf(list);
-    onlyNew = leaveOut;
-    abort = new AbortController();
-    phase = 'sending';
-    error = '';
-    try {
-      upload = (
-        await api.startUpload(projectId, {
-          device: 'Browser',
-          workflow: workflow ? { id: workflow } : undefined,
-          items: items.map(({ index, name, bytes }) => ({ index, name, bytes }))
-        })
-      ).run_id;
-    } catch (err) {
-      phase = 'choosing';
-      error = plain(err);
-      return;
-    }
-    await send();
+  async function begin(list: Chosen[], onlyNew: boolean) {
+    dismissed = false;
+    asking = false;
+    await job.begin(projectId, list, { name: projectName, workflow, onlyNew });
   }
 
   function clear() {
-    phase = 'choosing';
     chosen = [];
-    items = [];
     skipped = [];
-  }
-
-  function drop_upload() {
-    abort.abort();
-    // Frees what was staged; an upload already gone needs nothing.
-    if (upload) void api.cancelUpload(projectId, upload).catch(() => undefined);
-    upload = '';
+    dismissed = true;
   }
 
   function cancel() {
-    drop_upload();
-    error = '';
+    job.cancel();
+    asking = false;
     clear();
   }
-
-  onMount(() => drop_upload);
 </script>
 
-<svelte:window onbeforeunload={(e) => phase === 'sending' && e.preventDefault()} />
-
 <div class="from">
-  {#if phase === 'choosing'}
+  {#if elsewhere}
+    <Banner tone="info">Photographs are being sent to “{sent.name}”. Add more here when that send ends.</Banner>
+  {:else if phase === 'choosing'}
     <div
       class={['zone', over && 'over']}
       role="group"
@@ -185,7 +136,7 @@
     </div>
   {/if}
 
-  {#if error}<Banner tone="err" ondismiss={() => (error = '')}>{error}</Banner>{/if}
+  {#if error}<Banner tone="err" ondismiss={() => (dismissed = true)}>{error}</Banner>{/if}
 
   {#if skipped.length}
     <details>
@@ -199,8 +150,8 @@
 
   {#if phase === 'choosing' && chosen.length}
     <div class="row">
-      <button type="button" class="btn primary" disabled={running} onclick={() => begin(chosen, true)}><Icon of={UploadSimple} />{addText(chosen.length - clips, true, clips)}</button>
-      <button type="button" class="btn" onclick={cancel}><Icon of={X} />Clear</button>
+      <button type="button" class="btn primary" disabled={running || elsewhere} onclick={() => begin(chosen, true)}><Icon of={UploadSimple} />{addText(chosen.length - clips, true, clips)}</button>
+      <button type="button" class="btn" onclick={clear}><Icon of={X} />Clear</button>
       <span class="note mono">{mb(progress.total)}</span>
     </div>
   {:else if busy}
@@ -219,10 +170,18 @@
     </ul>
     <div class="row">
       {#if phase === 'stopped'}
-        <button type="button" class="btn primary" onclick={send}><Icon of={Retry} />Try again</button>
-        {#if progress.sent}<button type="button" class="btn" onclick={() => finish(progress.sent < items.length)}><Icon of={UploadSimple} />Add the {progress.sent} that arrived</button>{/if}
+        <button type="button" class="btn primary" onclick={() => job.retry()}><Icon of={Retry} />Try again</button>
+        {#if progress.sent}<button type="button" class="btn" onclick={() => job.finish(progress.sent < items.length)}><Icon of={UploadSimple} />Add the {progress.sent} that arrived</button>{/if}
       {/if}
-      {#if phase !== 'finishing'}<button type="button" class="btn" onclick={cancel}><Icon of={X} />Cancel</button>{/if}
+      {#if phase !== 'finishing'}
+        {#if asking}
+          <span class="note">Stop the send? What has arrived is removed.</span>
+          <button type="button" class="btn" onclick={() => (asking = false)}>Keep sending</button>
+          <button type="button" class="btn" onclick={cancel}><Icon of={X} />Stop</button>
+        {:else}
+          <button type="button" class="btn" onclick={() => (asking = true)}><Icon of={X} />Cancel</button>
+        {/if}
+      {/if}
     </div>
   {/if}
 </div>

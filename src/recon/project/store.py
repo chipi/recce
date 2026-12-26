@@ -19,7 +19,7 @@ import sqlite3
 import threading
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableSequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -136,11 +136,21 @@ def projects_root() -> Path:
 _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 
 
-def atomic_write(path: Path, data: bytes) -> None:
+def atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
+    """`data` under `path`, whole or not at all, after a power cut too: the bytes are on the
+    drive before they take the name, and the name before this returns."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    flush(path.parent)
 
 
 def flush(path: Path) -> None:
@@ -199,6 +209,52 @@ def workflow_ref(found: object) -> dict:
     return dict(DEFAULT_WORKFLOW)
 
 
+class DamagedProjectError(ProjectError):
+    """A project that cannot be opened: the message says why, in words a person can act on.
+    Nothing is written into it."""
+
+    def __init__(self, reason: str, path: Path, name: str = "", project_id: str = "") -> None:
+        self.reason, self.path = reason, path
+        self.name = name or path.name
+        self.id = project_id or "damaged-" + re.sub(r"[^A-Za-z0-9._-]+", "-", path.name)
+        super().__init__(f"the project {self.name} cannot be opened: {reason}")
+
+
+_RESTORE = "restore its folder from a backup, or import an export of it"
+_SQLITE_HEADER = b"SQLite format 3\x00"
+
+
+def _header_fault(database: Path) -> str | None:
+    """What the first bytes say; cheap enough to ask at every open."""
+    try:
+        with database.open("rb") as held:
+            head = held.read(len(_SQLITE_HEADER))
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"its catalog cannot be read ({exc.strerror})"
+    if head == _SQLITE_HEADER:
+        return None
+    return f"its catalog is damaged: {_RESTORE}"
+
+
+def _integrity_fault(database: Path) -> str | None:
+    """SQLite's own check, on a connection that can write nothing."""
+    uri = f"{database.absolute().as_uri()}?mode=ro"
+    if not Path(f"{database}-wal").exists():
+        uri += "&immutable=1"  # nothing to replay: not even the log's own files are made
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_S)) as conn:
+            if conn.execute("pragma quick_check(1)").fetchone()[0] != "ok":
+                return f"its catalog is damaged: {_RESTORE}"
+            tables = {r[0] for r in conn.execute("select name from sqlite_master")}
+    except sqlite3.OperationalError:
+        return None  # busy, or a read-only folder: nothing is known to be wrong
+    except sqlite3.DatabaseError:
+        return f"its catalog is damaged: {_RESTORE}"
+    return None if {"runs", "photos"} <= tables else f"its catalog is damaged: {_RESTORE}"
+
+
 class MissingCatalogError(ProjectError):
     """The projects folder is not there; nothing is made in its place."""
 
@@ -220,10 +276,19 @@ def _add_columns(conn: sqlite3.Connection) -> None:
 class Project:
     def __init__(self, path: Path) -> None:
         self.path = path
-        meta = json.loads((path / "recce" / "project.json").read_text())
-        self.id: str = meta["id"]
-        self.name: str = meta["name"]
-        self.created_at: str = meta["created_at"]
+        try:
+            meta = json.loads((path / "recce" / "project.json").read_text())
+            self.id: str = str(meta["id"])
+            self.name: str = str(meta["name"])
+            self.created_at: str = meta["created_at"]
+            schema = int(meta.get("project", 1))
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise DamagedProjectError(
+                f"its record (recce/project.json) is damaged: {_RESTORE}", path
+            ) from exc
+        if schema > PROJECT_SCHEMA:
+            why = "it was made by a newer Recce: update the Studio"
+            raise DamagedProjectError(why, path, self.name, self.id)
         # The catalog's own fields (owner, 2026-12-24): tags to sort by, and archived to close a
         # project without deleting it.
         self.tags: list[str] = list(meta.get("tags") or [])
@@ -283,9 +348,14 @@ class Project:
             key = (str(self.catalog_path), self.catalog_path.stat().st_ino)
         except OSError:  # no catalog yet: init_catalog makes it whole
             return
+        # Before anything opens it for writing: a failed catalog is never migrated over.
+        if fault := _header_fault(self.catalog_path):
+            raise DamagedProjectError(fault, self.path, self.name, self.id)
         with _migrated_lock:
             if key in _migrated:
                 return
+            if fault := _integrity_fault(self.catalog_path):
+                raise DamagedProjectError(fault, self.path, self.name, self.id)
             with self.db() as conn:
                 conn.executescript(inventory.SCHEMA + measure.SCHEMA)
                 imported.migrate(conn)
@@ -929,6 +999,71 @@ class Project:
             ).fetchone()[0]
 
 
+# What an export could not include, as the archive records it.
+MISSING_RECORD = "recce/missing.json"
+
+
+def _incomplete(relative: str) -> str:
+    return (
+        f"{relative} is not there, moved or deleted: the export would not be whole. Export"
+        " again; if it stays, check the project's files"
+    )
+
+
+def _gone_already(project: "Project", needed: dict[str, dict]) -> list[dict]:
+    """Of the files the rows name, those that were not there when the export began."""
+    return [
+        entry
+        for relative, entry in sorted(needed.items())
+        if not project.layout.where(relative).is_file()
+    ]
+
+
+def _record_missing(
+    z: zipfile.ZipFile, project: "Project", lost: list[dict], told: MutableSequence | None
+) -> None:
+    if lost:
+        record = json.dumps({"files": lost}, indent=1)
+        z.writestr(f"{project.path.name}/{MISSING_RECORD}", record)
+    if told is not None:
+        told.extend(lost)
+
+
+def _snapshot(project: "Project", out: Path) -> dict[str, dict]:
+    """The catalog as it is now, copied to `out`; the files its photographs' rows name, each
+    with what the row records of it."""
+    with closing(sqlite3.connect(out)) as copy:
+        with project.db() as conn:
+            conn.backup(copy)
+        rows = copy.execute(
+            "select run, id, sha256, bytes, record, depth_file, confidence_file from photos"
+        )
+        needed = {}
+        for run, photo, sha, size, record, depth, confidence in rows:
+            try:
+                said = json.loads(record)
+                image = said.get("file")
+            except (ValueError, AttributeError):
+                said, image = {}, None
+            for role, name, was, long in (
+                ("image", image, sha, size),
+                ("depth", depth, said.get("depth_sha256"), said.get("depth_bytes")),
+                (
+                    "confidence",
+                    confidence,
+                    said.get("confidence_sha256"),
+                    said.get("confidence_bytes"),
+                ),
+            ):
+                relative = f"runs/{run}/{name}"
+                # A row that names no file of its run is for an import to refuse, not to seek.
+                parts = relative.split("/")
+                if name and len(parts) == 4 and not {"", ".", ".."} & set(parts):
+                    entry = {"run_id": run, "photo_id": photo, "role": role, "file": relative}
+                    needed[relative] = entry | {"sha256": was, "bytes": long}
+        return needed
+
+
 class ProjectStore:
     def __init__(self, root: Path | None = None, create: bool = True) -> None:
         self.root = root or projects_root()
@@ -936,23 +1071,47 @@ class ProjectStore:
             self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
-    def list(self) -> list[Project]:
-        out = []
+    def survey(self) -> tuple[list[Project], list[DamagedProjectError]]:
+        """The projects, and those that cannot be opened: one costs only itself."""
+        projects, damaged = [], []
         if not self.root.is_dir():  # a catalog's disk taken out while it is open
-            return out
+            return projects, damaged
         for child in sorted(self.root.iterdir()):
-            if child.name.startswith(".") or not (child / "recce" / "project.json").is_file():
+            record = child / "recce"
+            if child.name.startswith(".") or not (
+                (record / "project.json").is_file() or (record / "catalog.sqlite3").is_file()
+            ):
                 continue
             try:
-                out.append(Project(child))
-            except (OSError, KeyError, json.JSONDecodeError):
-                continue
-        return out
+                if not (record / "project.json").is_file():
+                    why = f"its record (recce/project.json) is missing: {_RESTORE}"
+                    raise DamagedProjectError(why, child)
+                project = Project(child)
+                if not project.catalog_path.is_file():
+                    why = f"its catalog is missing (recce/catalog.sqlite3): {_RESTORE}"
+                    raise DamagedProjectError(why, child, project.name, project.id)
+                projects.append(project)
+            except DamagedProjectError as exc:
+                damaged.append(exc)
+            except OSError as exc:
+                why = f"it cannot be read ({exc.strerror})"
+                damaged.append(DamagedProjectError(why, child))
+            except sqlite3.DatabaseError:
+                why = f"its catalog is damaged: {_RESTORE}"
+                damaged.append(DamagedProjectError(why, child))
+        return projects, damaged
+
+    def list(self) -> list[Project]:
+        return self.survey()[0]
 
     def get(self, project_id: str) -> Project:
-        for p in self.list():
+        projects, damaged = self.survey()
+        for p in projects:
             if p.id == project_id:
                 return p
+        for fault in damaged:
+            if fault.id == project_id:
+                raise fault
         raise ProjectError(f"no project {project_id}")
 
     def remove(self, project_id: str) -> Path:
@@ -966,32 +1125,59 @@ class ProjectStore:
             project.path.rename(target)
         return target
 
-    def export(self, project_id: str, out: Path, results: bool = True) -> Path:
+    def export(
+        self,
+        project_id: str,
+        out: Path,
+        results: bool = True,
+        missing: MutableSequence | None = None,
+    ) -> Path:
         """The project as one zip: photographs, catalog, thumbnails and, with `results`, its
         reconstructions (which a full pass can make again). Paths inside start at the project's
-        folder name."""
+        folder name.
+
+        The catalog is copied first and the files listed after it, so a photograph that arrives
+        meanwhile cannot make a row without its file; a capture is never made to wait. A file
+        that was gone already does not stop the export: what is left can be backed up, the
+        archive records each (`recce/missing.json`), and `missing` is filled with them. A file
+        that goes while the export runs fails it."""
         project = self.get(project_id)
         kinds = ["originals", "caches"] + (["results"] if results else [])
         # Renditions are caches the recipes make again.
         skip = ["recce/renditions", ".trash"] + ([] if results else ["recce/reconstructions"])
-        held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
-        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
-            for relative in sorted(held, key=PurePosixPath):
-                path = held[relative]
-                if any(relative.startswith(f"{s}/") for s in skip):
-                    continue
-                if path.name.endswith(("-wal", "-shm")):
-                    continue  # the catalog is copied whole below, checkpointed
-                if _TEMPORARY.fullmatch(path.name):
-                    continue  # a write in progress: it is renamed away meanwhile
-                home = project.layout.root(layout.kind_of(relative)).resolve()
-                if home not in path.resolve().parents:
-                    log.warning("not exported, it links out of the project: %s", path)
-                    continue
-                if path == project.catalog_path:
-                    with project.db() as conn:
-                        conn.execute("pragma wal_checkpoint(truncate)")
-                z.write(path, f"{project.path.name}/{relative}")
+        snapshot = out.with_name(f"{out.name}.catalog")
+        try:
+            needed = _snapshot(project, snapshot)
+            lost = _gone_already(project, needed)
+            held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
+            held.pop(MISSING_RECORD, None)
+            expected = needed.keys() - {entry["file"] for entry in lost}
+            if gone := sorted(expected - held.keys()):
+                raise ProjectError(_incomplete(gone[0]))
+            with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
+                for relative in sorted(held, key=PurePosixPath):
+                    path = held[relative]
+                    if any(relative.startswith(f"{s}/") for s in skip):
+                        continue
+                    if path.name.endswith(("-wal", "-shm")):
+                        continue
+                    if _TEMPORARY.fullmatch(path.name):
+                        continue  # a write in progress: it is renamed away meanwhile
+                    kind = layout.kind_of(relative)
+                    home = project.layout.root(kind).resolve()
+                    if home not in path.resolve().parents:
+                        log.warning("not exported, it links out of the project: %s", path)
+                        continue
+                    source = snapshot if path == project.catalog_path else path
+                    try:
+                        z.write(source, f"{project.path.name}/{relative}")
+                    except FileNotFoundError as exc:
+                        if kind == "caches":
+                            continue  # made again
+                        raise ProjectError(_incomplete(relative)) from exc
+                _record_missing(z, project, lost, missing)
+        finally:
+            snapshot.unlink(missing_ok=True)
         return out
 
     def _check_there(self) -> None:
@@ -1010,8 +1196,13 @@ class ProjectStore:
         # Each location's files are unpacked there, so nothing crosses disks afterwards.
         apart = {kind: root / staging.name for kind, root in shared.external().items()}
         staging.mkdir()
+        lost: list[dict] = []
         try:
             folder = unpack(archive, staging, apart)
+            record = folder / MISSING_RECORD
+            if record.is_file():
+                lost = json.loads(record.read_bytes())["files"]
+                record.unlink()
             # No export holds a trash; its listings would be carried out when the project opens.
             for held in (folder, *apart.values()):
                 shutil.rmtree(held / ".trash", ignore_errors=True)
@@ -1035,6 +1226,11 @@ class ProjectStore:
                 shutil.rmtree(held, ignore_errors=True)
         project = Project(target)
         project.log(f"imported from an export as {project.id}")
+        if gone := [e for e in lost if not project.layout.where(e["file"]).is_file()]:
+            # Never as present: the Library shows each as missing.
+            places = [(e["run_id"], e["photo_id"], e["role"], e["sha256"]) for e in gone]
+            inventory.mark_gone(project, places, "lost before the project was exported")
+            project.log(f"{len(gone)} files were already missing when this export was made")
         return project
 
     def _install(self, folder: Path, apart: dict[str, Path], project_id: str) -> Path:

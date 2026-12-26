@@ -15,17 +15,35 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
-from recon import markers, sfm_pairs
+from recon import markers, sfm_checks, sfm_pairs
 from recon.preview import compute
 from recon.stages import camera_meta, memory
 
 # Refine poses and triangulate again this many times: each round lets tracks the device's pose noise
 # had broken close.
 ROUNDS = 3
+# Every solver that takes a seed gets this one. Threads still take turns as they like, so two runs
+# may differ; the libraries' versions are recorded with the model.
+SEED = 0
+# A path whose sideways spread is under this share (in variance: 5% of the length) of its length
+# does not say how the model is turned about it.
+NEAR_STRAIGHT = 0.0025
+# Camera centres all within this of their middle, metres: the camera did not move.
+STILL_M = 0.01
+# How far a camera may sit from the similarity fitted to the path: metres, or this share of it.
+PATH_ERROR_M, PATH_ERROR_SHARE = 0.1, 0.02
+# A fisheye made rectilinear loses the edges of its view; more than this is told.
+VIEW_LOST_DEG = 10.0
+# Likewise when the middle of the image keeps less than this share of its detail.
+DETAIL_KEPT = 0.75
+# Where the focal length behind a housing's port starts, as a factor of the file's in-air value:
+# a flat port magnifies by water's index, a dome does not; unknown starts between.
+PORT_FOCAL = {"flat": 1.33, "dome": 1.0, "unknown": 1.15}
 
 
 @dataclass
@@ -64,7 +82,95 @@ def stats(rec: pycolmap.Reconstruction) -> dict:
 def _pipeline(threads: int) -> pycolmap.IncrementalPipelineOptions:
     options = pycolmap.IncrementalPipelineOptions()
     options.num_threads = threads
+    options.random_seed = SEED
     return options
+
+
+def _verification() -> pycolmap.TwoViewGeometryOptions:
+    options = pycolmap.TwoViewGeometryOptions()
+    options.ransac.random_seed = SEED
+    return options
+
+
+def _versions() -> dict:
+    return {"pycolmap": pycolmap.__version__, "opencv": cv2.__version__, "numpy": np.__version__}
+
+
+def undistortion(long_side: int) -> pycolmap.UndistortCameraOptions:
+    """Rectilinear images no larger than the working ones: the memory estimate and the dense
+    stages' resolution are for that size. COLMAP's own scales are kept (no blank pixels, a canvas
+    of up to twice the side before this cap), so what is lost of the view is the corners'."""
+    options = pycolmap.UndistortCameraOptions()
+    options.blank_pixels, options.min_scale, options.max_scale = 0.0, 0.2, 2.0
+    options.max_image_size = long_side
+    return options
+
+
+def undistortion_cost(cameras, options: pycolmap.UndistortCameraOptions) -> tuple[float, float]:
+    """What making the fisheyes among `cameras` rectilinear takes: the most degrees lost of the
+    width of view, and the least share of the detail kept in the middle of the image."""
+    lost, detail = 0.0, 1.0
+    for camera in cameras:
+        if "FISHEYE" not in camera.model.name:
+            continue
+        seen = sum(
+            np.degrees(np.arctan(abs(camera.cam_from_img(np.array([x, camera.height / 2]))[0])))
+            for x in (0.0, float(camera.width))
+        )
+        out = pycolmap.undistort_camera(options, camera)
+        focal = out.calibration_matrix()[0, 0]
+        lost = max(lost, float(seen - 2 * np.degrees(np.arctan(out.width / 2 / focal))))
+        detail = min(detail, float(focal / camera.calibration_matrix()[0, 0]))
+    return round(lost, 1), round(detail, 2)
+
+
+def _cost_said(lost: float, detail: float) -> dict:
+    return {
+        **({"view_lost_deg": lost} if lost > VIEW_LOST_DEG else {}),
+        **({"detail_kept": detail} if detail < DETAIL_KEPT else {}),
+    }
+
+
+def _long_side(folder: Path) -> int:
+    side = 0
+    for path in folder.iterdir():
+        with Image.open(path) as im:
+            side = max(side, *im.size)
+    return side
+
+
+def to_given_frame(
+    centres: np.ndarray,
+    rotations: list[np.ndarray],
+    given_centres: np.ndarray,
+    given_rotations: list[np.ndarray],
+) -> tuple[pycolmap.Sim3d | None, str]:
+    """The similarity that brings the refined model back into the poses' frame, and how it was
+    found: from the camera centres, or on a near-straight path (which they cannot turn about
+    itself) the turn from the cameras' orientations and only scale and place from the centres;
+    `none` when the camera did not move. Rotations are camera from world."""
+    middle = given_centres.mean(axis=0)
+    off = given_centres - middle
+    w = np.linalg.eigvalsh(off.T @ off)
+    if len(centres) < 3 or np.sqrt(w[2] / len(centres)) < STILL_M:
+        return None, "none"
+    if w[1] >= NEAR_STRAIGHT * w[2]:
+        ransac = pycolmap.RANSACOptions()
+        extent = float(np.ptp(given_centres, axis=0).max())
+        ransac.max_error = max(PATH_ERROR_M, PATH_ERROR_SHARE * extent)
+        ransac.random_seed = SEED
+        if found := pycolmap.estimate_sim3d_robust(centres, given_centres, ransac):
+            return found["tgt_from_src"], "camera centres"
+    u, _, vt = np.linalg.svd(
+        sum(given.T @ own for given, own in zip(given_rotations, rotations, strict=True))
+    )
+    turn = u @ np.diag([1.0, 1.0, np.linalg.det(u @ vt)]) @ vt
+    along = (centres - centres.mean(axis=0)) @ turn.T
+    scale = float(np.sum(along * off) / max(np.sum(along * along), 1e-12))
+    if scale <= 0:
+        return None, "none"
+    shift = middle - scale * turn @ centres.mean(axis=0)
+    return pycolmap.Sim3d(scale, pycolmap.Rotation3d(turn), shift), "camera orientations"
 
 
 def _extraction(features: int, threads: int, max_image_size: int | None, sift: str = "standard"):
@@ -148,6 +254,7 @@ def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None], thre
         return 0
     source, made = out / "looks", out / "look_undistorted"
     source.mkdir(exist_ok=True)
+    options = undistortion(_long_side(out / "images"))
     for name, look in looks.items():
         if look is None:
             shutil.copyfile(out / "images" / name, source / name)
@@ -155,7 +262,7 @@ def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None], thre
             with Image.open(look) as im:
                 im.convert("RGB").save(source / name, quality=95)
     shutil.rmtree(made, ignore_errors=True)
-    pycolmap.undistort_images(made, sparse, source, num_threads=threads)
+    pycolmap.undistort_images(made, sparse, source, num_threads=threads, undistort_options=options)
     (made / "images").rename(out / "undistorted" / "images_look")
     return count
 
@@ -173,6 +280,7 @@ def build(
     camera_model: str | None = None,
     allowed_gb: float | None = None,
     sift: str = "standard",
+    guided: str | None = None,
 ) -> dict:
     """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats.
 
@@ -180,6 +288,7 @@ def build(
     registered into the model of the posed ones, which stays where the poses put it."""
     hw = compute.current()
     threads = threads or hw.threads
+    pycolmap.set_random_seed(SEED)
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
     for s in shots:
@@ -217,8 +326,9 @@ def build(
     pairing = pycolmap.ImportedPairingOptions()
     pairing.match_list_path = str(out / "pairs.txt")
     pycolmap.match_image_pairs(
-        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
-    )
+        db_path, matching_options=matching, pairing_options=pairing,
+        verification_options=_verification(), device=hw.device,
+    )  # fmt: skip
 
     db = pycolmap.Database.open(db_path)
     rec = pycolmap.Reconstruction()
@@ -248,9 +358,12 @@ def build(
         rec = pycolmap.triangulate_points(rec, db_path, images, work, options=options)
     adjust(rec, poses=True, threads=threads)
     ids = sorted(rec.reg_image_ids())
-    refined = np.array([rec.image(i).projection_center() for i in ids])
-    found = pycolmap.estimate_sim3d_robust(refined, centres[[i - 1 for i in ids]])
-    sim = found["tgt_from_src"] if found else None
+    sim, frame_from = to_given_frame(
+        np.array([rec.image(i).projection_center() for i in ids]),
+        [rec.image(i).cam_from_world().rotation.matrix() for i in ids],
+        centres[[i - 1 for i in ids]],
+        [shots[i - 1].rotation for i in ids],
+    )
     if sim is not None:
         rec.transform(sim)
     said = {}
@@ -258,13 +371,17 @@ def build(
         rec, said = _register_loose(
             rec, out, [s.name for s in shots], loose, features=features, threads=threads,
             max_image_size=max_image_size, match_minutes=match_minutes,
-            camera_model=camera_model, allowed_gb=allowed_gb, sift=sift,
+            camera_model=camera_model, allowed_gb=allowed_gb, sift=sift, guided=guided,
         )  # fmt: skip
     sparse = out / "sparse" / "0"
     sparse.mkdir(parents=True, exist_ok=True)
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
-    pycolmap.undistort_images(out / "undistorted", sparse, images, num_threads=threads)
+    options_out = undistortion(_long_side(images))
+    pycolmap.undistort_images(
+        out / "undistorted", sparse, images, num_threads=threads, undistort_options=options_out
+    )
+    cost = _cost_said(*undistortion_cost(rec.cameras.values(), options_out))
     # Text as well: OpenMVS's InterfaceCOLMAP reads text, and COLMAP 4's binary adds files it skips.
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
@@ -277,6 +394,9 @@ def build(
         "at_given_poses": first,
         "pairs": len(pair_list),
         "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
+        "frame_from": frame_from,
+        "versions": _versions(),
+        **cost,
         **said,
     }
 
@@ -294,6 +414,7 @@ def _register_loose(
     camera_model: str | None,
     allowed_gb: float | None,
     sift: str,
+    guided: str | None = None,
 ) -> tuple[pycolmap.Reconstruction, dict]:
     """`rec` with the pose-less photographs that match it registered, the posed frames held fixed;
     and what to say of them. Their focal lengths and poses are COLMAP's to find."""
@@ -314,9 +435,11 @@ def _register_loose(
             reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
     every = [*posed, *names]
-    matching, threads, said = _matching_options(db_path, len(every), threads, hw, allowed_gb)
+    matching, threads, said = _matching_options(
+        db_path, len(every), threads, hw, allowed_gb, guided
+    )
     pairs = {(a, b) for i, a in enumerate(names) for b in [*posed, *names[i + 1 :]]}
-    seconds = sfm_pairs.matching_seconds(len(pairs), threads, features)
+    seconds = sfm_pairs.matching_seconds(len(pairs), sfm_pairs.NOMINAL_THREADS, features)
     if seconds > match_minutes * 60 or len(pairs) > sfm_pairs.MAX_EXHAUSTIVE_PAIRS:
         tree = out / "vocabulary.bin"
         if sfm_pairs.build_vocabulary(db_path, tree, threads):
@@ -329,8 +452,9 @@ def _register_loose(
     pairing = pycolmap.ImportedPairingOptions()
     pairing.match_list_path = str(out / "pairs.txt")
     pycolmap.match_image_pairs(
-        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
-    )
+        db_path, matching_options=matching, pairing_options=pairing,
+        verification_options=_verification(), device=hw.device,
+    )  # fmt: skip
 
     given, made = out / "posed", out / "registered"
     for path in (given, made):
@@ -504,6 +628,9 @@ def upright_rotation(
     r = np.array(rotations)
     up, method, confidence = _vertical(r[:, 0], r[:, 1], r[:, 2], centres)
     info = {"determined": up is not None, "method": method, "confidence": confidence}
+    if up is not None:  # nothing measures gravity: an estimate, and from what
+        flown = method == "survey"
+        info["from"] = "the path flown" if flown else "how the camera was held"
     return (np.eye(3) if up is None else _onto_z(_unit(up))), info
 
 
@@ -523,7 +650,8 @@ def _make_upright(rec: pycolmap.Reconstruction) -> dict:
 
 def _scale_by_markers(out: Path) -> dict | None:
     """Printed markers in the undistorted photographs give the model metres (recon.markers): the
-    model in `out` (sparse/0 and undistorted/) is scaled in place. None when no marker is seen."""
+    model in `out` (sparse/0 and undistorted/) is scaled in place. None when no marker is seen;
+    markers that do not agree are reported (`refused`) and the model is left as it is."""
     und = out / "undistorted"
     rec = pycolmap.Reconstruction(und / "sparse")
     projections, images = {}, {}
@@ -533,8 +661,8 @@ def _scale_by_markers(out: Path) -> dict | None:
         images[img.name] = und / "images" / img.name
     found = markers.locate(projections, images)
     got = markers.scale(found)
-    if got is None:
-        return None
+    if got is None or got.get("refused"):
+        return got
     factor = got["metres_per_unit"]
     sim = pycolmap.Sim3d(factor, pycolmap.Rotation3d(np.eye(3)), np.zeros(3))
     rec.transform(sim)
@@ -568,18 +696,25 @@ FEW_FEATURES = 100
 PLACEABLE_INLIERS = 30
 
 
-def _matching_options(db_path: Path, count: int, threads: int, hw, allowed_gb: float | None):
+def _matching_options(
+    db_path: Path, count: int, threads: int, hw, allowed_gb: float | None, asked: str | None = None
+):
     """The options to match with, the threads they run on, and what to report of both."""
     matching = pycolmap.FeatureMatchingOptions()
     # A second search along each pair's geometry: on a kitchen's plain fronts and speckled stone it
     # placed 134 of 149 photographs in one piece where the first search placed 108 in two. Its
     # memory goes with keypoints squared (recon.stages.memory), so it gets threads of its own.
-    guided = threads
-    if allowed_gb:
+    guided = 0 if asked == "off" else threads
+    if allowed_gb and asked != "off":
         db = pycolmap.Database.open(db_path)
         counts = [db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()]
         db.close()
         guided = memory.guided_threads(allowed_gb, count, counts, threads)
+        if not guided and asked == "required":
+            raise memory.StageMemoryError(
+                f"sfm/colmap cannot match guided within {allowed_gb:.1f} GB: it takes a node with"
+                " more memory"
+            )
     matching.guided_matching = guided > 0
     matching.num_threads = threads = guided or threads
     matching.use_gpu = hw.gpu
@@ -597,13 +732,19 @@ def _match(
     features: int,
     minutes: float,
     allowed_gb: float | None,
+    guided: str | None = None,
 ) -> dict:
     """Match the photographs `names` (in capture order) as `kind` says, or as `recon.sfm_pairs`
     decides for them."""
-    matching, threads, said = _matching_options(db_path, len(names), threads, hw, allowed_gb)
-    kind = kind or sfm_pairs.strategy(len(names), threads, features, minutes)
+    matching, threads, said = _matching_options(
+        db_path, len(names), threads, hw, allowed_gb, guided
+    )
+    kind = kind or sfm_pairs.strategy(len(names), sfm_pairs.NOMINAL_THREADS, features, minutes)
     if kind == "exhaustive":
-        pycolmap.match_exhaustive(db_path, matching_options=matching, device=hw.device)
+        pycolmap.match_exhaustive(
+            db_path, matching_options=matching, verification_options=_verification(),
+            device=hw.device,
+        )  # fmt: skip
         return {"strategy": kind, "pairs": len(names) * (len(names) - 1) // 2} | said
     pairs = {(names[i], names[j]) for i, j in sfm_pairs.sequential_pairs(len(names))}
     tree = out / "vocabulary.bin"
@@ -614,8 +755,9 @@ def _match(
     pairing = pycolmap.ImportedPairingOptions()
     pairing.match_list_path = str(out / "pairs.txt")
     pycolmap.match_image_pairs(
-        db_path, matching_options=matching, pairing_options=pairing, device=hw.device
-    )
+        db_path, matching_options=matching, pairing_options=pairing,
+        verification_options=_verification(), device=hw.device,
+    )  # fmt: skip
     return {"strategy": kind, "pairs": len(pairs), "loop_closure": closed} | said
 
 
@@ -778,12 +920,48 @@ def _camera_groups(images: list[Path], folder: Path, names: list[str] | None = N
     return list(groups.values())
 
 
-def _camera_params(model: str, meta: dict, size: tuple[int, int]) -> str:
+def _camera_params(model: str, meta: dict, size: tuple[int, int], port: str | None = None) -> str:
     """The model's starting parameters when the focal length is known, else "" for COLMAP's own."""
     focal = camera_meta.focal_pixels(meta, size)
+    if focal is None and model == "OPENCV_FISHEYE":
+        focal = 0.5 * max(size)
     if focal is None:
         return ""
+    if meta.get("f35"):
+        focal *= PORT_FOCAL.get(port, 1.0)
     return pycolmap.Camera.create_from_model_name(1, model, focal, *size).params_to_string()
+
+
+def _parallel(rec: pycolmap.Reconstruction) -> bool:
+    """Whether nine photographs in ten look the same way."""
+    views = np.array(
+        [rec.image(i).cam_from_world().rotation.matrix()[2] for i in rec.reg_image_ids()]
+    )
+    off = np.degrees(np.arccos(np.clip(views @ _unit(views.mean(axis=0)), -1, 1)))
+    return bool(np.percentile(off, 90) < PARALLEL_DEG)
+
+
+def _camera_id(db_path: Path, name: str) -> int:
+    db = pycolmap.Database.open(db_path)
+    try:
+        return next(i.camera_id for i in db.read_all_images() if i.name == name)
+    finally:
+        db.close()
+
+
+def _set_prior_flags(db_path: Path, priors: dict[str, float], unsure: bool) -> dict[int, float]:
+    """`priors` (by photograph) by camera id; `unsure`: COLMAP is told the focal length it starts
+    from is not the camera's, and searches about it."""
+    db = pycolmap.Database.open(db_path)
+    try:
+        found = {i.camera_id: priors[i.name] for i in db.read_all_images() if i.name in priors}
+        if unsure:
+            for camera in db.read_all_cameras():
+                camera.has_prior_focal_length = False
+                db.update_camera(camera)
+    finally:
+        db.close()
+    return found
 
 
 def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
@@ -805,6 +983,73 @@ def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
     return out
 
 
+def _extract_groups(
+    db_path: Path,
+    folder: Path,
+    groups: list[dict],
+    extraction,
+    device,
+    camera_model: str | None,
+    port: str | None,
+    wide_lens: bool,
+) -> tuple[dict, dict[int, float]]:
+    """Each camera's photographs extracted with the model and start its lens calls for; what is
+    known of each photograph's lens, and the file's focal lengths by camera id."""
+    lenses, priors_by_name = {}, {}
+    for group in groups:
+        meta, size = group["meta"], group["size"]
+        unnamed = not (meta.get("f35") or meta.get("focal_mm"))
+        model = camera_model or camera_meta.colmap_model(
+            meta, len(group["names"]), split=len(groups) > 1
+        )
+        if not camera_model and not camera_meta.is_fisheye(meta):
+            if wide_lens and unnamed:
+                model = "OPENCV_FISHEYE"
+            elif port in ("flat", "unknown"):  # refraction bends more than one radial term
+                model = "OPENCV"
+        reader = pycolmap.ImageReaderOptions()
+        reader.camera_model = model
+        reader.camera_params = _camera_params(model, meta, size, port)
+        pycolmap.extract_features(
+            db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
+            reader_options=reader, extraction_options=extraction, device=device,
+        )  # fmt: skip
+        focal = None
+        if meta.get("f35"):
+            focal = camera_meta.focal_pixels(meta, size) * PORT_FOCAL.get(port, 1.0)
+            if port != "unknown":
+                priors_by_name |= dict.fromkeys(group["names"], focal)
+        lens = sfm_checks.Lens(focal, "FISHEYE" in model, max(size))
+        lenses |= dict.fromkeys(group["names"], lens)
+    priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
+    return lenses, priors
+
+
+def _spot(rec: pycolmap.Reconstruction, turned: dict, main: set[str]) -> list[str]:
+    """The model's photographs taken from one spot: those that only turn among themselves, or all
+    where the model's cameras sit together."""
+    spot = [n for n in sfm_checks.one_spot(turned) if n in main]
+    if not spot and sfm_checks.centres_in_one_spot(rec):
+        spot = sorted(main)
+    return spot
+
+
+def _video(rec: pycolmap.Reconstruction, groups: list[dict], db_path: Path, main: set[str]) -> dict:
+    """`video_frames`, and `video_unnamed` when one that names no camera was read as a normal
+    lens."""
+    video = [g for g in groups if str(g["meta"].get("lens") or "").startswith("video ")]
+    if not video:
+        return {}
+    unnamed = any(
+        not (g["meta"].get("make") or g["meta"].get("f35"))
+        and "FISHEYE" not in rec.cameras[_camera_id(db_path, g["names"][0])].model.name
+        for g in video
+        if set(g["names"]) & main
+    )
+    said = {"video_frames": sum(len(g["names"]) for g in video)}
+    return said | ({"video_unnamed": True} if unnamed else {})
+
+
 def build_from_images(
     images: list[Path],
     out: Path,
@@ -817,6 +1062,9 @@ def build_from_images(
     max_image_size: int | None = None,
     allowed_gb: float | None = None,
     sift: str = "standard",
+    guided: str | None = None,
+    port: str | None = None,
+    wide_lens: bool = False,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -825,29 +1073,37 @@ def build_from_images(
     `matching` forces one); `allowed_gb` is the memory guided matching must fit. The largest model
     is the pass's; `models`, `unplaced` and `registered` say what is not in it. `looks` are the
     same photographs developed for texture and splat. Writes `out/undistorted` like `build`;
-    returns its stats."""
+    returns its stats.
+
+    `port` (`flat`, `dome`, `unknown`) says the camera was in a housing under water; `wide_lens`
+    that a camera its files say nothing of is a fisheye; `guided` (`required`, `off`) what the
+    server decided of guided matching, else this node's memory does. Refuses a set with no
+    baseline (ValueError) and says in `focal` whether the photographs hold the focal length."""
     hw = compute.current()
     threads = threads or hw.threads
+    if guided == "required" and allowed_gb:
+        need = memory.sfm_guided_gb(len(images), features)
+        if need > allowed_gb:
+            raise memory.StageMemoryError(
+                f"sfm/colmap needs {need:.1f} GB to match guided and this node may use"
+                f" {allowed_gb:.1f} GB"
+            )
+    pycolmap.set_random_seed(SEED)
     folder = out / "images"
     groups = _camera_groups(images, folder)
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
     extraction = _extraction(features, threads, max_image_size, sift)
     device = _extract_on(extraction, hw, sift)
-    for group in groups:
-        reader = pycolmap.ImageReaderOptions()
-        reader.camera_model = camera_model or camera_meta.colmap_model(
-            group["meta"], len(group["names"])
-        )
-        reader.camera_params = _camera_params(reader.camera_model, group["meta"], group["size"])
-        pycolmap.extract_features(
-            db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
-            reader_options=reader, extraction_options=extraction, device=device,
-        )  # fmt: skip
+    lenses, priors = _extract_groups(
+        db_path, folder, groups, extraction, device, camera_model, port, wide_lens
+    )
     names = [f"{i:06d}.jpg" for i in range(len(images))]
     matched = _match(
-        db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb
+        db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
     )
+    turned = sfm_checks.turning_pairs(db_path, lenses)
+    sfm_checks.refuse_without_baseline(turned)
     mapped = out / "mapped"
     shutil.rmtree(mapped, ignore_errors=True)
     mapped.mkdir()
@@ -867,6 +1123,12 @@ def build_from_images(
         raise ValueError("no model: no photograph was positioned reliably")
     relaxed &= main
     unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path), refused)
+    parallel = _parallel(rec)
+    rec, focal = sfm_checks.determine_focal(rec, priors, out / "focal_test", threads)
+    focal["parallel_views"] = parallel
+    if port:
+        focal["port"] = port
+    spot = _spot(rec, turned, main)
     found = [
         {"images": p.num_reg_images(), "points": p.num_points3D(),
          "registered": sorted(_registered(p))}
@@ -878,7 +1140,11 @@ def build_from_images(
     sparse.mkdir(parents=True)
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
-    pycolmap.undistort_images(out / "undistorted", sparse, folder, num_threads=threads)
+    options_out = undistortion(_long_side(folder))
+    pycolmap.undistort_images(
+        out / "undistorted", sparse, folder, num_threads=threads, undistort_options=options_out
+    )
+    cost = _cost_said(*undistortion_cost(rec.cameras.values(), options_out))
     text = out / "undistorted" / "sparse_txt"
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
@@ -888,13 +1154,12 @@ def build_from_images(
             out, sparse, {f"{i:06d}.jpg": look for i, look in enumerate(looks)}, threads
         )
     by_markers = _scale_by_markers(out)
-    if by_markers is not None:
+    scale: dict = {"scale": "arbitrary"}
+    if by_markers and by_markers.get("refused"):
+        scale["marker_check"] = by_markers
+    elif by_markers:
         rec = pycolmap.Reconstruction(out / "sparse" / "0")
-    scale = (
-        {"scale": "scaled-by-markers", "markers": by_markers}
-        if by_markers
-        else {"scale": "arbitrary"}
-    )
+        scale = {"scale": "scaled-by-markers", "markers": by_markers}
     return {
         **stats(rec),
         "photos": len(images),
@@ -907,6 +1172,12 @@ def build_from_images(
         "matching": matched,
         "cameras": _cameras_of(rec, groups),
         "upright": upright,
+        "focal": focal,
+        "versions": _versions(),
+        **({"one_spot": spot} if spot else {}),
+        **cost,
+        **({"port": port} if port else {}),
+        **_video(rec, groups, db_path, main),
         **({"look_images": looked} if looked else {}),
         **scale,
     }

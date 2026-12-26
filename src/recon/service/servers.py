@@ -133,7 +133,8 @@ def _read(home: Path) -> dict:
     if doc is None or not isinstance(doc.get("servers"), list):
         # Kept aside: the next write would otherwise end every token in it.
         log.warning("%s is damaged: it is moved aside and no server is linked", target)
-        target.replace(target.with_name("servers.json.damaged"))
+        stamp = f"{now_iso().replace(':', '').replace('-', '')}-{secrets.token_hex(2)}"
+        target.replace(target.with_name(f"servers.json.damaged-{stamp}"))
         return {"version": VERSION, "default": None, "servers": []}
     return doc
 

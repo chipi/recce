@@ -606,7 +606,7 @@ def levels(path: Path, wb: tuple[float, float, float] | None = None) -> tuple[fl
 def small_luminance(path: Path) -> float:
     """A photograph's median luminance (linear light) from the smallest read there is, to rank
     photographs by: a RAW file's embedded preview, a JPEG decoded at a fraction of its size."""
-    from recon import decode
+    from recon import decode, limits
 
     if is_raw(path):
         thumb = decode.call(decode.raw_thumbnail, path)
@@ -615,10 +615,14 @@ def small_luminance(path: Path) -> float:
         source = io.BytesIO(thumb)
     else:
         source = path
-    with Image.open(source) as im:
-        im.draft("RGB", (400, 400))
-        small = im.convert("RGB")
+    if not isinstance(source, io.BytesIO) and limits.is_heif(source):
+        small = Image.fromarray(decode.call(decode.heif_rgb, source, False))
         small.thumbnail((400, 400))
+    else:
+        with Image.open(source, formats=limits.IN_PROCESS_FORMATS) as im:
+            im.draft("RGB", (400, 400))
+            small = im.convert("RGB")
+            small.thumbnail((400, 400))
     lin = _SRGB_TO_LINEAR16[np.asarray(small)].astype(np.float32) / 65535.0
     return float(np.median(lin @ _LUMA.astype(np.float32)))
 

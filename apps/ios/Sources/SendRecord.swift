@@ -128,6 +128,8 @@ enum ItemOutcome: Equatable {
         case .failed(let failure):
             error = failure.error
         }
+        // The app is too old for the Studio: the file waits, however long that is.
+        if case .http(426, _) = error { return .retry(after: 60) }
         var mismatched = false
         if case .mismatch = error { mismatched = true }
         var wrongKey = false
@@ -220,6 +222,8 @@ struct SendRecord: Codable, Equatable {
     var owner: String?
     /// The send waits: the Studio is full and this phone's unfinished uploads there can be cleared.
     var full: StudioFull?
+    /// The Studio the upload was opened on (its pin, else its address).
+    var studio: String?
 
     var isDone: Bool { outcome != nil }
     /// A send holds photographs or videos, never both.
@@ -487,6 +491,51 @@ struct SendRecord: Codable, Equatable {
 
     /// Old, and nothing left to do with it.
     func isStale(at now: Date) -> Bool { isDone && now.timeIntervalSince(updatedAt) > 7 * 24 * 3600 }
+}
+
+extension SendItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        index = try c.decode(Int.self, forKey: .index)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Photograph \(index)"
+        bytes = try c.decodeIfPresent(Int.self, forKey: .bytes)
+        bodyBytes = try c.decodeIfPresent(Int.self, forKey: .bodyBytes)
+        sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
+        boundary = try c.decodeIfPresent(String.self, forKey: .boundary)
+        bookmark = try c.decodeIfPresent(Data.self, forKey: .bookmark)
+        libraryID = try c.decodeIfPresent(String.self, forKey: .libraryID)
+        offered = try c.decodeIfPresent([String].self, forKey: .offered)
+        rawLost = try? c.decodeIfPresent(RawLost.self, forKey: .rawLost)
+        video = try c.decodeIfPresent(Bool.self, forKey: .video)
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration)
+        state = try c.decodeIfPresent(State.self, forKey: .state) ?? .waiting
+        attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+        serial = try c.decodeIfPresent(Int.self, forKey: .serial) ?? 0
+        notBefore = try c.decodeIfPresent(Date.self, forKey: .notBefore)
+    }
+}
+
+extension SendRecord {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        projectName = try c.decodeIfPresent(String.self, forKey: .projectName) ?? ""
+        uploadID = try c.decode(String.self, forKey: .uploadID)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .distantPast
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        items = try c.decode([SendItem].self, forKey: .items)
+        cancelled = try c.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
+        stopped = try c.decodeIfPresent(String.self, forKey: .stopped)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        resent = try c.decodeIfPresent(Bool.self, forKey: .resent) ?? false
+        outcome = try? c.decodeIfPresent(SendOutcome.self, forKey: .outcome)
+        imported = (try? c.decodeIfPresent(UploadReport.Import.self, forKey: .imported)) ?? .pending
+        recent = try c.decodeIfPresent([Date].self, forKey: .recent) ?? []
+        owner = try c.decodeIfPresent(String.self, forKey: .owner)
+        full = try? c.decodeIfPresent(StudioFull.self, forKey: .full)
+        studio = try c.decodeIfPresent(String.self, forKey: .studio)
+    }
 }
 
 /// The record and the bodies on disk.

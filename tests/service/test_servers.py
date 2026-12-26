@@ -47,19 +47,26 @@ class Studio(TestClient):
         return [s["token"] for s in servers.entries(self.home)]
 
 
+# Each test server's secret by its pin: what `recon server pair-code` reads in its data folder.
+_OWNER_KEYS: dict[str, Path] = {}
+
+
 def recce_server(tmp_path: Path, name: str):
     ident = tlspin.load_or_create(tmp_path / f"{name}-tls", ["render.example.net"])
     config = ServerConfig(
         root=tmp_path / name, server_name=name, tls_cert=ident.cert_path, tls_key=ident.key_path
     )
     app = create_app(config)
+    _OWNER_KEYS[ident.pin] = config.root / "owner.key"
     app.state.coordinator.add_token(hashlib.sha256(OWNERS.encode()).hexdigest(), "studio", "studio")
     return ident, app
 
 
 def pairing_code(url: str, pin: str, role: str = "studio") -> str:
     with tlspin.server_client(url, pin) as client:
-        return client.post(f"{url}{B}/pairing/start", json={"role": role}).json()["code"]
+        ours = {"X-Recce-Owner": _OWNER_KEYS[pin].read_text()}
+        started = client.post(f"{url}{B}/pairing/start", json={"role": role}, headers=ours)
+        return started.json()["code"]
 
 
 def node(url: str, pin: str, name: str) -> None:

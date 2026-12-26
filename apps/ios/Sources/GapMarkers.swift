@@ -308,7 +308,7 @@ final class GapMarkers: ObservableObject {
 
     /// `camera` is the phone's pose; `place` is where to stand, on the floor, when it is known.
     func update(gap: GapItem?, closed: Bool, place: SIMD3<Float>?, aim: SIMD3<Float>? = nil,
-                camera: simd_float4x4, reduceMotion: Bool) {
+                pathClear: Bool = false, camera: simd_float4x4, reduceMotion: Bool) {
         guard let gap, let centre = gap.centre else { return clear() }
         let phone = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
         let distance = simd_distance(phone, centre)
@@ -345,15 +345,20 @@ final class GapMarkers: ObservableObject {
         let top = outline.count > 1 ? box.centre - centre + SIMD3(0, box.size.y / 2, 0) : SIMD3(0, side / 2, 0)
         labelAnchor = centre + top * fit + SIMD3(0, 0.16, 0)
         defer { draw(gap, side: side, fit: fit, distance: distance, reduceMotion: reduceMotion) }
+        let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
         guard let place else {
-            if inPosition { inPosition = false }
+            // No safe place to name: in position is the gap seen well from wherever the person chose to be.
+            let there = GapGeometry.facing(phone: phone, forward: forward, gap: centre)
+            if there != inPosition {
+                inPosition = there
+                if there { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            }
             stand.childNodes.forEach { $0.removeFromParentNode() }
             trail.childNodes.forEach { $0.removeFromParentNode() }
             standDrawn = ""
             trailDrawn = ""
             return
         }
-        let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
         let faced = aim ?? centre
         let progress = GapGeometry.readiness(phone: phone, forward: forward, gap: faced, stand: place)
         let there = progress >= 1
@@ -371,11 +376,12 @@ final class GapMarkers: ObservableObject {
                 progress: progress, toward: SIMD2(faced.x - place.x, faced.z - place.z), inPosition: there)))
         }
         // Built again only after a step of 10 cm: standing still costs nothing.
-        let walked = "\(there) \(Int(phone.x * 10)) \(Int(phone.z * 10)) \(place)"
+        let walked = "\(there) \(pathClear) \(Int(phone.x * 10)) \(Int(phone.z * 10)) \(place)"
         guard walked != trailDrawn else { return }
         trailDrawn = walked
         trail.childNodes.forEach { $0.removeFromParentNode() }
-        if !there { trail.addChildNode(MarkerArt.layered(MarkerArt.trail(from: SIMD3(phone.x, place.y, phone.z), to: place))) }
+        // No path is the safe answer: it is never routed around anything.
+        if !there, pathClear { trail.addChildNode(MarkerArt.layered(MarkerArt.trail(from: SIMD3(phone.x, place.y, phone.z), to: place))) }
     }
 
     private func draw(_ gap: GapItem, side: Float, fit: Float, distance: Float, reduceMotion: Bool) {

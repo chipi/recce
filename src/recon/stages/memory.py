@@ -39,6 +39,9 @@ SFM_PER_PHOTO_GB = 0.01
 USABLE = 0.85
 ASPECT = 0.75  # 4:3, the squarest the cameras here take
 
+# A richly textured photograph has this many keypoints per feature asked for.
+KEYPOINTS_PER_FEATURE = 2.5
+
 SPLAT_RESOLUTION = 1920
 SPLAT_STEPS = 15_000
 
@@ -89,6 +92,13 @@ def guided_threads(
     return threads
 
 
+def sfm_guided_gb(photos: int, features: int) -> float:
+    """What a node must be allowed to match guided, on one thread, two richly textured
+    photographs."""
+    keypoints = KEYPOINTS_PER_FEATURE * features
+    return (_sfm_fixed_gb(photos) + keypoints * keypoints * GUIDED_BYTES_PER_SCORE / 1e9) / USABLE
+
+
 def _area(side: float, measured_at: float) -> float:
     """How much more a per-photograph coefficient measured at `measured_at` px needs at `side`;
     never less than it was measured to."""
@@ -97,12 +107,16 @@ def _area(side: float, measured_at: float) -> float:
 
 def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
     """`params["image_pixels"]`: the pixels of the largest photograph at `long_side`; without it
-    the photographs are taken to be 4:3."""
+    the photographs are taken to be 4:3. With `params["guided"]` "required" the node must hold
+    guided matching too."""
     side = min(long_side or SIFT_MAX_SIDE, SIFT_MAX_SIDE)
     pixels = params.get("image_pixels")
     if pixels:
         pixels *= min(1.0, side / long_side) ** 2 if long_side else 1.0
-    return sfm_gb(photos, pixels or ASPECT * side * side, 1)
+    need = sfm_gb(photos, pixels or ASPECT * side * side, 1)
+    if params.get("guided") == "required":
+        need = max(need, sfm_guided_gb(photos, int(params.get("features", 8000))))
+    return need
 
 
 def mesh_textured(photos: int, long_side: int, params: Mapping) -> float:

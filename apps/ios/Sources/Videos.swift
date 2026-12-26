@@ -107,3 +107,16 @@ struct VideoCopy: Codable, Equatable {
     /// The runs that take its frames, known once the upload is finished.
     var runIDs: [String] = []
 }
+
+extension VideoCopy {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sendID = try c.decode(String.self, forKey: .sendID)
+        index = try c.decode(Int.self, forKey: .index)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        name = try c.decode(String.self, forKey: .name)
+        sha256 = try c.decode(String.self, forKey: .sha256)
+        verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        runIDs = try c.decodeIfPresent([String].self, forKey: .runIDs) ?? []
+    }
+}

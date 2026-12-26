@@ -203,16 +203,14 @@ final class LedgerQueueTests: XCTestCase {
         XCTAssertNil(queue.record(run))
     }
 
-    func testAnOlderStudiosAnswerDeletesAsBefore() async throws {
+    /// Until 2026-12-26 such an answer deleted the photograph: the phone's copy may be the only one.
+    func testAnAnswerThatListsNoFilesKeepsThePhonesCopy() async throws {
         LedgerStub.answer { path, _, _ in path.hasSuffix("/photos") ? Studio.older : (200, #"{"ok": true}"#) }
         let run = begin()
         queue.enqueue(try files(run, 1))
-        queue.end(runID: run)
-        try await send()
-        XCTAssertEqual(LedgerStub.asked, ["runs/\(run)/photos", "runs/\(run)/end"])
-        XCTAssertNil(queue.record(run))
-        XCTAssertEqual(entries(run), [])
-        XCTAssertNil(queue.lastError)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(SetAside.photographs(in: QueuedPhoto.root(runID: run)).isEmpty)
+        XCTAssertEqual(queue.record(run)?.acknowledged, [])
     }
 
     func testTheEndSendsTheLedgerWithWhatWasDroppedAndRejected() async throws {
@@ -253,7 +251,7 @@ final class LedgerQueueTests: XCTestCase {
     }
 
     func testAnItemOnNeitherSideIsReportedOnceAndNotLoopedOn() async throws {
-        LedgerStub.answer { path, _, _ in path.hasSuffix("/photos") ? Studio.older : Studio.incomplete("000001.jpeg") }
+        LedgerStub.answer { path, _, _ in path.hasSuffix("/photos") ? Studio.took() : Studio.incomplete("000001.jpeg") }
         let run = begin()
         queue.enqueue(try files(run, 1))
         queue.end(runID: run)

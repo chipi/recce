@@ -12,7 +12,7 @@
   import Icon from '#lib/Icon.svelte';
   import Viewer from '#lib/phone/Viewer.svelte';
   import {
-    firstShown, fullLabel, lightLabel, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
+    firstShown, fullLabel, lightLabel, limitsOf, limitsWords, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
     type Offer, type PhoneSummary, type ProductId
   } from '#lib/phone/results.ts';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
@@ -53,6 +53,7 @@
   const line = $derived(summaryLine(sheet, sized, summary?.photographs, summary?.line));
   const warnings = $derived(summary ? warningLines(summary) : []);
   const rows = $derived(unplacedRows(summary?.photographs));
+  const limits = $derived(limitsOf(sheet));
   const list = $derived(sheet ? stamps(sheet, sized) : []);
   const current = $derived(products.find((p) => p.id === shown));
 
@@ -195,6 +196,11 @@
         </button>
       {/if}
 
+      <!-- What the model does not know comes before what it is good for. -->
+      {#if limits.length && open === 'closed'}
+        <button class="warn" onclick={() => (open = 'summary')}><Icon of={Warning} on /><span>{limitsWords(limits.length)}</span></button>
+      {/if}
+
       {#if refused}
         <button class="full" onclick={() => load(refused!, true)}><Icon of={DownloadSimple} />{fullLabel(refused)}</button>
       {:else if current && !full[current.id]}
@@ -205,6 +211,10 @@
         <div class="more">
           {#each warnings as w (w)}<p class="warnrow"><Icon of={Warning} on /><span>{w}</span></p>{/each}
           {#each products.filter((p) => p.note) as p (p.id)}<p class="warnrow"><Icon of={Warning} on /><span>{p.note}</span></p>{/each}
+          {#if limits.length}
+            <h2 class="limitshead">What this model does not know</h2>
+            <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
+          {/if}
           {#if rows.length}
             <button class="row" onclick={() => (open = 'unplaced')}><Icon of={ImageBroken} />Not placed: {rows.length}</button>
           {/if}
@@ -268,6 +278,8 @@
   .more { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
   .more > * { flex: none; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+  .limitshead { font-size: 15px; }
+  .limits { list-style: disc; padding-left: 20px; gap: var(--sp-2); color: var(--warn-ink); line-height: 1.45; }
   .fits p { display: flex; gap: var(--sp-2); align-items: center; }
   .fits b { font-weight: 500; }
   .verdict { margin-left: auto; font-size: 13px; }

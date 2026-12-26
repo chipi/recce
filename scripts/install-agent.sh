@@ -14,8 +14,10 @@
 # node holds it to. A Recce server serves this script too, with its own address and pin.
 #
 # Every option after the code goes to `recon agent pair`. The install goes to
-# ~/.local/share/recce-agent, built beside it and swapped in only when complete; settings stay in
-# ~/.config/recce. Run the line again to move the node to the Studio's current build.
+# ~/.local/share/recce-agent, built beside it and swapped in only when complete; a failed pairing
+# puts the old one back. Verified downloads are kept in ~/.cache/recce-agent-download for the next
+# run. Settings stay in ~/.config/recce. Run the line again to move the node to the Studio's
+# current build.
 set -eu
 
 STUDIO="__STUDIO__"
@@ -45,10 +47,33 @@ sha() {
 }
 json() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$2"; }
 env_value() { sed -n "s/^$1=//p" "$2"; }
-checked() {  # fetch a file and refuse it unless its sha256 is the expected one
+checked() {  # fetch a file, unless one kept from before has the expected sha256, and refuse another
   case $1 in "" | */* | .*) fail "the Studio names a file this cannot take: $1" ;; esac
+  case $2 in "" | *[!0-9a-f]*) fail "the Studio gives no sha256 for $1" ;; esac
+  if [ -f "$KEPT/$2" ] && [ "$(sha "$KEPT/$2")" = "$2" ]; then
+    cp "$KEPT/$2" "$WORK/$1"
+    return
+  fi
   fetch "$1" "$WORK/$1"
   [ "$(sha "$WORK/$1")" = "$2" ] || fail "$1 does not match the Studio's build"
+  cp "$WORK/$1" "$KEPT/$2.part" && mv "$KEPT/$2.part" "$KEPT/$2"
+}
+reserve() {  # keep the pairing code valid while the build downloads; an older server has no such route
+  SERVER_PIN=""
+  previous=""
+  for a in "$@"; do
+    [ "$previous" != "--pin" ] || SERVER_PIN=$a
+    previous=$a
+  done
+  [ -z "$SERVER_PIN" ] || SERVER_PIN="sha256//${SERVER_PIN#sha256/}"
+  status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    ${SERVER_PIN:+--insecure --pinnedpubkey "$SERVER_PIN"} \
+    -d "{\"code\": \"$CODE\"}" "${SERVER%/}/server/v1/pair/reserve") || status=""
+  # A node that is paired already is being updated: its code may well be spent.
+  [ ! -f "${RECCE_AGENT_CONFIG:-$HOME/.config/recce/agent.toml}" ] || return 0
+  case $status in
+    403 | 429) fail "the server refuses this pairing code: get a new one from the Render nodes page" ;;
+  esac
 }
 
 case "$(uname -s)-$(uname -m)" in
@@ -60,6 +85,8 @@ esac
 
 DIR="$HOME/.local/share/recce-agent"
 STAGE="$DIR.new"
+KEPT="$HOME/.cache/recce-agent-download"
+mkdir -p "$KEPT"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK" "$STAGE"' EXIT
 
@@ -68,6 +95,9 @@ case $STUDIO in
     [ -z "$PIN" ] || fail "a pin protects only https://: take the line from the Studio again"
     say "plain HTTP: the download is not protected" ;;
 esac
+
+case $CODE in *[!0-9A-Za-z_-]*) fail "that is not a pairing code" ;; esac
+reserve "$@"
 
 say "1/4 the build for $PLATFORM from $STUDIO"
 fetch manifest.json "$WORK/manifest.json"
@@ -103,10 +133,16 @@ cp "$WORK/manifest.json" "$STAGE/python/recce-build.json"
 rm -rf "$DIR.old"
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
 mv "$STAGE" "$DIR"
-rm -rf "$DIR.old"
 
 say "3/4 pairing with $SERVER"
-"$DIR/python/bin/python3" -m recon.cli agent pair "$SERVER" "$CODE" "$@"
+paired=0
+"$DIR/python/bin/python3" -m recon.cli agent pair "$SERVER" "$CODE" "$@" || paired=$?
+if [ "$paired" != 0 ]; then
+  rm -rf "$DIR"
+  [ ! -d "$DIR.old" ] || mv "$DIR.old" "$DIR"
+  fail "pairing failed: nothing on this machine was changed"
+fi
+rm -rf "$DIR.old"
 
 say "4/4 the service"
 "$DIR/python/bin/python3" -m recon.cli agent install --start

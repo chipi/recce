@@ -277,7 +277,9 @@ struct SizeState: Decodable, Equatable {
 
     /// As apps/studio/src/lib/phone/results.ts `sizeWords` says it.
     var words: String {
-        if checked == true || state == "scaled-by-markers" || state == "metric-checked" { return "size checked" }
+        // Markers are trusted to have been printed at 100% and to lie flat: nothing checked that.
+        if state == "scaled-by-markers" { return "sized from markers" }
+        if checked == true || state == "metric-checked" { return "size checked" }
         if state == "from-reference" { return "size from a given distance" }
         if state == "metric-from-priors" { return "size from the phone's positions" }
         return "size unknown"

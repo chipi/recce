@@ -7,6 +7,7 @@ Fair shares (`fairness`) still decide whose task is next; nothing here changes t
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable
@@ -15,7 +16,10 @@ from statistics import geometric_mean, median
 from typing import Any, NamedTuple
 
 from ..stages import STAGES
+from . import faults
 from .members import OWNER
+
+log = logging.getLogger("recon.server")
 
 # Another node takes a task from the one asking only when it would finish it this much sooner,
 # by both measures: equal nodes never trade tasks, and a small gain is not worth a wait.
@@ -41,15 +45,8 @@ _OVERHEAD_S = {
 }
 # Stages whose time follows the pixels as well as the number of photographs.
 _BY_PIXELS = ("sfm/colmap",)
-# The failures that say something about the node rather than about the task.
-_NODE_FAULTS = (
-    "failed: StageMemoryError",
-    "failed: MemoryError",
-    "failed: FileNotFoundError",
-    "failed: ModuleNotFoundError",
-    "failed: ImportError",
-    "failed: OSError: [Errno 28]",
-)
+# A node whose stages fail in this many jobs, none finishing between, is marked down.
+FAILED_JOBS = 3
 _WHY_DOWN = {"lapsed": "stopped answering", "memory": "ran out of memory"}
 _STEP_WORDS = {
     "sfm/colmap": "camera positions",
@@ -199,7 +196,10 @@ class Fleet:
 
 
 def machine_of(name: str, machine: dict) -> str:
-    """A machine keeps its history when it pairs again: its host name, else the node's name."""
+    """A machine keeps its history when it pairs again: the id the node keeps, else (an older
+    agent) its host name or the node's name."""
+    if isinstance(own := machine.get("node_id"), str) and own:
+        return own[:64]
     host = machine.get("host")
     return host if isinstance(host, str) and host else name
 
@@ -314,6 +314,8 @@ class Placing:
             if o.info.name == best.name:
                 sha = o.row["token_sha256"]
                 self.reserved[sha] = self.reserved.get(sha, 0.0) + (best.run_s or HOLD_CAP_S)
+        if since is None:
+            log.info("held: %s %s is left for %s", task["task_id"], task["stage"], best.name)
         self.coord._hold(task["task_id"], self.now, best.name)
         return True
 
@@ -382,24 +384,32 @@ class Scoring:
         """By machine marked down: when its own failure ended, and what it was. A run that
         finishes after it clears it."""
         rows = self._db.execute(
-            "SELECT u.machine, u.ended_at, u.outcome, a.ending FROM usage u"
+            "SELECT u.machine, u.ended_at, u.outcome, u.job_id, a.ending FROM usage u"
             " LEFT JOIN attempts a ON a.rowid = u.attempt_id"
             " WHERE u.ended_at>? AND u.attempt_id IS NOT NULL AND u.machine IS NOT NULL"
             " ORDER BY u.ended_at",
             (now - DOWN_S,),
         )
         down: dict[str, tuple[float, str]] = {}
+        failed: dict[str, set[str]] = {}
         for r in rows:
+            machine = r["machine"]
             if r["outcome"] == "done":
-                down.pop(r["machine"], None)
+                down.pop(machine, None)
+                failed.pop(machine, None)
             elif why := _WHY_DOWN.get(r["outcome"]):
-                down[r["machine"]] = (r["ended_at"], why)
-            elif (r["ending"] or "").startswith(_NODE_FAULTS):
-                down[r["machine"]] = (r["ended_at"], r["ending"].removeprefix("failed: "))
+                down[machine] = (r["ended_at"], why)
+            elif said := faults.blames_the_stage(r["ending"] or ""):
+                jobs = failed.setdefault(machine, set())
+                jobs.add(r["job_id"])
+                if len(jobs) >= FAILED_JOBS:
+                    down[machine] = (r["ended_at"], f"failed tasks of {len(jobs)} jobs")
+                elif faults.classify(said) == "node":
+                    down[machine] = (r["ended_at"], said)
         return down
 
     def marked_down(self, down: dict, machine: str) -> dict[str, Any] | None:
-        if not self.scores_on() or machine not in down:
+        if machine not in down:
             return None
         ended, why = down[machine]
         until = ended + DOWN_S

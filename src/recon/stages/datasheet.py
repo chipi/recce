@@ -15,11 +15,11 @@ from recon.capture_set import YUP_TO_ZUP
 from . import memory, mesh_size
 
 STATEMENTS = {
-    "metric": "True size, in metres, from exact poses.",
+    "metric": "In metres, from exact poses.",
     "metric-from-priors": (
         "Metres from the device's own pose estimates; not checked against a reference."
     ),
-    "scaled-by-markers": "True size, from references in the scene.",
+    "scaled-by-markers": "Sized from references in the scene.",
     "arbitrary": "Size unknown.",
 }
 
@@ -66,14 +66,109 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
         source = "Built from the photographs alone, sized by printed markers; surfaces without "
         source += "texture are missing."
     limits = ["Coverage was not computed in this pass.", source]
-    if by_markers and by_markers.get("check") is not None:
+    if by_markers and by_markers.get("dropped"):
+        limits.append(f"Left out of the size: {', '.join(by_markers['dropped'])}.")
+    if refused := sfm.get("marker_check"):
         limits.append(
-            f"Scale from {by_markers['markers']} printed markers ({by_markers['from']}); the "
-            f"markers' sides agree with it within {by_markers['check'] * 100:.1f}%."
+            "The printed markers were not used for the size, because they do not agree:"
+            f" {'; '.join(refused['disagreeing'])}. Print at 100%, lay each sheet flat and do not"
+            " move it while photographing."
         )
-    elif state != "arbitrary":
+    if not by_markers and state != "arbitrary":
         limits.append("No accuracy check: no reference or check points were given.")
     return state, limits
+
+
+def _weakened(statement: str, state: str, focal: dict) -> str:
+    """A size along the surface can hold while depths and heights, which follow the focal length,
+    do not."""
+    if state == "arbitrary" or focal.get("state") != "undetermined":
+        return statement
+    return f"{statement} Lengths along the surface may hold; heights and depths do not."
+
+
+def _underwater(params: dict, sfm: dict) -> bool:
+    workflow = str((params.get("workflow") or {}).get("id", ""))
+    return bool(sfm.get("port")) or workflow.startswith("uw-")
+
+
+def _focal(sfm: dict, underwater: bool) -> dict:
+    """The datasheet's `focal`. Under water the file's focal length is the in-air one, so holding
+    it determines nothing unless the port is known."""
+    focal = dict(sfm.get("focal") or {})
+    if underwater and focal.get("state") == "from-prior" and focal.get("port") is None:
+        focal["state"] = "undetermined"
+    return focal
+
+
+def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
+    limits = []
+    if focal.get("state") == "undetermined":
+        why, add = (
+            (
+                "These photographs all look the same way",
+                "Add photographs tilted 20 to 30 degrees.",
+            )
+            if focal.get("parallel_views")
+            else (
+                "These photographs do not show how long the lens is",
+                "Add photographs that look at the subject from other angles.",
+            )
+        )
+        limits.append(
+            f"{why}, so the focal length and with it depths and heights are not determined: they"
+            f" may be off by tens of percent. {add}"
+        )
+    elif focal.get("state") == "from-prior":
+        limits.append(
+            "The focal length is taken from the camera's file, because these photographs cannot"
+            " check it: a wrong value there changes depths and heights by the same share."
+        )
+    if underwater:
+        limits.append(
+            "Refraction at the housing's port is not modelled: lengths may be off by a few"
+            " percent, more toward the frame's edges."
+        )
+    if spot := sfm.get("one_spot"):
+        limits.append(
+            f"{_count(len(spot))} {'was' if len(spot) == 1 else 'were'} taken from one spot: what"
+            " only they see has no reliable depth."
+        )
+    if lost := sfm.get("view_lost_deg"):
+        limits.append(
+            f"Straightening the wide lens cut {lost:.0f} degrees off the width of each"
+            " photograph's view."
+        )
+    if kept := sfm.get("detail_kept"):
+        limits.append(
+            "Straightening the wide lens left the middle of each photograph with"
+            f" {kept:.0%} of its detail in the mesh and the splat."
+        )
+    if sfm.get("video_frames"):
+        limits.append(
+            "Frames from video are read line by line while the camera moves: fine detail may be"
+            " bent."
+        )
+    if sfm.get("video_unnamed"):
+        limits.append(
+            "A video does not name its camera, so it was read as a normal lens. With a very wide"
+            " lens the shape is bent."
+        )
+    return limits
+
+
+def _statement(state: str, sfm: dict) -> str:
+    """The scale in one sentence. A size from markers carries what it assumes: a sheet printed at
+    95% shrinks bar and sides together, and nothing in the photographs can tell."""
+    markers = sfm.get("markers") if state == "scaled-by-markers" else None
+    if not markers or markers.get("check") is None:
+        return STATEMENTS.get(state, "Size unknown.")
+    count = markers["markers"]
+    return (
+        f"Sized from {count} printed {'marker' if count == 1 else 'markers'}, assuming the sheet"
+        " was printed at 100% and lies flat;"
+        f" {'it agrees' if count == 1 else 'they agree'} within {markers['check'] * 100:.1f}%."
+    )
 
 
 def _working(
@@ -134,8 +229,21 @@ def _sfm_limits(sfm: dict) -> list[str]:
                 f"{left} photographs came without phone poses: {placed} were placed against the"
                 f" posed ones{rest}."
             )
-    if sfm.get("upright", {}).get("determined") is False:
+    upright = sfm.get("upright", {})
+    if upright.get("determined") is False:
         limits.append("Orientation not determined: the model is not turned upright.")
+    elif upright.get("determined") and upright.get("from"):
+        limits.append(
+            f"Which way is up is estimated from {upright['from']} (confidence"
+            f" {upright['confidence']:.0%}), not measured."
+        )
+    if sfm.get("frame_from") == "camera orientations":
+        limits.append(
+            "The photographs were taken along a nearly straight line: how the model is turned"
+            " comes from the phone's record of how each was held."
+        )
+    elif sfm.get("frame_from") == "none":
+        limits.append("The model could not be placed in the phone's frame.")
     if relaxed := sfm.get("relaxed"):
         one = len(relaxed) == 1
         limits.append(
@@ -152,6 +260,11 @@ def _guarded_limits(sfm: dict) -> list[str]:
             f"{left} {'photograph was' if left == 1 else 'photographs were'} left out because too"
             f" few points held {'it' if left == 1 else 'them'}."
         )
+    if (sfm.get("matching") or {}).get("guided") is False:
+        limits.append(
+            "The second search for matches was left out for want of memory: fewer photographs may"
+            " have been placed."
+        )
     if sfm.get("sift_on_cpu"):
         limits.append(
             "Features were looked for on the processor: the graphics card's SIFT has no"
@@ -160,25 +273,56 @@ def _guarded_limits(sfm: dict) -> list[str]:
     return limits
 
 
+def _count(n: int, what: str = "photograph") -> str:
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def _pieces(models: list) -> str | None:
+    """What became of the photographs that joined each other but not the model."""
+    if len(models) < 2:
+        return None
+    largest = set(models[0].get("registered", []))
+    held = [
+        len(set(m["registered"]) - largest) if "registered" in m else m["images"] for m in models
+    ]
+    rest = [str(n) for n in held[1:]]
+    others = (
+        f"the other holds {rest[0]}"
+        if len(rest) == 1
+        else f"the others hold {', '.join(rest[:-1])} and {rest[-1]}"
+    )
+    return (
+        f"The photographs fell into {len(models)} pieces that do not connect; the model is the"
+        f" largest ({_count(models[0]['images'])}); {others}."
+    )
+
+
 def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
-    """The share of the photographs placed and the separate pieces; a low share leads `limits`.
-    Those placed with relaxed thresholds are listed."""
+    """The share of the photographs placed and the separate pieces: every photograph left out and
+    every other piece is a limit, and a low share leads them. Those placed with relaxed
+    thresholds are listed."""
     if relaxed := sfm.get("relaxed"):
         registration["relaxed"] = relaxed
     photos, registered = registration["photos"], registration["registered"]
-    pieces = len(sfm.get("models") or []) if isinstance(sfm.get("models"), list) else 0
-    if not (photos and pieces):
+    models = sfm.get("models") if isinstance(sfm.get("models"), list) else []
+    if not (sfm and photos):
         return
-    share = registered / photos
-    registration |= {"share": round(share, 3), "pieces": pieces}
-    if share >= LOW_SHARE:
+    if models:
+        registration |= {"share": round(registered / photos, 3), "pieces": len(models)}
+    apart = _pieces(models)
+    if registered / photos < LOW_SHARE:
+        first = (
+            f"Only {registered} of {photos} photographs could be placed: the others did not"
+            f" connect to them. The model covers what those {registered} saw."
+        )
+        limits.insert(0, f"{first} {apart}" if apart else first)
         return
-    apart = f" They fall into {pieces} separate pieces." if pieces > 1 else ""
-    limits.insert(
-        0,
-        f"Only {registered} of {photos} photographs could be placed: the others did not connect"
-        f" to them. The model covers what those {registered} saw.{apart}",
-    )
+    if left := photos - registered:
+        limits.append(
+            f"{left} of {_count(photos)} {'is' if left == 1 else 'are'} not in the model."
+        )
+    if apart:
+        limits.append(apart)
 
 
 def _frame(snapshot: dict, sfm: dict) -> dict:
@@ -201,10 +345,30 @@ def _made_from(snapshot: dict) -> dict:
     return {"inputs": {"photos": listed.get("photos", []), "omitted": listed.get("omitted", [])}}
 
 
-def _provenance(params: dict, working: dict) -> dict:
-    """How it was made: the workflow, the server and nodes, the working sizes; those known."""
+def _provenance(params: dict, working: dict, sfm: dict) -> dict:
+    """How it was made: the workflow, the server and nodes, the working sizes, how photographs
+    were matched and with which libraries; those known."""
     found = {k: params.get(k) for k in ("workflow", "made_by")} | {"working": working}
+    found |= {k: sfm.get(k) for k in ("matching", "versions")}
     return {k: v for k, v in found.items() if v}
+
+
+def _mesh_block(mesh: mesh_size.Size, counts: dict, fusion: dict, unit: str) -> dict:
+    """The datasheet's `mesh`; a pass of a splat alone has none, and states nothing of one."""
+    if not mesh.vertices:
+        return {}
+    return {
+        "mesh": {
+            "vertices": mesh.vertices,
+            "triangles": mesh.triangles,
+            "bbox_min": mesh.low.round(4).tolist(),
+            "bbox_max": mesh.high.round(4).tolist(),
+            "unit": unit,
+            "depth_maps": counts.get("depth_maps"),
+            "poses": fusion.get("poses"),
+            "min_confidence": fusion.get("min_confidence"),
+        }
+    }
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -215,8 +379,6 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
     state, limits = _scale_and_limits(from_photos, sfm, snapshot)
     mesh = _surface(inputs)
-    # A pass with no vertex at all has always stated one, at the origin.
-    low, high = (mesh.low, mesh.high) if mesh.vertices else (np.zeros(3), np.zeros(3))
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))
     # The pass's own cameras, not the preview's: it may not have run. COLMAP's where the pass
@@ -227,25 +389,17 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     elif isinstance(listed, dict) and type(listed.get("posed")) is int:
         registered = max(listed["posed"], registered)
     fused, dense = _frames(from_photos, sfm, state)
+    underwater = _underwater(params, sfm)
+    focal = _focal(sfm, underwater)
 
     sheet: dict[str, Any] = {
         "datasheet": 1,
         "reconstruction": "rec-" + str(params.get("job_id", "unknown")).removeprefix("job-"),
         "kind": "full",
         "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "scale": {"state": state, "statement": STATEMENTS.get(state, "Size unknown.")}
+        "scale": {"state": state, "statement": _weakened(_statement(state, sfm), state, focal)}
         | ({"markers": sfm["markers"]} if sfm.get("markers") else {}),
         "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},
-        "mesh": {
-            "vertices": mesh.vertices or 1,
-            "triangles": mesh.triangles,
-            "bbox_min": low.round(4).tolist(),
-            "bbox_max": high.round(4).tolist(),
-            "unit": fused["unit"],
-            "depth_maps": counts.get("depth_maps"),
-            "poses": fusion.get("poses"),
-            "min_confidence": fusion.get("min_confidence"),
-        },
         "products": []
         if from_photos
         else [
@@ -260,7 +414,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         ],
         "limits": limits,
     }
+    sheet |= _mesh_block(mesh, counts, fusion, fused["unit"])
+    sheet["limits"] += _lens_limits(sfm, focal, underwater)
     sheet["limits"] += _sfm_limits(sfm) + _guarded_limits(sfm)
+    sheet |= {"focal": focal} if focal else {}
     sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:
         _placement(sfm, sheet["registration"], sheet["limits"])
@@ -310,7 +467,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             | dense
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
-    if provenance := _provenance(params, working):
+    if provenance := _provenance(params, working, sfm):
         sheet["provenance"] = provenance
     sheet.update(_made_from(snapshot))
     if sfm:

@@ -64,19 +64,23 @@ from recon.project import (
 )
 from recon.project.layout import LocationError
 from recon.project.moves import flush_to_drive
-from recon.project.store import CopyMismatchError, atomic_write, flush
+from recon.project.store import CopyMismatchError, DamagedProjectError, atomic_write, flush
 from recon.safe import UnsafeNameError, errors_without_input, safe_name
+from recon.server import addresses
 from recon.service import (
     adding,
     browse,
     catalogs_api,
     client_json,
     develop_api,
+    downloads,
+    home_files,
     import_api,
     importing,
     install,
     integrity,
     library_api,
+    login,
     measure_api,
     pass_cameras,
     pending,
@@ -89,11 +93,12 @@ from recon.service import (
     thumbnails,
     videos,
 )
+from recon.service import gate as gate_mod
 from recon.service import home as home_mod
 from recon.service import jobs as jobs_mod
 from recon.service import products as products_mod
 from recon.service import share as share_mod
-from recon.service.auth import CODE_TTL_S, Auth, PairingLockedError
+from recon.service.auth import CODE_TTL_S, LOGIN_ROUTE, Auth, PairingLockedError
 from recon.service.browse import Places
 from recon.service.events import EventBus
 from recon.service.fullpass import (
@@ -124,7 +129,7 @@ from recon.service.importing import (
     walk_photographs,
 )
 from recon.service.moving import Host, Moves, Quiet
-from recon.service.network import plan_addresses
+from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.notices import Notices, watch_nodes
 from recon.service.pairing import build_pair_url, qr_svg
 from recon.service.preview_api import (
@@ -216,11 +221,27 @@ def _say_was_on(project: Project, found: dict) -> None:
             entry["was_on"] = was_on
 
 
+def _damaged_row(fault: DamagedProjectError) -> dict:
+    """A project that cannot be opened, as a row of the list."""
+    return {
+        "id": fault.id,
+        "name": fault.name,
+        "created_at": "",
+        "photo_count": 0,
+        "rejected": 0,
+        "latest_photo": None,
+        "tags": [],
+        "archived": False,
+        "thumbnail": None,
+        "damaged": {"reason": fault.reason, "path": str(fault.path)},
+    }
+
+
 class UploadRoomError(HTTPException):
     """A sender's staged files do not all fit: which of its unfinished uploads hold the room."""
 
-    def __init__(self, held: list[dict], sender: str) -> None:
-        detail = "the Studio's disk is too full for this upload"
+    def __init__(self, held: list[dict], sender: str, what: str = "upload") -> None:
+        detail = f"the Studio's disk is too full for this {what}"
         total = sum(u["bytes"] for u in held)
         if held:
             many = "1 unfinished upload" if len(held) == 1 else f"{len(held)} unfinished uploads"
@@ -661,6 +682,23 @@ def _staged_name(number: int, name: str) -> str:
         return f"{number:06d}{Path(name).suffix.lower()}"
 
 
+# How many of an export's missing files its answer names.
+MISSING_NAMED = 5
+
+
+def _write_model(
+    data: bytes, cloud: Path | None, name: str, mm_per_unit: float | None, out: Path
+) -> None:
+    """The model's zip at `out`, with the dense points added where they were asked for."""
+    if cloud is None:
+        atomic_write(out, data)
+        return
+    part = out.with_name(f"{out.name}.part")
+    part.write_bytes(data)
+    model_export_mod.add_cloud(part, cloud, name, mm_per_unit)
+    part.replace(out)
+
+
 def _check_print(fill: str, size_mm: float, wall_mm: float) -> None:
     if fill not in ("shell", "down", "enclosed") or not 10 <= size_mm <= 2000:
         raise HTTPException(422, "fill: shell, down or enclosed; size_mm from 10 to 2000")
@@ -690,7 +728,7 @@ def _mm_per_unit(project: Project, rec: str, ratio: int) -> float:
 
 
 def _check_one_frame(rec: Path, source: str, with_cloud: bool) -> None:
-    """409 when what is asked at true size was not built in the frame the size is known in."""
+    """409 when what is asked at scale 1:N was not built in the frame the size is known in."""
     sheet = products_mod.document(rec / "datasheet.json")
     if (sheet.get("mesh") or {}).get("unit") != "m":
         return  # the size is the person's own, measured on what they see
@@ -699,7 +737,7 @@ def _check_one_frame(rec: Path, source: str, with_cloud: bool) -> None:
         if entry.get("kind") in kinds and entry.get("unit") == "model units":
             name = "point cloud" if entry["kind"] == "points" else "dense mesh"
             why = f"the {name} was not built in the mesh's frame: its size is unknown"
-            raise HTTPException(409, f"{why}, so it cannot be exported at true size")
+            raise HTTPException(409, f"{why}, so it cannot be exported at a scale of 1:N")
 
 
 def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
@@ -783,9 +821,12 @@ def _from_workflow(
         if resolved[step]["on"]:
             params |= {k: v for k, v in resolved[step]["settings"].items() if v is not None}
     # Only when it says something: a server from before the setting refuses a parameter.
-    sift = resolved["sfm"]["settings"]["sift"]
-    if sift != "standard" and (resolved["dense"]["on"] or resolved["splat"]["on"]):
-        params["sift"] = sift
+    camera = resolved["sfm"]["settings"]
+    if resolved["dense"]["on"] or resolved["splat"]["on"]:
+        said = {"port": camera["port"], "lens": camera["lens"]}
+        if camera["sift"] != "standard":
+            said["sift"] = camera["sift"]
+        params |= {key: value for key, value in said.items() if value not in (None, "auto")}
     return products, params | ({"targets": targets} if targets else {}), resolved
 
 
@@ -798,7 +839,10 @@ def _num(d: dict, key: str) -> float:
 
 def _image_size(data: bytes) -> tuple[int, int] | None:
     try:
-        with Image.open(io.BytesIO(data)) as im:
+        if limits.is_heif(data):
+            width, height = decode.header_of(data)["size"]
+            return width, height
+        with Image.open(io.BytesIO(data), formats=limits.IN_PROCESS_FORMATS) as im:
             return im.size
     except Exception:  # an unreadable image is reported by the caller
         return None
@@ -1151,6 +1195,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     agent_dist: Path | None = None,
     home: Path | None = None,
     move_checkpoint: Callable[[str, str], None] | None = None,
+    login_links: bool = False,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
@@ -1189,6 +1234,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
     notices = Notices(catalogs.home, clock)
+    servers.entries(catalogs.home)  # a list that cannot be read is moved aside now
+    home_files.check(catalogs.home, notices)
     # By project folder, not id: two catalogs may hold copies of one project.
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
@@ -1196,6 +1243,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     switch_lock = threading.RLock()
     # The catalogs this Studio imports into, and whether it is shutting down.
     locks = pending.Locks()
+    # Apart from the imports' lock, and let go when no run is open: capture is over then.
+    writers = pending.Locks(pending.CAPTURE)
     closing = threading.Event()
     # The threads importing now; `killed` is a test's stand-in for a process that is gone.
     imports: list[threading.Thread] = []
@@ -1233,6 +1282,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             thread.join(max(deadline - time.monotonic(), 0))
         if not importing_still():
             locks.release()
+        writers.release()
 
     def start_import(name: str, args: tuple) -> None:
         thread = threading.Thread(target=_import_thread, args=args, name=name, daemon=True)
@@ -1243,6 +1293,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
     app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
+    tickets, exports = downloads.Tickets(), downloads.Exports()
     # Added last, so it is first: nothing is read of a request it refuses.
     app.add_middleware(
         Gate,
@@ -1252,7 +1303,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         quiet=quiet,
         unfinished=moves.unfinished_in,
         answers_for=lambda params: answers_for(params),
+        also_public=frozenset([LOGIN_ROUTE] if login_links else []),
     )
+    app.add_middleware(downloads.TicketGate, tickets=tickets)  # outside the gate
 
     @app.exception_handler(RequestValidationError)
     async def unreadable(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -1262,6 +1315,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     async def unsafe_name(_: Request, exc: UnsafeNameError) -> JSONResponse:
         log.warning("refused a name or a stored path: %s", exc)
         return JSONResponse({"detail": "no such file in the project"}, 404)
+
+    def cannot_read(request: Request, detail: str) -> JSONResponse:
+        # A phone tries a 503 again; what a 4xx refuses it drops.
+        sends = request.method == "POST" and ("/runs" in request.url.path
+                                              or "/uploads" in request.url.path)  # fmt: skip
+        headers = {"Retry-After": "60"} if sends else None
+        return JSONResponse({"detail": detail}, 503 if sends else 409, headers)
+
+    @app.exception_handler(DamagedProjectError)
+    async def damaged_project(request: Request, exc: DamagedProjectError) -> JSONResponse:
+        return cannot_read(request, str(exc))
+
+    @app.exception_handler(sqlite3.DatabaseError)
+    async def database_fault(request: Request, exc: sqlite3.DatabaseError) -> JSONResponse:
+        log.error("%s %s: %s", request.method, request.url.path, exc)
+        if "disk is full" in str(exc):
+            return JSONResponse({"detail": "the Studio's disk is full"}, 507)
+        return cannot_read(request, f"a catalog cannot be read or written: {exc}")
 
     @app.exception_handler(UploadRoomError)
     async def no_room(_: Request, exc: UploadRoomError) -> JSONResponse:
@@ -1300,7 +1371,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app.state.drain = drain
     # What the system does to a killed Studio, for the tests that leave one frozen.
-    app.state.die = lambda: (killed.set(), closing.set(), locks.release())
+    app.state.die = lambda: (killed.set(), closing.set(), locks.release(), writers.release())
     app.state.runtime = runtime
     app.state.runtimes = runtimes
     app.state.bus = bus
@@ -1346,6 +1417,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def project_of(project_id: str) -> Project:
         try:
             return store.get(project_id)
+        except DamagedProjectError:
+            raise  # there, and it cannot be opened: not "no such project"
         except ProjectError as exc:
             require_folder()
             raise HTTPException(404, str(exc)) from exc
@@ -1369,9 +1442,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     api = APIRouter(prefix="/api/v1")
     protected = APIRouter(dependencies=[Depends(require_auth)])
 
+    def agreed() -> dict:
+        """What a phone app reads to know whether it and this Studio understand each other."""
+        return {"api": gate_mod.PHONE_API, "min_app_api": gate_mod.MIN_APP_API}
+
     @api.get("/health")
     def health() -> dict:
-        return {"ok": True, "version": __version__}
+        return {"ok": True, "version": __version__} | agreed()
 
     def pairing_answer(request: Request, code: str) -> dict:
         used_port = port or request.url.port or 80
@@ -1408,10 +1485,27 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no such paired phone")
         return {"removed": pairing_id}
 
+    class LoginBody(BaseModel):
+        code: str
+
+    def browser_login(body: LoginBody, request: Request) -> dict:
+        """The one-time code of a login link for the Studio's token. From another computer only
+        where the Studio was started for the network."""
+        client = request.client.host if request.client else ""
+        if is_loopback_host(bind_host) and not is_loopback_host(client):
+            raise HTTPException(403, "sign in from the Studio's own computer")
+        if not launch_token or not login.redeem(catalogs.home, body.code):
+            raise HTTPException(403, "this link has been used or has expired: make a new one")
+        return {"token": launch_token}
+
+    if login_links:
+        api.post("/login")(browser_login)
+
     @api.post("/pair")
-    def pair(body: PairBody):
+    def pair(body: PairBody, request: Request):
         try:
-            token = auth.pair(body.code, body.client_name)
+            source = request.client.host if request.client else ""
+            token = auth.pair(body.code, body.client_name, source)
         except PairingLockedError:
             return JSONResponse({"detail": "too many wrong codes; wait a minute"}, 429)
         if token is None:
@@ -1422,11 +1516,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "fingerprint": fingerprint,
             "scheme": scheme,
             "catalog": open_catalog_id(),
-        }
+        } | agreed()
 
     @protected.get("/projects")
-    def list_projects() -> list[dict]:
-        return [_described(workflows, p.summary()) for p in store.list()]
+    def list_projects(request: Request) -> list[dict]:
+        projects, damaged = store.survey()
+        rows = []
+        for project in projects:
+            try:
+                rows.append(_described(workflows, project.summary()))
+            except sqlite3.DatabaseError as exc:  # damaged since it was opened
+                log.warning("%s cannot be read: %s", project.path, exc)
+                why = "its catalog cannot be read: restore its folder from a backup"
+                damaged.append(DamagedProjectError(why, project.path, project.name, project.id))
+        if phone_of(request):  # the app reads every row as a project it can capture into
+            return rows
+        return rows + [_damaged_row(fault) for fault in damaged]
 
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
@@ -1536,13 +1641,6 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no picture yet")
         return FileResponse(project.thumbnail_path, media_type="image/jpeg")
 
-    def _export_file(project: Project, name: str) -> Path:
-        shared = project.catalog_layout
-        shared.require("caches", write=True)
-        out = shared.where(f".exports/{name}")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        return out
-
     # The model for other tools and for a printer (recon.export): a zip of the asked formats.
     model_files = {
         "mesh_textured": "mesh_textured.glb",
@@ -1561,7 +1659,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         base: bool = True,
         bed_mm: str | None = None,
         scale_ratio: int | None = Query(None, ge=1, le=10_000),
-    ) -> FileResponse:
+        prepare: bool = False,
+    ) -> Response:
         project = project_of(project_id)
         rec = project.latest_reconstruction("full", status="done")
         if rec is None:
@@ -1611,28 +1710,57 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         refused = (report.get("print") or {}).get("error")
         if refused and not any(f in (*model_export_mod.PLAIN, "points") for f in asked):
             raise HTTPException(422, f"no print file was made: {refused}")
-        out = _export_file(project, f"{project.path.name}-model.zip")
-        if cloud is None:
-            atomic_write(out, data)
-        else:
-            part = out.with_name(f"{out.name}.part")
-            part.write_bytes(data)
-            model_export_mod.add_cloud(part, cloud, project.path.name, mm_per_unit)
-            part.replace(out)
+        write = partial(_write_model, data, cloud, project.path.name, mm_per_unit)
+        out = exports.make(project.path.parent, write)
         project.log(f"exported the model ({', '.join(asked)}): {json.dumps(report.get('print'))}")
-        return FileResponse(
-            out,
-            media_type="application/zip",
-            filename=out.name,
-            headers={"X-Recce-Export": json.dumps(report)},
-        )
+        return exports.model(out, project, report, prepare)
+
+    @protected.get("/projects/{project_id}/model-export/{key}")
+    def model_export_file(project_id: str, key: str) -> FileResponse:
+        found = exports.fetch(key, project_of(project_id).id)
+        if found is None:
+            raise HTTPException(404, "that export is no longer here: make it again")
+        return found
+
+    class DownloadBody(BaseModel):
+        path: str
+
+    @protected.post("/downloads")
+    def download_ticket(body: DownloadBody, request: Request) -> dict:
+        """An address the browser can fetch by itself, once, in place of the token."""
+        address = tickets.issue(body.path, request.headers["authorization"])
+        if address is None:
+            raise HTTPException(422, "path: not something that is downloaded this way")
+        return {"url": address}
 
     @protected.get("/projects/{project_id}/export", dependencies=owner)
-    def project_export(project_id: str, results: bool = True) -> FileResponse:
+    def project_export(project_id: str, results: bool = True, prepare: bool = False) -> Response:
         project = project_of(project_id)
-        out = _export_file(project, f"{project.path.name}.recce.zip")
-        ProjectStore(project.path.parent).export(project.id, out, results=results)
-        return FileResponse(out, media_type="application/zip", filename=out.name)
+        out, lost = exports.new(project.path.parent), []
+        try:
+            store_ = ProjectStore(project.path.parent)
+            store_.export(project.id, out, results=results, missing=lost)
+        except ProjectError as exc:
+            exports.drop(out)
+            raise HTTPException(409, str(exc)) from exc
+        except BaseException:
+            exports.drop(out)
+            raise
+        name, headers = f"{project.path.name}.recce.zip", {"X-Recce-Missing": str(len(lost))}
+        if not prepare:
+            return exports.send(out, name, headers=headers)
+        # The browser is told what is missing before it saves the file.
+        key = exports.prepare(out, name, project.id, headers)
+        files = [entry["file"] for entry in lost[:MISSING_NAMED]]
+        path = f"/projects/{project.id}/export/{key}"
+        return JSONResponse({"missing": len(lost), "files": files, "download": path})
+
+    @protected.get("/projects/{project_id}/export/{key}", dependencies=owner)
+    def project_export_file(project_id: str, key: str) -> FileResponse:
+        found = exports.fetch(key, project_of(project_id).id)
+        if found is None:
+            raise HTTPException(404, "that export is no longer here: make it again")
+        return found
 
     @protected.post("/projects/import-archive", dependencies=owner)
     def project_import(file: UploadFile = File(...)) -> dict:  # noqa: B008
@@ -1679,6 +1807,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def create_run(project_id: str, body: RunBody, request: Request) -> dict:
         # A run made while the catalog changes would be missed by the switch's list of open runs.
         with switch_lock:
+            hold_writing(project_of(project_id).path.parent)
             made = start_run(project_id, body)
             if phone := phone_of(request):
                 with project_of(project_id).db() as conn:
@@ -1711,27 +1840,56 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         runtime(project).submit_start(run_id, header)
         return {"run_id": run_id, "catalog": open_catalog_id()}
 
+    def _room_for(
+        project: Project, run_id: str, size: int, request: Request
+    ) -> Callable[[], UploadRoomError]:
+        """Refuses a capture's file that would leave the disk under the reserve: the catalog's
+        database is on it. What is answered when it fills all the same."""
+        token = str(bearer(request))
+
+        def full() -> UploadRoomError:
+            sender = hashlib.sha256(token.encode()).hexdigest()
+            return holding(sender, Path(), auth.is_launch(token), "photograph")
+
+        for folder in (project.path, project.originals_dir(run_id)):
+            while not folder.is_dir():
+                folder = folder.parent
+            if shutil.disk_usage(folder).free - size < limits.FREE_RESERVE_BYTES:
+                raise full()
+        return full
+
     @protected.post("/projects/{project_id}/runs/{run_id}/photos", status_code=202)
     def upload_photo(
         project_id: str,
         run_id: str,
+        request: Request,
         image: UploadFile = File(...),  # noqa: B008
         meta: str = Form(...),
         depth: UploadFile | None = File(None),  # noqa: B008
         confidence: UploadFile | None = File(None),  # noqa: B008
     ) -> dict:
         project = capture_project(project_id, run_id)
+        hold_writing(project.path.parent)
         run = run_of(project, run_id)
         if run["ended_at"]:
             raise HTTPException(409, "the run has ended")
         parts = read_parts(image=image, depth=depth, confidence=confidence)
         hashes = {role: hashlib.sha256(data).hexdigest() for role, data in parts.items()}
+        full = _room_for(project, run_id, sum(len(data) for data in parts.values()), request)
         rt = runtime(project)
         try:
             said = parse_meta(meta)
             statuses = integrity.check_declared(said, parts, hashes)
             up = parse_upload(said, parts, hashes["image"], run["pose_convention"])
             photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+            raise full() from exc
+        except sqlite3.OperationalError as exc:
+            if "disk is full" not in str(exc):
+                raise
+            raise full() from exc
         except HTTPException as exc:
             if 400 <= exc.status_code < 500:
                 suffix = sniff_format(parts["image"])
@@ -1768,12 +1926,46 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         rt.drop_run(run_id)
         return answer
 
+    def hold_writing(catalog: Path) -> None:
+        """One instance writes a catalog's captures at a time: two would give one index twice."""
+        if not writers.hold(catalog):
+            raise HTTPException(
+                503,
+                "another Studio is capturing into this catalog: end its run first",
+                headers={"Retry-After": "30"},
+            )
+
+    def let_writing_go(catalog: Path) -> None:
+        if not any(p.open_runs() for p in ProjectStore(catalog, create=False).list()):
+            writers.release(catalog)
+
+    def _may_end(run: dict, phone: str | None) -> None:
+        """A run with no maker on record, one from before that was kept, is any phone's to end."""
+        maker = str(run["notes"] or "")
+        if (
+            phone
+            and maker.startswith(empty_runs.made_by(""))
+            and maker != empty_runs.made_by(phone)
+        ):
+            why = "this phone did not start the run: only the Studio or its phone ends it"
+            raise HTTPException(409, why)
+
     @protected.post("/projects/{project_id}/runs/{run_id}/end")
-    def end_run(project_id: str, run_id: str, body: EndBody | None = None) -> dict:
+    def end_run(
+        project_id: str, run_id: str, request: Request, body: EndBody | None = None
+    ) -> dict:
         project = capture_project(project_id, run_id)
+        hold_writing(project.path.parent)
+        try:
+            return ending(project, run_id, request, body)
+        finally:
+            let_writing_go(project.path.parent)
+
+    def ending(project: Project, run_id: str, request: Request, body: EndBody | None) -> dict:
         if empty_runs.was_removed(project, run_id):
             return {"ok": True, "removed": True}
         run = run_of(project, run_id)
+        _may_end(run, phone_of(request))
         if run["ended_at"]:
             return {"ok": True, "inventory": integrity.ended_inventory(project, run_id)}
         body = body or EndBody()
@@ -2799,14 +2991,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 continue
         return [u for u in found if u["folder"] != but]
 
-    def holding(owner_of: str, but: Path, studios: bool) -> UploadRoomError:
+    def holding(owner_of: str, but: Path, studios: bool, what: str = "upload") -> UploadRoomError:
         held = [
             {k: v for k, v in u.items() if k != "folder"}
             | {"at": datetime.fromtimestamp(u["at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
             for u in unfinished_of(owner_of, but)
             if u["bytes"]
         ]
-        return UploadRoomError(held, "browser" if studios else "phone")
+        return UploadRoomError(held, "browser" if studios else "phone", what)
 
     def reserve(entry: dict, size: int) -> int:
         """Room for one more file of an upload, and its number there."""
@@ -3469,8 +3661,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """What to change in the next capture (recon.advice), for the Studio and the phone."""
         if kind is not None and kind not in advice_mod.KINDS:
             raise HTTPException(422, f"kind must be one of {list(advice_mod.KINDS)}")
-        rt = runtime(project_of(project_id))
-        return advice_mod.advise(rt.snapshot(), rt.gaps(), kind)
+        return runtime(project_of(project_id)).advice(kind)
 
     @protected.get("/projects/{project_id}/datasheet")
     def datasheet(project_id: str) -> dict:
@@ -3597,7 +3788,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             project.update_job(job_id, state, progress, result, error, new_stages)
             rt.publish(
                 "job_status",
-                {"job_id": job_id, "state": state, "progress": progress, "stages": stages},
+                {"job_id": job_id, "state": state, "progress": progress, "stages": stages}
+                | ({"error": error} if error else {}),
             )
 
         client = None
@@ -3808,7 +4000,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/projects/{project_id}/jobs")
     def jobs(project_id: str) -> list[dict]:
-        return [with_label(j) for j in project_of(project_id).jobs()]
+        project = project_of(project_id)
+        return [
+            with_label(j) | {"on_server": bool(project.server_job(j["job_id"]))}
+            for j in project.jobs()
+        ]
+
+    @protected.delete("/projects/{project_id}/jobs/{job_id}/server", dependencies=owner)
+    def delete_server_job(project_id: str, job_id: str) -> dict:
+        """What a finished job left on its server is deleted there; the project keeps the job
+        and what came home of it."""
+        project = project_of(project_id)
+        try:
+            job = project.job(job_id)
+        except ProjectError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"freed_bytes": _forget_remote(project, job)}
 
     @protected.get("/projects/{project_id}/jobs/{job_id}")
     def job(project_id: str, job_id: str) -> dict:
@@ -3834,6 +4041,33 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             except ServerError as exc:
                 raise HTTPException(502, str(exc)) from exc
         return {"job_id": job_id, "state": state}
+
+    def _forget_remote(project: Project, job: dict) -> int:
+        if job["state"] in ("queued", "running"):
+            raise HTTPException(409, "the job is still running: cancel it first")
+        remote = project.server_job(job["job_id"])
+        if not remote:
+            raise HTTPException(409, "nothing of this job is on a server any more")
+        link = servers.find(catalogs.home, job["server"])
+        if link is None:
+            raise HTTPException(
+                409, f"the job ran on {job['server']}, which is not linked: link it in Settings"
+            )
+        try:
+            with client_factory(link["server"], link["token"]) as client:
+                resp = client.delete(f"jobs/{remote}")
+            # The server's own "no such job" means it is gone already. Any other 404 is a server
+            # without the route, and everything of the job is still there.
+            gone = resp.status_code == 404 and _detail(resp) == "no such job"
+            if resp.status_code != 200 and not gone:
+                said = _detail(resp) or f"HTTP {resp.status_code}"
+                raise HTTPException(502, f"the server did not delete the job: {said}")
+            freed = resp.json().get("freed_bytes", 0) if resp.status_code == 200 else 0
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            raise HTTPException(502, f"the server did not delete the job: {exc}") from exc
+        project.set_server_job(job["job_id"], None)
+        project.log(f"deleted job {job['job_id']} from the server")
+        return freed if isinstance(freed, int) else 0
 
     def share_link(server: str | None) -> dict | None:
         """The link to the server a share records; a share from before that is the default's."""
@@ -3865,6 +4099,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 client.close()
         for x in shares:
             x["views"] = views.get(x["share_id"]) if used[x["share_id"]] else None
+            # Who can follow the link, judged from its address as the server judges its own.
+            x["reach_words"] = addresses.WORDS[addresses.reach(x["url"])]
         return shares
 
     @protected.delete("/projects/{project_id}/shares/{share_id}", dependencies=owner)
@@ -3956,7 +4192,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         share_id = answer.get("share_id") or new_id("shr")
         project.add_share(share_id, url, body.kind, rec.name, server[0], answer.get("expires_at"))
         project.log(f"published a share of {rec.name}")
-        return {"url": url, "share_id": answer.get("share_id")}
+        # Who can open it, as the server judges its own address; an older server says nothing.
+        said = {k: answer[k] for k in ("reach", "reach_words") if isinstance(answer.get(k), str)}
+        return {"url": url, "share_id": answer.get("share_id"), **said}
 
     @api.get(
         "/projects/{project_id}/thumbs/{run_id}/{photo_id}", dependencies=[Depends(require_auth)]
@@ -4105,6 +4343,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if catalog_id != catalogs.open_id:  # remove() refuses the open one itself
                 check_idle(folder, delete_files)
             locks.release(folder)
+            writers.release(folder)
             gone = catalogs.remove(catalog_id, delete_files, confirm)
             if stuck:  # after every refusal: a catalog that stays keeps its move
                 moves.forget(catalog_id)
@@ -4217,6 +4456,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def move_stop(folder: Path, move_id: str) -> None:
         """Closes what holds files of a catalog open: its previews and its idle uploads."""
         locks.release(folder)
+        writers.release(folder)
         for path, thread in list(closing_now):
             if inside(folder, path):
                 thread.join()

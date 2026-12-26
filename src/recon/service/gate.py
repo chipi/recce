@@ -16,9 +16,15 @@ from starlette.routing import compile_path
 
 from recon import limits
 from recon.project import layout
+from recon.service import redact
 from recon.service.auth import ROUTES, Auth
 from recon.service.moving import Quiet
 
+# What the phone and the Studio agree on. PHONE_API goes up when an answer a phone reads changes
+# shape; an app that names one below MIN_APP_API is told to update.
+PHONE_API = 1
+MIN_APP_API = 1
+_APP_API = b"x-recce-app-api"
 _API = "/api/"
 _PROJECTS = "/api/v1/projects"
 _PROJECT = _PROJECTS + "/{project_id}"
@@ -54,6 +60,44 @@ class _TooLarge(HTTPException):
         super().__init__(413, "the request body is too large", headers={"Connection": "close"})
 
 
+def _without_paths(send):
+    """What a phone is answered, this machine's paths left out (`recon.service.redact`)."""
+    held: dict = {}
+
+    async def sent(message):
+        if message["type"] == "http.response.start":
+            headers = dict(message["headers"])
+            kind = headers.get(b"content-type", b"").split(b";")[0]
+            if kind == b"application/json":
+                held.update(start=message, body=bytearray())
+                return
+            held["events"] = kind == b"text/event-stream"
+        elif message["type"] == "http.response.body":
+            if "start" in held:
+                held["body"] += message.get("body", b"")
+                if message.get("more_body"):
+                    return
+                body = redact.body(bytes(held["body"]))
+                start = held.pop("start")
+                headers = [(k, v) for k, v in start["headers"] if k.lower() != b"content-length"]
+                headers.append((b"content-length", str(len(body)).encode()))
+                await send({**start, "headers": headers})
+                await send({"type": "http.response.body", "body": body})
+                return
+            if held.get("events") and message.get("body"):
+                message = {**message, "body": redact.event(message["body"])}
+        await send(message)
+
+    return sent
+
+
+def _too_old(route: tuple, app_api: bytes) -> tuple | None:
+    """A phone's route, asked by an app older than this Studio serves."""
+    if ROUTES.get(route) == "phone" and app_api.isdigit() and int(app_api) < MIN_APP_API:
+        return 426, "this app is too old for this Studio: update the app", {}
+    return None
+
+
 class Gate:
     def __init__(
         self,
@@ -64,7 +108,9 @@ class Gate:
         quiet: Quiet,
         unfinished: Callable[[Path], tuple[str, str] | None],
         answers_for: Callable[[dict[str, str]], Path | None],
+        also_public: frozenset[tuple[str, str]] = frozenset(),
     ) -> None:
+        self.also_public = also_public
         self.app, self.api, self.auth, self.catalog_root = app, api, auth, catalog_root
         self.quiet, self.unfinished, self.answers_for = quiet, unfinished, answers_for
 
@@ -80,6 +126,8 @@ class Gate:
 
     def _refusal(self, method: str, path: str, template: str | None, token: str | None):
         caller = None if template is None else ROUTES.get((method, template), "owner")
+        if (method, template) in self.also_public:
+            caller = "public"
         if caller == "public" or (caller is None and not path.startswith(_API)):
             return None
         if not self.auth.known(token):
@@ -137,6 +185,8 @@ class Gate:
         except layout.LocationError as exc:
             cap, unavailable = limits.JSON_BODY_BYTES, (503, str(exc), {})
         refusal = self._refusal(method, path, template, token) or unavailable
+        phone = token is not None and not self.auth.is_launch(token)
+        refusal = refusal or _too_old((method, template), headers.get(_APP_API, b"").strip())
         declared = headers.get(b"content-length", b"")
         if refusal is None and declared.isdigit() and int(declared) > cap:
             refusal = 413, "the request body is too large", {}
@@ -144,6 +194,8 @@ class Gate:
             status, detail, extra = refusal
             answer = JSONResponse({"detail": detail}, status, {**extra, "Connection": "close"})
             return await answer(scope, receive, send)
+        if phone:
+            send = _without_paths(send)
         read = 0
 
         async def counted():

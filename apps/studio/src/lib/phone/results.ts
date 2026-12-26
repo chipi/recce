@@ -91,8 +91,19 @@ export const refusedWords = (reason: string) => `The light copy could not be mad
 /** The phone's pages have none of the Studio's bars, keys or commands. */
 export const isBare = (path: string) => path.startsWith('/phone/');
 
+/** What the pass says it does not know, as the datasheet words it. */
+export function limitsOf(sheet: object | null): string[] {
+  const said = (sheet as { limits?: unknown } | null)?.limits;
+  const limits = Array.isArray(said) ? said : [];
+  return limits.filter((l): l is string => typeof l === 'string' && !!l);
+}
+
+export const limitsWords = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'} this model does not know`;
+
 export function sizeWords(state: string | undefined, checked = false) {
-  if (checked || state === 'scaled-by-markers' || state === 'metric-checked') return 'size checked';
+  // Markers are trusted to have been printed at 100% and to lie flat: nothing checked that.
+  if (state === 'scaled-by-markers') return 'sized from markers';
+  if (checked || state === 'metric-checked') return 'size checked';
   if (state === 'from-reference') return 'size from a given distance';
   if (state === 'metric-from-priors') return "size from the phone's positions";
   return 'size unknown';

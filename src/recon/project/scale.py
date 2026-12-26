@@ -110,11 +110,12 @@ _OWN = {
     "from-markers": "the printed markers",
 }
 _OWN_STATEMENT = {
-    "metric": "True size, in metres, from exact poses.",
+    "metric": "In metres, from exact poses.",
     "metric-from-priors": (
         "Metres from the device's own pose estimates; not checked against a reference."
     ),
-    "from-markers": "True size, from the printed markers in the scene.",
+    "from-markers": "Sized from the printed markers in the scene, assuming they were printed at"
+    " 100% and lie flat.",
 }
 
 

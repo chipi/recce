@@ -47,6 +47,8 @@ struct CaptureView: View {
     @State private var footprint: [CGPoint] = []
     @StateObject private var markers = GapMarkers()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("safetyLineSeen") private var safetySeen = false
     @AppStorage("floorMap") private var mapOn = false
     @AppStorage("floorMapLarge") private var mapLarge = false
     @AppStorage("floorMapHeadingUp") private var headingUp = true
@@ -69,11 +71,14 @@ struct CaptureView: View {
                 Color.black.ignoresSafeArea()
                 Text("ARKit world tracking is not available on this device.").foregroundStyle(.white).padding()
             }
+            if capture.access == .refused {
+                cameraRefused
+            }
             if recording {
                 RoundedRectangle(cornerRadius: 44).stroke(Color(red: 1, green: 0.27, blue: 0.23), lineWidth: 3)
                     .ignoresSafeArea().allowsHitTesting(false)
             }
-            if !capture.supported {
+            if !capture.supported || capture.relocalisation.looking {
             } else {
                 if !app.guided {
                     UnseenArrow(veil: capture.veil, holder: holder).ignoresSafeArea()
@@ -87,6 +92,7 @@ struct CaptureView: View {
                 VStack(spacing: 10) {
                     topBar.dynamicTypeSize(...Self.largestControlType)
                     hintLine
+                    statusLines
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("capture")).maxY } action: { stripBottom = $0 }
                 Spacer()
@@ -95,12 +101,15 @@ struct CaptureView: View {
             }
             .padding(.horizontal, 12)
             .foregroundStyle(.white)
-            if mapOn { floorMap }
+            if mapOn, !capture.relocalisation.looking { floorMap }
             if showDebug { debugPanel }
         }
         .coordinateSpace(name: "capture")
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: scenePhase) { _, phase in if phase == .active { capture.start() } }
         .onAppear {
+            Awake.shared.set("capture", true)
+            AppDelegate.lockPortrait(true)
             capture.bind(app)
             capture.start()
             showKey(for: 8)
@@ -109,7 +118,11 @@ struct CaptureView: View {
             debugArguments()
             #endif
         }
-        .onDisappear { capture.pause() }
+        .onDisappear {
+            Awake.shared.set("capture", false)
+            AppDelegate.lockPortrait(false)
+            capture.pause()
+        }
         .onChange(of: live.newlyHeld) { _, _ in capture.heldByStudio(live.takeHeld()) }
         .onChange(of: live.gaps) { _, gaps in guide.update(gaps) }
         // Read again when the run is made, the gaps change, or ten more photographs are in.
@@ -134,12 +147,58 @@ struct CaptureView: View {
 
     // MARK: Parts
 
+    private var cameraRefused: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera.fill").font(.largeTitle).foregroundStyle(Ink.warn)
+            Text(CameraAccess.refusedWords).multilineTextAlignment(.center)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            } label: { PrimaryLabel(title: "Open Settings", icon: "gear") }
+        }
+        .foregroundStyle(.white)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Ink.bg)
+    }
+
+    /// What is wrong, in one line each: the room being looked for, the phone's heat, the last failure.
+    @ViewBuilder private var statusLines: some View {
+        if capture.relocalisation.looking {
+            status("Hold the phone toward where you were: finding the room again.")
+        }
+        if let hot = capture.heat.words { status(hot) }
+        if let line = StatusLine.of(captureError: capture.lastError, queueError: queue.lastError,
+                                    pairingLost: queue.pairingLost, freeBytes: capture.freeBytes,
+                                    waiting: queue.waiting + queue.waitingElsewhere) {
+            status(line.text)
+            if line.pairAgain {
+                Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }
+            }
+        }
+        if let message = app.message { status(message) }
+        if app.saving { status("Saving the last photograph…") }
+        if !safetySeen {
+            Button { safetySeen = true } label: { status(CaptureLegend.safety + " Tap to dismiss.") }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func status(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warn)
+            Text(text).font(.footnote.weight(.semibold))
+            Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
     private static let largestControlType = DynamicTypeSize.large
 
-    /// Where to stand for a gap and what to face from there: the Studio's viewpoint, else toward the
-    /// photograph that saw it.
+    /// Where to stand for a gap and what to face from there; nil when no place is known to be safe.
     private func stand(_ gap: GapItem, in view: ARSCNView, at now: TimeInterval) -> (place: SIMD3<Float>, aim: SIMD3<Float>)? {
-        guard let centre = gap.centre else { return nil }
         let floor = preview?.floorZ.map(Float.init)
         let index = markers.viewpoint(of: gap, now: now) { i in
             guard let spot = GapGeometry.stand(at: gap.viewpoints[i], floor: floor),
@@ -152,11 +211,17 @@ struct CaptureView: View {
                     !markers.holds(hit.node) && simd_distance(SIMD3<Float>(hit.worldCoordinates), eye) < reach - max(0.3, gap.radius)
                 }
         }
-        if let index, let spot = GapGeometry.stand(at: gap.viewpoints[index], floor: floor) { return spot }
-        guard let preview, let seer = GapGeometry.camera(for: gap, among: preview.cameras),
-              let at = seer.centre, let from = GapItem.arkit(fromStudio: [at.x, at.y, at.z]),
-              let place = GapGeometry.stand(gap: centre, seenFrom: from, floor: floor) else { return nil }
-        return (place, centre)
+        var seenFrom: SIMD3<Float>?
+        var planes: [FloorPlane] = []
+        if !gap.sendsViewpoints {
+            if let preview, let seer = GapGeometry.camera(for: gap, among: preview.cameras), let at = seer.centre {
+                seenFrom = GapItem.arkit(fromStudio: [at.x, at.y, at.z])
+            }
+            planes = view.session.currentFrame?.anchors.compactMap { ($0 as? ARPlaneAnchor).flatMap(FloorPlane.init) } ?? []
+        }
+        return StandingPlace.of(gap: gap, viewpoint: index, floor: floor, seenFrom: seenFrom,
+                                phoneY: view.session.currentFrame?.camera.transform.columns.3.y ?? 0,
+                                planes: planes, scanned: { capture.veil.hasMesh(at: $0) })
     }
 
     /// Ten times a second: the labels' distances, the ring's fill and the path to it. The objects themselves
@@ -165,10 +230,16 @@ struct CaptureView: View {
         while !Task.isCancelled {
             if let view = holder.view, let frame = view.session.currentFrame {
                 if markers.root.parent == nil { view.scene.rootNode.addChildNode(markers.root) }
-                let target = guide.target.flatMap { app.isInRoom($0) ? $0 : nil }
+                let target = capture.relocalisation.looking ? nil : guide.target.flatMap { app.isInRoom($0) ? $0 : nil }
                 let spot = target.flatMap { stand($0, in: view, at: frame.timestamp) }
+                let phone = frame.camera.transform.columns.3
+                let planes = frame.anchors.compactMap { ($0 as? ARPlaneAnchor).flatMap(FloorPlane.init) }
+                let pathClear = spot.map { spot in
+                    FloorPath.clear(from: SIMD2(phone.x, phone.z), to: spot.place, phoneY: phone.y,
+                                    floors: { FloorPath.heights(at: $0, planes: planes) })
+                } ?? false
                 markers.update(gap: target, closed: guide.closed, place: spot?.place, aim: spot?.aim,
-                               camera: frame.camera.transform, reduceMotion: reduceMotion)
+                               pathClear: pathClear, camera: frame.camera.transform, reduceMotion: reduceMotion)
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -212,8 +283,14 @@ struct CaptureView: View {
         HStack(spacing: 8) {
             closeButton
             HStack(spacing: 8) {
-                Circle().fill(!capture.supported || capture.limited ? Ink.warn : Ink.truth).frame(width: 7, height: 7)
-                Text(capture.limited ? capture.trackingText : "TRK")
+                TimelineView(.periodic(from: .now, by: 0.5)) { tick in
+                    let dot = TrackDot.of(lastFrame: capture.lastFrame, now: tick.date, limited: capture.limited)
+                    HStack(spacing: 8) {
+                        Circle().fill(dot == .good ? Ink.truth : dot == .limited ? Ink.warn : Ink.error)
+                            .frame(width: 7, height: 7)
+                        Text(dot == .noFrames ? "NO VIEW" : dot == .limited ? capture.trackingText : "TRK")
+                    }
+                }
                 divider
                 Text(capture.centreDepth.map { String(format: "%.1f m", $0) } ?? "— m")
                 divider
@@ -237,7 +314,7 @@ struct CaptureView: View {
             .glass(circle: true)
             .accessibilityLabel("What is on this screen")
         }
-        .sheet(isPresented: $legend) { CaptureLegend { showDebug = true } }
+        .sheet(isPresented: $legend) { CaptureLegend(depth: capture.hasDepth) { showDebug = true } }
     }
 
     /// One line under the top bar: "Slower", else that the run is held, else the height hint, else the
@@ -249,7 +326,7 @@ struct CaptureView: View {
         // With no gap to point at, the advice's own few words.
         let tip = app.guided || gap != nil ? nil : advice
         if capture.hint != nil || held != nil || gap != nil || tip != nil {
-            VStack(alignment: .leading, spacing: 6) {
+            Button { if let id = gap?.id ?? tip?.id { opened = opened == id ? nil : id } } label: { VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let held {
                         Text(held).font(.footnote.weight(.semibold)).foregroundStyle(Ink.warn)
@@ -283,8 +360,8 @@ struct CaptureView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
             .background(.ultraThinMaterial.opacity(0.85), in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(Rectangle())
-            .onTapGesture { if let id = gap?.id ?? tip?.id { opened = opened == id ? nil : id } }
+            .contentShape(Rectangle()) }
+            .buttonStyle(.plain)
         }
     }
 
@@ -343,7 +420,7 @@ struct CaptureView: View {
 
     /// Two short lines either side of the focus box that tilt with the phone; green within 2 degrees.
     private var level: some View {
-        let ok = abs(capture.roll) < 2
+        let ok = Level.off(roll: capture.roll) < 2
         return HStack {
             Capsule().fill(ok ? Ink.truth : .white.opacity(0.75)).frame(width: 44, height: 1.5)
             Spacer()
@@ -360,7 +437,7 @@ struct CaptureView: View {
     private var countsBar: some View {
         let held = live.status.values.filter { if case .held = $0 { true } else { false } }.count
         let confirmed = live.status.values.filter { $0 == .confirmed }.count
-        return Group {
+        return Button { showKey(for: 5) } label: { Group {
             if keyShown {
                 HStack(spacing: 12) {
                     swatch(0.55, "dark · not seen")
@@ -370,7 +447,7 @@ struct CaptureView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
             } else {
                 HStack(spacing: 12) {
-                    HStack(spacing: 6) {
+                    if capture.hasDepth { HStack(spacing: 6) {
                         ZStack {
                             Circle().stroke(.white.opacity(0.16), lineWidth: 3)
                             Circle().trim(from: 0, to: Double(capture.donePercent) / 100)
@@ -381,9 +458,13 @@ struct CaptureView: View {
                     }
                     .padding(.trailing, 12)
                     .overlay(alignment: .trailing) { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 22) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(capture.donePercent) percent of the room seen twice") }
                     Text("\(capture.taken) photos")
-                    HStack(spacing: 4) { Circle().fill(Ink.truth).frame(width: 7, height: 7); Text("\(confirmed)") }
-                    HStack(spacing: 4) { Circle().fill(Ink.warn).frame(width: 7, height: 7); Text("\(held)") }
+                    HStack(spacing: 4) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.truth); Text("\(confirmed)") }
+                        .accessibilityElement(children: .ignore).accessibilityLabel("\(confirmed) confirmed")
+                    HStack(spacing: 4) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warn); Text("\(held)") }
+                        .accessibilityElement(children: .ignore).accessibilityLabel("\(held) held")
                     if app.queue.waiting > 0 {
                         Text(Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
                             .foregroundStyle(Prefs.uploadLater ? .white.opacity(0.8) : Ink.warn)
@@ -398,9 +479,9 @@ struct CaptureView: View {
         .lineLimit(1).minimumScaleFactor(0.75)
         // Gauges over the view: they grow a little and then stay one line.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, 14).frame(height: 40).glass()
+        .padding(.horizontal, 14).frame(height: 40).glass() }
+        .buttonStyle(.plain)
         .padding(.bottom, 6)
-        .onTapGesture { showKey(for: 5) }
     }
 
     private func swatch(_ shade: Double, _ words: String) -> some View {
@@ -814,5 +895,20 @@ struct UnseenArrow: View {
             sx += x / len; sy += y / len; n += 1
         }
         return n >= 30 ? atan2(sy, sx) : nil
+    }
+}
+
+extension FloorPlane {
+    init?(_ anchor: ARPlaneAnchor) {
+        guard anchor.alignment == .horizontal else { return nil }
+        var isFloor = false, isUnclassified = false
+        switch anchor.classification {
+        case .floor: isFloor = true
+        case .none: isUnclassified = true
+        default: break
+        }
+        // The outline is given about the anchor's origin, in its own plane.
+        self.init(transform: anchor.transform, boundary: anchor.geometry.boundaryVertices,
+                  isFloor: isFloor, isUnclassified: isUnclassified)
     }
 }

@@ -3,6 +3,7 @@
   import { api, type LinkedServer } from './api.ts';
   import { actionsFor, connectionWords, roleWords } from './servers.ts';
   import Dialog from './ui/Dialog.svelte';
+  import PublicAddress from './PublicAddress.svelte';
   import Icon from './Icon.svelte';
   import CloudCheck from 'phosphor-svelte/lib/CloudCheckIcon';
   import CloudSlash from 'phosphor-svelte/lib/CloudSlashIcon';
@@ -59,6 +60,7 @@
         <p class="note">On, the server's owner can open your results from their Studio; off, their Studio has no way to them.</p>
       </div>
     {/if}
+    {#if s.role === 'owner' && s.reachable}<PublicAddress server={s.id} />{/if}
     <div class="row">
       {#if !s.default}<button class="btn" disabled={busy} onclick={() => run(() => api.defaultServer(s.id))}><Icon of={Star} />Make default</button>{/if}
       <button class="btn" onclick={() => ask('forget')}><Icon of={LinkBreak} />Forget</button>

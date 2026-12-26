@@ -50,11 +50,12 @@ class Fleet:
                  photos, long_side, self.clock() - ago - wall_s, self.clock() - ago),
             )  # fmt: skip
 
-    def job(self, photos, long_side=1920):
+    def job(self, photos, long_side=1920, **params):
         self.jobs += 1
         spec = {"kind": "full_pass", "recipe": "e2e-1", "products": ["mesh_dense"],
-                "counts": {"photos": photos, "depth_maps": 0}, "long_side": long_side}  # fmt: skip
-        return self.coord.create_job(spec, {"image/0": _sha(f"job{self.jobs}")}, {})
+                "counts": {"photos": photos, "depth_maps": 0}, "long_side": long_side,
+                "params": params}  # fmt: skip
+        return self.coord.create_job(spec, {"image/0": _sha(f"job{self.jobs}")}, params)
 
     def lease(self, name):
         return self.coord.lease(self.ids[name], _sha(name))
@@ -306,7 +307,8 @@ def test_a_later_finished_run_clears_the_mark(fleet):
 def test_a_small_task_leaves_the_only_big_node_to_the_large_one(fleet):
     fleet.node("big", memory_gb=24.0)
     fleet.node("small", memory_gb=4.0)
-    small, large = fleet.job(38), fleet.job(448)
+    # Unguided, so that the small one fits the small node at all.
+    small, large = fleet.job(38, guided="off"), fleet.job(448, guided="off")
 
     task = fleet.lease("big")
     assert task["need_gb"] > 4.0
@@ -364,7 +366,7 @@ def test_a_database_of_schema_8_gets_the_machines_of_its_runs(tmp_path, clock):
 
     again = Coordinator(tmp_path / "scores.sqlite", clock)
 
-    assert SCHEMA_VERSION == 9
+    assert SCHEMA_VERSION >= 9
     row = again._db.execute("SELECT machine, photos, long_side FROM usage").fetchone()
     assert tuple(row) == ("omarchy", 38, 3200)
 

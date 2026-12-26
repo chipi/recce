@@ -29,7 +29,7 @@ class Notices:
         if not self.path.is_file():
             return []
         out = []
-        for line in self.path.read_text().splitlines():
+        for line in self.path.read_text(errors="replace").splitlines():
             try:
                 out.append(json.loads(line))
             except json.JSONDecodeError:

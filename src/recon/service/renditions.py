@@ -49,13 +49,13 @@ _TURNS = {3: 180, 6: 90, 8: 270}
 
 def exif_turn(path: Path) -> int:
     """How far a stored file's pixels are turned, clockwise, to stand as they were taken."""
-    if path.suffix.lower() in limits.HEIF_SUFFIXES:
+    if not limits.read_here(path):
         try:
             return _TURNS.get(decode.call(decode.heif_orientation, path), 0)
         except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
             return 0
     try:
-        with Image.open(path) as im:
+        with Image.open(path, formats=limits.IN_PROCESS_FORMATS) as im:
             return _TURNS.get(im.getexif().get(_ORIENTATION), 0)
     except (OSError, Image.DecompressionBombError):
         return 0
@@ -175,8 +175,11 @@ def _render(source: Path, recipe: Recipe, long_side: int | None, out: Path) -> N
             image = image.resize(size, Image.Resampling.LANCZOS)
     exif = Image.Exif()
     if not raw:
-        with Image.open(source) as im:
-            orientation = im.getexif().get(_ORIENTATION)
+        if limits.is_heif(source):
+            orientation = decode.exif_of(source).get(_ORIENTATION)
+        else:
+            with Image.open(source, formats=limits.IN_PROCESS_FORMATS) as im:
+                orientation = im.getexif().get(_ORIENTATION)
         if orientation:
             exif[_ORIENTATION] = orientation
     out.parent.mkdir(parents=True, exist_ok=True)

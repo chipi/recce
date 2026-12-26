@@ -68,6 +68,18 @@ class BlobStore:
     def size(self, sha256: str) -> int | None:
         return self.path(sha256).stat().st_size if self.has(sha256) else None
 
+    def mtime(self, sha256: str) -> float | None:
+        try:
+            return self.path(sha256).stat().st_mtime
+        except OSError:
+            return None
+
+    def sweep_parts(self) -> None:
+        """What a killed server left half written. Only for the server as it starts: it is the
+        one writer."""
+        for path in self.root.glob("??/.part-*"):
+            path.unlink(missing_ok=True)
+
     def remove(self, sha256: str) -> None:
         self.path(sha256).unlink(missing_ok=True)
 
@@ -85,6 +97,7 @@ class BlobStore:
         if compare and target.is_file():
             if _hash_file(target) == sha256:
                 Path(tmp).unlink()
+                os.utime(target)  # wanted now: not to be collected before its job names it
                 return
             log.warning("blob %s was damaged on disk: replaced by the uploaded bytes", sha256)
         os.replace(tmp, target)

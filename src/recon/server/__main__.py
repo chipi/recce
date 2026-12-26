@@ -34,10 +34,10 @@ from pathlib import Path
 import httpx
 import uvicorn
 
-from .. import limits
 from ..stages import STAGES
 from ..tlspin import TlsIdentity, cert_file_pin, load_or_create, server_client
-from . import service, status, update, upgrade
+from . import addresses, logs, service, status, update, upgrade
+from .access import OWNER_HEADER, OWNER_KEY
 from .app import create_app
 from .config import ServerConfig
 from .coordinator import SCHEMA_VERSION, Coordinator, LoginError, SchemaError
@@ -168,6 +168,14 @@ def tls(argv: list[str]) -> int:
     return 0
 
 
+def _own(root: Path) -> dict[str, str]:
+    """The server's secret, which its own user can read (access.OWNER_KEY)."""
+    try:
+        return {OWNER_HEADER: (root / OWNER_KEY).read_text().strip()}
+    except OSError:
+        return {}
+
+
 def _start_code(port: int, root: Path, role: str) -> tuple[httpx.Response, str]:
     """A pairing code over loopback, and the pin when the server answered over TLS."""
     cert = root / "tls" / "cert.pem"
@@ -176,11 +184,11 @@ def _start_code(port: int, root: Path, role: str) -> tuple[httpx.Response, str]:
         pin = cert_file_pin(cert)
         try:
             with server_client(f"https://{path}", pin, timeout=10) as client:
-                return client.post(f"https://{path}", json={"role": role}), pin
+                return client.post(f"https://{path}", json={"role": role}, headers=_own(root)), pin
         except httpx.ConnectError:
             pass  # started with --no-tls; over loopback, and the request holds no secret
     with server_client(f"http://{path}", timeout=10) as client:
-        return client.post(f"http://{path}", json={"role": role}), ""
+        return client.post(f"http://{path}", json={"role": role}, headers=_own(root)), ""
 
 
 def pair_code(argv: list[str]) -> int:
@@ -254,6 +262,26 @@ def _backup(root: Path) -> None:
         print(f"recce-server: the database is from an older build; copied to {copy}", flush=True)
 
 
+def backup(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="recon server backup")
+    p.add_argument("--dir", type=Path, help="server data dir (default: the installed one)")
+    p.add_argument("--out", type=Path, help="where to put it (default: beside the data folder)")
+    args = p.parse_args(argv)
+    installed = service.load()
+    root = args.dir or (Path(installed.dir) if installed else service.data_dir(None))
+    if not (root / "server.sqlite").is_file():
+        print(f"no server database in {root}", file=sys.stderr)
+        return 1
+    out = args.out or root.parent / f"{root.name}-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+    upgrade.backup(root, out)
+    print(
+        f"copied the database, settings and keys to {out} (photographs and results are not in"
+        f" it).\nTo restore: stop the server, copy the files in {out} over those in {root}, and"
+        " start it with the build they were made by."
+    )
+    return 0
+
+
 def _where(p: argparse.ArgumentParser) -> None:
     p.add_argument("--host", help="the address to listen on (default 127.0.0.1)")
     p.add_argument("--port", type=int, help="default 8711")
@@ -272,7 +300,7 @@ def _local(port: int, root: Path, method: str, path: str) -> httpx.Response | No
         url = f"{scheme}://{LOOPBACK}:{port}/server/v1/local/{path}"
         try:
             with server_client(url, pin, timeout=10) as client:
-                return client.request(method, url)
+                return client.request(method, url, headers=_own(root))
         except httpx.HTTPError:
             continue
     return None
@@ -478,6 +506,7 @@ COMMANDS = {
     "uninstall": uninstall,
     "status": show_status,
     "update": do_update,
+    "backup": backup,
 }
 
 
@@ -494,21 +523,33 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=8711)
     p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
     p.add_argument("--bundles", type=Path, help="the gateway's bundle dir")
-    p.add_argument("--share-base-url", default="http://127.0.0.1:8712")
+    p.add_argument("--share-base-url", help="a separate share gateway's address")
+    p.add_argument(
+        "--public-url", help="the address share links start with (default: as the server is asked)"
+    )
     p.add_argument(
         "--no-scores",
         action="store_true",
         help="give each task to the node that asks first, not the one that would finish it first",
+    )
+    p.add_argument(
+        "--guided-wait-s",
+        type=float,
+        default=300.0,
+        help="how long a model waits for an unreachable node that could match guided (default 300)",
     )
     p.add_argument("--no-tls", action="store_true", help="plain HTTP: no pin, no invitations")
     args = p.parse_args(argv)
     kwargs = {"bundles_dir": args.bundles, "share_base_url": args.share_base_url}
     root = service.data_dir(args.dir)
     kwargs["root"] = root
+    if args.public_url:
+        kwargs["public_url"] = addresses.normal(args.public_url)
+        if kwargs["public_url"] is None:
+            p.error("--public-url is an address like https://recce.example.org")
     kwargs["score_nodes"] = not args.no_scores
+    kwargs["guided_wait_s"] = args.guided_wait_s
     ssl_files: dict = {}
-    # A photograph's size is read from its header to place a task; HEIC needs its plug-in.
-    limits.register_heif()
     try:
         _keep_private(root)
         _backup(root)
@@ -525,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ssl_keyfile": str(identity.key_path),
             }
             print(f"recce-server certificate pin: {identity.pin}", flush=True)
+        logs.setup(root)
         app = create_app(ServerConfig(**kwargs))
     except SchemaError as exc:
         print(exc, file=sys.stderr)

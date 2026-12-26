@@ -6,6 +6,12 @@
     <meta name="color-scheme" content="dark light" />
     <title>Recce Studio</title>
     <script>
+      // A login link's one-time code leaves the address and the history before anything else runs:
+      // the router would write the address back if this waited for it.
+      if (/^#code=/.test(location.hash)) {
+        window.recceLink = location.hash;
+        history.replaceState(history.state, '', location.pathname + location.search);
+      }
       try {
         if (localStorage.getItem('recce.studio.theme') === 'light') document.documentElement.dataset.theme = 'light';
         if (localStorage.getItem('recce.studio.motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';

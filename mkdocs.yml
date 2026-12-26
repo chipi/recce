@@ -83,6 +83,8 @@ nav:
       - ADR-0006 Where a catalog's parts live: adr/ADR-0006-where-a-catalogs-parts-live.md
       - ADR-0007 Forgetting a location: adr/ADR-0007-forgetting-a-location.md
       - ADR-0008 Which node runs a task: adr/ADR-0008-tasks-go-to-the-node-that-finishes-first.md
+      - ADR-0009 Share links and what is kept: adr/ADR-0009-the-server-serves-its-shares.md
+      - ADR-0010 What photographs do not determine: adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

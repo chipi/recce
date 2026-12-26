@@ -17,6 +17,8 @@ export interface JobView {
   state: JobState;
   progress: number;
   stages: JobStage[];
+  /** Why it failed, in the words to show. */
+  error?: string;
 }
 
 export interface ProjectState {
@@ -221,7 +223,8 @@ export function applyEvent(s: ProjectState, p: PointBuffer, e: Sequenced): Effec
       const d = e.data;
       // A job started from another window, or before this page opened, shows here too.
       if (!s.job || s.job.id === d.job_id) {
-        s.job = { id: d.job_id, state: d.state, progress: d.progress, stages: d.stages ?? s.job?.stages ?? [] };
+        const why = d.error ?? s.job?.error;
+        s.job = { id: d.job_id, state: d.state, progress: d.progress, stages: d.stages ?? s.job?.stages ?? [], ...(why ? { error: why } : {}) };
       }
       return { datasheet: d.state === 'done' };
     }

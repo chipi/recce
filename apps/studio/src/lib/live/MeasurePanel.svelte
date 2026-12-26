@@ -14,6 +14,7 @@
   const scale = $derived(measurer.store.scale);
   const own = $derived(scale?.model_state === 'metric-from-priors' ? "Phone's" : scale?.model_state === 'from-markers' ? "Markers'" : "Model's");
   const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+  let doomed = $state('');
 </script>
 
 <Panel title="Measurements" meta={measurer.list.length ? String(measurer.list.length) : ''}>
@@ -39,7 +40,12 @@
           <button class="iconbtn" onclick={() => measurer.sizeFrom(m)} title="Set the size from this…" aria-label="Set the size from {m.name}"><Icon of={Ruler} /></button>
           <button class="iconbtn" onclick={() => measurer.show(m, !m.visible)} title={m.visible ? 'Hide' : 'Show'} aria-label="{m.visible ? 'Hide' : 'Show'} {m.name}" aria-pressed={!m.visible}><Icon of={m.visible ? Eye : EyeSlash} /></button>
         {/if}
-        <button class="iconbtn" onclick={() => measurer.remove(m)} title="Delete" aria-label="Delete {m.name}"><Icon of={Trash} /></button>
+        {#if doomed === m.id}
+          <button class="btn small" onclick={() => (doomed = '')}>Keep</button>
+          <button class="btn small danger" onclick={(e) => e.detail < 2 && measurer.remove(m)}>Delete</button>
+        {:else}
+          <button class="iconbtn" onclick={() => (doomed = m.id)} title="Delete…" aria-label="Delete {m.name}"><Icon of={Trash} /></button>
+        {/if}
       </div>
     </div>
   {:else}
@@ -73,7 +79,12 @@
         <span class="mono">{r.typed ?? formatMetres(r.distance_m)}</span>
         <span class="faint said" title={r.note ?? ''}>{r.note ?? ''}</span>
         <span class="faint mono">± {percent(r.uncertainty)}</span>
-        <button class="iconbtn" onclick={() => measurer.removeReference(r)} title="Remove this distance" aria-label="Remove the distance {r.typed}"><Icon of={Trash} /></button>
+        {#if doomed === r.id}
+          <button class="btn small" onclick={() => (doomed = '')}>Keep</button>
+          <button class="btn small danger" onclick={(e) => e.detail < 2 && measurer.removeReference(r)}>Remove</button>
+        {:else}
+          <button class="iconbtn" onclick={() => (doomed = r.id)} title="Remove this distance…" aria-label="Remove the distance {r.typed}"><Icon of={Trash} /></button>
+        {/if}
       </div>
     {/each}
   </Panel>
@@ -93,4 +104,5 @@
   .note + .note, .note + .btn, .trust + .note { margin-top: var(--sp-3); }
   .ref { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); min-width: 0; }
   .said { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); }
+  .danger { color: var(--error-ink); }
 </style>

@@ -132,13 +132,13 @@ final class GapMarkerSceneTests: XCTestCase {
     func testTheSceneHoldsThePinThePlaceAndThePathThenTheTick() {
         let markers = GapMarkers()
         let place = SIMD3<Float>(0, -1.2, -0.6)
-        markers.update(gap: gap("a", x: 0), closed: false, place: place, camera: pose(SIMD3(1.5, 0, 1)), reduceMotion: false)
+        markers.update(gap: gap("a", x: 0), closed: false, place: place, pathClear: true, camera: pose(SIMD3(1.5, 0, 1)), reduceMotion: false)
         XCTAssertTrue(names(markers.root).isSuperset(of: ["pin", "frame", "stand", "trail", "wedge", "core", "hidden", "seen"]))
         XCTAssertFalse(markers.inPosition)
         // ARKit's place of the Studio's (0, 2, 0) is (0, 0, -2); stand in the ring and look at it.
-        markers.update(gap: gap("a", x: 0), closed: false, place: place, camera: pose(SIMD3(0, 0, -0.6)), reduceMotion: false)
+        markers.update(gap: gap("a", x: 0), closed: false, place: place, pathClear: true, camera: pose(SIMD3(0, 0, -0.6)), reduceMotion: false)
         XCTAssertTrue(markers.inPosition)
-        markers.update(gap: gap("a", x: 0), closed: true, place: place, camera: pose(SIMD3(0, 0, -0.6)), reduceMotion: true)
+        markers.update(gap: gap("a", x: 0), closed: true, place: place, pathClear: true, camera: pose(SIMD3(0, 0, -0.6)), reduceMotion: true)
         XCTAssertTrue(names(markers.root).contains("check"))
         XCTAssertFalse(names(markers.root).contains("stand"))
         XCTAssertFalse(markers.inPosition)

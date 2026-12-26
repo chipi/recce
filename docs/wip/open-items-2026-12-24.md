@@ -61,6 +61,24 @@ Set aside: a camera attached by cable.
 |---|---|
 | When this list is done: an advisor's review of what stands between Recce and production-grade software (the owner, 2026-12-24: Recce is past the prototype stage) | open, last |
 
+## Scientific review of the pipeline (2026-12-26): version 1
+
+| Finding | Status |
+|---|---|
+| Parallel views give a wrong focal length with nothing said (B1) | done: the datasheet's `focal` state, a limit and a weakened scale statement; open: the capture advice leads with "tilt the camera" |
+| A marker scale is "True size" however much the markers disagree (B2) | done in the engine; open: the wording in the Studio, `project/scale.py` and the workflow catalogue |
+| A panorama from one spot is returned as a model (B3) | done: refused, or a limit for a part of a set; open: a real tripod capture |
+| RAF, CR3, ORF and RW2 lose their camera identity (M1) | done with LibRaw and the carried JPEG; open: real files of each |
+| Under water nothing says refraction is unmodelled (M2) | done: the limit, and the stage's `port`; open: the server and a workflow setting send `port` |
+| Photographs and pieces missing with no limit (M3) | done |
+| The result depends on the node's memory (M4) | done in the stage; open: the server sets `guided` |
+| A near-straight phone path rolls the model (M8) | done |
+| Fisheye undistortion outgrows the memory estimate (M9) | done |
+| Action video of other makes read as a normal lens (M10) | part: the stage's `lens` and a limit; open: a workflow setting sends it, and real DJI and Insta360 files |
+| No test measures accuracy (M11) | done: ETH3D pipes, kicker, courtyard (centre median 0.11 to 0.15%, rotation 0.21 to 0.42 degrees, focal within 0.3%) |
+| m1 to m5, m7 | done |
+| m6: that OpenMVS writes the GLB y up is not tested on the real program | test written; open: run it on a node |
+
 ## Landing
 
 | Item | Status |
@@ -93,6 +111,7 @@ Set aside: a camera attached by cable.
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
 | Windows: PowerShell installer | open |
 | Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008; open: seen on the real nodes, a switch in the Studio's UI |
+| First closing review of the server and nodes: 1 blocker, 10 majors, 11 minors (2026-12-26) | fixed and tested; open: a button to delete a job, the public address and a link's reach shown in the Studio, seen on the real nodes and a fresh install |
 
 ## Projects and the phone
 
@@ -135,6 +154,7 @@ project, and the whole pipeline runs with a workflow behind it.
 | Catalogs, phase A ([ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md), [the contract](plan-catalogs-2026-12-24.md)): the Studio home, several catalogs with one open, Settings with sizes and free space, the phone following the Studio's open catalog | done; open: seen on a real phone, and the phone app against a real Studio after a switch |
 | Catalogs, phase B: a catalog's originals, results and caches on other disks, with safe moves; moving a catalog | the layout built (`project/layout.py`, `catalog.json`, [ADR-0006](../adr/ADR-0006-where-a-catalogs-parts-live.md)); open: the routes, the moves, the UI, a real second disk and a network share |
 | End a run from the Studio: a run that never ends (a lost phone, an import cut off) blocks removing its catalog | open |
+| First closing review of the Studio service (4 majors, 8 minors) | storage and intake items fixed with a test each; open: not seen on Windows, a catalog on two computers over a share |
 | A catalog whose disk is gone for good takes no capture | built: "Stop using this folder" ([ADR-0007](../adr/ADR-0007-forgetting-a-location.md)); open: seen with a real disk |
 | A file that fails at every "Finish importing" holds its import | built: set aside after two |
 | Third review of storage moves (3 majors, 6 minors) | fixed with a test each; the storage model covers late files, disks pulled, swapped, read-only and full |
@@ -359,7 +379,8 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | The gap list and the advice in a photographer's words: action first, the scene's terms, numbers apart, a `short` line (owner, 2026-12-25: not clear where to go) | built in the engine, the Studio and the phone app; open: seen on a real capture by the owner |
 | Capture guidance after the owner's first phone run (2026-12-25): the NEXT line whole, labelled arrows, the "i" sheet, no empty runs, "This run" apart from the project, gaps shown on a floor map, in the room and on their photographs | built; checked by unit tests and, without a camera, in the simulator; open: the markers, arrows and live map on the real phone |
 | The Studio sends each gap a `short` instruction of about 34 characters, and words a stored gap list again when it is read | built; open: a real phone |
-| A gap's marker is its sphere, and the place to stand is worked out on the phone from the photograph that saw it: a gap's boundary points and a suggested viewpoint would place both better | built in the engine (`outline`, `viewpoints`), tested on synthetic surfaces; open: the phone draws them, and a real capture. Seen on the way: a perfectly straight clean edge has about 7 points a 15 cm cell and the gap rule asks 8 |
+| A gap's marker is its sphere, and the place to stand is worked out on the phone from the photograph that saw it | built in the engine (`outline`, `viewpoints`), tested on synthetic surfaces; open: a real capture, and the phone still works out its own standing place when `viewpoints` is empty, with no floor or drop check (`CaptureScreen.stand`) |
 | A phone cannot delete a run: the empty run of 2026-12-25 19:25Z stays until it is deleted | built: a phone removes its own empty run, and a run ended empty is removed; that run has no pairing recorded, so the owner deletes it in the Studio |
 | A pass at the phone's poses never read as out of date | built: `added` and `removed` against its datasheet's list; open: the phone app's `placed` is optional |
-| Gap cards of an underwater, drone or camera project speak as a phone walk | built, from the workflow; the advice still guesses its kind from the photographs when none is asked |
+| Gap cards of an underwater, drone or camera project speak as a phone walk | built, gaps and advice, from the workflow |
+| Closing review: a place to stand could be over a drop; a straight edge gave no gap; "covered" with nothing measured | built, each with a test; open: a real balcony-like capture and a real straight edge; a mirror or a hole in an observed floor still counts as no floor, so fewer places are offered |

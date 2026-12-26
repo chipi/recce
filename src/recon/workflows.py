@@ -57,6 +57,22 @@ _PAIRS = (
         "choices": list(SIFT_SETTINGS),
         "default": "standard",
     },
+    # What the photographs' files cannot say: the port of a housing under water, and a lens with a
+    # fisheye. Nothing is sent where a workflow has no say.
+    {
+        "key": "port",
+        "label": "Housing port",
+        "type": "choice",
+        "choices": ["flat", "dome", "unknown"],
+        "default": None,
+    },
+    {
+        "key": "lens",
+        "label": "Lens",
+        "type": "choice",
+        "choices": ["auto", "wide"],
+        "default": None,
+    },
 )
 _CONFIDENCE = (
     {"key": "min_confidence", "label": "Lowest depth confidence", "type": "number", "default": 1},
@@ -102,7 +118,7 @@ _STEPS = [
           "optional", "studio", on=True),
     _step("geometry", "sfm", "Cameras and matching", "Where each photograph was taken", "always",
           "node", "sfm/colmap", settings=_PAIRS),
-    _step("geometry", "scale", "Scale and references", "True size from markers and bars",
+    _step("geometry", "scale", "Scale and references", "Size from markers and bars",
           "optional", "node", on=True),
     _step("products", "fused", "Fused mesh", "Surface from the depth maps", "optional", "node",
           "mesh/tsdf", on=True, settings=_CONFIDENCE),
@@ -275,6 +291,10 @@ _SPLAT = {"splat": {"on": True}}
 _VIDEO_STEPS = {"video": {"on": True}, "frames": {"on": True}}
 
 
+def _camera(**settings: str) -> dict:
+    return {"sfm": {"settings": settings}}
+
+
 def _develop(**settings: str) -> dict:
     return {"develop": {"on": True, "settings": settings}}
 
@@ -284,13 +304,15 @@ SYSTEM_WORKFLOWS = [
             phone={"on": True}),
     _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
     _system("action", "Action camera", "Wide-angle stills from an action camera.",
-            **_NO_DEPTH, **_SPLAT, **_VIDEO_STEPS),
+            **_NO_DEPTH, **_SPLAT, **_VIDEO_STEPS, **_camera(lens="wide")),
     _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT,
             **_develop()),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
-            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights")),
+            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"),
+            **_camera(port="unknown")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
-            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"), **_VIDEO_STEPS),
+            **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"), **_VIDEO_STEPS,
+            **_camera(port="unknown", lens="wide")),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
@@ -363,6 +385,8 @@ class WorkflowStore:
             versions = json.loads(self._path(wid).read_text())["versions"]
         except FileNotFoundError:
             raise UnknownWorkflowError(f"no workflow {wid}") from None
+        except (ValueError, KeyError, TypeError) as exc:
+            raise UnknownWorkflowError(f"the workflow {wid} cannot be read") from exc
         return [{"id": wid, "system": False, **v} for v in versions]
 
     def get(self, wid: str, version: int | None = None) -> dict:

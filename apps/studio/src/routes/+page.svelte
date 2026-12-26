@@ -2,6 +2,9 @@
   import { onMount, untrack } from 'svelte';
   import { catalogs, openName } from '#lib/catalogs.svelte.ts';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
+  import CopyButton from '#lib/CopyButton.svelte';
+  import { damagedText } from '#lib/projects.ts';
+  import { missingWords } from '#lib/download.ts';
   import { api, PROJECT_NAME_CHARS, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
   import { defaultWorkflowId } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
@@ -25,6 +28,9 @@
   let rows = $state<ProjectRow[]>([]);
   let name = $state('');
   let error = $state('');
+  // What an action on a project did not do, in its own words; `error` is the list's.
+  let failure = $state('');
+  let notice = $state('');
   let loaded = $state(false);
   let filter = $state('');
   // The catalog (owner, 2026-12-24): tags to filter by, archived projects hidden unless asked for,
@@ -41,14 +47,16 @@
   let importInput = $state<HTMLInputElement>();
   const allTags = $derived([...new Set(rows.flatMap((p) => p.tags ?? []))].sort((a, b) => a.localeCompare(b)));
 
-  async function act(run: () => Promise<unknown>, label: string) {
+  /** `label` while it runs; `failed` begins what is said when it does not work. */
+  async function act(run: () => Promise<unknown>, label: string, failed: string) {
     busy = label;
-    error = '';
+    failure = '';
+    if (label !== 'Exporting') notice = '';
     try {
       await run();
       await load();
     } catch (e) {
-      error = `${label}: ${(e as Error).message}`;
+      failure = `${failed}: ${(e as Error).message}`;
     } finally {
       busy = '';
       menu = null;
@@ -59,10 +67,23 @@
     const d = dialog;
     if (!d) return;
     dialog = null;
-    if (d.kind === 'rename') await act(() => api.editProject(d.p.id, { name: d.value }), 'Rename');
-    else if (d.kind === 'tags') await act(() => api.editProject(d.p.id, { tags: d.value.split(',') }), 'Tags');
-    else if (d.kind === 'workflow') await act(() => api.editProject(d.p.id, { workflow: { id: d.value } }), 'Workflow');
-    else await act(() => api.deleteProject(d.p.id, d.value), 'Delete');
+    const named = `“${d.p.name}”`;
+    if (d.kind === 'rename') await act(() => api.editProject(d.p.id, { name: d.value }), 'Renaming', `${named} was not renamed`);
+    else if (d.kind === 'tags') await act(() => api.editProject(d.p.id, { tags: d.value.split(',') }), 'Saving the tags', `The tags of ${named} were not saved`);
+    else if (d.kind === 'workflow') await act(() => api.editProject(d.p.id, { workflow: { id: d.value } }), 'Saving the workflow', `The workflow of ${named} was not changed`);
+    else await act(() => api.deleteProject(d.p.id, d.value), 'Deleting', `${named} was not deleted`);
+  }
+  // What an export lacks is said until it is dismissed: it is not to pass unread.
+  let lacking = $state('');
+  async function exportProject(p: ProjectRow, results: boolean) {
+    lacking = '';
+    notice = `Preparing the export of “${p.name}”. The download starts by itself when it is ready.`;
+    await act(async () => {
+      const made = await api.exportProject(p.id, results, (said) => (failure = `“${p.name}” was not exported: ${said}`));
+      lacking = missingWords(p.name, made.missing, made.files);
+      notice = `The export of “${p.name}” is downloading.`;
+    }, 'Exporting', `“${p.name}” was not exported`);
+    if (failure) notice = '';
   }
   async function importFile(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
@@ -70,7 +91,7 @@
     await act(async () => {
       const p = await api.importProject(file);
       await goto(`/projects/${p.id}`);
-    }, 'Import');
+    }, 'Importing', `“${file.name}” was not imported`);
   }
 
   // An answer for the catalog that was open before must not replace the new one's.
@@ -135,7 +156,7 @@
       name = '';
       await goto(`/projects/${id}`);
     } catch (err) {
-      error = (err as Error).message;
+      failure = `The project was not created: ${(err as Error).message}`;
     }
   }
 
@@ -204,8 +225,8 @@
 
   {#if !auth.token}
     <Banner tone="warn">
-      <b>No Studio token yet.</b> Paste the one the engine printed when it started, with the key button at the top right.
-      {#snippet action()}<button class="btn small" onclick={() => (auth.prompt = true)}><Icon of={Key} />Set the token</button>{/snippet}
+      <b>Not signed in.</b> The Studio printed its token when it started.
+      {#snippet action()}<button class="btn small" onclick={() => (auth.prompt = true)}><Icon of={Key} />Sign in</button>{/snippet}
     </Banner>
   {/if}
   {#if error}
@@ -213,6 +234,16 @@
       The projects did not load: {error}
       {#snippet action()}<button class="btn small" onclick={load}>Try again</button>{/snippet}
     </Banner>
+  {/if}
+
+  {#if failure}
+    <Banner ondismiss={() => (failure = '')}>{failure}</Banner>
+  {/if}
+  {#if lacking}
+    <Banner tone="warn" ondismiss={() => (lacking = '')}>{lacking}</Banner>
+  {/if}
+  {#if notice}
+    <Banner tone="info" ondismiss={() => (notice = '')}>{notice}</Banner>
   {/if}
 
   {#if workflowError}
@@ -239,6 +270,15 @@
     </form>
 
     {#each sorted as p (p.id)}
+      {#if p.damaged}
+        <article class="card broken" data-copyscope aria-label="{p.name}, cannot be opened">
+          <span class="tile"><Icon of={Warning} size={28} on /></span>
+          <span class="name">{p.name}</span>
+          <p class="why" role="status">{damagedText(p.damaged.reason)}</p>
+          <p class="mono path" data-copy>{p.damaged.path}</p>
+          <CopyButton text={p.damaged.path} />
+        </article>
+      {:else}
       <div class={['cardwrap', p.archived && 'archived']}>
       <button class="iconbtn more" aria-label="Actions for {p.name}" aria-expanded={menu === p.id} onclick={() => (menu = menu === p.id ? null : p.id)}><Icon of={DotsThree} /></button>
       {#if menu === p.id}
@@ -246,10 +286,10 @@
           <button role="menuitem" onclick={() => ((dialog = { kind: 'rename', p, value: p.name }), (menu = null))}>Rename</button>
           <button role="menuitem" onclick={() => ((dialog = { kind: 'tags', p, value: (p.tags ?? []).join(', ') }), (menu = null))}>Tags</button>
           {#if workflows.length}<button role="menuitem" onclick={() => ((dialog = { kind: 'workflow', p, value: p.workflow?.id ?? '' }), (menu = null))}>Workflow…</button>{/if}
-          <button role="menuitem" onclick={() => act(() => api.editProject(p.id, { archived: !p.archived }), p.archived ? 'Reopen' : 'Archive')}>{p.archived ? 'Reopen' : 'Archive'}</button>
-          {#if p.picture_pinned}<button role="menuitem" onclick={() => act(() => api.clearThumbnail(p.id), 'Picture')}>Use the 3D view as the picture</button>{/if}
-          <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, true), 'Export')}>Export with results</button>
-          <button role="menuitem" onclick={() => act(() => api.exportProject(p.id, p.name, false), 'Export')}>Export photographs only</button>
+          <button role="menuitem" onclick={() => act(() => api.editProject(p.id, { archived: !p.archived }), p.archived ? 'Reopening' : 'Archiving', `“${p.name}” was not ${p.archived ? 'reopened' : 'archived'}`)}>{p.archived ? 'Reopen' : 'Archive'}</button>
+          {#if p.picture_pinned}<button role="menuitem" onclick={() => act(() => api.clearThumbnail(p.id), 'Changing the picture', `The picture of “${p.name}” was not changed`)}>Use the 3D view as the picture</button>{/if}
+          <button role="menuitem" onclick={() => exportProject(p, true)}>Export with results</button>
+          <button role="menuitem" onclick={() => exportProject(p, false)}>Export photographs only</button>
           <button role="menuitem" class="danger" onclick={() => ((dialog = { kind: 'delete', p, value: '' }), (menu = null))}>Delete…</button>
         </div>
       {/if}
@@ -261,7 +301,7 @@
         {:else}
           <span class="tile" style:--h={hue(p.id)}><Icon of={Cube} size={28} /></span>
         {/if}
-        <span class="name" title={p.name}>{p.name}</span>
+        <span class="name">{p.name}</span>
         <span class="meta">
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
@@ -278,6 +318,7 @@
         <span class="mono faint id">{p.id}</span>
       </a>
       </div>
+      {/if}
     {/each}
   </div>
 
@@ -333,12 +374,15 @@
   .archived { font-size: 12px; color: var(--text-dim); display: inline-flex; gap: 4px; align-items: center; }
   .cardwrap { position: relative; min-width: 0; display: grid; }
   .cardwrap.archived .card { opacity: .6; }
+  .broken { border-color: var(--warn-ink); cursor: default; justify-items: start; overflow-wrap: anywhere; }
+  .broken .why { color: var(--warn-ink); font-size: var(--fs-sm); margin: 0; }
+  .broken .path { color: var(--text-dim); font-size: var(--fs-sm); margin: 0; }
   .more { position: absolute; top: var(--sp-2); right: var(--sp-2); z-index: 2; background: var(--bg-panel); }
   .menu { position: absolute; top: 40px; right: var(--sp-2); z-index: 3; display: grid; min-width: 200px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-2); box-shadow: var(--shadow-pop); padding: 4px; }
   .menu button { text-align: left; font: inherit; font-size: 13px; padding: 6px 10px; border: 0; background: transparent; color: var(--text); border-radius: var(--r-1); cursor: pointer; }
   .menu button:hover { background: var(--bg-hover); }
   .menu .danger, .btn.danger { color: var(--error-ink); }
-  .flow { font-size: var(--fs-sm); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .flow { font-size: var(--fs-sm); color: var(--text-dim); overflow-wrap: anywhere; }
   .badges { display: flex; flex-wrap: wrap; gap: 4px; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }
   .badge.ok { color: var(--truth-ink); border-color: var(--truth); }
@@ -368,10 +412,10 @@
   .tile.picture { background-size: cover; background-color: var(--bg-canvas, var(--bg-field)); }
   .tile.add { color: var(--accent-ink); background: var(--accent-soft); border-style: dashed; border-color: var(--accent); }
   .new { gap: var(--sp-3); }
-  .name { font-size: var(--fs-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
   .meta { display: flex; justify-content: space-between; gap: var(--sp-2); color: var(--text-dim); font-size: var(--fs-sm); }
   .meta > span { display: inline-flex; align-items: center; gap: var(--sp-1); }
-  .id { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .id { font-size: var(--fs-xs); overflow-wrap: anywhere; }
   .first { display: grid; gap: var(--sp-3); justify-items: start; max-width: 60ch; }
   .first h2 { font-size: var(--fs-xl); }
   .first ol { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-2); color: var(--text-dim); }

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -33,6 +34,30 @@ _HOST = re.compile(rb"(\[[^\]]*\]|[^:\[\]]+)(?::[0-9]{1,5})?")
 UNAUTHENTICATED_BODY_S = 30.0  # for the whole body of a caller without a token
 BODY_IDLE_S = 60.0  # between two pieces of anyone else's
 UNAUTHENTICATED_BODIES = 16  # read at once, each up to the JSON cap
+PER_SOURCE_BODIES = 4  # of them from one address, so that one cannot hold them all
+# The server's own secret, in its data folder, which only its user reads: what makes a caller on
+# this machine the owner's and not merely another of its users (m4).
+OWNER_KEY = "owner.key"
+OWNER_HEADER = "x-recce-owner"
+
+
+class Bodies:
+    """The slots for bodies read from callers without a token."""
+
+    def __init__(self) -> None:
+        self.by_source: Counter = Counter()
+
+    def take(self, source: str) -> bool:
+        full = self.by_source.total() >= UNAUTHENTICATED_BODIES
+        if full or self.by_source[source] >= PER_SOURCE_BODIES:
+            return False
+        self.by_source[source] += 1
+        return True
+
+    def give(self, source: str) -> None:
+        self.by_source[source] -= 1
+        if not self.by_source[source]:
+            del self.by_source[source]
 
 
 @dataclass(frozen=True)
@@ -106,7 +131,7 @@ class Guard:
 
     def __init__(self, app, routes: list, pairing_of: Callable, caps: dict[str, int]) -> None:
         self.app, self.routes, self.pairing_of, self.caps = app, routes, pairing_of, caps
-        self._unauthenticated = 0
+        self._bodies = Bodies()
 
     @staticmethod
     def _not_the_owner(scope) -> str | None:
@@ -182,10 +207,10 @@ class Guard:
             and b"transfer-encoding" not in headers
         )
         anyone = rule.caller in ("public", "owner") and not bodiless
-        if anyone and self._unauthenticated >= UNAUTHENTICATED_BODIES:
+        source = (scope.get("client") or ("",))[0]
+        if anyone and not self._bodies.take(source):
             await refuse(503, "too many requests at once: try again")
             return None
-        self._unauthenticated += anyone
         try:
             if anyone:
                 return await asyncio.wait_for(_read(scope, receive, cap), UNAUTHENTICATED_BODY_S)
@@ -195,5 +220,6 @@ class Guard:
         except TimeoutError:
             await refuse(408, "the request body did not arrive in time")
         finally:
-            self._unauthenticated -= anyone
+            if anyone:
+                self._bodies.give(source)
         return None

@@ -1,11 +1,11 @@
 <script lang="ts">
+  import CopyButton from './CopyButton.svelte';
   // The server's owner invites a Studio: a name, the address the friend will use, then the line.
   // With `member`, the line is a new login for that member, whose data stays.
   import { onMount } from 'svelte';
   import { api, type Invitation } from './api.ts';
   import { usageApi } from './usageApi.ts';
   import Icon from './Icon.svelte';
-  import Copy from 'phosphor-svelte/lib/CopyIcon';
   import X from 'phosphor-svelte/lib/XIcon';
 
   let { server, member }: { server: string; member?: { member_id: string; name: string } } = $props();
@@ -19,7 +19,6 @@
   let open = $state<Invitation[]>([]);
   let failed = $state('');
   let busy = $state(false);
-  let copied = $state(false);
 
   const address = $derived(chosen === OTHER ? typed.trim() : chosen);
   const until = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -48,13 +47,8 @@
     void guarded(async () => {
       made = member ? await usageApi.reinvite(server, member.member_id, address) : await api.invite(server, name.trim(), address);
       name = '';
-      copied = false;
       await loadOpen();
     });
-  }
-  async function copy() {
-    await navigator.clipboard.writeText(made!.line);
-    copied = true;
   }
 </script>
 
@@ -74,9 +68,9 @@
   </form>
   {#if failed}<p class="err" role="alert">{failed}</p>{/if}
   {#if made}
-    <div class="line">
-      <pre class="mono">{made.line}</pre>
-      <button class="btn small" onclick={copy}><Icon of={Copy} />{copied ? 'Copied' : 'Copy'}</button>
+    <div class="line" data-copyscope>
+      <pre class="mono" data-copy>{made.line}</pre>
+      <CopyButton text={made.line} />
     </div>
     <p class="note">Works once, until {until(made.expires_at)}.{member ? ` Joining with it ends ${member.name}'s present login; their jobs and files stay.` : ''}</p>
   {/if}

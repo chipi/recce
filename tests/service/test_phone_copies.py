@@ -432,12 +432,38 @@ def test_what_a_killed_studio_left_is_removed_and_nothing_of_a_live_one(
     assert not (left / ".making-old").exists()
 
 
-def test_a_pass_that_comes_home_has_its_copies_made(studio):
+def made(count: int) -> None:
+    until(lambda: len(phone_copies._making) == count)
+    until(lambda: all(j.done.is_set() for j in phone_copies._making.values()))
+
+
+def test_a_pass_that_comes_home_does_not_wait_for_its_copies(studio, monkeypatch):
     client, app = studio
     pid = new_project(client, app)
     project, _, folder = finished_pass(app, pid)
     sheet = json.loads((folder / "datasheet.json").read_text())
+    children = Children(monkeypatch)
+    monkeypatch.setattr(phone_copies, "_ABANDON_S", 0.0)  # nobody asks, and none is stopped
+    passing = threading.Thread(target=phone_copies.after_pass, args=(project, folder, sheet))
+    passing.start()
+    passing.join(10)
+    waited = passing.is_alive()
+    children.go.set()
+    passing.join(30)
+    assert not waited, "the pass waited for its light copies"
+    made(3)
+    assert not children.stopped and sorted(children.started) == ["mesh", "points", "splat"]
+
+
+def test_the_copies_of_a_pass_are_put_in_by_the_next_request(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    project, rec, folder = finished_pass(app, pid)
+    sheet = json.loads((folder / "datasheet.json").read_text())
     phone_copies.after_pass(project, folder, sheet)
+    made(3)
+    # Nothing is written into the catalog by the pass's own threads.
+    assert not list(project.layout.where(f"recce/renditions/phone/{rec}").glob("*"))
     listed = client.get(f"{API}/projects/{pid}/phone").json()["products"]
     assert [p["id"] for p in listed] == ["mesh", "points", "splat"]
     assert all(p["bytes"] for p in listed)
@@ -451,7 +477,9 @@ def test_copies_that_cannot_be_made_do_not_fail_the_pass(studio, monkeypatch):
     children = Children(monkeypatch, fail="no")
     children.go.set()
     phone_copies.after_pass(project, folder, sheet)
-    assert len(children.started) == 3
+    until(lambda: len(phone_copies._failed) == 3)
+    listed = client.get(f"{API}/projects/{pid}/phone").json()["products"]
+    assert all(p["bytes"] is None for p in listed)
 
     def broken(*_):
         raise RuntimeError("anything at all")
@@ -460,8 +488,9 @@ def test_copies_that_cannot_be_made_do_not_fail_the_pass(studio, monkeypatch):
     phone_copies.after_pass(project, folder, sheet)
 
 
-# A LiDAR pass as the workflow `iphone` stores it: fused at the phone's poses, no camera model,
-# and so no cameras brought home.
+# restored: a concurrent edit of this file dropped these (the code they pin is unchanged)
+
+
 LIDAR = {
     "registration": {"photos": 102, "registered": 102},
     "scale": {"state": "metric-from-priors"},

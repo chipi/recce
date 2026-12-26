@@ -11,9 +11,9 @@
 </script>
 
 <footer class="status" aria-live="polite">
-  <span class={['conn', store.connected ? 'ok' : 'warn']}><i class="dot"></i><span class={[rebuilding && 'brief']}>{store.connected ? 'Studio engine live' : 'Reconnecting to the Studio engine'}</span></span>
+  <span class={['conn', store.connected ? 'ok' : 'warn']}><i class="dot"></i><span class={[rebuilding && 'brief']}>{store.connected ? 'Connected to the Studio' : 'Reconnecting to the Studio'}</span></span>
   {#if rebuilding}<span class="rebuild"><Icon of={ArrowsClockwise} />{rebuildWords(rebuilding)}</span>{/if}
-  {#if !store.connected && store.loaded}<span class="faint wide">The scene keeps what arrived; it catches up when the engine is back.</span>{/if}
+  {#if !store.connected && store.loaded}<span class="faint wide">The scene keeps what arrived; it catches up when the Studio is back.</span>{/if}
   {#if s.runsEnded}<span>{s.runsEnded} {s.runsEnded === 1 ? 'run' : 'runs'} ended</span>{/if}
   {#if s.surface}<span>Surface <span class="mono">v{s.surface.version}</span></span>{/if}
   {#if store.latPlaced}<span>Placed in <span class="mono">{Math.round(store.latPlaced.median)} ms</span> <span class="faint">median</span></span>{/if}

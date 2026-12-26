@@ -1,6 +1,6 @@
 // One project's live state: owns the event stream, the snapshot and the catch-up after a lost
 // connection. Pages read it; the scene follows it. Create one per project id and dispose it.
-import { api, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
+import { api, ApiError, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
 import type { Scale } from './measure.ts';
 import { fromEngine, isMetric, median, stat } from './stats.ts';
@@ -147,8 +147,8 @@ export class ProjectStore {
           this.pointsTick += 1;
           // Shown as soon as one snapshot is in, even while a busy import keeps asking for more.
           this.loaded = true;
-          await this.loadDatasheet();
           this.error = '';
+          await this.loadDatasheet();
         } catch (e) {
           if (this.ctrl.signal.aborted) return;
           this.error = `The project did not load: ${(e as Error).message}`;
@@ -170,7 +170,12 @@ export class ProjectStore {
       sheet = await api.datasheet(this.id, this.ctrl.signal);
       // Both together, so that the pass's mesh is never drawn among the preview's cameras.
       if (sheet.kind === 'full') pass = await api.passCameras(this.id, this.ctrl.signal).catch(() => null);
-    } catch {
+    } catch (e) {
+      // 404 is "none yet". Anything else is not: what was shown stays, and the failure is said.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        if (!this.ctrl.signal.aborted) this.error = `The datasheet did not load: ${(e as Error).message}`;
+        return;
+      }
       sheet = null;
     }
     await this.loadScale();

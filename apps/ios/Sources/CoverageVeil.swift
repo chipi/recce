@@ -46,22 +46,28 @@ final class CoverageVeil: NSObject, ARSCNViewDelegate, @unchecked Sendable {
 
     /// The share of the room's mesh cells found so far that two or more photographs have seen.
     func donePercent() -> Int {
-        lock.withLock {
-            let all = meshKeys.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }
-            guard !all.isEmpty else { return 0 }
-            return Int((100 * Double(all.filter { (counts[$0] ?? 0) >= 2 }.count) / Double(all.count)).rounded())
-        }
+        // Copied under the lock, worked out off it: the render thread takes the same lock.
+        let (meshes, seen) = lock.withLock { (meshKeys, counts) }
+        let all = meshes.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }
+        guard !all.isEmpty else { return 0 }
+        return Int((100 * Double(all.filter { (seen[$0] ?? 0) >= 2 }.count) / Double(all.count)).rounded())
     }
 
     /// Up to `limit` cells of the mesh found so far that no photograph has seen, as world points; the
     /// screen projects them to show which way to turn.
     func unseenCells(limit: Int = 400) -> [SIMD3<Float>] {
-        let unseen: [Int64] = lock.withLock {
-            let all = meshKeys.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }
-            return all.filter { (counts[$0] ?? 0) == 0 }
-        }
+        let (meshes, seen) = lock.withLock { (meshKeys, counts) }
+        let unseen = Array(meshes.values.reduce(into: Set<Int64>()) { $0.formUnion($1) }.filter { (seen[$0] ?? 0) == 0 })
         let step = max(1, unseen.count / limit)
         return stride(from: 0, to: unseen.count, by: step).map { Self.centre(of: unseen[$0]) }
+    }
+
+    /// Whether the scanned mesh has a piece at this spot.
+    func hasMesh(at spot: SIMD3<Float>) -> Bool {
+        let meshes = lock.withLock { meshKeys }
+        let around: [Float] = [-Self.cell, 0, Self.cell]
+        let keys = around.flatMap { x in around.flatMap { y in around.map { z in Self.key(spot + SIMD3(x, y, z)) } } }
+        return meshes.values.contains { cells in keys.contains(where: cells.contains) }
     }
 
     static func key(_ p: SIMD3<Float>) -> Int64 {

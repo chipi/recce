@@ -108,7 +108,7 @@ test('the reason sorts the "Not placed" list and no other', () => {
 test('the room under a cell holds the longest sentence at any width', () => {
   assert.equal(saidHeight(96), 70);
   assert.equal(saidHeight(256), 42);
-  assert.ok(saidHeight(20) >= 14 * 17);
+  assert.ok(saidHeight(20) >= 14 * 15 && saidHeight(20) < 14 * 17);
 });
 
 test('a cell says why it was not placed, and that a placement is less sure', () => {

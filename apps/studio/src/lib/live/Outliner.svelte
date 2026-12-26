@@ -150,7 +150,7 @@
 
 <style>
   .row {
-    display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); height: 28px; padding: 0 var(--sp-2);
+    display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); min-height: 28px; padding: 0 var(--sp-2);
     margin: 0 calc(var(--sp-2) * -1); border: 0; background: transparent; border-radius: var(--r-2); cursor: pointer;
     text-align: left; white-space: nowrap; transition: background var(--dur-fast);
   }
@@ -161,10 +161,10 @@
   .row.static { height: auto; min-height: 28px; flex-wrap: wrap; row-gap: 0; }
   .row.static .sub { display: flex; flex-wrap: wrap; justify-content: flex-end; overflow: visible; }
   .row.off { color: var(--text-faint); }
-  .label { overflow: hidden; text-overflow: ellipsis; }
+  .label { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
   .sw { width: 10px; height: 10px; border-radius: var(--r-1); flex: none; }
   .sw.round { border-radius: 50%; }
-  .sub { color: var(--text-faint); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; }
+  .sub { color: var(--text-faint); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: normal; min-width: 0; }
   .sub.end { margin-left: auto; font-family: var(--mono); }
   .eye { margin-left: var(--sp-2); display: inline-flex; color: var(--text-dim); }
   .eye.push { margin-left: auto; }

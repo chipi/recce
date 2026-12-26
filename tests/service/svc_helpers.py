@@ -11,6 +11,7 @@ import numpy as np
 import uvicorn
 from PIL import Image
 
+from recon.project import store
 from recon.service import create_app
 
 HEADER = {
@@ -87,6 +88,8 @@ class FakePreview:
 
 
 def make_app(tmp_path: Path, **kw):
+    # What a process remembers of a catalog it migrated: a "restart" here is a fresh process.
+    store._migrated.clear()
     sessions: list[FakePreview] = []
 
     def factory(workdir: Path) -> FakePreview:

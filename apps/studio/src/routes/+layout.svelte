@@ -9,7 +9,9 @@
   import '../app.css';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { auth, setToken } from '#lib/auth.svelte.ts';
+  import { auth, setToken, signInFromAddress } from '#lib/auth.svelte.ts';
+  import UploadChip from '#lib/UploadChip.svelte';
+  import { job } from '#lib/uploads.svelte.ts';
   import { frame, prefs, setTheme, type Command } from '#lib/frame.svelte.ts';
   import Icon from '#lib/Icon.svelte';
   import MagnifyingGlass from 'phosphor-svelte/lib/MagnifyingGlassIcon';
@@ -60,7 +62,7 @@
     { id: 'workflows', label: 'Open workflows', run: () => goto('/workflows') },
     { id: 'settings', label: 'Open settings', run: () => goto('/settings') },
     { id: 'theme', label: 'Switch to the other theme', hint: 'light, dark', run: () => setTheme(prefs.theme === 'dark' ? 'light' : 'dark') },
-    { id: 'token', label: 'Set the Studio token', run: () => openToken() },
+    { id: 'token', label: 'Sign in', run: () => openToken() },
     { id: 'setup', label: 'Run the setup again', run: () => void runSetupAgain() }
   ];
   const commands = $derived([...frame.commands, ...globalCommands]);
@@ -165,7 +167,8 @@
   ];
 </script>
 
-<svelte:window onkeydown={onKey} />
+<!-- A link followed in this tab, and a page closed while photographs are still being sent. -->
+<svelte:window onkeydown={onKey} onhashchange={signInFromAddress} onbeforeunload={(e) => job.running() && e.preventDefault()} />
 
 {#if bare}
   {@render children()}
@@ -230,8 +233,8 @@
           class={['iconbtn', (!auth.token || auth.refused) && 'warn']}
           onclick={() => (auth.prompt ? (auth.prompt = false) : openToken())}
           aria-expanded={auth.prompt}
-          aria-label={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
-          title={auth.refused ? 'The Studio refused the token' : auth.token ? 'Studio token set' : 'No Studio token'}
+          aria-label={auth.refused ? 'Sign in again' : auth.token ? 'Signed in' : 'Not signed in'}
+          title={auth.refused ? 'Sign in again' : auth.token ? 'Signed in' : 'Not signed in'}
         >
           <Icon of={Key} on={!!auth.token && !auth.refused} />
         </button>
@@ -243,18 +246,19 @@
               setToken(draft.trim());
             }}
           >
+            {#if auth.failed}
+              <p class="note err" role="alert">{auth.failed}</p>
+            {:else if auth.refused}
+              <p class="note err" role="alert">The Studio did not accept this sign-in.</p>
+            {/if}
+            <p class="note">Paste the Studio token it printed when it started. A Studio started with <code>--login-links</code> is opened with its link instead.</p>
             <label class="field">Studio token
               <!-- svelte-ignore a11y_autofocus -->
-              <input class="input mono" type="password" placeholder="paste a token" bind:value={draft} autofocus />
+              <input class="input mono" type="password" bind:value={draft} autofocus />
             </label>
-            {#if auth.refused}
-              <p class="note err">The Studio refused the token it was given. Paste the one the engine printed when it started.</p>
-            {:else}
-              <p class="note">Until the Studio window gets its own token from the engine, paste one here. It stays in this browser.</p>
-            {/if}
             <div class="acts">
               <button class="btn small" type="button" onclick={() => (auth.prompt = false)}>Cancel</button>
-              <button class="btn small primary" type="submit">Save</button>
+              <button class="btn small primary" type="submit">Sign in</button>
             </div>
           </form>
         {/if}
@@ -270,15 +274,18 @@
 </div>
 {/if}
 
+{#if !bare}<UploadChip />{/if}
+
 {#if paletteOpen && !bare}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="palette" onclick={(e) => e.target === e.currentTarget && (paletteOpen = false)}>
     <div class="box" role="dialog" aria-label="Commands">
-      <input bind:this={paletteInput} bind:value={query} oninput={() => (active = 0)} onkeydown={onPaletteKey} placeholder="Type a command" aria-label="Command" />
-      <ul role="listbox">
+      <input bind:this={paletteInput} bind:value={query} oninput={() => (active = 0)} onkeydown={onPaletteKey} placeholder="Type a command" aria-label="Command"
+        role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={shown[active] ? `command-${shown[active].id}` : undefined} />
+      <ul role="listbox" id="palette-list" aria-label="Commands">
         {#each shown as c, i (c.id)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <li role="option" aria-selected={i === active} class={[i === active && 'act']} onclick={() => runCommand(c)} onmousemove={() => (active = i)}>
+          <li role="option" id="command-{c.id}" {@attach (node) => { if (i === active) node.scrollIntoView({ block: 'nearest' }); }} aria-selected={i === active} class={[i === active && 'act']} onclick={() => runCommand(c)} onmousemove={() => (active = i)}>
             <span>{c.label}</span>{#if c.hint}<code>{c.hint}</code>{/if}
           </li>
         {:else}

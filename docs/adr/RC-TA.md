@@ -103,11 +103,18 @@ page when they differ.
 
 Base `http://127.0.0.1:<port>/api/v1` for the Studio UI; a phone uses `https://<address>:<port>/api/v1`
 and pins the certificate's public key (`recon studio --no-tls` keeps plain HTTP). Every request
-except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. JSON unless stated.
+except `GET /health`, `POST /pair` and `POST /login` carries `Authorization: Bearer <token>`. JSON
+unless stated; a [download](#downloads) carries a ticket in its address instead.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /health` | | `{"ok": true, "version": "..."}` |
+| `GET /health` | | `{"ok": true, "version": "...", "api": 1, "min_app_api": 1}`: `api` goes up when an answer a phone reads changes shape; `min_app_api` is the oldest app this Studio serves. A phone's routes take an optional `X-Recce-App-Api` header and answer `426` to one below it. `POST /pair` answers the same two fields |
+| `POST /login` | `{"code": "..."}` | Only where the Studio runs with `--login-links`: `{"token": "..."}`, the Studio's token, for the one-time code of a [login link](#signing-a-browser-in); `403` for a code that is used, expired or unknown, and from another computer unless the Studio was started for the network |
+| `POST /downloads` | `{"path": "/projects/{id}/export?results=true"}` | `{"url": "/api/v1/...&ticket=..."}`: the address with a [ticket](#downloads); `422` for what is not downloaded this way |
+| `GET /projects/{id}/model-export/{key}` | | The file `model-export?prepare=true` made, once |
+| `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
+| `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
+| `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach_words` |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
@@ -160,9 +167,9 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `DELETE /projects/{id}/uploads/{upload_id}` | | `{"ok": true}`; the staged files are removed; only the token that started the upload may, anyone else is answered `404`; also after a restart, while no import is recorded for it (`.uploads/.senders/<id>` holds the token's hash) |
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
-| `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
+| `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
-| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
+| `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
 | `DELETE /server` | | `{"server": null}`; forgets the default link |
@@ -269,7 +276,18 @@ both sides a fin kick; a drone's is the ground.
 | Field | Holds |
 |---|---|
 | `outline` | `[[x, y, z], ..]`, at most 64 points: an edge gap's open edge as a polyline (the longest chain of its points); for a patch of surface or of sparse points, which is only a set of samples, their convex outline on the fitted plane, a closed ring without its first point repeated. Absent where the gap has no surface location (`pose_disagreement`, `photo_not_joined`, too few photographs in all) and on closed lists written before |
-| `viewpoints` | Up to two of `{"position", "look_at", "distance_m"}`, on gaps of a depth surface: 0.8 to 1.6 m from the gap before the height is set, on the side the photographs saw, past an open edge first, at the gap's height between 0.5 and 1.6 m above the floor, else at 1.4 m. A position is offered only in known air (a depth map saw through it, or a photograph was taken within 0.3 m), 0.25 m clear of the surface and with no surface in the line to the gap; otherwise the list is empty |
+| `viewpoints` | Up to two of `{"position", "look_at", "distance_m"}`, on gaps of a depth surface: places a person is sent to, offered only where known safe, else the list is empty. 0.8 to 1.6 m from the gap before the height is set, past an open edge first; air a depth map saw through, or within 0.3 m of a photograph; no surface in the line to the gap. **Phone and camera:** floor (surface facing up) under the place and 0.25 m to every side, reached from a photograph's position that stood on floor by a straight walk over floor seen, no step over 0.3 m in 0.1 m, nothing at body height; the position is at the gap's height between 0.5 and 1.6 m above that floor, else 1.4 m; 0.25 m clear of the surface. **Diver and drone:** no floor; 0.5 m clear of every surface |
+
+**Edges.** Edge points within 0.075 m of one another are one stretch, measured and cut into pieces
+along the line (`gaps-3`). An edge gap keeps its id only while at least a fifth of its own edge is
+still open: a covered edge closes though another now runs close by.
+
+**What the advice calls done.** `summary` says the capture is covered only when a surface was
+measured (the snapshot has one) and no gap is open. Without a surface it says coverage was not
+measured, and how many photographs are placed. With open gaps of any kind it counts the places and
+names the largest kinds; closed gaps do not count. When the latest full pass's `datasheet.json` has
+`focal.state` `"undetermined"` (the photographs all look the same way), the first item, `tilt`, asks
+for a round with the camera tilted.
 
 The advice is computed at each request. A gap list is stored in the reconstruction's `gaps.json`
 with its words. A stored gap without `text.short` is worded again when it is read
@@ -321,8 +339,8 @@ that keeps nothing), and goes nowhere but `/phone/` and the API of the paired St
 without `--ui` has no such page.
 
 The page loads light copies (`src/recon/service/phone_copies.py`), each made once per
-reconstruction, when the full pass comes home (before its job ends; a failure does not fail the
-pass) or else at first request, in a limited child and kept under `recce/renditions/phone/<reconstruction>/`, so they
+reconstruction, when the full pass comes home (the pass does not wait, and a failure does not fail
+it) or else at first request, in a limited child and kept under `recce/renditions/phone/<reconstruction>/`, so they
 move with the caches and stay out of an export (a changed develop recipe clears them too, and they are
 made again); the copies of an earlier pass are deleted when one is made
 for a later pass. The products themselves are not touched.
@@ -330,7 +348,7 @@ for a later pass. The products themselves are not touched.
 At most two such children run at once, and one whose copy nobody has asked about for 15 s is
 stopped. A copy that could not be made is not tried again for the same file while the Studio runs:
 the route answers `422` with the reason, and the page offers the full file. The child writes outside
-the catalog; a request or the pass's own job puts the file in, with its size beside it, and a file of
+the catalog; a phone's request puts the file in, with its size beside it, and a file of
 another size is made again. The page marks what it shows as a light copy: clustering can close
 holes and remove thin walls. What the model is fit for comes from the datasheet, never from a copy.
 
@@ -342,6 +360,35 @@ holes and remove thin walls. What the model is fit for comes from the datasheet,
 
 The original is loaded only when the person asks, with its size said.
 
+#### Signing a browser in
+
+The Studio's token is kept in its home, in `token` (mode 0600), across starts; `--token` or
+`RECCE_STUDIO_TOKEN` gives one instead, and `--new-token` rotates the kept one. The Studio prints it
+at start and the person pastes it. With `--login-links`, off by default because it adds a route that
+needs no token (`LOGIN_ROUTE` in `auth.py`), a browser gets it from a login link, `http://<address>/#code=<code>`: the code is in the fragment, which no server or
+log receives, works once, lasts 5 minutes and is exchanged at `POST /login`; the page removes it
+from the address and the history first. The Studio prints a link at start when it serves its pages to a terminal (a service's log gets none),
+opens it (`--open`) by default when started in a terminal on a desktop, and `recon studio
+--login-link` makes another for a Studio already running, a service too: it writes the code's hash
+into the home the Studio reads.
+
+#### Downloads
+
+A browser saves an export or a marker sheet itself, so that the page never holds the file. It asks
+for a ticket (`POST /downloads`) and fetches the address without a token. A ticket works once, for
+60 s, for exactly that path and query, and carries no more than the token that asked for it. Each
+export request writes a file of its own under the catalog's `.exports`, removed when the answer
+ends; what a killed Studio left is removed before the next export.
+
+A project's export copies the catalog first and lists the files after it, so a photograph that
+arrives meanwhile makes no row without its file, and a capture is never made to wait. A file that
+goes while the export runs fails it (`409`). A file that was gone already does not: the archive
+records each in `recce/missing.json` with the row's size and hash, the answer counts them
+(`X-Recce-Missing`; with `prepare=true`, `{"missing", "files": [the first 5], "download"}`), and an
+import marks those rows missing in the inventory, never present. An import refuses an archive in
+which a photograph, depth or confidence file is missing without being recorded so, or is not what
+was recorded (`422`).
+
 **Who may call what.** There are two kinds of token: the Studio's own (the launch token) and a
 paired phone's. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
 (no token), `phone` (either token) or `owner` (the Studio's own only). A route that the table does
@@ -351,7 +398,7 @@ where they start with `/projects` or a name under it.
 
 | Routes | Anyone | A paired phone too | The Studio's own token only |
 |---|---|---|---|
-| Health and pairing | `GET /health`, `POST /pair` | | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
+| Health and pairing | `GET /health`, `POST /pair` (with `--login-links`, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
@@ -757,8 +804,8 @@ not placed. The first of these that holds wins:
 | Cause | Holds when | Sentence |
 |---|---|---|
 | `dark`, `bright` | over half the pixels are clipped | "Too dark", "Blown out" |
-| `plain` | `textured_share` under 0.6 of the set's median and under 0.2, or under 0.02 | "Too little texture: a plain surface fills the frame" |
-| `blurred` | `sharpness` under 0.35 of the set's median | "Blurred" |
+| `plain` | `textured_share` under 0.6 of the set's median and under 0.2, or under 0.02 | "Looks plain: little texture to match on" |
+| `blurred` | `sharpness` under 0.35 of the set's median | "Looks blurred" |
 | `few_matches` | the stage's `why` is `too few matches` | "Too few matches with the others (best: N)" |
 | `separate` | the stage's `why` is `separate piece` | "Belongs to a separate piece that did not join" |
 | `other` | any other `why` | the `why`: "No features", "Not positioned", "Not positioned reliably" |
@@ -950,6 +997,31 @@ on record.
   catalog still expects and lacks, checking each file against its recorded hash and reading the copy
   back; a different file in the way is listed and left. No move goes into that folder until its
   files are brought back or left, and no old copies on it are offered for removal.
+
+##### What a Studio cannot read
+
+- **A project** whose record or catalog is missing, damaged (its header at every open, SQLite's
+  `quick_check` once per process, on a connection that writes nothing) or made by a newer Recce is
+  listed to the Studio's own token with `damaged: {"reason", "path"}`; a phone's list leaves it out.
+  Its routes answer `409`, a phone's sends `503`. Every other project works, its staging is not
+  offered for clearing, and nothing is written into it: a move carries it as it is. A database that
+  fails while the Studio runs answers the same, never `500`.
+- **The home.** `tokens.json` and `servers.json` that cannot be read are kept as `*.damaged-*` and
+  the Studio starts without them; `catalogs.json` stops the start; other files stay and are passed
+  over. A notice says each. A newer `catalogs.json` or `catalog.json` (`version`) is refused and
+  left as it is.
+- **Writes** of records go through one helper: a temporary file, `fsync`, rename, folder `fsync`.
+- **One Studio writes a catalog.** A lock is one running Studio's alone: a second one, of the same
+  home or not, gets `503`. Uploads and imports hold `.uploads/studio.lock` until it ends; capture
+  holds `.uploads/finished/capture.lock` while it has a run open there.
+- **A capture** that does not fit, or would leave less than `limits.FREE_RESERVE_BYTES`, is `507`
+  with `unfinished_bytes` and `unfinished_uploads`.
+- **A phone ends** a run its own pairing made, or one with no maker on record; else `409`.
+- **Pairing:** five wrong codes from one address within 600 s lock that address for 60 s and end no
+  code; 100 from all addresses within 600 s stop everyone until they age.
+- **No path of this machine reaches a phone:** in every JSON answer and event to a paired token a
+  path is cut to its last part (`service/redact.py`).
+- **HEIC and TIFF are parsed by the decode worker only;** the Studio's process opens JPEG and PNG.
 
 ##### Moving a catalog and its locations
 
@@ -1183,7 +1255,7 @@ node's. Another member's task is leased only to a `node` token.
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (9), and an older server refuses a
+line), then the Studios. The database records a schema number (10), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
 
@@ -1487,6 +1559,34 @@ gets the next task it is the right node for, or `204`.
 `x3 did not take it within 30 s`, `first to ask: no history yet`, `first to ask: scoring is off`,
 or `free now; no other node would finish it clearly sooner`.
 
+#### When a node or the server fails
+
+| Event | What happens |
+|---|---|
+| A stage fails | The server classes the error (`server/faults.py`): an input's fails the job at once; the node's (disk, missing tool, container daemon, GPU driver) or an unknown one gets one other node, and the job fails when that fails too. A lone node's own fault says that no other node can run the step |
+| Failures in 3 jobs, none finishing between | The machine is marked down |
+| A node's disk is too full for a task | It refuses before fetching; the refusal is forgotten after 10 minutes. A `TransferError` sends the retry elsewhere first |
+| The server has no room for a task's results | The task is not leased, and says why |
+| A result the server will not take yet | The node keeps it up to 12 hours under `results/`, over restarts, and offers it again. `POST /tasks/{task_id}/claim` `{"agent_id"}` takes the task back: `200`, `409` while another node holds it, `410` when nobody wants it. No attempt is counted |
+| The server restarts, or its clock jumps | Every lease starts again at its full length |
+| A node is stopped | It hands its task back: no attempt, no mark |
+
+A node keeps one row in `agents`, however often it registers. `owner.key` in the data folder
+(mode 600) is sent as `X-Recce-Owner` for a pairing code of either role and for `/local/logins`;
+being on the server's machine is not enough. A Studio on that machine, run by the same user, reads
+it from the server's data folder.
+
+The server decides `guided` of an `sfm/colmap` task that names none: `required` when a paired
+node that may run it, has the memory guided matching needs and is reachable (not paused, heard
+from within 180 s), else `off`, and the stage of `GET /jobs/{job_id}` then carries a `note`. While
+the task is queued, one that no reachable node has been able to take for 5 minutes
+(`--guided-wait-s`) becomes `off`, with its need and cache key. A job's `params` may name `port`,
+`lens` and `guided`; a named `guided` is never changed, and the waiting reason names the nodes. `POST /pair/reserve` `{"code"}` keeps a node's code until an
+hour after it was made. `DELETE /jobs/{job_id}` (the job's member or the server's owner) answers
+`{"job_id", "freed_bytes"}`. A lease answer carries `input_sizes`. `recon server backup` copies the
+database, keys and certificate. `server.log` is rotated at 10 MB and holds no token, code, share id
+or path.
+
 #### A stage runs in a child process
 
 An agent runs a stage's function in a child process of its own (`recon.stages.child`,
@@ -1559,12 +1659,18 @@ The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle'
 
 ### contracts/share-gateway
 
-The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
+The server mounts the share gateway at `/s/` on its own port and certificate (ADR-0009);
+`recon share` runs it apart. `GET /s/{share_id}/` serves the bundle's `index.html`
 (a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
 expired share answers `410` with a short page. A protected share answers `401` with a password
 form until `POST /s/{share_id}/` (form field `password`) succeeds with `303` and a one-hour signed
 cookie scoped to `/s/{share_id}/`; five wrong passwords per share in five minutes answer `429`. The
 gateway counts each served index page in `.views/` beside the bundles; settings live in `.meta/`.
+The password form's body is read up to 4 KiB (`413` beyond), and no page may be framed.
+
+A link starts with the address set by `--public-url` or `PUT /settings/public-url`, else with the
+address the server was asked at; `POST /shares` answers `409` when neither is an address, and adds
+`reach` (`computer`, `network`, `public`) and `reach_words`.
 
 ### contracts/agent-stage
 
@@ -1602,21 +1708,49 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 9 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`) |
+| `sfm/colmap` | 10 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 16 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 17 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
 
+**What the datasheet states of a model from photographs**
+([ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md)):
+
+- `focal`: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels` of the
+  camera with most photographs, `relative_uncertainty` (null where the covariance is singular),
+  `error_rise`, `parallel_views`, and `port` under water. Under an underwater workflow with no
+  `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one.
+- `scale.statement`: from markers, "Sized from N printed markers, assuming the sheet was printed at
+  100% and lies flat; they agree within X%". With an undetermined focal length it adds that lengths
+  along the surface may hold and heights and depths do not. `scale.markers` may carry `dropped`.
+  Markers that do not agree leave the state `arbitrary`, with `sfm.marker_check` and a limit that
+  names them.
+- `limits` say: photographs not in the model and pieces that do not connect; photographs taken from
+  one spot; an undetermined or file-given focal length; refraction under water; what straightening a
+  wide lens cost; video's rolling shutter and a video that names no camera; that up is estimated
+  from how the camera was held; a near-straight phone path; guided matching left out.
+- `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
+
+A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
+straight (sideways spread under 5% of its length) takes the model's turn from the cameras'
+orientations; `sfm_stats.frame_from` says which.
+
+**Under water.** `port` says the camera was in a housing. The file's in-air focal length starts at
+1.33 times for `flat`, unchanged for `dome`, and 1.15 times for `unknown`, which COLMAP is told is
+no prior. Refraction itself is not modelled (RFC-0009).
+
 **Which photographs are matched** (`recon.sfm_pairs`, a set without poses). Every pair while the
-estimate (0.15 thread-seconds a pair at 8,000 features, each added thread worth half) fits
+estimate, at 8 threads on every node, (0.15 thread-seconds a pair at 8,000 features, each added thread worth half) fits
 `match_minutes` (30), and never above 200,000 pairs. Beyond that, each photograph with its
 neighbours in capture order and with the 40 most similar by a vocabulary tree built from the set's
 own SIFT descriptors: nothing is shipped or fetched. Matching is guided (a second search along each
 pair's geometry) on as many threads as its memory allows, 17 bytes times the two photographs'
-keypoint counts a thread; a node that cannot hold one matches unguided and says so in `sfm_stats`. Capture time comes from the working copies,
+keypoint counts a thread; a node that cannot hold one matches unguided, says so in `sfm_stats` and in
+the datasheet's `limits`. With the param `guided` `required` the task's need covers one guided
+thread and a node that cannot hold it gives the task back. Capture time comes from the working copies,
 which carry EXIF's `DateTimeOriginal`. After mapping, a second round continues the largest model
 with [relaxed registration](#why-a-photograph-is-not-placed). `sfm_stats` lists the pieces (`models`), the photographs outside the
 largest with why (`unplaced`), what each photograph shows (`measures`), and below 80% placed a `warning`; the datasheet then says so first
@@ -1747,6 +1881,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; built |
 | [ADR-0007](ADR-0007-forgetting-a-location.md) | A location whose disk is gone for good is forgotten, not moved | Accepted; built |
 | [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
+| [ADR-0009](ADR-0009-the-server-serves-its-shares.md) | The server serves its share links itself, and keeps everything until deleted | Accepted; built |
+| [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine |
 
 ### Decisions awaiting an ADR
 
@@ -1778,6 +1914,9 @@ ADR (no RFC) once the first build confirms it:
   login, checks on the loopback routes and on pairing, schema 8.
 - **2026-12-25.** Tasks are placed by the nodes' measured speed (ADR-0008): `assigned_because`,
   `speed` and `marked_down`, `/settings/scores`, `--no-scores`, the `scores` feature, schema 9.
+- **2026-12-26.** After the first closing review of the server and nodes: failures classed by
+  whose they are, results kept and claimed, shares served by the server (ADR-0009), job
+  deletion, one row a node, schema 10.
 - **2026-12-25.** A catalog's originals, results and caches may each lie in another folder: the
   layout, `catalog.json`, the marker and the `503` for a disk that is not connected (ADR-0006).
 - **2026-12-25.** The engine API gains a phone's results page: `GET /projects/{id}/phone` and
@@ -1826,8 +1965,14 @@ ADR (no RFC) once the first build confirms it:
   (`keep`); `datasheet/full` is 14 and names the server and nodes.
 - **2026-12-25.** Every photograph placed by the images alone is guarded, and the camera step has a
   `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).
+- **2026-12-26.** What photographs do not determine is refused or said (ADR-0010): the datasheet's
+  `focal`, marker scale that must agree, no model from one spot (`sfm/colmap` 10,
+  `datasheet/full` 17).
 - **2026-12-25.** The gap list and the advice speak to the person capturing: `text.label`,
   `text.short`, `place` on a gap and `short` on an advice item.
 - **2026-12-25.** A gap carries `outline` and `viewpoints` and speaks as its capture's mode; a
   paired phone may remove its own empty run, and a run ended empty is removed; a pass at the
   device's poses says when it is out of date.
+- **2026-12-26.** A straight open edge is a gap (`gaps-3`); a place to stand is offered only over
+  floor seen (diver and drone: clear air); the advice calls nothing covered that was not measured,
+  takes the workflow's mode and leads with tilting when the focal length is undetermined.

@@ -73,6 +73,9 @@ struct RunRecord: Codable, Equatable {
     var inventory: RunInventory?
     /// Nothing was taken: the run is removed at the Studio instead of ended.
     var empty: Bool?
+    /// The Studio the run was made on (its pin, else its address) and its name; nil from older builds.
+    var studio: String?
+    var studioName: String?
 
     static func url(runID: String) -> URL { QueuedPhoto.root(runID: runID).appendingPathComponent("run.json") }
 
@@ -84,6 +87,69 @@ struct RunRecord: Codable, Equatable {
     func save() {
         try? FileManager.default.createDirectory(at: QueuedPhoto.root(runID: runID), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(self) { try? data.write(to: Self.url(runID: runID), options: .atomic) }
+    }
+}
+
+extension RunRecord {
+    /// A record of an earlier build lacks what was added since: only what names the run is required.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        projectName = try c.decodeIfPresent(String.self, forKey: .projectName) ?? ""
+        runID = try c.decode(String.self, forKey: .runID)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt) ?? .distantPast
+        ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
+        acknowledged = try c.decodeIfPresent([String].self, forKey: .acknowledged) ?? []
+        firstIntrinsics = try? c.decodeIfPresent(IntrinsicsRecord.self, forKey: .firstIntrinsics)
+        catalogID = try c.decodeIfPresent(String.self, forKey: .catalogID)
+        catalogName = try c.decodeIfPresent(String.self, forKey: .catalogName)
+        endRefused = try c.decodeIfPresent(Bool.self, forKey: .endRefused)
+        givenUp = try c.decodeIfPresent([Int].self, forKey: .givenUp)
+        // A ledger this build cannot read is dropped, not the run with it.
+        ledger = try? c.decodeIfPresent([LedgerItem].self, forKey: .ledger)
+        inventory = try? c.decodeIfPresent(RunInventory.self, forKey: .inventory)
+        empty = try c.decodeIfPresent(Bool.self, forKey: .empty)
+        studio = try c.decodeIfPresent(String.self, forKey: .studio)
+        studioName = try c.decodeIfPresent(String.self, forKey: .studioName)
+    }
+}
+
+/// Folders whose record cannot be read and that still hold photographs: kept, and listed for the person.
+struct SetAside: Identifiable, Equatable {
+    let id: String
+    let files: [URL]
+    let bytes: Int64
+
+    static let pictures: Set<String> = ["heic", "jpg", "jpeg"]
+
+    static func photographs(in folder: URL) -> [URL] {
+        let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL]
+        return (all ?? []).filter { pictures.contains($0.pathExtension.lowercased()) && $0.lastPathComponent.hasPrefix("image") }
+            .sorted { $0.path < $1.path }
+    }
+
+    static func all(base: URL = QueuedPhoto.base) -> [SetAside] {
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(atPath: base.path)) ?? []).sorted().compactMap { name in
+            let folder = base.appendingPathComponent(name, isDirectory: true)
+            guard (try? Data(contentsOf: folder.appendingPathComponent("run.json")))
+                .flatMap({ try? JSONDecoder().decode(RunRecord.self, from: $0) }) == nil else { return nil }
+            let files = photographs(in: folder)
+            guard !files.isEmpty else { return nil }
+            let bytes = files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            return SetAside(id: name, files: files, bytes: bytes)
+        }
+    }
+
+    /// Folders with no record and nothing of the person's in them go; one with a photograph is never removed.
+    static func sweep(base: URL = QueuedPhoto.base) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: base.path)) ?? [] {
+            let folder = base.appendingPathComponent(name, isDirectory: true)
+            let record = (try? Data(contentsOf: folder.appendingPathComponent("run.json")))
+                .flatMap { try? JSONDecoder().decode(RunRecord.self, from: $0) }
+            if record == nil && photographs(in: folder).isEmpty { try? fm.removeItem(at: folder) }
+        }
     }
 }
 
@@ -99,6 +165,9 @@ struct StoredRun: Identifiable, Equatable {
     let bytes: Int64
     /// Why nothing of the run is being sent or ended for now; nil when nothing holds it.
     let held: String?
+    var startedAt = Date.distantPast
+    /// Made for another Studio than the paired one, named here.
+    var madeFor: String?
 }
 
 /// Sends queued photographs one at a time, oldest run first, retrying with a growing delay while the
@@ -141,6 +210,11 @@ final class UploadQueue: ObservableObject {
     var onRunEnded: ((RunRecord) -> Void)?
 
     private var client: StudioClient?
+    /// The paired Studio's identity; runs of another are held until the person says so.
+    private(set) var studio: String?
+    private var studioName: String?
+    /// Photographs being taken or written, by run: such a run is neither ended nor removed.
+    private var inFlight: [String: Int] = [:]
     private(set) var currentRunID: String?
     private var items: [QueuedPhoto] = []
     private var records: [String: RunRecord] = [:]
@@ -198,19 +272,78 @@ final class UploadQueue: ObservableObject {
     }
 
     /// Loads every run a previous launch left, oldest first, and starts sending.
-    func load(client: StudioClient?) {
+    func load(client: StudioClient?, studio: String? = nil, studioName: String? = nil) {
         self.client = client
+        self.studio = studio
+        self.studioName = studioName
         let fm = FileManager.default
         let runs = ((try? fm.contentsOfDirectory(atPath: QueuedPhoto.base.path)) ?? []).compactMap { RunRecord.load(runID: $0) }
             .sorted { $0.startedAt < $1.startedAt }
         records = Dictionary(uniqueKeysWithValues: runs.map { ($0.runID, $0) })
         items = runs.flatMap { QueuedPhoto.pending(runID: $0.runID) }
+        // Records from before the identity was kept were made for the Studio paired then, which is this one.
+        stamp(studio, name: studioName)
         for r in runs { retally(r.runID) }
         sweepBodies()
         retryHeld()
     }
 
+    private func stamp(_ studio: String?, name: String?) {
+        guard let studio else { return }
+        for var r in records.values where r.studio == nil {
+            r.studio = studio
+            r.studioName = name
+            records[r.runID] = r
+            r.save()
+        }
+    }
+
+    /// Whether the run belongs to another Studio than the paired one.
+    private func elsewhere(_ runID: String) -> Bool {
+        guard let made = records[runID]?.studio, let studio else { return false }
+        return made != studio
+    }
+
+    /// The person's explicit yes for one run.
+    func sendHere(runID: String) {
+        guard var r = records[runID] else { return }
+        r.studio = studio
+        r.studioName = studioName
+        records[runID] = r
+        r.save()
+        retryHeld()
+    }
+
+    /// Nothing is sent until a client is given again.
+    func suspend() {
+        stop()
+        callOff(handed.values.map(\.task))
+        handed = [:]
+        client = nil
+    }
+
+    func captureBegan(runID: String) { inFlight[runID, default: 0] += 1 }
+
+    func captureEnded(runID: String) {
+        inFlight[runID] = max(0, inFlight[runID, default: 0] - 1)
+        if inFlight[runID] == 0 { inFlight[runID] = nil }
+        counts()
+        pump()
+    }
+
+    func capturing(runID: String) -> Int { inFlight[runID] ?? 0 }
+
+    /// Returns once the run's photographs are all written.
+    func whenCaptured(runID: String) async {
+        while capturing(runID: runID) > 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    /// Photographs waiting whose run has no record.
+    var orphans: Int { items.count { records[$0.runID] == nil } }
+
     func begin(_ record: RunRecord) {
+        var record = record
+        if record.studio == nil { record.studio = studio; record.studioName = studioName }
         record.save()
         records[record.runID] = record
         currentRunID = record.runID
@@ -260,6 +393,7 @@ final class UploadQueue: ObservableObject {
 
     /// Why nothing of the run is being sent or ended; nil when nothing holds it.
     func heldNote(runID: String) -> String? {
+        if let r = records[runID], elsewhere(runID) { return "made for \(r.studioName ?? "another Studio")" }
         guard let r = records[runID], held.contains(runID), r.endRefused != true else { return nil }
         if wrongKey.contains(runID) { return Self.wrongKeyWording }
         return Self.heldWording(catalogID: r.catalogID, catalogName: r.catalogName, open: openCatalogID)
@@ -284,7 +418,13 @@ final class UploadQueue: ObservableObject {
         r.save()
     }
 
-    func updateClient(_ client: StudioClient) {
+    func updateClient(_ client: StudioClient, studio: String? = nil, studioName: String? = nil) {
+        // What was made before this pairing keeps the identity it was made under.
+        stamp(self.studio, name: self.studioName)
+        if let studio {
+            self.studio = studio
+            self.studioName = studioName
+        }
         self.client = client
         pairingLost = false
         retryHeld()
@@ -301,7 +441,7 @@ final class UploadQueue: ObservableObject {
 
     /// No photograph of the run was ever stored: nothing queued, sent, listed or parked.
     func isUntouched(runID: String) -> Bool {
-        guard let r = records[runID] else { return false }
+        guard let r = records[runID], capturing(runID: runID) == 0 else { return false }
         return r.acknowledged.isEmpty && (r.ledger ?? []).isEmpty && !Self.holdsPhotographs(runID: runID)
             && !items.contains { $0.runID == runID }
     }
@@ -337,6 +477,39 @@ final class UploadQueue: ObservableObject {
 
     /// Drops a run's unsent photographs (the person chose to); an ended run then ends at the Studio
     /// with what it has.
+    /// The photographs a run still holds: waiting, refused and damaged.
+    func files(runID: String) -> [URL] { SetAside.photographs(in: QueuedPhoto.root(runID: runID)) }
+
+    /// Refused and damaged photographs go back in the queue.
+    func tryAgain(runID: String) {
+        guard var r = records[runID] else { return }
+        let fm = FileManager.default
+        let root = QueuedPhoto.root(runID: runID)
+        var back: [String] = []
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
+            for suffix in [".rejected", ".damaged"] where name.hasSuffix(suffix) {
+                let plain = String(name.dropLast(suffix.count))
+                if (try? fm.moveItem(at: root.appendingPathComponent(name), to: root.appendingPathComponent(plain))) != nil {
+                    back.append(plain)
+                }
+            }
+        }
+        r.endRefused = nil
+        if var ledger = r.ledger {
+            for i in ledger.indices where back.contains(where: { ledger[i].id.hasPrefix($0) })
+                && (ledger[i].status == .rejected || ledger[i].status == .damaged) {
+                ledger[i].status = nil
+                ledger[i].reason = nil
+            }
+            r.ledger = ledger
+        }
+        records[runID] = r
+        r.save()
+        items += QueuedPhoto.pending(runID: runID).filter { photo in !items.contains(photo) }
+        damagedSends = [:]
+        retryHeld()
+    }
+
     func dropWaiting(runID: String) {
         stop()
         let dropped = items.filter { $0.runID == runID }
@@ -461,7 +634,8 @@ final class UploadQueue: ObservableObject {
                              waiting: items.filter { $0.runID == r.runID }.count,
                              rejected: names.filter { $0.hasSuffix(".rejected") }.count,
                              damaged: names.filter { $0.hasSuffix(".damaged") }.count, bytes: bytes,
-                             held: heldNote(runID: r.runID))
+                             held: heldNote(runID: r.runID), startedAt: r.startedAt,
+                             madeFor: elsewhere(r.runID) ? r.studioName ?? "another Studio" : nil)
         }
     }
 
@@ -510,11 +684,13 @@ final class UploadQueue: ObservableObject {
 
     private func run(generation mine: Int) async {
         var delay = firstDelay
-        while let client, !Task.isCancelled {
-            if !away, let photo = items.first(where: { !held.contains($0.runID) }) {
-                guard let r = records[photo.runID] else {
-                    items.removeAll { $0 == photo }; counts(); continue
+        while let client, !Task.isCancelled, !StudioStanding.shared.blocks {
+            if !away, let photo = items.first(where: { !held.contains($0.runID) && !elsewhere($0.runID) }) {
+                // A photograph is never dropped for want of a record: it is read again, else it waits.
+                guard let r = records[photo.runID] ?? RunRecord.load(runID: photo.runID) else {
+                    held.insert(photo.runID); counts(); continue
                 }
+                records[photo.runID] = r
                 let asked = retries
                 do {
                     let declared = await entries(of: photo)
@@ -562,7 +738,7 @@ final class UploadQueue: ObservableObject {
             guard let r = records.values.sorted(by: { $0.startedAt < $1.startedAt })
                 .first(where: { rec in
                     rec.ended && rec.endRefused != true && !held.contains(rec.runID) && !pendingRuns.contains(rec.runID)
-                        && rec.runID != currentRunID
+                        && rec.runID != currentRunID && inFlight[rec.runID] == nil && !elsewhere(rec.runID)
                 })
             else { break }
             let asked = retries
@@ -676,6 +852,8 @@ final class UploadQueue: ObservableObject {
 
     /// The run's folder goes: nothing of it is left on the phone.
     private func finish(_ r: RunRecord) {
+        // A photograph that arrived meanwhile keeps its run.
+        guard inFlight[r.runID] == nil, !Self.holdsPhotographs(runID: r.runID) else { return }
         records[r.runID] = nil
         try? FileManager.default.removeItem(at: QueuedPhoto.root(runID: r.runID))
         counts()
@@ -806,10 +984,10 @@ final class UploadQueue: ObservableObject {
         guard let transport, away else { return }
         let giveBack = host.borrowTime()
         defer { giveBack() }
-        while away, !pairingLost, let client,
+        while away, !pairingLost, !StudioStanding.shared.blocks, let client,
               let photo = items.first(where: { photo in
                   let key = Self.key(photo)
-                  return !held.contains(photo.runID) && handed[key] == nil
+                  return !held.contains(photo.runID) && !elsewhere(photo.runID) && handed[key] == nil
                       && records[photo.runID]?.givenUp?.contains(photo.index) != true
               }) {
             let key = Self.key(photo)
@@ -896,6 +1074,8 @@ final class UploadQueue: ObservableObject {
                 guard away else { return }
                 lastError = "\(error.localizedDescription) The photographs stay on the phone."
                 hold(runID, unlessRetriedSince: retries)
+            } else if case .http(426, _) = error {
+                tryAgain(photo, task, counted: false)
             } else if error.isPermanent {
                 reject(photo, error)
             } else if error.isAuth {

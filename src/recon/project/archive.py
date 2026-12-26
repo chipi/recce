@@ -3,6 +3,7 @@ its member names and sizes from the zip's directory, then, unpacked in a staging
 path, id and file name its catalog and JSON files hold. Anything wrong refuses the whole archive.
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -49,9 +50,10 @@ def unpack(archive: Path, staging: Path, apart: dict[str, Path] | None = None) -
             kept = apart.get(layout.kind_of(relative)) if relative else None
             return kept / relative if kept else staging / info.filename
 
-        _extract(z, members, target, _check_sizes(members, staging, target))
+        found = _extract(z, members, target, _check_sizes(members, staging, target))
     folder = staging / top
     _check_contents(folder, apart.get("results", folder))
+    _check_whole(folder, apart.get("originals", folder), found)
     return folder
 
 
@@ -112,20 +114,77 @@ def _check_sizes(members: list[zipfile.ZipInfo], staging: Path, target) -> int:
     return total
 
 
-def _extract(z: zipfile.ZipFile, members: list, place, budget: int) -> None:
-    written = 0
+def _extract(z: zipfile.ZipFile, members: list, place, budget: int) -> dict:
+    """What was written: path -> (bytes, sha256)."""
+    written, found = 0, {}
     for info in members:
         target = place(info)
         if info.is_dir():
             target.mkdir(parents=True, exist_ok=True)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
+        digest, start = hashlib.sha256(), written
         with z.open(info) as source, target.open("wb") as out:
             while chunk := source.read(_CHUNK):
                 written += len(chunk)
                 if written > budget:  # the directory said less than the members hold
                     raise ArchiveError("the archive holds more than it declares")
+                digest.update(chunk)
                 out.write(chunk)
+        found[target] = (written - start, digest.hexdigest())
+    return found
+
+
+def _check_whole(folder: Path, originals: Path, found: dict) -> None:
+    """Every photograph the catalog names is there with what was recorded of it: a damaged
+    archive does not import as if it were whole."""
+    wrong = []
+    lost = _recorded_missing(folder / "recce" / "missing.json")
+    with closing(sqlite3.connect(folder / _CATALOG)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("pragma trusted_schema=off")
+        for row in conn.execute("select * from photos"):
+            p = dict(row)
+            record = json.loads(p["record"])
+            for name, size, sha in (
+                (record.get("file"), p.get("bytes"), p.get("sha256")),
+                (p.get("depth_file"), record.get("depth_bytes"), record.get("depth_sha256")),
+                (
+                    p.get("confidence_file"),
+                    record.get("confidence_bytes"),
+                    record.get("confidence_sha256"),
+                ),
+            ):
+                if not name:
+                    continue
+                relative = f"runs/{p['run']}/{name}"
+                held = found.get(originals / relative)
+                if held is None:
+                    if relative not in lost:
+                        wrong.append(f"{relative} is missing")
+                elif (size and size != held[0]) or (sha and sha != held[1]):
+                    wrong.append(f"{relative} is not what was recorded")
+    if wrong:
+        more = f" (and {len(wrong) - 1} more)" if len(wrong) > 1 else ""
+        raise ArchiveError(f"the archive is damaged: {wrong[0]}{more}")
+
+
+def _recorded_missing(path: Path) -> set[str]:
+    """The files the export itself says it could not include."""
+    if not path.is_file():
+        return set()
+    found = set()
+    for entry in _list(_json(path, "missing.json").get("files"), "missing files"):
+        entry = _dict(entry, "a missing file")
+        for key in ("run_id", "photo_id"):
+            safe_name(entry.get(key), what=f"a missing file's {key}")
+        if entry.get("role") not in ("image", "depth", "confidence"):
+            raise ArchiveError("a missing file has no such role")
+        sha = entry.get("sha256")
+        if not isinstance(entry.get("file"), str) or not isinstance(sha, str | None):
+            raise ArchiveError("a missing file is not named")
+        found.add(entry["file"])
+    return found
 
 
 def _relative(value: object, folder: str) -> None:

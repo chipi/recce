@@ -194,7 +194,8 @@ def test_every_piece_of_advice_says_what_to_do_in_plain_words(kind):
 def test_one_of_a_thing_reads_as_one():
     held = [{"photo_id": "000001.heic", "reason": "disagrees_with_device"}]
     cams = [{"photo_id": "000001.heic"}]
-    out = advice.advise({"cameras": cams, "held": held}, {"gaps": []}, "phone")
+    measured = {"cameras": cams, "held": held, "surface": {"version": 1}}
+    out = advice.advise(measured, {"gaps": []}, "phone")
     assert out["items"][0]["title"] == "Move steadily: 1 photo may be misplaced"
     assert out["summary"].startswith("1 thing to do differently on your next walk.")
 
@@ -239,7 +240,7 @@ def test_the_ground_has_each_modes_name():
 @pytest.mark.parametrize(
     "workflow, mode",
     [("iphone", "phone"), ("camera", "camera"), ("dslr", "camera"), ("action", "camera"),
-     ("uw-dslr", "diver"), ("uw-action", "diver"), ("drone", "drone"), ("gone", "phone"),
+     ("uw-dslr", "diver"), ("uw-action", "diver"), ("drone", "drone"), ("gone", None),
      ("my-reef", "diver")],
 )  # fmt: skip
 def test_the_mode_comes_from_the_workflow_or_the_one_it_was_copied_from(workflow, mode):

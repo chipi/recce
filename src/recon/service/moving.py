@@ -21,8 +21,18 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from recon.project import Project, forgotten, inventory, layout, library, mounts, moves
+from recon.project import (
+    Project,
+    ProjectStore,
+    forgotten,
+    inventory,
+    layout,
+    library,
+    mounts,
+    moves,
+)
 from recon.project.moves import Move, MoveRefused, Pair, durable_write
+from recon.project.store import DamagedProjectError
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import home
 from recon.service.browse import NotAPlaceError, Places
@@ -197,8 +207,12 @@ def _project_id(folder: Path, catalog: Path, seen: set[str], renumber: bool) -> 
     """The id the project's files are kept under in a location. A trashed project that shares
     a live one's id gets its own, so that their files cannot meet there."""
     path = folder / "recce" / "project.json"
-    meta = json.loads(path.read_bytes())
-    found = safe_name(meta["id"], what="the project's id")
+    try:
+        meta = json.loads(path.read_bytes())
+        found = safe_name(meta["id"], what="the project's id")
+    except (ValueError, KeyError, TypeError) as exc:
+        why = f"the record of {folder.name} is damaged: repair or delete that project first"
+        raise MoveError(409, why) from exc
     if found in seen:
         if folder.parent == catalog:
             raise MoveError(409, f"two projects have the same id: {folder.name} is one of them")
@@ -316,7 +330,7 @@ def _expected_hashes(catalog: Path) -> dict[str, str]:
             for run, relative, sha in rows:
                 if sha:
                     out[str(project.layout.where(f"runs/{run}/{relative}"))] = sha
-        except (OSError, ValueError, KeyError, sqlite3.Error):
+        except (OSError, ValueError, KeyError, sqlite3.Error, DamagedProjectError):
             log.warning("no recorded hashes of %s for the move", folder, exc_info=True)
     return out
 
@@ -324,10 +338,16 @@ def _expected_hashes(catalog: Path) -> dict[str, str]:
 def _checkpoint_databases(catalog: Path, roots: list[Path]) -> None:
     """Every write-ahead log into its database before the files are listed."""
     found = {folder / "recce" / "catalog.sqlite3" for folder in project_folders(catalog)}
+    # Nothing is written into a catalog that does not open: it moves as it is, its log beside it.
+    damaged = {
+        fault.path / "recce" / "catalog.sqlite3"
+        for root in (catalog, catalog / ".trash")
+        for fault in ProjectStore(root, create=False).survey()[1]
+    }
     for root in roots:
         for where, _, names in os.walk(root):
             found.update(Path(where) / n for n in names if n.endswith(_DATABASES))
-    for path in sorted(found):
+    for path in sorted(found - damaged):
         if not path.is_file():
             continue
         try:
@@ -664,7 +684,8 @@ class Moves:
         uid = layout.configure(catalog, {}).uid
         if spec.kind in (CATALOG, "originals"):
             for folder in project_folders(catalog):
-                library.gather_set_aside(Project(folder))
+                with contextlib.suppress(DamagedProjectError):  # its files move as they are
+                    library.gather_set_aside(Project(folder))
         roots = [p.source for p in pairs_of(spec, uid)] if spec.kind != CATALOG else [catalog]
         _checkpoint_databases(catalog, roots)
         pairs = pairs_of(spec, uid, renumber=True)
@@ -1096,7 +1117,11 @@ class Moves:
 
     def projects_of(self, catalog: Path) -> list[tuple[Project, bool]]:
         """Every project of a catalog, with whether it is in the trash."""
-        return [(Project(f), f.parent != catalog) for f in project_folders(catalog)]
+        out = []
+        for folder in project_folders(catalog):
+            with contextlib.suppress(DamagedProjectError):
+                out.append((Project(folder), folder.parent != catalog))
+        return out
 
     def forget_location(self, catalog_id: str, kind: str, confirm: str, check: bool) -> dict:
         """Stops using a location whose disk is not there: nothing is moved."""

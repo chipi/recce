@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyButton from '#lib/CopyButton.svelte';
   // Share links (RC-05 section 10): each link this project published on the Recce server, who it
   // is for, when it expires, how often it was opened, and removing one. New links are made here
   // too: anyone with the link, or behind a password, for a day, a week, a month or no end.
@@ -14,8 +15,6 @@
   import EmptyState from '#lib/ui/EmptyState.svelte';
   import Icon from '#lib/Icon.svelte';
   import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
-  import Copy from 'phosphor-svelte/lib/CopyIcon';
-  import Check from 'phosphor-svelte/lib/CheckIcon';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
   import ArrowSquareOut from 'phosphor-svelte/lib/ArrowSquareOutIcon';
 
@@ -28,7 +27,6 @@
   let password = $state('');
   let lifetime = $state(0);
   let confirming = $state<string | null>(null);
-  let copied = $state<string | null>(null);
   const ctrl = new AbortController();
 
   async function load() {
@@ -82,15 +80,6 @@
       error = `The share was not removed: ${(e as Error).message}`;
     }
   }
-  async function copy(s: Share) {
-    try {
-      await navigator.clipboard.writeText(s.url);
-      copied = s.share_id;
-      setTimeout(() => (copied = null), 1500);
-    } catch {
-      /* clipboard refused: the link stays selectable */
-    }
-  }
   const live = $derived(shares.filter((s) => !s.revoked_at));
   const removed = $derived(shares.filter((s) => s.revoked_at));
 </script>
@@ -132,16 +121,17 @@
     <div class="table" role="table" aria-label="Live shares">
       <div class="row head" role="row"><span role="columnheader">Link</span><span role="columnheader">For</span><span role="columnheader">Made</span><span role="columnheader">Expires</span><span role="columnheader">Views</span><span role="columnheader">Reconstruction</span><span></span></div>
       {#each live as s (s.share_id)}
-        <div class="row" role="row">
-          <span class="url" role="cell"><a class="mono" href={s.url} target="_blank" rel="noreferrer">{s.url}<Icon of={ArrowSquareOut} size={12} /></a></span>
+        <div class="row" role="row" data-copyscope>
+          {#if s.reach_words && !s.expired}<p class="who">{s.reach_words}</p>{/if}
+          <span class="url" role="cell"><a class="mono" data-copy href={s.url} target="_blank" rel="noreferrer">{s.url}<Icon of={ArrowSquareOut} size={12} /></a></span>
           <span role="cell">{kindLabel(s.kind)}</span>
           <span role="cell" class="faint">{when(s.created_at)}</span>
           <span role="cell" class={[s.expired && 'err']}>{expiryText(s)}</span>
           <span role="cell" class="mono faint">{viewsText(s.views)}</span>
           <span role="cell" class="mono faint">{s.reconstruction ?? 'unknown'}</span>
           <span class="acts" role="cell">
-            <button class="iconbtn" onclick={() => copy(s)} aria-label="Copy the link" title="Copy"><Icon of={copied === s.share_id ? Check : Copy} on={copied === s.share_id} /></button>
-            <button class={['btn small', confirming === s.share_id && 'danger']} onclick={() => revoke(s)} onblur={() => confirming === s.share_id && (confirming = null)}>
+            <CopyButton text={s.url} label="Copy the link" />
+            <button class={['btn small', confirming === s.share_id && 'danger']} onclick={(e) => e.detail < 2 && revoke(s)} onblur={() => confirming === s.share_id && (confirming = null)}>
               <Icon of={Trash} />{confirming === s.share_id ? 'Remove for everyone' : 'Remove'}
             </button>
           </span>
@@ -180,4 +170,5 @@
     .row.head { display: none; }
     .row > :nth-child(2), .row > :nth-child(3), .row > :nth-child(4), .row > :nth-child(5), .row > :nth-child(6) { display: none; }
   }
+  .who { grid-column: 1 / -1; margin: 0; font-size: var(--fs-sm); color: var(--text-dim); order: 1; }
 </style>

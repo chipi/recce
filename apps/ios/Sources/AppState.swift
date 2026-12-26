@@ -45,6 +45,8 @@ final class AppState: ObservableObject {
     private(set) var wantedGap: String?
     /// While the run is being made at the Studio; End waits for the answer, so no empty run is left.
     @Published private(set) var openingRun = false
+    /// End waits for the last photograph to be written.
+    @Published private(set) var saving = false
     private var opening = RunOpening()
     /// The runs begun in this ARKit world. A relaunch starts another, so a resumed run is not one.
     private(set) var runsInThisWorld: Set<String> = []
@@ -73,6 +75,9 @@ final class AppState: ObservableObject {
     @Published var busy = false
     /// After a typed-code pairing: the pin the phone accepted, for the person to compare with the Studio's page.
     @Published var pinToCompare: String?
+    /// A pairing that waits for the person's yes.
+    @Published private(set) var pairQuestion: PairQuestion?
+    private var agreed: (() async -> Void)?
 
     let queue = Sends.queue
     private var hold = CatalogHold()
@@ -87,7 +92,9 @@ final class AppState: ObservableObject {
         address = UserDefaults.standard.string(forKey: Prefs.addressKey) ?? ""
         studioName = UserDefaults.standard.string(forKey: Prefs.studioNameKey)
         scheme = UserDefaults.standard.string(forKey: Prefs.schemeKey) ?? "http"
-        token = Keychain.load()
+        let stored = Keychain.load()
+        token = PairQuestion.paired(token: stored, address: UserDefaults.standard.string(forKey: Prefs.addressKey) ?? "")
+            ? stored : nil
         pinning = PinningDelegate(pin: Keychain.load(Keychain.pinAccount))
         session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
         queue.onAck = { [weak self] photo, ack in
@@ -100,15 +107,22 @@ final class AppState: ObservableObject {
         let saved = UserDefaults.standard.data(forKey: Prefs.runKey).flatMap { try? JSONDecoder().decode(RunState.self, from: $0) }
         Self.migrate(saved)
         queue.openCatalog(catalog?.id)  // the one a later read is compared with
-        queue.load(client: token == nil ? nil : client)
+        let unconfirmed = UserDefaults.standard.bool(forKey: Prefs.pinUnconfirmedKey)
+        queue.load(client: token == nil || unconfirmed ? nil : client, studio: token == nil ? nil : identity,
+                   studioName: studioName)
+        if unconfirmed { pinToCompare = pinning.pin }
         guard token != nil else { return }
         projects = listCache.load(in: scope)
         afterSplash = .start
         if let saved, let runID = saved.runID, let client {
-            run = saved
+            // A relaunch starts another ARKit world, and one run holds one world's poses: the run before is
+            // ended with what it has, and the capture goes on in a new one.
+            queue.end(runID: runID)
+            run = RunState(projectID: saved.projectID, projectName: saved.projectName, withDepth: saved.withDepth)
+            persist()
             afterSplash = .capture
-            queue.resume(runID: runID)
-            live.start(client: client, projectID: saved.projectID, runID: runID)
+            live.start(client: client, projectID: saved.projectID, runID: nil)
+            message = "The app was closed: a new run starts here, because the room has to be found again."
         }
         followCatalog()
     }
@@ -128,6 +142,10 @@ final class AppState: ObservableObject {
         guard let base = StudioClient.apiBase(from: address, scheme: scheme) else { return nil }
         return StudioClient(base: base, token: token, session: session)
     }
+
+    var identity: String { StudioIdentity.of(pin: pinning.pin, address: address) }
+
+    var isEncrypted: Bool { PairQuestion.encrypted(scheme: scheme, pin: pinning.pin) }
 
     /// Where a project's results page is read from, with what the web view needs to read it.
     var resultsSite: ResultsSite? {
@@ -152,56 +170,81 @@ final class AppState: ObservableObject {
         do { try await work() } catch { message = error.localizedDescription }
     }
 
+    private func question(name: String, address newAddress: String, encrypted: Bool) -> PairQuestion {
+        let now = token == nil ? nil : PairQuestion.Current(
+            name: studioName ?? "a Studio", address: address,
+            sending: Sends.coordinator.record.map { $0.isDone ? 0 : $0.total - $0.sent } ?? 0,
+            waiting: queue.waiting + queue.waitingElsewhere)
+        return PairQuestion(newName: name, newAddress: newAddress, replaces: now, encrypted: encrypted)
+    }
+
+    private func ask(_ question: PairQuestion, then: @escaping () async -> Void) async {
+        guard question.needsAsking else { return await then() }
+        agreed = then
+        pairQuestion = question
+    }
+
+    func answerPairing(_ yes: Bool) {
+        let then = agreed
+        agreed = nil
+        pairQuestion = nil
+        if yes, let then { Task { await then() } }
+    }
+
+    /// Pairing has a session of its own: the one the queue and the screens use keeps its pin and token until
+    /// the new pairing has succeeded.
+    private func pairingSession(pin: String?) -> (StudioClient.Session, PinningDelegate) {
+        let delegate = PinningDelegate(pin: pin)
+        return (URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil), delegate)
+    }
+
     /// A typed address and code: HTTPS unless the address says `http://`, and the first key seen is kept
     /// only if the pairing answer names the same one.
-    func pair(code: String) async {
-        await attempt {
-            let typed = address.lowercased().hasPrefix("http://") ? "http" : "https"
-            guard let base = StudioClient.apiBase(from: address, scheme: typed) else { throw StudioError.badAddress }
-            pinning.pin = nil
-            pinning.forget()
-            var done = false
-            defer { if !done { pinning.pin = Keychain.load(Keychain.pinAccount) } }
-            let result = try await StudioClient(base: base, session: session)
-                .pair(code: code, clientName: UIDevice.current.name)
-            var pin: String?
-            if typed == "https" {
-                guard let seen = pinning.lastSeen, result.fingerprint == seen else { throw StudioError.pinMismatch }
-                pin = seen
+    func pair(code: String, address typedAddress: String) async {
+        let typed = typedAddress.lowercased().hasPrefix("http://") ? "http" : "https"
+        await ask(question(name: "the Studio", address: typedAddress, encrypted: typed == "https")) { [weak self] in
+            await self?.attempt {
+                guard let base = StudioClient.apiBase(from: typedAddress, scheme: typed) else { throw StudioError.badAddress }
+                guard let self else { return }
+                let (session, delegate) = self.pairingSession(pin: nil)
+                let result = try await StudioClient(base: base, session: session)
+                    .pair(code: code, clientName: UIDevice.current.name)
+                var pin: String?
+                if typed == "https" {
+                    guard let seen = delegate.lastSeen, result.fingerprint == seen else { throw StudioError.pinMismatch }
+                    pin = seen
+                }
+                self.paired(result, address: typedAddress, scheme: typed, pin: pin, compare: pin != nil)
             }
-            paired(result, address: address, scheme: typed, pin: pin)
-            done = true
-            pinToCompare = pin
         }
     }
 
     /// A pair URL from the Studio's QR code: the pin is known before the first byte, and each address is
     /// tried in the Studio's order.
     func pair(link: PairLink) async {
-        await attempt {
-            var lastError: Error = StudioError.badAddress
-            var done = false
-            defer { if !done { pinning.pin = Keychain.load(Keychain.pinAccount) } }
-            for addr in link.addresses {
-                guard let base = StudioClient.apiBase(from: addr, scheme: link.scheme) else { continue }
-                pinning.pin = link.pin
-                pinning.forget()
-                do {
-                    let result = try await StudioClient(base: base, session: session)
-                        .pair(code: link.code, clientName: UIDevice.current.name)
-                    guard result.fingerprint == link.pin else { throw StudioError.pinMismatch }
-                    address = addr
-                    paired(result, address: addr, scheme: link.scheme, pin: link.pin)
-                    done = true
-                    return
-                } catch let error as StudioError {
-                    guard case .transport = error else { throw error }
-                    // A cancelled handshake is the pin refusing a key, not a lost connection.
-                    if let seen = pinning.lastSeen, seen != link.pin { throw StudioError.pinMismatch }
-                    lastError = error
+        await ask(question(name: link.name ?? "a Studio", address: link.addresses.first ?? "",
+                           encrypted: link.pin != nil)) { [weak self] in
+            await self?.attempt {
+                guard let self else { return }
+                var lastError: Error = StudioError.badAddress
+                for addr in link.addresses {
+                    guard let base = StudioClient.apiBase(from: addr, scheme: link.scheme) else { continue }
+                    let (session, delegate) = self.pairingSession(pin: link.pin)
+                    do {
+                        let result = try await StudioClient(base: base, session: session)
+                            .pair(code: link.code, clientName: UIDevice.current.name)
+                        guard result.fingerprint == link.pin else { throw StudioError.pinMismatch }
+                        self.paired(result, address: addr, scheme: link.scheme, pin: link.pin, compare: false)
+                        return
+                    } catch let error as StudioError {
+                        guard case .transport = error else { throw error }
+                        // A cancelled handshake is the pin refusing a key, not a lost connection.
+                        if let seen = delegate.lastSeen, seen != link.pin { throw StudioError.pinMismatch }
+                        lastError = error
+                    }
                 }
+                throw lastError
             }
-            throw lastError
         }
     }
 
@@ -214,22 +257,55 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func paired(_ result: PairResult, address: String, scheme: String, pin: String?) {
+    private func paired(_ result: PairResult, address: String, scheme: String, pin: String?, compare: Bool) {
         Keychain.save(token: result.token)
         if let pin { Keychain.save(pin, as: Keychain.pinAccount) } else { Keychain.delete(Keychain.pinAccount) }
         if result.studioName != studioName || address != self.address { forgetProject(); forgetCatalog() }
+        catalogEvents?.cancel()
+        queue.suspend()
+        StudioStanding.shared.heard(api: result.api, minAppApi: result.minAppApi)
         pinning.pin = pin
         token = result.token
+        self.address = address
         self.scheme = scheme
         studioName = result.studioName
         UserDefaults.standard.set(address, forKey: Prefs.addressKey)
         UserDefaults.standard.set(scheme, forKey: Prefs.schemeKey)
         UserDefaults.standard.set(result.studioName, forKey: Prefs.studioNameKey)
-        if let client { queue.updateClient(client) }
+        UserDefaults.standard.set(compare, forKey: Prefs.pinUnconfirmedKey)
         stage = run == nil ? .start : .capture
+        if compare {
+            pinToCompare = pin
+        } else {
+            activate()
+        }
+    }
+
+    /// The pairing is the person's: the queue and the sends may use it.
+    private func activate() {
+        UserDefaults.standard.set(false, forKey: Prefs.pinUnconfirmedKey)
+        if let client { queue.updateClient(client, studio: identity, studioName: studioName) }
         // A send opened under the old pairing ends now, with a line that says why.
         Sends.coordinator.resume()
         followCatalog()
+    }
+
+    func confirmPin() {
+        pinToCompare = nil
+        activate()
+    }
+
+    /// Back to the pairing screen, keeping this pairing and what it is sending until another succeeds.
+    func pairAnother() {
+        message = nil
+        stage = .pair
+    }
+
+    var isPaired: Bool { token != nil }
+
+    func cancelPairing() {
+        guard token != nil else { return }
+        stage = run == nil ? .start : .capture
     }
 
     func splashDone() {
@@ -291,9 +367,22 @@ final class AppState: ObservableObject {
         try await next.value
     }
 
+    /// The Studio's two numbers, read at every connect; a Studio that answers none blocks nothing.
+    private func hearStudio(_ client: StudioClient) async {
+        guard let health = try? await client.health(), client.base == self.client?.base else { return }
+        let standing = StudioStanding.shared
+        let was = standing.blocks
+        standing.heard(api: health.api, minAppApi: health.minAppApi)
+        if was, !standing.blocks {
+            queue.retryHeld()
+            Sends.coordinator.resume()
+        }
+    }
+
     private func readCatalog() async throws {
         guard let client, token != nil else { return }
         let applies = hold.mayApply(capturing: run != nil)
+        await hearStudio(client)
         let open = try await client.catalogs()
         guard client.base == self.client?.base, client.token == token else { return }
         unreachable = nil
@@ -374,8 +463,12 @@ final class AppState: ObservableObject {
     }
 
     func unpair() {
+        StudioStanding.shared.reset()
         live.stop()
         Sends.coordinator.discard()
+        queue.suspend()
+        UserDefaults.standard.set(false, forKey: Prefs.pinUnconfirmedKey)
+        pinToCompare = nil
         catalogEvents?.cancel()
         forgetCatalog()
         path = []
@@ -440,17 +533,13 @@ final class AppState: ObservableObject {
     }
 
     /// Builds before RunRecord kept the run in UserDefaults and left one folder per run: give the active run a
-    /// record, and remove every other folder without one. Its photographs cannot be sent (nothing says which
-    /// project they belong to), and they would fill the phone unseen.
+    /// record. A folder without a readable one goes only when it holds no photograph; else it is set aside.
     private static func migrate(_ saved: RunState?) {
         if let saved, let runID = saved.runID, RunRecord.load(runID: runID) == nil {
             RunRecord(projectID: saved.projectID, projectName: saved.projectName, runID: runID, startedAt: Date(),
                       acknowledged: saved.acknowledged, firstIntrinsics: saved.firstIntrinsics).save()
         }
-        let fm = FileManager.default
-        for run in (try? fm.contentsOfDirectory(atPath: QueuedPhoto.base.path)) ?? [] where RunRecord.load(runID: run) == nil {
-            try? fm.removeItem(at: QueuedPhoto.root(runID: run))
-        }
+        SetAside.sweep()
     }
 
     private func makeSummary(_ r: RunState, runID: String) -> RunSummary {
@@ -500,10 +589,17 @@ final class AppState: ObservableObject {
     /// the sha256 list of what the Studio acknowledged. Unsent photographs are dropped only when the person
     /// says so.
     func endRun(dropUnsent: Bool) async {
+        guard let started = run, !saving else { return }
+        if let runID = started.runID, queue.capturing(runID: runID) > 0 {
+            // The photograph the shutter just took is still being written.
+            saving = true
+            await queue.whenCaptured(runID: runID)
+            saving = false
+        }
         guard let current = run else { return }
         guard let runID = current.runID else { return leaveEmptyCapture() }
         // A run was made and nothing came of it, as when the first photograph could not be stored.
-        if !capture.capturing, queue.isUntouched(runID: runID) {
+        if queue.isUntouched(runID: runID) {
             queue.discard(runID: runID)
             runsInThisWorld.remove(runID)
             return leaveEmptyCapture()
@@ -530,7 +626,34 @@ final class AppState: ObservableObject {
         applyOwedCatalog()
     }
 
+    /// ARKit did not find the room again: the run in the old world ends and the capture goes on in a new one.
+    func newWorld() {
+        guard let current = run, let client else { return }
+        if let runID = current.runID { queue.end(runID: runID) }
+        runsInThisWorld = []
+        capture.resetWorld()
+        opening = RunOpening()
+        run = RunState(projectID: current.projectID, projectName: current.projectName, withDepth: current.withDepth)
+        persist()
+        capture.newRun(keepCoverage: false)
+        live.start(client: client, projectID: current.projectID, runID: nil)
+        message = "The room was not found again: a new run starts here."
+    }
+
     func isInRoom(_ gap: GapItem) -> Bool { GapGeometry.isInRoom(gap, runsOfThisWorld: runsInThisWorld) }
 
     nonisolated static func stageAfterEmptyCapture(hasReport: Bool) -> Stage { hasReport ? .end : .start }
+}
+
+extension RunState {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        projectName = try c.decodeIfPresent(String.self, forKey: .projectName) ?? ""
+        runID = try c.decodeIfPresent(String.self, forKey: .runID)
+        nextIndex = try c.decodeIfPresent(Int.self, forKey: .nextIndex) ?? 1
+        acknowledged = try c.decodeIfPresent([String].self, forKey: .acknowledged) ?? []
+        firstIntrinsics = try? c.decodeIfPresent(IntrinsicsRecord.self, forKey: .firstIntrinsics)
+        withDepth = try c.decodeIfPresent(Bool.self, forKey: .withDepth) ?? false
+    }
 }

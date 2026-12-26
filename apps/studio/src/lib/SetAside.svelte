@@ -14,7 +14,13 @@
   let asking = $state<number | null>(null);
   let busy = $state(false);
 
-  const load = () => api.setAside(projectId).then((v) => (view = v), () => undefined);
+  let unread = $state('');
+  const load = () =>
+    api.setAside(projectId).then(
+      (v) => ((view = v), (unread = '')),
+      // A Studio without the route has nothing set aside to show.
+      (e) => (unread = (e as { status?: number }).status === 404 ? '' : `The files an import set aside did not load: ${(e as Error).message}`)
+    );
   $effect(() => {
     void changed;
     void load();
@@ -34,6 +40,7 @@
   }
 </script>
 
+{#if unread}<p class="err" role="alert">{unread}</p>{/if}
 {#if view?.count}
   <section class="aside">
     <details>
@@ -49,7 +56,7 @@
             <span class="mono">{formatBytes(f.bytes)}</span>
             <button type="button" class="btn small" disabled={busy} onclick={() => act(() => api.retrySetAside(projectId, f.id))}><Icon of={Retry} />Try again</button>
             {#if asking === f.id}
-              <button type="button" class="btn small danger" disabled={busy} onclick={() => act(() => api.deleteSetAside(projectId, f.id))}>Delete for good</button>
+              <button type="button" class="btn small danger" disabled={busy} onclick={(e) => e.detail < 2 && act(() => api.deleteSetAside(projectId, f.id))}>Delete for good</button>
             {:else}
               <button type="button" class="btn small" onclick={() => (asking = f.id)}>Delete…</button>
             {/if}

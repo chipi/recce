@@ -41,7 +41,7 @@ struct SendHost {
     static var application: SendHost {
         SendHost(
             isInFront: { UIApplication.shared.applicationState != .background },
-            keepAwake: { UIApplication.shared.isIdleTimerDisabled = $0 },
+            keepAwake: { Awake.shared.set("send", $0) },
             borrowTime: {
                 var borrowed = UIBackgroundTaskIdentifier.invalid
                 let giveBack = {
@@ -243,6 +243,7 @@ final class SendCoordinator: ObservableObject {
                          video: source.video ? true : nil)
             })
         made.owner = client.token.map(Self.hash)
+        made.studio = StudioIdentity.of(pin: Keychain.load(Keychain.pinAccount), address: client.base.host ?? "")
         record = made
         if let record { store.keepBookmarks(of: record) }
         save()
@@ -396,7 +397,7 @@ final class SendCoordinator: ObservableObject {
     }
 
     private func handOver(soon: Bool = false) {
-        guard recovered, var current = record, !current.isDone, current.full == nil,
+        guard recovered, !StudioStanding.shared.blocks, var current = record, !current.isDone, current.full == nil,
               let client = client() else { return }
         if disown(current, client) { return }
         let url = client.base.appendingPathComponent(
@@ -437,6 +438,7 @@ final class SendCoordinator: ObservableObject {
 
     private func step() async {
         guard recovered, record?.isDone == false else { return countIfDue() }
+        guard !StudioStanding.shared.blocks else { return }
         repeat {
             handOver()
             await prepare()
