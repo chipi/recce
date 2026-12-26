@@ -1770,11 +1770,13 @@ when its `blobs/`, `results/` or `kept/` leads outside that folder.
 #### What a server holds and how it is removed
 
 `GET /holdings` answers from the database: `{"member_id", "jobs": [{"job_id", "state",
-"created_at", "ended_at", "input_bytes", "output_bytes", "only_bytes", "project"}], "shares":
+"created_at", "ended_at", "input_bytes", "output_bytes", "only_bytes", "photos", "project"}], "shares":
 [{"handle", "share_id"?, "bytes", "kind", "views", "reach", "created_at", "expires_at"}],
 "uploads": {"count", "bytes", "oldest_s"}, "bytes", "disk_free_bytes", "deletions", "members"?}`.
-`project` is the label the Studio sent with the job (`POST /jobs` `project` `{"id", "name"}`), and
-only its own member is told it. The server's owner also gets `members` (totals) and may name one
+`project` is the label the Studio sent with the job (`POST /jobs` `project` `{"id", "name"?}`), and
+only its own member is told it. A Studio sends the name only to a server that answers its
+`GET /members/me` with the role `owner`, and an empty one to any other; an empty name is not stored
+([ADR-0012](ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md)). The server's owner also gets `members` (totals) and may name one
 with `member_id`: its jobs without `project`, its shares by `handle` alone unless the member lets
 the owner open results, since a share's id is its link.
 
@@ -2104,7 +2106,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
 | [ADR-0009](ADR-0009-the-server-serves-its-shares.md) | The server serves its share links itself, and keeps everything until deleted | Accepted; built |
 | [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine |
-| [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built |
+| [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built; its sending of names superseded by ADR-0012 |
+| [ADR-0012](ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md) | A project's name is sent only to a server the Studio owns | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2234,3 +2237,5 @@ ADR (no RFC) once the first build confirms it:
   and what a server holds listed and removed from the Studio. Features `housekeeping` and
   `holdings`, schema 11; the protocol stays 2.
 - **2026-12-26.** The owner manages nodes and the server's data from the Studio (ADR-0011).
+- **2026-12-26.** A project's name is sent only to a server the Studio owns (ADR-0012); the
+  holdings list carries each job's photograph count.

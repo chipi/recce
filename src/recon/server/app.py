@@ -105,7 +105,7 @@ class ProjectLabel(BaseModel):
     """What the Studio calls the project a job is of: shown back to its member alone."""
 
     id: str = Field(max_length=64)
-    name: str = Field(max_length=200)
+    name: str = Field(default="", max_length=200)  # empty from a Studio that does not own it
     studio: str = Field(default="", max_length=64)
 
 
@@ -459,11 +459,12 @@ def _omitted(omitted: object, max_photos: int) -> list[dict]:
 
 
 def _labelled(project: ProjectLabel | None) -> dict:
-    """The job's `project` entry, printable; none where the Studio sent none."""
+    """The job's `project` entry, printable and without what is empty; none where the Studio sent
+    none."""
     if project is None:
         return {}
     said = project.model_dump()
-    return {"project": {k: _printable(v, 200) for k, v in said.items()}}
+    return {"project": {k: _printable(v, 200) for k, v in said.items() if v}}
 
 
 def _printable(text: str, max_len: int) -> str:

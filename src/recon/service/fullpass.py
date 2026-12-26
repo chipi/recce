@@ -45,6 +45,7 @@ from recon.server.late import LAPSE_ERROR
 from recon.service import pass_cameras, phone_copies, renditions
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
+from recon.service.servers_api import SHORT
 from recon.service.share import mesh_extension
 from recon.stages import camera_meta
 from recon.tlspin import server_client
@@ -530,9 +531,22 @@ def _takes_extras(client: httpx.Client) -> bool:
     return "extras" in (said.get("features") or [])
 
 
-def _label(project: Project | None) -> dict:
-    """So that the server can say to this member which project a job was for."""
-    return {} if project is None else {"project": {"id": project.id, "name": project.name}}
+def _owns(client: httpx.Client) -> bool:
+    """Whether the server says this Studio's token is its owner's; no when it does not say."""
+    try:
+        said = client.get("members/me", timeout=SHORT)
+        return said.status_code == 200 and said.json().get("role") == "owner"
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
+def _label(project: Project | None, client: httpx.Client) -> dict:
+    """So that the server can say to this member which project a job was for. The name goes only
+    to a server this Studio owns (ADR-0012); to any other it is empty, which every server that
+    takes a label accepts."""
+    if project is None:
+        return {}
+    return {"project": {"id": project.id, "name": project.name if _owns(client) else ""}}
 
 
 def run_full_pass(
@@ -592,7 +606,7 @@ def run_full_pass(
         "inputs": inputs,
         "recipe": RECIPE,
         "params": {**FUSION_PARAMS, **params, "products": wanted},
-    } | _label(project)
+    } | _label(project, client)
     resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):
         try:

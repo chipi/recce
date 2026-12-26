@@ -86,6 +86,7 @@ nav:
       - ADR-0009 Share links and what is kept: adr/ADR-0009-the-server-serves-its-shares.md
       - ADR-0010 What photographs do not determine: adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine.md
       - ADR-0011 Nodes and server data from the Studio: adr/ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md
+      - ADR-0012 Project names and joined servers: adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

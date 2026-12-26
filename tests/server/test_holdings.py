@@ -5,6 +5,7 @@
 import os
 import time
 
+import pytest
 import scene
 from test_members import (
     B,
@@ -265,3 +266,14 @@ def test_a_nodes_housekeeping_is_the_owners_alone(app, owner):
     assert alice.get(f"{B}/settings/late-results").status_code == 403
     other = _pair(app, "studio")
     assert other.get(f"{B}/holdings").status_code == 200
+
+
+@pytest.mark.parametrize("label", [{"id": "prj-abc123", "name": ""}, {"id": "prj-abc123"}])
+def test_a_job_sent_without_a_name_is_taken_and_stores_none(app, owner, label):
+    body = scene.upload_scene(owner)
+    body["project"] = label
+    _post_job(owner, body)
+
+    (job,) = _held(owner)["jobs"]
+
+    assert job["project"] == {"id": "prj-abc123"} and job["photos"] == 4

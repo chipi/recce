@@ -91,6 +91,8 @@ export type HeldJob = {
   input_bytes: number;
   output_bytes: number;
   only_bytes: number;
+  /** Null or absent where the server does not say. */
+  photos?: number | null;
   project?: { state: 'here' | 'gone' | 'unknown'; id: string | null; name: string | null };
 };
 export type HeldShare = { handle: string; share_id?: string; bytes: number; views: number; reach: string | null; created_at: string | null; project?: { id: string; name: string } };
@@ -134,7 +136,9 @@ export function projectWords(j: HeldJob): string {
   const p = j.project;
   if (!p) return j.job_id;
   if (p.state === 'here') return p.name!;
-  const named = p.name ? ` (was ${p.name})` : '';
+  // A server this Studio joined holds no name: the id and the size of the set tell jobs apart.
+  const photos = j.photos ? `, ${many(j.photos, 'photograph')}` : '';
+  const named = p.name ? ` (was ${p.name})` : `${p.id ? `: ${p.id}` : ''}${photos}`;
   return p.state === 'gone' ? `Project gone${named}` : `Not known while a catalog cannot be read${named}`;
 }
 

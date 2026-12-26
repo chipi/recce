@@ -62,6 +62,7 @@
       <label class="field">Invitation<textarea class="input mono" rows="4" placeholder="recce-invite:v1:…" bind:value={line} required></textarea></label>
       {#if typeof invited === 'string'}<p class="note err">{invited}</p>
       {:else if invited}<p class="note">Joins <span class="mono wrap">{invited.address}</span></p>{/if}
+      <p class="note">A server you join is sent each project's id, not its name.</p>
     {:else}
       <label class="field">Address<input class="input mono" placeholder="https://host:port" bind:value={address} required /></label>
       {#if way === 'code'}

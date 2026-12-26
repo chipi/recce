@@ -99,6 +99,7 @@ class Holdings:
         for row in rows:
             given, made = blobs[row["job_id"]]
             done = row["state"] in FINISHED
+            spec = json.loads(row["spec"])
             out.append(
                 {
                     "job_id": row["job_id"],
@@ -108,7 +109,8 @@ class Holdings:
                     "input_bytes": sum(sizes.get(s, 0) for s in given),
                     "output_bytes": sum(sizes.get(s, 0) for s in made),
                     "only_bytes": sum(sizes.get(s, 0) for s in given | made if count[s] == 1),
-                    "project": json.loads(row["spec"]).get("project"),
+                    "photos": spec.get("counts", {}).get("photos"),
+                    "project": spec.get("project"),
                 }
             )
         return out

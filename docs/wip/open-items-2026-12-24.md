@@ -535,3 +535,13 @@ archaeological objects (72 GB). Archives are unpacked one set at a time.
 |---|---|
 | The pipes accuracy test failed once in a full gate under load: rotation 0.676 degrees against 0.6, centre median 0.405% | not reproduced in 140 runs (old and new code, the Mac and the X3; highest rotation 0.56); the agreement check took nothing out in 50 runs; most of the test's rotation figure comes from aligning on 14 camera centres that lie almost in one plane (aligned on orientations: 0.17 to 0.27 degrees); a second solution with centre median 0.378% was seen once in 100 runs. The owner's decisions: the round is pushed with this open, the limit stays, and the test keeps a failing run under `$RECCE_DATA_DIR/kept/sfm-accuracy` with what the agreement check saw |
 
+### Housekeeping, the owner's answers (2026-12-26)
+
+| Question | Answer |
+|---|---|
+| Does "Reset node" forget the pairing | no: it cleans the node and keeps it paired |
+| Project names stored on the server | decided 2026-12-26, built: a name goes only to a server the Studio owns ([ADR-0012](../adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md)); the project's hidden id is the identity and a rename shows at once, since the Studio matches by id; open: the joined-server wording is not seen in a browser |
+| The server deletes finished jobs after N days, off by default | yes, in version 2 |
+| Memory and threads changed from the Studio, the node restarting its service | yes, in version 2, with the other node changes for large sets |
+| Names sent only to a server the Studio owns, ids only to one it joined | decided 2026-12-26, built |
+

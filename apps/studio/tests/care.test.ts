@@ -56,6 +56,14 @@ test('held jobs are filtered by project, gone project, state and age', () => {
   assert.match(projectWords(job('d', 'done', null, { state: 'unknown', id: null, name: null })), /cannot be read/);
 });
 
+test('a gone project with no stored name is told by its id and its photographs', () => {
+  const j = job('e', 'done', null, { state: 'gone', id: 'prj-abc123', name: null });
+  assert.equal(projectWords({ ...j, photos: 42 }), 'Project gone: prj-abc123, 42 photographs');
+  assert.equal(projectWords({ ...j, photos: 1 }), 'Project gone: prj-abc123, 1 photograph');
+  assert.equal(projectWords(j), 'Project gone: prj-abc123');
+  assert.equal(projectWords({ ...job('f', 'done', null, { state: 'gone', id: null, name: null }), photos: 3 }), 'Project gone, 3 photographs');
+});
+
 test('the confirmation and the result say what goes and how much is freed', () => {
   const r = { jobs: 2, shares: 1, uploads: 0, cancelled: 1, freed_bytes: 10e9 };
   assert.equal(confirmWords(r), 'This deletes 2 jobs, 1 share link from the server and frees 10 GB. 1 job still running or waiting will be cancelled. Your projects and their results in the catalog stay.');
