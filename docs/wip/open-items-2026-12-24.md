@@ -445,6 +445,9 @@ runs on bash 3.2; the hang on quit is unexplained still.
 5. The code tagged as version 1 and a release made on GitHub, before any work of version 2
    (owner, 2026-12-26).
 
+All five are done (2026-12-26): version 1 is 0.1.0, tagged `v0.1.0` on `10e22b6` and released on
+GitHub.
+
 Moved to the time version 2 is built, on the owner's word: the owner's hands-on round (the new
 phone build, a real card with RAW and action-camera files, a second disk, a friend joining a
 server, the desktop app from Finder), and signing the desktop app with a Developer ID

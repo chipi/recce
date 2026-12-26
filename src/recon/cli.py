@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from recon import __version__, capture_set, components
+from recon.ruler import cli as ruler_cli
 
 
 def _inspect(args: argparse.Namespace) -> int:
@@ -135,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--capture-set", type=Path, help="gives capture order and pose-based places")
     p.add_argument("--out", type=Path, help="also write the report here as JSON")
     p.set_defaults(func=_components)
+    ruler_cli.configure(sub.add_parser("ruler", help=ruler_cli.HELP))
     args = parser.parse_args(argv)
     try:
         return args.func(args)
