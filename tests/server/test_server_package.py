@@ -63,12 +63,12 @@ def test_the_package_holds_every_library_a_server_loads(tmp_path, platform):
 
 
 def test_the_manifest_names_every_file_and_the_schema(tmp_path):
-    for name in ("recon-0.0.0-py3-none-any.whl", "platform-linux-x86_64.env", "server.sh"):
+    for name in ("recon-0.1.0-py3-none-any.whl", "platform-linux-x86_64.env", "server.sh"):
         (tmp_path / name).write_text(name)
     assert script("dist_manifest").main(str(tmp_path)) == 0
     m = json.loads((tmp_path / "manifest.json").read_text())
     assert m["schema"] == SCHEMA_VERSION and m["platforms"] == ["linux-x86_64"]
-    assert set(m["files"]) == {"recon-0.0.0-py3-none-any.whl", "platform-linux-x86_64.env"}
+    assert set(m["files"]) == {"recon-0.1.0-py3-none-any.whl", "platform-linux-x86_64.env"}
     (tmp_path / "server.sh").unlink()
     script("dist_manifest").main(str(tmp_path))
     assert "schema" not in json.loads((tmp_path / "manifest.json").read_text())

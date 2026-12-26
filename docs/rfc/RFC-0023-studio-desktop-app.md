@@ -361,7 +361,7 @@ starts, so the question about running work guards it too. The feed needs:
 
 - the zip `sign.mjs` writes, signed by the same Developer ID as the app it replaces: an unsigned
   app cannot update itself;
-- a version in `apps/desktop/package.json` that rises with each release (it is `0.0.0` today);
+- a version in `apps/desktop/package.json` that rises with each release (it is `0.1.0` at version 1);
 - a release build that sets the address, since no person types it. That is not built.
 
 The previous release stays downloadable. Going back to it is safe only if the older version still

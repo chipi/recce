@@ -32,7 +32,7 @@ def sha256(path: Path) -> str:
 
 def fake_build(dist: Path, build: str, schema: int) -> Path:
     dist.mkdir(parents=True, exist_ok=True)
-    wheel = dist / "recon-0.0.0-py3-none-any.whl"
+    wheel = dist / "recon-0.1.0-py3-none-any.whl"
     wheel.write_bytes(build.encode())
     for platform in PLATFORMS:
         python = dist / f"python-{platform}.tar.gz"
