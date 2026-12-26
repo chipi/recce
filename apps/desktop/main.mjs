@@ -1,13 +1,15 @@
 import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findWork, quitQuestion, STOP } from './lib/activity.mjs';
+import { debuggingSwitch } from './lib/debugging.mjs';
 import { authorizationFor, contentSecurityPolicy, isExternal, isStudioUrl, mayOpenWindow, originOf } from './lib/guard.mjs';
 import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
-import { createPhones } from './lib/phones.mjs';
-import { choosePort } from './lib/port.mjs';
+import { createPhones, phonesQuestion, SWITCH_ON } from './lib/phones.mjs';
+import { addressesOf, choosePort, isTaken, PHONE_PORT, PHONE_PORT_TAKEN } from './lib/port.mjs';
+import { quitGuard } from './lib/quit.mjs';
 import { alreadyRunning, alreadyRunningMessage, buildArgs, childEnv, healthy, lastSaid, listeningLine, LogTail, mayRestart, resolveHome, resolveRuntime, stopChild, waitUntilReady } from './lib/service.mjs';
 import { readSettings, writeSettings } from './lib/settings.mjs';
 
@@ -16,6 +18,14 @@ const START_MS = 60_000;
 const STOP_MS = 30_000;
 const POLL_MS = 10_000;
 const ALLOWED = new Set(['clipboard-sanitized-write', 'fullscreen']);
+
+// Here, and ending the process outright: Chromium opens its debugging port only after this file
+// has run, and app.quit would let it get that far.
+const debugging = app.isPackaged && debuggingSwitch(process.argv, (name) => app.commandLine.hasSwitch(name));
+if (debugging) {
+  writeSync(2, `Recce Studio does not start with ${debugging}: it would let another program drive its window.\n`);
+  process.exit(1);
+}
 
 const here = import.meta.dirname;
 const runtime = resolveRuntime({
@@ -30,14 +40,13 @@ app.setName('Recce Studio');
 // A Studio of its own home has a window of its own, beside the everyday one.
 if (process.env.RECCE_DESKTOP_HOME) app.setPath('userData', `${home}-desktop`);
 
-let service = null; // { child, port, origin, token }
+let service = null; // { port, origin, token }
 let child = null;
 let window = null;
 let tray = null;
 let ui = null;
 let quitting = false;
 let quitAgreed = false;
-let asking = false;
 let network = false; // whether the service listens beyond loopback
 const retired = new WeakSet(); // children stopped on purpose, which are not restarted
 let restarts = [];
@@ -59,7 +68,9 @@ async function startService() {
   if (!existsSync(runtime.python)) throw new Error(`No Python at ${runtime.python}: ${missing}.`);
   const index = path.join(runtime.ui, 'index.html');
   if (!existsSync(index)) throw new Error(`No built Studio at ${runtime.ui}: run "npm run build" in apps/studio.`);
-  const port = await choosePort(rememberedPort());
+  const kept = rememberedPort();
+  // A window on the phones' port would leave the phones none.
+  const port = await choosePort(kept === PHONE_PORT ? undefined : kept);
   if (quitting) return;
 
   const tail = new LogTail();
@@ -123,6 +134,9 @@ async function restartService(wanted) {
 }
 
 const phones = createPhones({
+  blocked: async () => ((await isTaken(PHONE_PORT, addressesOf(os.networkInterfaces()))) ? PHONE_PORT_TAKEN : null),
+  unserved: (why, from) => sayPhonesOff(why, from),
+  confirm: async (from) => (await dialog.showMessageBox(from, phonesQuestion())).response === SWITCH_ON,
   wanted: () => readSettings(home).phones,
   save: (on) => writeSettings(home, { phones: on }),
   restart: async (on) => {
@@ -260,7 +274,7 @@ async function get(where) {
     headers: { Authorization: `Bearer ${service.token}` },
     signal: AbortSignal.timeout(5000)
   });
-  if (!res.ok) throw new Error(`${where}: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`${where}: ${res.status}`), { status: res.status });
   return res.json();
 }
 
@@ -308,6 +322,13 @@ function makeTray() {
   );
 }
 
+function sayPhonesOff(why, from) {
+  const message = why === PHONE_PORT_TAKEN ? why : `Phones stay off: ${why}`;
+  console.log(`[shell] ${message}`);
+  const box = { type: 'warning', message };
+  void (from ? dialog.showMessageBox(from, box) : dialog.showMessageBox(box));
+}
+
 function bridge() {
   // Only the Studio's own page may ask, whatever else ever ends up in a window.
   const handle = (channel, act) =>
@@ -320,10 +341,10 @@ function bridge() {
     return got.canceled ? null : got.filePaths[0];
   });
   handle('recce:notify', (_, title, body) => notify(String(title).slice(0, 120), String(body ?? '').slice(0, 300)));
-  handle('recce:phones', async (_, on) => {
+  handle('recce:phones', async (from, on) => {
     if (typeof on !== 'boolean') return phones.state();
     try {
-      return await phones.set(on);
+      return await phones.set(on, from);
     } catch (err) {
       // Neither way started: there is no page left to tell.
       showError(err.message, err.log);
@@ -376,15 +397,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (!['darwin', 'win32'].includes(process.platform)) app.quit();
   });
+  const mayQuit = quitGuard({ agreed: () => quitAgreed, ask: askToQuit });
   app.on('before-quit', (event) => {
-    if (quitAgreed) {
-      quitting = true;
-      return;
-    }
-    event.preventDefault();
-    if (asking) return;
-    asking = true;
-    void askToQuit().finally(() => (asking = false));
+    if (mayQuit(event)) quitting = true;
   });
   // After the windows have closed, so a page could still hold them open.
   app.on('will-quit', (event) => {
@@ -400,6 +415,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(async () => {
+    if (!app.isPackaged) app.dock?.setIcon(path.join(here, 'assets', 'icon.png'));
     guardSession(session.fromPartition('persist:studio'));
     bridge();
     makeTray();
@@ -410,6 +426,7 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     showWindow();
+    if (phones.state().problem) sayPhonesOff(phones.state().problem, window);
     void poll();
     watchForUpdates();
   });

@@ -6,6 +6,7 @@ Studio UI keeps plain HTTP on loopback, which never leaves the machine.
 """
 
 import socket
+import ssl
 import threading
 import time
 
@@ -27,7 +28,15 @@ def bind(ip: str, port: int) -> socket.socket:
 
 
 class HttpsListener:
-    def __init__(self, app, ips: list[str], port: int, identity: TlsIdentity) -> None:
+    def __init__(
+        self,
+        app,
+        ips: list[str],
+        port: int,
+        identity: TlsIdentity,
+        context: ssl.SSLContext | None = None,
+    ) -> None:
+        """`context`, when given, serves in place of the identity's files as read once."""
         self.sockets: list[socket.socket] = []
         try:
             for ip in ips:
@@ -39,6 +48,7 @@ class HttpsListener:
             app,
             ssl_certfile=str(identity.cert_path),
             ssl_keyfile=str(identity.key_path),
+            ssl_context_factory=(lambda _config, _default: context) if context else None,
             timeout_graceful_shutdown=3,
         )
         self.server = uvicorn.Server(config)

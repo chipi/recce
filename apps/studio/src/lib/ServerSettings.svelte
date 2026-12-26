@@ -5,6 +5,7 @@
   import { api, type LinkedServer } from './api.ts';
   import LinkServer from './LinkServer.svelte';
   import ServerRow from './ServerRow.svelte';
+  import PhoneNote from './PhoneNote.svelte';
   import Icon from './Icon.svelte';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
 
@@ -28,6 +29,7 @@
     <h2 id="server-title">Recce servers</h2>
     <button class="btn" onclick={() => (linking = true)}><Icon of={Plus} />Link a server</button>
   </header>
+  <PhoneNote />
   {#if failed}<p class="err" role="alert">{failed}</p>{/if}
   {#if list && !list.length}
     <p class="box note">This Studio is not linked to a Recce server. Full passes and shares need one.</p>

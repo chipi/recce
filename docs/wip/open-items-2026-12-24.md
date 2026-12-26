@@ -111,7 +111,7 @@ Set aside: a camera attached by cable.
 | `make ui` under Node 25 | done: the test command names its files |
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
 | Windows: PowerShell installer | open |
-| Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008; open: seen on the real nodes, a switch in the Studio's UI |
+| Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008, with its switch in the Studio's Settings; open: seen on the real nodes |
 | First closing review of the server and nodes: 1 blocker, 10 majors, 11 minors (2026-12-26) | fixed and tested; open: a button to delete a job, the public address and a link's reach shown in the Studio, seen on the real nodes and a fresh install |
 | What the closing review left over (2026-12-26): share views and password checks bounded; a late result after three lapses is taken, and the Studio follows it; uploads no job came for are removed after a day; the installer waits for a running task; "Take in" lists what it took in; old places are measured in the background; a damaged `catalogs.json` no longer stops the start | built and tested; open: not on the dev server yet (its first start removes every existing upload no job names: the owner's go), the share page still loads three.js from unpkg (import-map integrity, or the gateway serves it: the owner's choice), nothing seen in a browser |
 | The Studio as a desktop app: RFC-0023 and a development shell in `apps/desktop` (2026-12-26) | part: the main process is tested without Electron (30 tests) and against the real service with a stand-in for Electron; open: never run in Electron (the shell guard refuses the program), packaging, signing, updates, Windows (the engine imports `fcntl`, `resource` and process groups in 7 files) |
@@ -395,10 +395,10 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | The shell guard and Electron | `electron` is allowed; it runs (`v45.8.2`) | the packaged app, unsigned, starts |
 | Key projects | archives of the real captures on the X3's `/work` disk with one re-import proven, and a "protected" switch on a project that makes delete refuse | archives done: Kitchen-lidar, Kitchen2, Listening station, Living room and Desk in `/work/recce-archives` on the X3 with `SHA256SUMS`; Kitchen-lidar imported back, 425 of 427 files identical by checksum (the catalog database and `project.json` differ, by the new id), and that copy deleted; the switch is built, not seen in a browser |
 | Restart of the dev server on the build that removes unnamed uploads | yes, without a copy first, once CI is green | waits for CI |
-| The share page's three.js | the share gateway serves it from Recce's own files, the version the Studio uses; nothing comes from unpkg | not started |
+| The share page's three.js | the share gateway serves it from Recce's own files, the version the Studio uses; nothing comes from unpkg | built: three.js 0.188.0 vendored and served under `/s/_viewer/`, no outside origin, a textured cube drawn in Electron; open: not seen in Safari, Firefox or on a phone, behind a proxy with a path prefix, as a protected share in a browser, or with a real reconstruction's mesh |
 | The courtyard accuracy test that measured 0.895% once under load | the bound stays 0.5%; the cause is found first, by repeating the test under load on the X3 | reproduced on the X3: 3 of 10 runs under load place one photograph about 23.6% of the scene's size away (`centre_max` 23.587 against 0.386); the cause is being diagnosed |
 | `thorough` matching for photographs-only workflows | the standard mode stays the default | closed |
-| A share on a server with no public address | allowed, with a notice beside the link that it opens only on the network or Tailscale | built |
+| A share on a server with no public address | allowed, with a notice beside the link that it opens only on the network or Tailscale | built: both share routes answer `reach` and `reach_words`; open: the notice is not seen in a browser |
 | The desktop app's first build | Apple silicon Macs on macOS 15 or newer; Windows is a first unsigned try afterwards; Intel Macs and macOS 14 are not served | RFC-0023 is Draft v0.2 |
 | A Studio already running when the desktop app starts | the app refuses to start and says so | RFC-0023 is Draft v0.2 |
 | Phones in the desktop app | off until switched on in the first-run setup | RFC-0023 is Draft v0.2 |
@@ -408,8 +408,9 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | Tests that behave differently here and in CI | the test setup removes TMPDIR for every test on every machine, and one check fails if engine code uses the system's temporary folder | built: TMPDIR is removed in the test setup; the check found two places, `decode.py` and `phone_copies.py`, both fixed |
 | Sign-in links | on when the Studio opens its own window or runs as the desktop app; off for a Studio started as a service unless switched on | built; the desktop app starts the service with `--no-open`, links off, and signs its window in itself |
 | The phone's unencrypted connections | always TLS: the allowance for plain HTTP goes, if a pinned self-signed Studio certificate passes on the phone without it | not started; not yet tried on the phone |
+| Where a phone can reach a Studio (owner, 2026-12-26) | With the Studio's own certificate the phone reaches it on a home network or over Tailscale only; a certificate of the person's own (`--tls-cert`, `--tls-key`, `--public-name`) lifts that in version 1 (owner accepted the limits) | built and tested with a test authority only; ships in version 1 unvalidated on real infrastructure: the owner validates it end to end later (a real Let's Encrypt certificate, a real domain, the iPhone), after version 2 work, not now; not in the desktop app |
 | App Review without a Studio | a built-in demo mode: capture works and results show one bundled sample project | not started |
-| A switch for node scoring | a switch in the server's settings: off, a task goes to the first free node that can run it | not started |
+| A switch for node scoring | a switch in the server's settings: off, a task goes to the first free node that can run it | built: the server's setting and a switch in Settings on each server the Studio owns, with tests of the server and the proxy; open: the switch is not seen in a browser, nor tried against the real nodes |
 | A catalog folder found while the damaged list is repaired | a one-press Add beside it, named after its folder, and the Studio says the name may differ from before | built |
 | The app icon (owner, 2026-12-26) | a simpler, better icon for the iPhone app, and the same one for the desktop app; candidates shown to the owner first | candidates shown; the owner chose the mesh direction; variations D1 to D6 shown, choice pending |
 
@@ -428,3 +429,94 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | `scripts/check_docs.sh` on bash 3.2 (owner, 2026-12-26) | the script works there, so `make check` can pass on a Mac | not started |
 | The app icon, chosen (owner, 2026-12-26) | D2, glass facets: a light tip, four facets in graded blues, points on the corners | not started |
 | The courtyard accuracy outlier, cause and fix (2026-12-26) | cause: a repeating-facade mismatch. One photograph (DSC_0298) is registered early on a few hundred verified matches with another stretch of the same facade, before its true neighbours are in the model; it lands 24.6% of the scene away, turned 90 degrees, with 254 points at 1.39 px against a limit of 1.49 px, and the mapper never re-examines it. Runs differ because image ids and multithreaded mapping are not deterministic; one thread is deterministic and four to five times slower, and can still pick the wrong placement. Fix in `sfm.py`: each placed photograph's verified matches with the other placed photographs are checked against the model's geometry; under 40% agreeing, it is taken out, worst first, and placed again with its neighbours present; if it still disagrees it is reported as not positioned reliably | built and tested: saved bad models go from 23.6% to 0.41-0.50% worst error; 10 of 10 courtyard runs good under load (one of them repaired); pipes and kicker unchanged. Open: the 40% threshold rests on three ETH3D sets; the kitchen sets, large sets and action cameras are not run; a group misplaced together is not caught; the phone-pose path does not use the check; the stage versions are not bumped yet |
+
+## Closing version 1 (owner, 2026-12-26)
+
+1. This round through the gate, pushed, CI green, the dev server restarted.
+2. The accuracy fix run on the owner's kitchen sets.
+3. The second closing review of what was added since the first.
+4. The final build deployed to the X3 Studio and the nodes.
+
+Moved to the time version 2 is built, on the owner's word: the owner's hands-on round (the new
+phone build, a real card with RAW and action-camera files, a second disk, a friend joining a
+server, the desktop app from Finder), and signing the desktop app with a Developer ID
+certificate. The own-certificate option is validated end to end then as well.
+
+## Version 2, the shape of the plan (owner, 2026-12-26)
+
+Two streams run side by side.
+
+Stream A, large sets: a project of 10,000 photographs from action cameras and from DSLR or
+mirrorless cameras runs to the end on the three nodes in use today. The work a node gets is cut
+into packages so that its memory stays within what the node has. There is no such set yet: the
+owner can photograph the whole apartment with the phone, and public sets are being looked for.
+The first step is to measure where today's pipeline breaks.
+
+Stream B, the easier items, in this order, moving fast: AI pathways (an MCP server and an
+OpenAI-compatible endpoint), the learned matcher, blank areas from estimated depth, then the
+smaller items (sets above 10,000, a server per workflow step, a camera attached by cable).
+
+Credits, billing and a hosted edition are set aside and in no plan.
+
+### Public sets for stream A (looked up 2026-12-26; nothing downloaded, figures as read on the sources' pages)
+
+| Set | What | Largest scenes | Licence | Access |
+|---|---|---|---|---|
+| Wildflow Sweet Corals | GoPro stills of reefs, underwater, two cameras | Pemuteran P1 10,246 photographs (40 GB); 13 patches from 2,938 | CC-BY 4.0 | Hugging Face, open |
+| Meta Eyeful Tower | Sony mirrorless rig, interiors | raf_emptyroom 8,030, workshop 6,300, kitchen 6,024, apartment 3,960 (apartment 20 GB at 4K, 92 GB full size) | MIT | an open S3 bucket |
+| Ifremer Eiffel Tower vent | deep-sea video frames | 18,082 over four dives, 3,699 to 5,493 a dive (48 GB) | CC BY-NC-ND 4.0: ask before publishing pictures of results | direct archives |
+| ScanNet++ | iPhone video and mirrorless fisheye with a laser scan | about 7,200 phone frames for a room | research only, a signed form | on request |
+| USGS SQUID-5 Florida reefs | five machine-vision cameras, underwater | 94,567 to 195,839 a release | CC0 for one release | public, by survey line |
+
+None found: a hand-held DSLR set of this size with an open licence, a whole-apartment set of phone
+stills, a large action-camera set on land, a wreck or a cave with its photographs. The poses that
+come with Eyeful Tower and Sweet Corals are made by photogrammetry, so they are no independent
+reference for accuracy.
+
+### Sets to show as proof of value (looked up 2026-12-26; nothing downloaded, figures as read on the sources' pages)
+
+| Set | What | Photographs | Reference | Licence | Size |
+|---|---|---|---|---|---|
+| Abyssal (Zenodo 21824088) | two WWII wrecks from US National Park Service survey imagery | 1,294 and 2,239 | cleaned photogrammetry models, no independent survey | CC BY 4.0, applied by the depositors: ask the Park Service's Submerged Resources Center before marketing use | 3 GB |
+| Wildflow soneva-corals | one Maldives reef plot on four dates, GoPro | 476 to 2,012 a survey | 0.5 m scale bars | CC BY 4.0 | 1.5 GB for one survey |
+| USGS Lower Florida Keys restoration surveys | coral restoration sites, compact camera in a housing | 2,761 to 6,874 a site | a companion release of point clouds | CC0, as a search summary says: confirm on the page | by transect |
+| Living-coral accuracy set (Zenodo 23674764) | coral pieces against in-air models and Metashape | 228 in the sample | in-air photogrammetric models | CC BY 4.0 | 1.1 GB |
+| Garlo ancient well (Zenodo 24037407) | a stone well, camera and drone | 1,465 and 647 | 10 laser-scanner positions, to be registered | CC BY 4.0 | 34 GB |
+| Iuvanum theatre (Zenodo 17431997) | an ancient theatre from a small drone | 169 | two laser scanners and 15 control points | CC BY 4.0 | 8.4 GB |
+| Chauvet Cave excavation floor (Zenodo 24554959) | the floor of a painted cave | 2,199 | none stated | CC BY 4.0: ask the project before promotional use | 53 GB |
+| HovoPhoto40 (Zenodo 16631844) | a mountain summit from 40 photographs, five dates | 40 a date | total-station points, about 4 mm | CC BY 4.0 | 0.6 GB a date |
+
+Of the sets in use, ETH3D, SQUID and USEGEO are CC BY-NC-SA and ARKitScenes bars commercial use:
+their results are for testing, not for a product page. AquaMVS, EuroSDR RPAS and the Intraleo cave
+are CC BY 4.0. Not found: a cave with photographs and a laser-scan reference; more than two wreck
+sets with their photographs under an open licence.
+
+### Ideas for the end of version 2 (owner, 2026-12-26)
+
+Rented and temporary render nodes: a node that exists for one job or one evening and then goes.
+Questions to work out: whether GPU servers rented from Higgsfield (an RTX 6000 class, offered
+through its MCP tools) can be registered as nodes; which kinds of rental service fit (GPU
+marketplaces by the hour, cloud spot instances, serverless GPU); how such a node reaches the
+server (it only needs to call out, the server must be reachable by it); what "temporary" means for
+a member's files and the usage records; and two or three options that are very easy to use. Not
+researched yet; nothing here is verified.
+
+Version 2 is about trying Recce on many real sets and tuning it (owner, 2026-12-26): variety
+counts, not only underwater. Being fetched to the X3's dataset folder on 2026-12-26: Sweet Corals
+Pemuteran P1 and the Eyeful Tower apartment at 4K (large sets); under `showcase/`: Abyssal, the
+coral accuracy sample, MANATEE (RAW), Garlo well, Iuvanum theatre, the Chauvet floor, the antler
+harpoon, HovoPhoto40 (five dates), four dates of one Soneva reef plot, four OpenDroneMap drone
+sets (aukerman, seneca, zoo, sheffield cross), the Jablunkov fortifications, and two Zip-NeRF
+interiors (nyc, london; undistorted). Not fetched: the USGS Florida Keys surveys (by hand, by
+transect), MuSHRoom (iPhone rooms with a laser scan, CC BY 4.0, 47 GB), the coral set's 18.6 GB of
+models, the other five archaeological objects.
+
+Disk on the X3 (owner, 2026-12-26): at least 200 GB stay free, so the first fetch is a subset of
+about 126 GB: the two large sets and the `showcase/` sets except the Garlo well (34 GB) and the
+Chauvet floor (35 GB). Waiting for the extra disk: those two, MuSHRoom (47 GB), the other five
+archaeological objects (72 GB). Archives are unpacked one set at a time.
+
+| Open finding (2026-12-26) | State |
+|---|---|
+| The pipes accuracy test failed once in a full gate under load: rotation 0.676 degrees against 0.6, centre median 0.405% | not reproduced in 140 runs (old and new code, the Mac and the X3; highest rotation 0.56); the agreement check took nothing out in 50 runs; most of the test's rotation figure comes from aligning on 14 camera centres that lie almost in one plane (aligned on orientations: 0.17 to 0.27 degrees); a second solution with centre median 0.378% was seen once in 100 runs. The owner's decisions: the round is pushed with this open, the limit stays, and the test keeps a failing run under `$RECCE_DATA_DIR/kept/sfm-accuracy` with what the agreement check saw |
+

@@ -270,6 +270,10 @@ async function api(req, res, path) {
     const code = String(100000 + Math.floor(Math.random() * 900000));
     return json(res, 200, { code, expires_in_s: 300, addresses: [`http://127.0.0.1:${PORT}`, 'http://192.168.1.20:8765'], fingerprint: null, scheme: 'http' });
   }
+  if (path === '/pairing/addresses' && req.method === 'GET') {
+    const home = { host: '192.168.1.20', url: 'http://192.168.1.20:8765', kind: 'home network', works: true, reason: 'An address on the home network, for a phone on the same Wi-Fi.' };
+    return json(res, 200, { addresses: [home], recommended: { ...home, why: 'Works when the phone is on the same Wi-Fi.' }, blockers: [], warnings: [] });
+  }
   if (path === '/pairings' && req.method === 'GET') return json(res, 200, { pairings: [...pairings.values()] });
   const pm = path.match(/^\/pairings\/([^/]+)$/);
   if (pm && req.method === 'DELETE') {

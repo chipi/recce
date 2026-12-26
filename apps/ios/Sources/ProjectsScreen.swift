@@ -37,7 +37,8 @@ struct ProjectsScreen: View {
         let found = ProjectCard.grid(app.projects, query: query)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                chip
+                // The chip names a paired Studio; the demo's banner stands in for it.
+                if !app.isDemo { chip }
                 notices
                 ForEach(banners) { banner in
                     Button { open(banner.opens) } label: { PhoneLine(text: banner.line) }
@@ -75,7 +76,7 @@ struct ProjectsScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { naming = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel("New project")
-                    .disabled(app.busy || app.unreachable != nil)
+                    .disabled(app.busy || app.unreachable != nil || app.isDemo)
             }
         }
         .task {
@@ -94,7 +95,6 @@ struct ProjectsScreen: View {
             Button("Pair another Studio") { app.pairAnother() }
         } message: {
             Text("This phone is paired with \(app.studioName ?? "a Studio") at \(app.address)."
-                 + (app.isEncrypted ? "" : " The connection is not encrypted.")
                  + " It stays paired until another pairing succeeds.")
         }
     }
@@ -106,10 +106,6 @@ struct ProjectsScreen: View {
                 Text([app.studioName ?? "Studio", app.catalog?.name].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote.weight(.semibold))
                     .multilineTextAlignment(.leading)
-                if !app.isEncrypted {
-                    Label("not encrypted", systemImage: "lock.open").font(.caption2.weight(.semibold))
-                        .foregroundStyle(Ink.warn)
-                }
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Ink.dim)
             }
             .padding(.horizontal, 14)
@@ -120,8 +116,7 @@ struct ProjectsScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Studio \(app.studioName ?? ""), catalog \(app.catalog?.name ?? "none"), "
-                            + (app.unreachable == nil ? "connected" : "not reachable")
-                            + (app.isEncrypted ? "" : ", not encrypted"))
+                            + (app.unreachable == nil ? "connected" : "not reachable"))
     }
 
     @ViewBuilder private var notices: some View {
@@ -268,7 +263,7 @@ struct ProjectPicture: View {
             .clipped()
             .accessibilityHidden(true)
             .task(id: ThumbnailStore.key(project)) {
-                let client = app.client
+                let client = app.studio
                 image = await ThumbnailStore.shared.image(for: project) {
                     guard let client else { throw StudioError.badAddress }
                     return try await client.picture(of: project)

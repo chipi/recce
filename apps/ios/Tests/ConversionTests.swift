@@ -200,9 +200,9 @@ final class EncodingTests: XCTestCase {
 
 final class ClientShapeTests: XCTestCase {
     func testApiBaseFromTypedAddresses() {
-        XCTAssertEqual(StudioClient.apiBase(from: "192.168.1.20:8710")?.absoluteString, "http://192.168.1.20:8710/api/v1")
-        XCTAssertEqual(StudioClient.apiBase(from: " http://studio.local:8710/ ")?.absoluteString,
-                       "http://studio.local:8710/api/v1")
+        XCTAssertEqual(StudioClient.apiBase(from: "192.168.1.20:8710")?.absoluteString, "https://192.168.1.20:8710/api/v1")
+        XCTAssertEqual(StudioClient.apiBase(from: " https://studio.local:8710/ ")?.absoluteString,
+                       "https://studio.local:8710/api/v1")
         XCTAssertNil(StudioClient.apiBase(from: ""))
     }
 

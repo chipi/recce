@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { findWork, projectWork, quitQuestion, STOP } from '../lib/activity.mjs';
 
+// A service from before `/activity`, which answers 404 there.
 const answers = (table) => async (where) => {
-  if (!(where in table)) throw new Error(`${where}: 404`);
+  if (!(where in table)) throw Object.assign(new Error(`${where}: 404`), { status: 404 });
   return table[where];
 };
 
@@ -69,4 +70,24 @@ test('the question names the work and keeping is the default', () => {
   assert.deepEqual(question.buttons, ['Keep running in the menu bar', 'Stop and quit']);
   assert.equal(question.defaultId, 0);
   assert.equal(question.cancelId, 0);
+});
+
+test('the service’s own account of its work is what is asked about', async () => {
+  const asked = [];
+  const work = await findWork(async (where) => {
+    asked.push(where);
+    return { items: [{ kind: 'export', label: 'An export of Kitchen is being written' }] };
+  });
+  assert.deepEqual(work, ['An export of Kitchen is being written']);
+  assert.deepEqual(asked, ['/activity']);
+});
+
+test('only a service without the route is asked the old way', async () => {
+  const asked = [];
+  const failing = (status) => async (where) => {
+    asked.push(where);
+    throw Object.assign(new Error(`${where}: ${status}`), { status });
+  };
+  await assert.rejects(findWork(failing(500)));
+  assert.deepEqual(asked, ['/activity']);
 });

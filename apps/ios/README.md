@@ -12,7 +12,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Screen | Does |
 |---|---|
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
-| Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain |
+| Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain. On a phone that is not paired, **Try without a Studio** (below) |
 | Projects | The paired app's home: the Studio chip, Recent, every project as a card with its picture, search, New project (no name: named for today), and a line for work the phone holds |
 | Project | The picture, the counts, Results, Capture · Photographs · Video, and what the phone holds of this project |
 | Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
@@ -30,6 +30,15 @@ phone, per Studio and catalog. A card's picture is `GET /projects/{id}/thumbnail
 until the project or the picture changes. A project's header also reads `GET /projects/{id}`, and its Results
 `GET /projects/{id}/phone` and `/scale`. While the Studio does not answer, the list read last is shown greyed
 and nothing starts.
+
+**Try without a Studio** (`Sources/Demo/`) is for App Review and for anyone who installs the app first. The
+screens read a Studio through `StudioBrowsing`; in the demo `DemoStudio` answers it from the app and there is no
+`StudioClient`, so no request is made. A banner on every screen says "Demo · nothing is sent", with **Pair a
+Studio**. Projects shows one sample; its Results are a native SceneKit view of a small model with a made-up
+summary, not the Studio's page. Capture works as usual, and `DemoQueue` removes each photograph as soon as it is
+written: nothing is kept, queued or sent later. Adding photographs or video and making a project are off. The
+demo ends when the app is closed. `Tools/make_demo_sample.py` writes the sample (`sample-model.json`,
+`sample-results.json`) from formulas: no photograph or dataset is in it. `-demo` opens it in a Debug build.
 
 **A run is made at the first photograph** (`AppState.openRun`, `RunOpening`). A capture that ends with nothing
 taken leaves no run at the Studio and shows no report: it returns to where it was opened from. End waits while
@@ -322,7 +331,7 @@ recon studio --host 0.0.0.0 --pair
 
 The Studio prints the pairing code (valid 300 s) and its certificate pin, and listens on port 8710 by default:
 HTTPS with a self-signed certificate on the addresses it gives out, and plain HTTP on 127.0.0.1 for its own
-browser. `recon studio --no-tls` keeps plain HTTP on `--host`. The Studio's pairing page shows a QR code; the
+browser. The app does not pair with `recon studio --no-tls`, which keeps plain HTTP on `--host`. The Studio's pairing page shows a QR code; the
 same URL is in the `pair_url` field of `POST /api/v1/pairing/start` (it needs the launch token).
 
 ### The pair URL
@@ -332,8 +341,9 @@ recce://pair?v=1&code=<code>&name=<studio name>&fp=sha256/<base64 SPKI>&addr=<ho
 ```
 
 Every value is percent-encoded (the pin's `/`, `+` and `=` too). `addr` repeats, in the order to try: a
-Tailscale MagicDNS name first when the Studio knows one, then LAN addresses, then others; there are no Docker or
-other bridge addresses. `fp` is absent when the Studio serves plain HTTP; then the scheme is `http`. An app
+Tailscale MagicDNS name, then home-network addresses, then the Studio's `.local` name, then the public name of a
+Studio with a certificate of its own, then a bare Tailscale address, then what the app cannot use; there are
+no Docker or other bridge addresses. `fp` is absent when the Studio serves plain HTTP; the app refuses such a code. An app
 that sees an unknown `v` refuses the code.
 
 ### The pin
@@ -375,27 +385,39 @@ blocks nothing (`Sources/ApiVersion.swift`). The Results page's own requests do 
 
 ## HTTPS and the pin
 
-The app speaks HTTPS to a Studio that serves TLS, and pins the Studio's key (above) in a `URLSessionDelegate`
+The app speaks only HTTPS to a Studio, and pins the Studio's key (above) in a `URLSessionDelegate`
 (`Sources/Pinning.swift`):
 
 - **A pair URL** (the QR code, opened by the Camera app through the `recce` URL scheme) sets the pin before the
   first request and tries each `addr` in order. A key that does not match fails the handshake, so no request,
   and no code, leaves the phone; the app says "The Studio's key does not match its pairing code". The pin
-  `POST /pair` answers must equal the URL's.
-- **A typed address and code** use HTTPS unless the address starts with `http://`. This trusts the first key
+  `POST /pair` answers must equal the URL's. A code without `fp` is refused.
+- **A typed address and code** use HTTPS; an address beginning `http://` is refused. This trusts the first key
   the Studio presents (trust on first use): the app keeps it only if the pairing answer's `fingerprint` names
   it, then asks the person to compare the pin with the Studio's pairing page. A QR pairing pins from the start.
-- The pin is kept in the Keychain beside the token.
+- The pin is kept in the Keychain beside the token. A phone paired without encryption by an earlier build is
+  asked to pair again.
 
-App Transport Security refuses a self-signed certificate whatever the delegate decides ("ATS failed system
-trust", -9802, on 2026-12-23; anchoring the pinned leaf on the trust object does not change that). So
-`Config/Info.plist` sets `NSAllowsArbitraryLoads`, and the pin is the only check on a Studio's identity. The app
-speaks plain HTTP only to a Studio paired without a pin (`recon studio --no-tls`). App Review asks why: the app
-connects to a server the person runs on their own network, identified by a key pinned at pairing.
+**App Transport Security** (`Config/Info.plist`) has no blanket allowance. It is relaxed only for:
 
-Checked on 2026-12-23 in the simulator against a TLS Studio: a link with one character of the pin changed was
-refused at the handshake (the delegate cancels it), and the correct link paired and listed the projects. The
-simulator opened the links with `simctl launch … -pairURL '<url>'`, a Debug-only launch argument.
+| Key | Covers |
+|---|---|
+| `NSAllowsLocalNetworking` | Private and link-local IP addresses, IPv6 unique local addresses, `.local` and unqualified names |
+| `ts.net` with its subdomains, `NSExceptionAllowsInsecureHTTPLoads` | Tailscale MagicDNS names |
+| `100.64.0.0/10`, `NSExceptionAllowsInsecureHTTPLoads` | Tailscale's IPv4 addresses, which local networking does not cover |
+
+There, and only there, the delegate's pin check decides on the self-signed certificate. ATS also lets plain HTTP
+through to those addresses, whatever the key is called, so the refusal of `http://` is the app's own
+(`StudioClient.apiBase`, `PairLink`, `ResultsSite`). App Review asks why: the app connects over HTTPS to a
+server the person runs, identified by a key pinned at pairing.
+
+**A Studio reached by another DNS name** (`studio.lan`, `studio.home.arpa`, a router's or your own domain, a
+Headscale domain) or by a public IP address cannot be paired: ATS refuses its certificate.
+
+Checked on 2026-12-26 in the iOS 27.2 simulator against a server with a certificate made by
+`recon.tlspin`: the pinned connection and a pinned background upload answered for 127.0.0.1, a LAN address,
+a `.local` name, a `ts.net` name and a 100.x address. Without the two exceptions the last two failed (-1200,
+-9802). Without the delegate every one failed (-1202). A phone is not checked yet.
 
 ## Not verified yet
 
@@ -407,7 +429,8 @@ These need a real device and are checked on the first run:
 - whether `sceneDepth` is present on the high-resolution still (the app falls back to the video frame's depth
   and marks `depth_source: video`); the still is 2016 × 1512 on the iPhone 15 Pro (first run, 2026-12-23), not
   12 MP;
-- a `--no-tls` Studio on a LAN, paired by a pair URL without `fp`;
+- the ATS settings on a phone: a pinned Studio over Wi-Fi, the hotspot and the tailnet, and a background upload;
+- the demo's capture on a phone;
 - the QR code scanned with the Camera app on the phone (the simulator test opened the link with `simctl openurl`);
 - the local network permission prompt, and the hotspot case;
 - the principal point convention (the Studio converts and records it);

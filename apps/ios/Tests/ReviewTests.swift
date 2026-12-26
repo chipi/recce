@@ -81,8 +81,7 @@ final class PairingGuardTests: XCTestCase {
 
     func testReplacingAStudioAsksAndSaysWhatIsAbandoned() {
         let question = PairQuestion(newName: "Other", newAddress: "10.0.0.9:8710",
-                                    replaces: .init(name: "Mine", address: "studio:8710", sending: 3, waiting: 1),
-                                    encrypted: true)
+                                    replaces: .init(name: "Mine", address: "studio:8710", sending: 3, waiting: 1))
         XCTAssertTrue(question.needsAsking)
         for part in ["Mine", "studio:8710", "Other", "10.0.0.9:8710", "3 photographs being sent",
                      "1 captured photograph"] {
@@ -90,13 +89,8 @@ final class PairingGuardTests: XCTestCase {
         }
     }
 
-    func testAnUnencryptedPairingIsAskedAboutAndAnEncryptedFirstOneIsNot() {
-        XCTAssertFalse(PairQuestion.encrypted(scheme: "http", pin: nil))
-        XCTAssertFalse(PairQuestion.encrypted(scheme: "https", pin: nil))
-        let open = PairQuestion(newName: "s", newAddress: "a", replaces: nil, encrypted: false)
-        XCTAssertTrue(open.needsAsking)
-        XCTAssertTrue(open.message.contains(PairQuestion.unencrypted))
-        XCTAssertFalse(PairQuestion(newName: "s", newAddress: "a", replaces: nil, encrypted: true).needsAsking)
+    func testAFirstPairingIsNotAskedAbout() {
+        XCTAssertFalse(PairQuestion(newName: "s", newAddress: "a", replaces: nil).needsAsking)
     }
 
     func testARunOfAnotherStudioWaitsUntilThePersonSaysSendHere() async throws {

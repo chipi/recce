@@ -62,6 +62,13 @@ struct PairView: View {
             } footer: {
                 Text("Scan the QR code on the Studio's pairing page with the Camera app, or type its address and code.")
             }
+            if !app.isPaired {
+                Section {
+                    Button(DemoWords.tryIt) { app.enterDemo() }.disabled(app.busy)
+                } footer: {
+                    Text(DemoWords.tryItFooter)
+                }
+            }
         }
         .navigationTitle("Pair with Studio")
         .onAppear { address = app.address }

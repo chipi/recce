@@ -191,13 +191,12 @@ enum Sends {
     /// Read each time: the phone may have been paired again since.
     static func client() -> StudioClient? {
         let defaults = UserDefaults.standard
-        let scheme = defaults.string(forKey: Prefs.schemeKey) ?? "http"
         let pin = Keychain.load(Keychain.pinAccount)
         // Nothing is sent to a Studio whose pin the person has not yet compared.
         guard !defaults.bool(forKey: Prefs.pinUnconfirmedKey),
-              let token = Keychain.load(), scheme != "https" || pin != nil,
-              let base = StudioClient.apiBase(from: defaults.string(forKey: Prefs.addressKey) ?? "",
-                                              scheme: scheme) else { return nil }
+              let token = Keychain.load(), defaults.string(forKey: Prefs.schemeKey) == "https", pin != nil,
+              let base = StudioClient.apiBase(from: defaults.string(forKey: Prefs.addressKey) ?? "")
+        else { return nil }
         pinning.pin = pin
         return StudioClient(base: base, token: token, session: session)
     }

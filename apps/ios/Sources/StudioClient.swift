@@ -2,6 +2,7 @@ import Foundation
 
 enum StudioError: LocalizedError {
     case badAddress
+    case plainHTTP
     case pinMismatch
     case http(Int, String)
     case transport(String)
@@ -12,12 +13,17 @@ enum StudioError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .badAddress: return "The Studio address is not valid."
+        case .plainHTTP: return Self.plainHTTPWords
         case .pinMismatch: return "The Studio's key does not match its pairing code. Pair again from the Studio's page."
         case .http(let status, let detail): return "The Studio answers \(status): \(detail)"
         case .transport(let why): return "The Studio is not reachable: \(why)"
         case .mismatch(let why): return "Damaged in transit: \(why)"
         }
     }
+
+    static let plainHTTPWords = "Recce connects to a Studio only over HTTPS. Start the Studio without --no-tls, then pair again."
+    static let noSecureConnection = "no secure connection. Recce uses HTTPS only, so a Studio started with --no-tls "
+        + "cannot be paired; give its IP address, its .local name or its Tailscale name."
 
     /// A photograph the Studio rejects is not sent again; a lost connection or a busy Studio is.
     var isPermanent: Bool {
@@ -176,7 +182,7 @@ struct ImportRun: Decodable {
 }
 
 /// The Studio's HTTP API (`/api/v1`): the same request shapes scripts/simulate_phone.py sends.
-struct StudioClient {
+struct StudioClient: Sendable {
     typealias Session = URLSession
 
     /// What this app speaks, and the oldest Studio it can work with.
@@ -193,13 +199,14 @@ struct StudioClient {
     var token: String?
     var session: URLSession = .shared
 
-    /// "192.168.1.20:8710" and "https://studio.local:8710/" both give the API root; an address without a
-    /// scheme takes `scheme`.
-    static func apiBase(from address: String, scheme: String = "http") -> URL? {
+    /// "192.168.1.20:8710" and "https://studio.local:8710/" both give the API root. HTTPS only: an address
+    /// with another scheme gives nothing.
+    static func apiBase(from address: String) -> URL? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if !text.contains("://") { text = "\(scheme)://" + text }
-        guard var comps = URLComponents(string: text), comps.host?.isEmpty == false else { return nil }
+        if !text.contains("://") { text = "https://" + text }
+        guard var comps = URLComponents(string: text), comps.scheme?.lowercased() == "https",
+              comps.host?.isEmpty == false else { return nil }
         comps.path = "/api/v1"
         comps.query = nil
         return comps.url
@@ -256,6 +263,8 @@ struct StudioClient {
             } else {
                 (data, resp) = try await session.data(for: req)
             }
+        } catch let error as URLError where error.code == .secureConnectionFailed {
+            throw StudioError.transport(StudioError.noSecureConnection)
         } catch {
             throw StudioError.transport(error.localizedDescription)
         }

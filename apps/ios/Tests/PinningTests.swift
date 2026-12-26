@@ -39,14 +39,7 @@ final class PinningTests: XCTestCase {
         XCTAssertEqual(link.code, "035944")
         XCTAssertEqual(link.name, "e2e-studio")
         XCTAssertEqual(link.pin, pin)
-        XCTAssertEqual(link.scheme, "https")
         XCTAssertEqual(link.addresses, ["studio.example-tailnet.ts.net:8710", "192.168.1.20:8710", "100.64.0.7:8710"])
-    }
-
-    func testPairLinkWithoutAPinIsPlainHTTP() throws {
-        let link = try PairLink(url: XCTUnwrap(URL(string: "recce://pair?v=1&code=123456&addr=studio.local%3A8710")))
-        XCTAssertNil(link.pin)
-        XCTAssertEqual(link.scheme, "http")
     }
 
     func testPairLinkRefusals() {
@@ -60,12 +53,6 @@ final class PinningTests: XCTestCase {
         XCTAssertEqual(problem("recce://pair?v=1&code=1&addr=a&fp=sha256%2FAAAA"), .badPin)
     }
 
-    func testAddressTakesTheScheme() {
-        XCTAssertEqual(StudioClient.apiBase(from: "studio.local:8710", scheme: "https")?.absoluteString,
-                       "https://studio.local:8710/api/v1")
-        XCTAssertEqual(StudioClient.apiBase(from: "http://studio.local:8710/", scheme: "https")?.absoluteString,
-                       "http://studio.local:8710/api/v1")
-    }
 }
 
 private extension Data {

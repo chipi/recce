@@ -651,3 +651,24 @@ def test_usage_limits_and_the_queue_through_the_studio(tmp_path):
             assert got.status_code == 200 and got.json()["rows"] == []
         assert friend.get(f"{API}/servers/{theirs}/queue").status_code == 409
         assert friend.patch(f"{API}/servers/{theirs}/members/owner", json={}).status_code == 409
+
+
+def test_the_node_scoring_switch_through_the_studio(tmp_path):
+    ident, app = recce_server(tmp_path, "farm")
+    with (
+        serve(app, ident) as server,
+        Studio(tmp_path, "owner") as owner,
+        Studio(tmp_path, "friend") as friend,
+    ):
+        mine = link(owner, server.url, ident.pin)["id"]
+        line = invitation(owner, mine, server.url, "Ana")
+        theirs = friend.post(f"{API}/servers/join", json={"line": line}).json()["id"]
+
+        url = f"{API}/servers/{mine}/scores"
+        assert owner.get(url).json() == {"on": True}
+        assert owner.put(url, json={"on": False}).json() == {"on": False}
+        assert app.state.coordinator.scores_on() is False
+        assert owner.put(url, json={"on": "yes"}).status_code == 422
+        assert friend.get(f"{API}/servers/{theirs}/scores").status_code == 409
+        refused = friend.put(f"{API}/servers/{theirs}/scores", json={"on": True})
+        assert refused.status_code == 409 and app.state.coordinator.scores_on() is False

@@ -27,6 +27,8 @@ struct RecceApp: App {
                             app.answerPairing(true)
                         }
                     }
+                    // `-demo` skips the splash into the demo, for simulator checks.
+                    if args.contains("-demo") { app.splashDone(); app.enterDemo() }
                     // `-addPhotographs` opens that sheet, for simulator checks.
                     if args.contains("-addPhotographs") { app.splashDone() }
                     // `-sendFolder <path>` sends that folder's files to the chosen project, for simulator checks.
@@ -66,6 +68,7 @@ struct RootView: View {
         // Its own row, not an overlay: it must not cover the bars' buttons.
         VStack(spacing: 0) {
             ApiNotice()
+            if app.isDemo { DemoBanner { app.leaveDemo() } }
             Group {
                 // The home has its own stack: a pushed project would otherwise cover the capture screen.
                 if app.stage == .start {
@@ -77,7 +80,7 @@ struct RootView: View {
                         case .pair: PairView()
                         case .start: EmptyView()
                         case .capture: CaptureView(live: app.live, capture: app.capture, queue: app.queue)
-                        case .end: EndRunView()
+                        case .end: if app.isDemo { DemoEndView() } else { EndRunView() }
                         }
                     }
                 }

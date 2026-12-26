@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PHONE_PORT } from './port.mjs';
 
 const RESTARTS = 3;
 const RESTART_WINDOW_MS = 5 * 60_000;
@@ -30,7 +31,8 @@ export function resolveHome(env, userHome) {
   return path.resolve(named.replace(/^~(?=$|[/\\])/, userHome));
 }
 
-// A host that is not loopback makes `recon studio` serve TLS there, and plain HTTP on loopback still.
+// A host that is not loopback makes `recon studio` serve TLS there, on `--network-port`, and plain
+// HTTP on loopback still, on `--port`: the window's origin is the same with phones on and off.
 export function buildArgs({ runtime, home, port, network = false }) {
   return [
     ...runtime.flags,
@@ -38,6 +40,7 @@ export function buildArgs({ runtime, home, port, network = false }) {
     'studio',
     '--host', network ? '0.0.0.0' : '127.0.0.1',
     '--port', String(port),
+    ...(network ? ['--network-port', String(PHONE_PORT)] : []),
     '--home', home,
     '--ui', runtime.ui,
     '--no-open'

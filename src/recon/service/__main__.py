@@ -19,6 +19,8 @@ from recon.service import login
 from recon.service.app import create_app
 from recon.service.home import CatalogError, Catalogs, lock_home, studio_home
 from recon.service.network import is_loopback_host, plan_addresses
+from recon.service.own_cert import OwnCertificate, OwnCertificateError, parse_public_name
+from recon.service.phone_address import host_port
 from recon.service.serving import HttpsListener
 from recon.service.tls import load_or_create
 
@@ -83,6 +85,22 @@ def _parser() -> argparse.ArgumentParser:
         help="serve plain HTTP on --host, as before; by default a non-loopback --host gets HTTPS "
         "with a pinned certificate and the UI stays on plain HTTP at 127.0.0.1",
     )
+    ap.add_argument(
+        "--network-port",
+        type=int,
+        help="the HTTPS port phones reach (default: --port); --port stays the browser's",
+    )
+    ap.add_argument(
+        "--tls-cert",
+        type=Path,
+        help="serve HTTPS with this certificate chain (PEM) instead of the Studio's own; needs "
+        "--tls-key and --public-name",
+    )
+    ap.add_argument("--tls-key", type=Path, help="the certificate's ECDSA P-256 key (PEM)")
+    ap.add_argument(
+        "--public-name",
+        help="the name, or name:port, that the certificate covers and phones use",
+    )
     ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
     ap.add_argument(
         "--import-from",
@@ -114,6 +132,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"recon studio: {exc}", file=sys.stderr)
         return 2
 
+    try:
+        own = _network_options(args)
+    except OwnCertificateError as exc:
+        print(f"recon studio: {exc}", file=sys.stderr)
+        return 2
     logging.basicConfig(level=logging.INFO)
     home = (args.home or studio_home()).expanduser().absolute()
     if args.login_link:
@@ -127,7 +150,33 @@ def main(argv: list[str] | None = None) -> int:
     if args.login_links is None:
         args.login_links = args.ui is not None and _opens_pages(args)
     with lock:
-        return _serve(args, home, hw)
+        return _serve(args, home, hw, own)
+
+
+def _network_options(args: argparse.Namespace) -> OwnCertificate | None:
+    """The person's own certificate, checked before anything starts."""
+    given = [args.tls_cert, args.tls_key, args.public_name]
+    named = any(v is not None for v in given)
+    if args.network_port is None and not named:
+        return None
+    if args.no_tls or is_loopback_host(args.host):
+        raise OwnCertificateError(
+            "--network-port and a certificate of your own need HTTPS on the network: "
+            "--host 0.0.0.0, without --no-tls."
+        )
+    if args.network_port is not None and not 0 < args.network_port < 65536:
+        raise OwnCertificateError("--network-port is a number from 1 to 65535.")
+    if not named:
+        return None
+    if None in given:
+        raise OwnCertificateError("--tls-cert, --tls-key and --public-name go together.")
+    host, port = parse_public_name(args.public_name)
+    return OwnCertificate(
+        args.tls_cert.expanduser().absolute(),
+        args.tls_key.expanduser().absolute(),
+        host,
+        port or args.network_port or args.port,
+    )
 
 
 def _login_link(home: Path) -> int:
@@ -196,6 +245,14 @@ def _open_when_up(url: str, host: str, port: int) -> None:
         return
 
 
+def _say_own(own: OwnCertificate | None) -> None:
+    if not own:
+        return
+    print(f"Phones use https://{host_port(own.host, own.port)}", file=sys.stderr)
+    for warning in filter(None, [own.key_warning(), *own.warnings()]):
+        print(f"recon studio: warning: {warning}", file=sys.stderr)
+
+
 def _say_token(args: argparse.Namespace, home: Path, token: str) -> None:
     """With login links, where the token is and never the token itself. Without them the person
     pastes it, so it is printed."""
@@ -207,7 +264,9 @@ def _say_token(args: argparse.Namespace, home: Path, token: str) -> None:
     print(f"Studio token: {where}", file=sys.stderr)
 
 
-def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
+def _serve(
+    args: argparse.Namespace, home: Path, hw: compute.Compute, own: OwnCertificate | None
+) -> int:
     catalogs = Catalogs(home)
     try:
         # Before the certificate is read: the first start moves it into the home.
@@ -231,8 +290,12 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
         if not bind_ips:
             print("recon studio: no network address to serve HTTPS on", file=sys.stderr)
             return 2
-        identity = load_or_create(
-            home / "tls", [*hosts, socket.gethostname()], args.name or "Recce Studio"
+        identity = (
+            own.identity
+            if own
+            else load_or_create(
+                home / "tls", [*hosts, socket.gethostname()], args.name or "Recce Studio"
+            )
         )
     app = create_app(
         projects_dir=args.projects_dir,
@@ -246,13 +309,19 @@ def _serve(args: argparse.Namespace, home: Path, hw: compute.Compute) -> int:
         hosts=(lambda: hosts) if hosts else None,
         import_from=import_roots(args.import_from),
         login_links=args.login_links,
+        network_port=args.network_port,
+        own_cert=own,
     )
     listener = None
     if identity:
-        listener = HttpsListener(app, bind_ips, args.port, identity)
+        network_port = args.network_port or args.port
+        context = {"context": own.server_context()} if own else {}
+        listener = HttpsListener(app, bind_ips, network_port, identity, **context)
         listener.start()
-        print(f"Studio engine on https://{', '.join(bind_ips)}:{args.port}/api/v1", file=sys.stderr)
+        where = f"https://{', '.join(bind_ips)}:{network_port}/api/v1"
+        print(f"Studio engine on {where}", file=sys.stderr)
         print(f"Certificate pin: {identity.pin}", file=sys.stderr)
+        _say_own(own)
         print(f"Studio UI on http://127.0.0.1:{args.port}/ (loopback only)", file=sys.stderr)
         host = "127.0.0.1"
     else:

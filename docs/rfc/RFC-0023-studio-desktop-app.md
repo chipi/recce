@@ -1,6 +1,6 @@
 # RFC-0023: The Studio as a desktop app
 
-> Status · Draft v0.2 · 2026-12-26
+> Status · Draft v0.3 · 2026-12-26
 > TA anchor · [RC-TA §components/studio-engine](../adr/RC-TA.md#components) · §components/studio-ui · §contracts/engine-api
 > Related · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [ADR-0005](../adr/ADR-0005-where-an-import-may-read.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -34,12 +34,17 @@ beside `recon studio`, and without the window weakening what the service already
 | 2026-12-26 | The packager is `@electron/packager`, with signing and packaging scripts of our own |
 | 2026-12-26 | Updates use Electron's `autoUpdater`, inert until a feed URL is configured |
 | 2026-12-26 | The desktop app's tests are part of `make ui` and of CI's first job |
+| 2026-12-26 | `GET /api/v1/activity`, for the Studio's own token, names all local work in every catalog. The quit question and the phone switch use it |
+| 2026-12-26 | Switching phones on from the page asks in the app's own dialog first. Switching off does not ask |
+| 2026-12-26 | Phones use the fixed port 8710. When it is taken the app says so and leaves phones off. The window keeps its own port |
+| 2026-12-26 | Electron's debugging entry points are off in the packaged app: its fuses are set with `@electron/fuses`, a further dependency, and it refuses Chromium's remote-debugging switches |
+| 2026-12-26 | The app has a new icon (`apps/desktop/assets/`) |
 
 ## Constraints
 
 - Copyleft tools stay external programs, installed by the user
   ([LICENSING](../LICENSING.md)).
-- The dependencies approved are Electron and `@electron/packager`.
+- The dependencies approved are Electron, `@electron/packager` and `@electron/fuses`.
 - An import reads only from named places
   ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)).
 - A node downloads nothing from outside its Studio (the owner, 2026-12-24).
@@ -51,9 +56,9 @@ beside `recon studio`, and without the window weakening what the service already
 The Electron main process is the only supervisor.
 
 1. It takes a single-instance lock. A second start shows the first one's window.
-2. It chooses a port: the one used last if free, else any free one. The port is part of the page's
-   origin, so a new one at each start loses what the page stores, and it is part of the address a
-   paired phone keeps.
+2. It chooses the window's port: the one used last if free, else any free one. The port is part
+   of the page's origin, so a new one at each start loses what the page stores. With phones on the
+   service also listens on the network, on 8710 (see [the phones' port](#the-phones-port)).
 3. It starts the service as a child, with no token on the command line.
 4. It waits, at most 60 s, for the child's own line saying it listens on that port and then for
    `GET /api/v1/health`. Health alone proves nothing, since any program that holds the port
@@ -70,21 +75,36 @@ pipe however the parent dies, and the launcher then stops the service as SIGTERM
 outright after 20 s. It does not reach programs the service started in process groups of their
 own, such as a stage container.
 
-**Running work at quit.** Before it quits, the app asks the service what runs and, when something
-does, names it and offers "Keep running in the menu bar" (the default; the windows are hidden) and
-"Stop and quit". An answer that does not come is asked about too.
+**Running work at quit.** Before it quits, the app asks the service what runs
+(`GET /api/v1/activity`) and, when something does, names it and offers "Keep running in the menu
+bar" (the default; the windows are hidden) and "Stop and quit". An answer that does not come is
+asked about too.
 
-| Work | Read from |
+| Kind | Read from, in every catalog |
 |---|---|
-| A move between disks, in any catalog | `GET /api/v1/catalogs`, a move with `running` |
-| An import, and an upload being taken in | `GET /api/v1/projects/{id}`, a run with `import` and no `ended_at` |
-| A full pass still being sent to its server | `GET /api/v1/projects/{id}/jobs`, `queued` or `running` without `on_server` |
+| `import` | A project's import lock, and an import's thread until its runs are ended. A folder and a card come by the same route and are not told apart |
+| `upload_intake` | The same, for a run that came by upload, and an upload whose finish is being answered |
+| `upload_arriving` | A request with a photograph or video that is being received, and an upload that took a file in the last 120 s |
+| `export` | An export request while it is answered |
+| `archive_import` | The archive's request, and the catalog it goes into |
+| `move`, `take_in` | The moves' own state: a running move, files being brought back, files being taken in |
+| `check` | A check of a project's stored files |
+| `full_pass_send` | A pass's thread whose server has no job yet |
+
+Each item carries `kind`, a `label` for a person, and `project` and `catalog` where they apply. A
+service that answers 404 is older than the route, and the shell then reads what its other routes
+tell.
 
 A full pass its server holds is not cut: the Studio only follows it, and follows it again at the
 next start. The service runs no full pass itself; a server or node installed on the same computer
-is its own service and outlives the app. What no route tells today, and so is not asked about, is
-listed under [what the service needs](#what-the-service-needs). Keeping the computer from sleeping
-while work runs is not built.
+is its own service and outlives the app. Not counted, since the next start does it again or it is
+brief: an open capture run with no photograph on its way, the preview's and the phone copies'
+processing, and the fetching of a finished pass's results. Keeping the computer from sleeping while
+work runs is not built.
+
+The question is asked after Electron's `before-quit` has returned: a quit asked for from inside it,
+as when the service was restarting and there was nothing to ask, closed the windows and left the
+app running.
 
 **Closing the window** leaves the app and the service running, with its mark in the menu bar, so
 phones keep sending and a finished pass is still told. Quit is in that menu and in the app menu.
@@ -113,10 +133,22 @@ starts the child with `--host 0.0.0.0`, and the window stays on loopback. It is 
 on.
 
 The page reaches the switch through the preload: `window.recceDesktop.phones()` reads it and
-`phones(true)` or `phones(false)` sets it, each answering `{on, listening, problem}`. A change
-restarts the service. It is refused, with the reason, while work runs. When the network cannot be
+`phones(true)` or `phones(false)` sets it, each answering `{on, listening, problem}`. Switching on
+first shows the app's own dialog, "Other devices on your network will be able to reach this
+Studio", with Cancel as the default: a script in the page can ask, and only the person can agree.
+Declined, nothing changes and `problem` says so. A change restarts the service. It is refused, with
+the reason, while work runs. When the network cannot be
 served, the setting stays as it was; at a start without a network the Studio comes up on loopback
 and keeps the choice. The Studio's pages do not call the switch yet.
+
+<a id="the-phones-port"></a>**The phones' port** is 8710, so that a paired phone finds the Studio
+again. With phones on the shell starts `recon studio` with `--host 0.0.0.0`, `--port` the window's
+port and `--network-port 8710`: plain HTTP for the window on loopback, TLS for phones on the
+network, and pair codes carry 8710. The window's origin is the same with phones on and off. With
+phones off it passes neither option. Before it switches on, and at a start with phones on, the
+shell connects to 8710 on each outward IPv4 address; when something answers, it says that another
+program is using port 8710 and leaves phones off. When the service itself refuses to serve the
+network, the shell shows the service's sentence. At a start the choice is kept.
 
 The window is signed in without the token entering the page:
 
@@ -173,8 +205,8 @@ incoming connections can be checked only on a signed build on real hardware.
 The Studio has no route that lists running passes, so the shell asks for the projects and then for
 each project's jobs, every 10 s. The menu bar shows the percentage of one pass or the number of
 several. A pass seen running and then done or failed raises a system notification that opens the
-project's jobs. A cancelled one raises none. The cost grows with the number of projects;
-`GET /api/v1/activity` replaces the loop.
+project's jobs. A cancelled one raises none. The cost grows with the number of projects, and
+`/activity` does not replace the loop: it gives no progress and no passes a server holds.
 
 ### The server and node on this machine
 
@@ -220,6 +252,25 @@ IPython) come with it.
   release. That audit is not done.
 - **The node kit is not in the bundle.** The install builds the Studio serves to other machines
   are several times the app's size across platforms. Fetching them on request is not built.
+
+### Fuses
+
+A stock Electron app can be started as a plain Node program or with a debugger, which gives another
+program the app's permissions. `package.mjs` flips these fuses before it signs:
+
+| Fuse | Set |
+|---|---|
+| `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` | Off |
+| `OnlyLoadAppFromAsar`, `EnableEmbeddedAsarIntegrityValidation` | On. The packager writes the archive's digest into `Info.plist`, and an archive that differs does not start |
+| `EnableCookieEncryption` | On |
+| `GrantFileProtocolExtraPrivileges` | Off. The app loads no `file:` page: the Studio comes over `http`, the error window is a `data:` address |
+
+No fuse covers Chromium's `--remote-debugging-port`, `--remote-debugging-pipe` and
+`--remote-allow-origins`, with which a program that starts the app drives its signed-in window.
+The packaged app started with one of them writes a line to stderr and ends with code 1, before a
+window or the service exists. The check is the first thing `main.mjs` does, and ends the process
+outright: Chromium opens its debugging port only after that file has run, so none is opened. A run
+from a checkout takes the switches.
 
 ### Signing and notarisation
 
@@ -317,7 +368,7 @@ exposes the steps serves best.
 
 | Change | Why |
 |---|---|
-| `GET /api/v1/activity` (the Studio's own token): running passes, imports, uploads, moves, archive imports, exports and checks, in every catalog | One request for the menu bar and the quit question, which today miss: files a phone is still sending; an import in a catalog that is not open; an archive being imported, an export and a check of stored files |
+| The running passes and their progress, in one answer | The menu bar asks each project in turn |
 | The CSP on the pages the service serves | It protects browsers too |
 | `moves.py` without a top-level `fcntl` | The Studio starts on Windows |
 | The UI: a "signed in by the app" state with no "Sign out", calls to the preload, and the phone switch | The placeholder is a stopgap for the first; the rest has no page yet |
@@ -356,12 +407,11 @@ exposes the steps serves best.
 
 | Question | Recommendation |
 |---|---|
-| A port for phones | 8710 when free, then remembered; say so when it is taken. Today it is the port the window uses |
 | Folders outside the places | A route that adds a place, with the Studio's own token, from the native picker only; a new ADR over ADR-0005 |
 | Server and node on this machine | Copy the bundled Python out, then run the install commands, after asking |
 | The node kit | Fetched on request, not bundled |
 | Where the update feed and archives live | The repository's GitHub releases |
-| Switching off what a packaged Electron app allows by default (`--inspect`, running as Node) | Electron's fuses, before the first release: another program could otherwise use the app's permissions. `@electron/fuses` is a further dependency |
+| A certificate of the person's own for phones (`--tls-cert`, `--tls-key`, `--public-name` of `recon studio`) | The app does not offer it yet. It needs three values in `desktop.json` (the certificate chain's path, the key's path and the public name), passed to the service only when phones are on |
 
 ## Closing evidence
 

@@ -10,18 +10,16 @@ enum ResultsEntry: Equatable {
 
 /// The paired Studio as the web view sees it: its results pages, and nothing else of it or of anywhere.
 struct ResultsSite: Equatable {
-    let scheme: String
     let host: String
     let port: Int?
     let token: String
     let pin: String?
 
     init?(apiBase: URL, token: String, pin: String?) {
-        guard let scheme = apiBase.scheme?.lowercased(), ["http", "https"].contains(scheme),
+        guard apiBase.scheme?.lowercased() == "https",
               let host = apiBase.host?.lowercased(), !host.isEmpty else { return nil }
-        self.scheme = scheme
         self.host = host
-        self.port = apiBase.port == (scheme == "https" ? 443 : 80) ? nil : apiBase.port
+        self.port = apiBase.port == 443 ? nil : apiBase.port
         self.token = token
         self.pin = pin
     }
@@ -29,7 +27,7 @@ struct ResultsSite: Equatable {
     /// As the page's `location.origin` says it.
     var origin: String {
         let name = host.contains(":") ? "[\(host)]" : host
-        return "\(scheme)://\(name)" + (port.map { ":\($0)" } ?? "")
+        return "https://\(name)" + (port.map { ":\($0)" } ?? "")
     }
 
     func page(projectID: String) -> URL? {
@@ -41,8 +39,8 @@ struct ResultsSite: Equatable {
 
     /// The phone's pages and the API, on the paired Studio; a link to anywhere else goes nowhere.
     func allows(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == scheme, url.host?.lowercased() == host, url.user == nil,
-              (url.port == (scheme == "https" ? 443 : 80) ? nil : url.port) == port else { return false }
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == host, url.user == nil,
+              (url.port == 443 ? nil : url.port) == port else { return false }
         let path = url.standardized.path
         return path.hasPrefix("/phone/") || path.hasPrefix("/api/v1/")
     }
@@ -81,6 +79,10 @@ struct ResultsView: View {
     @State private var unloaded = false
 
     var body: some View {
+        if let demo = app.demo { SampleResultsView(demo: demo) } else { studioPage }
+    }
+
+    private var studioPage: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { dismiss() } label: { Label("Close", systemImage: "xmark") }

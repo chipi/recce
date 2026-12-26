@@ -67,6 +67,12 @@ The OFL lets the fonts be bundled and redistributed with software, provided the 
 them; they may not be sold on their own. The Studio uses them unmodified. The
 build carries every licence at `/licenses/` (`apps/studio/static/licenses`).
 
+## Bundled with the share gateway
+
+three.js (MIT, npm package `three`) is copied unmodified into
+`src/recon/share/viewer/vendor/three/`, with its licence, by `scripts/vendor_three.py`. It ships in
+the wheel, and the gateway serves it, licence included, to the share page.
+
 ## Open points
 
 - Refractive COLMAP (the main underwater candidate) is New BSD (verified 2026-11-24); it has no

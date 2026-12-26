@@ -143,6 +143,13 @@ final class LiveRun: ObservableObject {
 
     func began(_ runID: String) { self.runID = runID }
 
+    /// Stops and forgets the run's photographs and gaps.
+    func clear() {
+        stop()
+        runID = nil
+        status = [:]; gaps = []; newlyHeld = []; indexOf = [:]; early = [:]
+    }
+
     func stop() {
         task?.cancel()
         task = nil

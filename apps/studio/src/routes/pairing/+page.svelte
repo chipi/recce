@@ -4,6 +4,8 @@
   import { onDestroy } from 'svelte';
   import Icon from '#lib/Icon.svelte';
   import PairedPhones from '#lib/PairedPhones.svelte';
+  import PhoneAddresses from '#lib/PhoneAddresses.svelte';
+  import { codeAddresses } from '#lib/phones.ts';
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import ArrowClockwise from 'phosphor-svelte/lib/ArrowClockwiseIcon';
 
@@ -57,7 +59,7 @@
   <div class="panel">
     <ol class="steps">
       <li><span><b>Start pairing here.</b> The code works once and expires after five minutes.</span></li>
-      <li><span><b>Open the capture app</b> on the phone, on the same network, and choose Pair.</span></li>
+      <li><span><b>Open the capture app</b> on the phone, on the same Wi-Fi, or anywhere with Tailscale on both, and choose Pair.</span></li>
       <li><span><b>Scan the QR code.</b> It carries the code, the addresses and the certificate pin. Without a camera, type the code and one of the addresses.</span></li>
     </ol>
 
@@ -73,8 +75,9 @@
           {#if left > 0}<span class="dim">Expires in <span class="mono">{mmss(left)}</span></span>{:else}<span class="err">The code expired. Start again.</span>{/if}
         </div>
         <span class="label">Studio addresses</span>
+        {#if !codeAddresses(pairing).length}<p class="note">No address an iPhone can use: <a href="#addresses">see why</a>.</p>{/if}
         <ul class="addr">
-          {#each pairing.addresses as a (a)}
+          {#each codeAddresses(pairing) as a (a)}
             <li data-copyscope>
               <span class="mono" data-copy>{a}</span>
               <CopyButton text={a} label="Copy {a}" />
@@ -97,6 +100,8 @@
     </div>
     {#if error}<p class="err" role="alert">Pairing did not start: {error}</p>{/if}
   </div>
+
+  <PhoneAddresses />
 
   <PairedPhones waiting={left > 0} />
 </section>

@@ -5,6 +5,7 @@
   import { groups } from '#lib/servers.ts';
   import NodeGroup from '#lib/NodeGroup.svelte';
   import LinkServer from '#lib/LinkServer.svelte';
+  import PhoneNote from '#lib/PhoneNote.svelte';
   import Icon from '#lib/Icon.svelte';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
   import Page from '#lib/ui/Page.svelte';
@@ -36,6 +37,7 @@
 </script>
 
 <Page title="Render nodes" lede="The machines that make the full pass's products: what each can run, what it is doing, and what is waiting." wide>
+  <PhoneNote />
   {#if error}<p class="note err">{error}</p>{/if}
   {#if view && !view.servers.length}
     <Panel title="Recce server">

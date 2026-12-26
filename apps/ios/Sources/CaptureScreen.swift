@@ -461,13 +461,17 @@ struct CaptureView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(capture.donePercent) percent of the room seen twice") }
                     Text("\(capture.taken) photos")
-                    HStack(spacing: 4) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.truth); Text("\(confirmed)") }
-                        .accessibilityElement(children: .ignore).accessibilityLabel("\(confirmed) confirmed")
-                    HStack(spacing: 4) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warn); Text("\(held)") }
-                        .accessibilityElement(children: .ignore).accessibilityLabel("\(held) held")
-                    if app.queue.waiting > 0 {
-                        Text(Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
-                            .foregroundStyle(Prefs.uploadLater ? .white.opacity(0.8) : Ink.warn)
+                    if app.isDemo {
+                        Text(DemoWords.notSent).foregroundStyle(Ink.warn)
+                    } else {
+                        HStack(spacing: 4) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.truth); Text("\(confirmed)") }
+                            .accessibilityElement(children: .ignore).accessibilityLabel("\(confirmed) confirmed")
+                        HStack(spacing: 4) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warn); Text("\(held)") }
+                            .accessibilityElement(children: .ignore).accessibilityLabel("\(held) held")
+                        if app.queue.waiting > 0 {
+                            Text(Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
+                                .foregroundStyle(Prefs.uploadLater ? .white.opacity(0.8) : Ink.warn)
+                        }
                     }
                     if capture.freeBytes < CaptureController.warnBelowBytes {
                         Text(ByteCountFormatter.string(fromByteCount: capture.freeBytes, countStyle: .file) + " free").foregroundStyle(Ink.error)

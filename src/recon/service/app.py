@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import socket
 import sqlite3
 import tempfile
@@ -75,6 +76,7 @@ from recon.project.store import (
 from recon.safe import UnsafeNameError, errors_without_input, safe_name
 from recon.server import addresses
 from recon.service import (
+    activity,
     adding,
     browse,
     catalogs_api,
@@ -91,6 +93,7 @@ from recon.service import (
     measure_api,
     pass_cameras,
     pending,
+    phone_address,
     phone_copies,
     renditions,
     servers,
@@ -137,8 +140,9 @@ from recon.service.importing import (
     walk_photographs,
 )
 from recon.service.moving import Host, Moves, Quiet
-from recon.service.network import is_loopback_host, plan_addresses
+from recon.service.network import ANY_HOSTS, is_loopback_host, plan_addresses
 from recon.service.notices import Notices, watch_nodes
+from recon.service.own_cert import OwnCertificate
 from recon.service.pairing import build_pair_url, qr_svg
 from recon.service.preview_api import (
     PreviewFactory,
@@ -1196,6 +1200,29 @@ class OpenStore:
         return getattr(self.current, name)
 
 
+def end_streams_on_stop(*buses: EventBus) -> None:
+    """An event stream never ends by itself, and the server waits for it before it runs the
+    app's own shutdown: the streams end on the signal that stops the server."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    loop = asyncio.get_running_loop()
+
+    def end() -> None:
+        for bus in buses:
+            bus.close()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        before = signal.getsignal(sig)
+        if not callable(before):
+            continue
+
+        def stop(number, frame, before=before) -> None:
+            loop.call_soon_threadsafe(end)  # not from the handler: a bus has a lock
+            before(number, frame)
+
+        signal.signal(sig, stop)
+
+
 def create_app(  # noqa: C901 - a route table in one closure over the app's state
     preview_factory: PreviewFactory | None = None,
     projects_dir: Path | None = None,
@@ -1215,6 +1242,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     home: Path | None = None,
     move_checkpoint: Callable[[str, str], None] | None = None,
     login_links: bool = False,
+    network_port: int | None = None,
+    own_cert: OwnCertificate | None = None,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
@@ -1253,6 +1282,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
+    # The port of the listener phones reach, where it differs from the loopback one.
+    phone_port = network_port or port
+
+    def offered_hosts() -> list[str]:
+        found = phone_hosts_now()
+        mine = phone_address.local_name(socket.gethostname()) if bind_host in ANY_HOSTS else None
+        return [*found, mine] if mine and mine not in found else found
+
+    def public_entry() -> tuple[phone_address.Address, int] | None:
+        return (own_cert.public(), own_cert.port) if own_cert else None
+
     notices = Notices(catalogs.home, clock)
     servers.entries(catalogs.home)  # a list that cannot be read is moved aside now
     home_files.check(catalogs.home, notices)
@@ -1280,6 +1320,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     async def lifespan(_: FastAPI):
         spool.start()
         closing.clear()
+        end_streams_on_stop(bus, studio_bus)
         try:
             yield
         finally:
@@ -1306,6 +1347,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def start_import(name: str, args: tuple) -> None:
         thread = threading.Thread(target=_import_thread, args=args, name=name, daemon=True)
+        thread.project = args[0]  # for recon.service.activity
         imports[:] = [t for t in imports if t.is_alive()]
         imports.append(thread)
         thread.start()
@@ -1313,6 +1355,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
     app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
+    traffic = activity.Traffic()
+    app.add_middleware(activity.Watched, traffic=traffic)  # inside the gate: only what it let in
     tickets, exports = downloads.Tickets(), downloads.Exports()
     # Added last, so it is first: nothing is read of a request it refuses.
     app.add_middleware(
@@ -1471,12 +1515,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return {"ok": True, "version": __version__} | agreed()
 
     def pairing_answer(request: Request, code: str) -> dict:
-        used_port = port or request.url.port or 80
-        host_ports = [f"{h}:{used_port}" for h in phone_hosts_now()]
+        used_port = phone_port or request.url.port or 80
+        found = phone_address.entries(offered_hosts(), used_port, public_entry())
+        host_ports = [phone_address.host_port(a.host, p) for a, p in found]
+        usable = [f"{scheme}://{h}" for h, (a, _) in zip(host_ports, found, strict=True) if a.works]
         return {
             "code": code,
             "expires_in_s": CODE_TTL_S,
             "addresses": [f"{scheme}://{a}" for a in host_ports],
+            "usable_addresses": usable if scheme == "https" else [],
             "fingerprint": fingerprint,
             "scheme": scheme,
             "studio_name": name,
@@ -1494,6 +1541,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         code = auth.current_code() or auth.start_pairing()
         svg = qr_svg(pairing_answer(request, code)["pair_url"])
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+    @protected.get("/pairing/addresses", dependencies=owner)
+    def pairing_addresses(request: Request) -> dict:
+        warnings = own_cert.warnings() if own_cert else []
+        return phone_address.reach(
+            offered_hosts(),
+            scheme,
+            phone_port or request.url.port or 80,
+            loopback_only=is_loopback_host(bind_host),
+            public=public_entry(),
+        ) | {"warnings": warnings}
 
     @protected.get("/pairings", dependencies=owner)
     def pairing_list() -> dict:
@@ -3761,6 +3819,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                         frame = await asyncio.wait_for(queue.get(), 15)
                     except TimeoutError:
                         frame = ": keepalive\n\n"
+                    if frame is None:  # the Studio is stopping
+                        return
                     if not auth.known(token):  # the phone was removed while it listened
                         return
                     yield frame
@@ -4481,7 +4541,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         phone_hosts=phone_hosts_now,
         machine_hosts=hosts or cached(lambda: default_hosts("0.0.0.0")),  # noqa: S104
         scheme=scheme,
-        port=port,
+        port=phone_port,
         tls=tls,
         agent_dist=agent_dist,
     )
@@ -4636,9 +4696,26 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         owner,
         studio_hosts=phone_hosts_now,
         scheme=scheme,
-        port=port,
+        port=phone_port,
         tls=tls,
         agent_dist=agent_dist or install.default_dist(),
+    )
+
+    activity.add_routes(
+        protected,
+        owner,
+        traffic=traffic,
+        catalogs=catalogs,
+        moves=moves,
+        runtimes=runtimes,
+        runtimes_lock=runtimes_lock,
+        imports=imports,
+        uploads=uploads,
+        uploads_lock=uploads_lock,
+        archiving=archiving,
+        verifying=verifying,
+        passes=running,
+        open_root=lambda: store.root,
     )
 
     api.include_router(protected)
@@ -4646,7 +4723,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def own_hosts() -> list[str]:
         loopback = ["127.0.0.1", "localhost", "::1"]
-        return [*phone_hosts_now(), *loopback, socket.gethostname()]
+        public = [own_cert.host] if own_cert else []
+        return [*offered_hosts(), *public, *loopback, socket.gethostname()]
 
     install.add_routes(app, agent_dist or install.default_dist(), tls, own_hosts)
     if ui_dir is not None:

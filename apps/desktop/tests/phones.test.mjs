@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPhones } from '../lib/phones.mjs';
+import { createPhones, NOT_CONFIRMED, phonesQuestion, SWITCH_ON } from '../lib/phones.mjs';
+import { PHONE_PORT_TAKEN } from '../lib/port.mjs';
 
-const studio = ({ on = false, fails = () => null, running = () => null } = {}) => {
-  const did = { restarts: [], saved: [] };
+const studio = ({ on = false, fails = () => null, running = () => null, blocked = () => null, confirm = () => true } = {}) => {
+  const did = { restarts: [], saved: [], unserved: [] };
   let wanted = on;
   const phones = createPhones({
     wanted: () => wanted,
@@ -16,7 +17,10 @@ const studio = ({ on = false, fails = () => null, running = () => null } = {}) =
       const why = fails(network);
       if (why) throw why;
     },
-    busy: async () => running()
+    busy: async () => running(),
+    blocked: async () => blocked(),
+    confirm: async (from) => confirm(from),
+    unserved: (why, from) => did.unserved.push([why, from])
   });
   return { phones, did };
 };
@@ -79,4 +83,80 @@ test('two changes are made one after the other', async () => {
   await phones.start();
   await Promise.all([phones.set(true), phones.set(false)]);
   assert.deepEqual(did.restarts, [false, true, false]);
+});
+
+test('switching on is confirmed first; declined changes nothing and says so', async () => {
+  const asked = [];
+  const { phones, did } = studio({ confirm: (from) => (asked.push(from), false) });
+  await phones.start();
+  assert.deepEqual(await phones.set(true, 'window'), { on: false, listening: false, problem: NOT_CONFIRMED });
+  assert.deepEqual(asked, ['window']);
+  assert.deepEqual(did.restarts, [false]);
+  assert.deepEqual(did.saved, []);
+});
+
+test('switching off, and a start with phones kept on, ask nothing', async () => {
+  let asked = 0;
+  const { phones } = studio({ on: true, confirm: () => (asked++, true) });
+  await phones.start();
+  await phones.set(false);
+  assert.equal(asked, 0);
+});
+
+test('a taken port is said before anything is asked or restarted', async () => {
+  let asked = 0;
+  const { phones, did } = studio({ blocked: () => PHONE_PORT_TAKEN, confirm: () => (asked++, true) });
+  await phones.start();
+  assert.deepEqual(await phones.set(true), { on: false, listening: false, problem: PHONE_PORT_TAKEN });
+  assert.equal(asked, 0);
+  assert.deepEqual(did.restarts, [false]);
+  assert.deepEqual(did.saved, []);
+});
+
+test('a port taken at a start leaves phones off and keeps the choice', async () => {
+  const { phones, did } = studio({ on: true, blocked: () => PHONE_PORT_TAKEN });
+  await phones.start();
+  assert.deepEqual(did.restarts, [false]);
+  assert.deepEqual(phones.state(), { on: true, listening: false, problem: PHONE_PORT_TAKEN });
+});
+
+test('work that began while the question stood refuses the change', async () => {
+  let answered = false;
+  const { phones, did } = studio({
+    confirm: () => (answered = true),
+    running: () => (answered ? 'Not changed: an import' : null)
+  });
+  await phones.start();
+  assert.equal((await phones.set(true)).problem, 'Not changed: an import');
+  assert.deepEqual(did.restarts, [false]);
+});
+
+test('the question names what switching on does, and not doing it is the default', () => {
+  const question = phonesQuestion();
+  assert.match(question.detail, /^Other devices on your network will be able to reach this Studio\./);
+  assert.equal(question.buttons[SWITCH_ON], 'Switch on');
+  assert.equal(question.defaultId, 0);
+  assert.equal(question.cancelId, 0);
+});
+
+test('why a switch on did not happen is heard: a taken port, and the service’s own refusal', async () => {
+  const taken = studio({ blocked: () => PHONE_PORT_TAKEN });
+  await taken.phones.start();
+  await taken.phones.set(true, 'window');
+  assert.deepEqual(taken.did.unserved, [[PHONE_PORT_TAKEN, 'window']]);
+
+  const refused = studio({ fails: (network) => (network ? new Error('no network address') : null) });
+  await refused.phones.start();
+  await refused.phones.set(true, 'window');
+  assert.deepEqual(refused.did.unserved, [['no network address', 'window']]);
+});
+
+test('work running and a declined question are not said a second time', async () => {
+  const busy = studio({ running: () => 'Not changed: an import' });
+  const declined = studio({ confirm: () => false });
+  for (const { phones } of [busy, declined]) {
+    await phones.start();
+    await phones.set(true);
+  }
+  assert.deepEqual([...busy.did.unserved, ...declined.did.unserved], []);
 });

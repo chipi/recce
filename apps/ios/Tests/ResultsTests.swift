@@ -90,7 +90,8 @@ final class ResultsTests: XCTestCase {
 
     func testTheOriginDropsADefaultPortAndBracketsAnAddress() throws {
         XCTAssertEqual(try site("https://studio.local:443/api/v1").origin, "https://studio.local")
-        XCTAssertEqual(try site("http://[fd00::1]:8710/api/v1").origin, "http://[fd00::1]:8710")
+        XCTAssertEqual(try site("https://[fd00::1]:8710/api/v1").origin, "https://[fd00::1]:8710")
+        XCTAssertNil(ResultsSite(apiBase: URL(string: "http://studio.local:8710/api/v1")!, token: "t", pin: nil))
     }
 
     func testTheTokenScriptNamesTheOriginAndCannotBeBrokenOutOf() throws {

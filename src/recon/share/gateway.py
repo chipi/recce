@@ -2,7 +2,8 @@
 
 `/s/{share_id}/` is one fixed viewer page, shipped with the gateway; every other path under a
 share is a data file read from that share's directory. There is no listing, and no knowledge of
-the store or the coordinator.
+the store or the coordinator. The page's script, style and three.js are served from the gateway's
+own files under `/s/_viewer/`, so the page needs no other origin.
 
 The gateway enforces each share's settings itself (RC-04 section 3.2): an expired share answers
 410; a protected share answers a password form until the right password is posted, then a
@@ -13,6 +14,7 @@ anything from a client is the password form's POST.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import html
@@ -40,19 +42,22 @@ from .access import (
 )
 
 _SHARE_ID = re.compile(r"[0-9a-f]{32}")  # 128 bits
-_VIEWER = Path(__file__).parent / "viewer" / "index.html"
+_VIEWER = Path(__file__).parent / "viewer"
+# By suffix, not from the machine's registry: a module served as text/plain does not run.
+_ASSET_TYPES = {".js": "text/javascript", ".css": "text/css", "": "text/plain"}
 _TYPES = {".glb": "model/gltf-binary", ".json": "application/json"}
 _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "private, max-age=60",
 }
-# The viewer page's inline module and its pinned three.js CDN are the only code it may run.
+# The viewer page may run the gateway's own files and its one inline import map, named by hash.
+# `blob:` in connect-src: three.js fetches a texture held inside a GLB as a blob: URL of the page.
 _VIEWER_CSP = (
-    "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; "
-    "style-src 'unsafe-inline'; connect-src 'self' https://unpkg.com; img-src 'self' data: blob:;"
-    " frame-ancestors 'none'"
+    "default-src 'none'; script-src 'self' '{importmap}'; style-src 'self'; "
+    "connect-src 'self' blob:; img-src 'self' data: blob:; frame-ancestors 'none'"
 )
+_IMPORT_MAP = re.compile(r'<script type="importmap">(.*?)</script>', re.S)
 
 # At most 5 wrong passwords per share in any 5 minutes, whoever sends them: the limit is per link,
 # as RC-04 says, so a guesser cannot spread attempts across addresses. The cost is that a guesser
@@ -103,6 +108,23 @@ def _form(message: str = "", status: int = 401) -> HTMLResponse:
         "<button>Open</button></form>"
     )
     return _page(status, "This model needs a password", body)
+
+
+def _viewer_files() -> tuple[str, str, dict[str, bytes]]:
+    """The viewer page, its content policy and the files it loads, by their path under
+    `_viewer/<digest>/`. Read once: what a digest names never changes while it is served."""
+    files = [_VIEWER / "viewer.js", _VIEWER / "viewer.css", *(_VIEWER / "vendor").rglob("*")]
+    assets = {f.relative_to(_VIEWER).as_posix(): f.read_bytes() for f in files if f.is_file()}
+    hashed = hashlib.sha256()
+    for name in sorted(assets):
+        hashed.update(f"{name}\0{len(assets[name])}\0".encode() + assets[name])
+    digest = hashed.hexdigest()[:16]
+    page = (_VIEWER / "index.html").read_text(encoding="utf-8")
+    page = page.replace("../_viewer/", f"../_viewer/{digest}/")
+    (importmap,) = _IMPORT_MAP.findall(page)
+    hash_ = base64.b64encode(hashlib.sha256(importmap.encode()).digest()).decode()
+    policy = _VIEWER_CSP.format(importmap=f"sha256-{hash_}")
+    return page, policy, {f"{digest}/{name}": body for name, body in assets.items()}
 
 
 def _client_address(request: Request) -> str:
@@ -164,6 +186,7 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
     locks: dict[str, threading.Lock] = {}
     checks = threading.BoundedSemaphore(MAX_PARALLEL_CHECKS)
     viewers = _Viewers(clock)
+    page, page_policy, assets = _viewer_files()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(HTTPException)
@@ -259,6 +282,18 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         # scrypt takes ~0.1 s of CPU: off the event loop, so other viewers are not stalled.
         return await run_in_threadpool(attempt, share_id, meta, password, secure)
 
+    # Before the share routes, whose paths it would otherwise match; no share id is `_viewer`.
+    # Only the names read at the start are served: nothing in the request reaches the disk.
+    @app.get(prefix + "/_viewer/{name:path}")
+    def viewer_file(name: str) -> Response:
+        if name not in assets:
+            raise HTTPException(404)
+        return Response(
+            assets[name],
+            media_type=_ASSET_TYPES[Path(name).suffix],
+            headers={**_HEADERS, "Cache-Control": "public, max-age=31536000, immutable"},
+        )
+
     @app.get(prefix + "/{share_id}")
     @app.get(prefix + "/{share_id}/")
     @app.get(prefix + "/{share_id}/{path:path}")
@@ -268,6 +303,11 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         # shared caches or the browser after the link stops working.
         guarded = meta.get("kind") == "protected" or meta.get("expires_at") is not None
         headers = {**_HEADERS, "Cache-Control": "no-store"} if guarded else _HEADERS
+        if not path and not request.url.path.endswith("/"):
+            # The page's paths are relative to the address with the slash. After `settings`, so
+            # that a share that is unknown or has expired answers as it would with it.
+            query = f"?{request.url.query}" if request.url.query else ""
+            return Response(status_code=308, headers={**headers, "Location": f"{share_id}/{query}"})
         if meta.get("kind") == "protected" and not has_cookie(request, share_id):
             if path:
                 raise HTTPException(401)
@@ -275,11 +315,7 @@ def create_gateway(  # noqa: C901 -- one closure holds the route table
         if not path:
             if viewers.counts(share_id, _client_address(request)):
                 count_view(root, share_id)
-            return FileResponse(
-                _VIEWER,
-                media_type="text/html",
-                headers={**headers, "Content-Security-Policy": _VIEWER_CSP},
-            )
+            return HTMLResponse(page, headers={**headers, "Content-Security-Policy": page_policy})
         parts = path.split("/")
         if any(p in ("", ".", "..") or "\\" in p or "\x00" in p for p in parts):
             raise HTTPException(404)

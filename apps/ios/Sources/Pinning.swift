@@ -7,13 +7,11 @@ import Security
 struct PairLink: Equatable {
     let code: String
     let name: String?
-    let pin: String?
+    let pin: String
     let addresses: [String]
 
-    var scheme: String { pin == nil ? "http" : "https" }
-
     enum Problem: LocalizedError, Equatable {
-        case notAPairLink, unknownVersion(String), noCode, noAddress, badPin
+        case notAPairLink, unknownVersion(String), noCode, noAddress, badPin, unencrypted
 
         var errorDescription: String? {
             switch self {
@@ -22,11 +20,13 @@ struct PairLink: Equatable {
             case .noCode: return "The pairing code has no one-time code."
             case .noAddress: return "The pairing code has no Studio address."
             case .badPin: return "The pairing code's certificate pin is not valid."
+            // A Studio started with --no-tls leaves the pin out of its code.
+            case .unencrypted: return StudioError.plainHTTPWords
             }
         }
     }
 
-    init(code: String, name: String?, pin: String?, addresses: [String]) {
+    init(code: String, name: String?, pin: String, addresses: [String]) {
         self.code = code
         self.name = name
         self.pin = pin
@@ -44,8 +44,8 @@ struct PairLink: Equatable {
         guard let code = one("code"), !code.isEmpty else { throw Problem.noCode }
         let addresses = items.filter { $0.name == "addr" }.compactMap(\.value).filter { !$0.isEmpty }
         guard !addresses.isEmpty else { throw Problem.noAddress }
-        let pin = one("fp")
-        if let pin, !Pin.isWellFormed(pin) { throw Problem.badPin }
+        guard let pin = one("fp") else { throw Problem.unencrypted }
+        guard Pin.isWellFormed(pin) else { throw Problem.badPin }
         self.init(code: code, name: one("name"), pin: pin, addresses: addresses)
     }
 }

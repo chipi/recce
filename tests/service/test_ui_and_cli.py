@@ -60,9 +60,10 @@ def test_share_viewer_reads_the_studio_about_card():
 
     import recon.share
 
-    page = (Path(recon.share.__file__).parent / "viewer" / "index.html").read_text()
+    viewer = Path(recon.share.__file__).parent / "viewer"
+    assert 'src="../_viewer/viewer.js"' in (viewer / "index.html").read_text()
     # The Studio's card has scale and limits, not lines; the page must build its lines from them.
-    assert "a.lines??[a.scale?.statement,...(a.limits??[])]" in page
+    assert "a.lines??[a.scale?.statement,...(a.limits??[])]" in (viewer / "viewer.js").read_text()
 
 
 def test_thumbnails_come_only_from_the_catalog(client, project, run):

@@ -327,6 +327,17 @@ def test_scoring_off_is_first_asker(fleet):
     assert fleet.because(large) == "first to ask: scoring is off"
 
 
+def test_switched_off_a_held_task_goes_to_the_next_node_that_asks(fleet):
+    first, whole = _tonight(fleet)
+    fleet.pass_time(whole - 18, ("x3", first))
+    large = fleet.job(448)
+    assert fleet.lease("mbp") is None
+    fleet.coord.set_scores(False)
+
+    assert fleet.lease("mbp")["stage"] == "sfm/colmap"
+    assert fleet.because(large) == "first to ask: scoring is off"
+
+
 def test_no_node_is_waited_for_that_may_not_run_a_members_work(fleet):
     fleet.node("mbp", MBP, 24.0)
     fleet.node("x3", X3, 24.0, role="studio")  # not a node's own login: no member's task

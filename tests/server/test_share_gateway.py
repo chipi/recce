@@ -31,7 +31,9 @@ def test_publish_and_serve(server, tmp_path):
     gw = TestClient(create_gateway(tmp_path / "bundles"))
     page = gw.get(f"/s/{share['share_id']}/")
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
-    assert "mesh.glb" in page.text and "about.json" in page.text  # the fixed viewer
+    (script,) = re.findall(r'<script type="module" src="([^"]+)">', page.text)
+    viewer = gw.get(f"/s/{share['share_id']}/{script}").text  # the fixed viewer
+    assert "mesh.glb" in viewer and "about.json" in viewer
     glb = gw.get(f"/s/{share['share_id']}/mesh.glb")
     assert glb.content == b"glTF-fake" and glb.headers["content-type"] == "model/gltf-binary"
     assert "Size unknown." in gw.get(f"/s/{share['share_id']}/about.json").json()["lines"]

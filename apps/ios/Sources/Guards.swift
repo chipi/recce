@@ -13,7 +13,7 @@ enum StudioIdentity {
     }
 }
 
-/// A pairing the person has to agree to: it replaces a Studio, or is not encrypted.
+/// A pairing the person has to agree to: it replaces a Studio.
 struct PairQuestion: Equatable {
     struct Current: Equatable {
         let name: String
@@ -25,17 +25,13 @@ struct PairQuestion: Equatable {
     let newName: String
     let newAddress: String
     let replaces: Current?
-    let encrypted: Bool
-
-    static let unencrypted = "Not encrypted: anyone on this network can read the photographs and the login. "
-        + "Use only on a network you trust."
 
     /// A token alone is not a pairing: the Keychain keeps it past a reinstall, which forgets the address.
     static func paired(token: String?, address: String) -> Bool { token != nil && !address.isEmpty }
 
-    var needsAsking: Bool { replaces != nil || !encrypted }
+    var needsAsking: Bool { replaces != nil }
 
-    var title: String { replaces == nil ? "Pair without encryption?" : "Pair another Studio?" }
+    var title: String { "Pair another Studio?" }
 
     var message: String {
         var lines: [String] = []
@@ -48,11 +44,8 @@ struct PairQuestion: Equatable {
             }
             if !held.isEmpty { lines.append(held.joined(separator: "; ") + ".") }
         }
-        if !encrypted { lines.append(Self.unencrypted) }
         return lines.joined(separator: "\n\n")
     }
-
-    static func encrypted(scheme: String, pin: String?) -> Bool { scheme == "https" && pin != nil }
 }
 
 /// Whether the camera may be used.

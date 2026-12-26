@@ -9,6 +9,7 @@
   import Icon from '../Icon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import CopyLine from './CopyLine.svelte';
+  import PhoneNote from '../PhoneNote.svelte';
 
   let { linked: said, onlinked, done, without }: { linked: string; onlinked: () => void; done: () => void; without: () => void } = $props();
 
@@ -56,6 +57,7 @@
 </script>
 
 <p class="note">A server takes the full pass and hands it to render nodes.</p>
+<PhoneNote link={false} />
 {#if said}
   <p class="linked"><Icon of={CheckCircle} on />Linked: {said}</p>
   <p class="note">Servers are linked and forgotten in <a href="/settings#server">Settings</a>.</p>

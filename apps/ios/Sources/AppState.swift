@@ -60,7 +60,7 @@ final class AppState: ObservableObject {
     @Published var projects: [ProjectSummary] = []
     /// The open project over the list of projects; kept across launches.
     @Published var path: [String] = OpenProject.restored() {
-        didSet { OpenProject.save(path) }
+        didSet { if demo == nil { OpenProject.save(path) } }
     }
     /// Why the last read of the Studio's projects failed; nil while it answers.
     @Published private(set) var unreachable: String?
@@ -79,31 +79,33 @@ final class AppState: ObservableObject {
     @Published private(set) var pairQuestion: PairQuestion?
     private var agreed: (() async -> Void)?
 
-    let queue = Sends.queue
+    private(set) var queue: UploadQueue = Sends.queue
+    /// The demo ("Try without a Studio"): set, it answers instead of a Studio and nothing is sent. It is not
+    /// kept across launches, and nothing done in it is written to the preferences.
+    @Published private(set) var demo: DemoStudio?
     private var hold = CatalogHold()
     private var catalogEvents: Task<Void, Never>?
     private var lastSync: Task<Void, Error>?
     private(set) var token: String?
-    private(set) var scheme: String
     private let pinning: PinningDelegate
     private let session: URLSession
 
     init() {
         address = UserDefaults.standard.string(forKey: Prefs.addressKey) ?? ""
         studioName = UserDefaults.standard.string(forKey: Prefs.studioNameKey)
-        scheme = UserDefaults.standard.string(forKey: Prefs.schemeKey) ?? "http"
         let stored = Keychain.load()
-        token = PairQuestion.paired(token: stored, address: UserDefaults.standard.string(forKey: Prefs.addressKey) ?? "")
-            ? stored : nil
+        let wasPaired = PairQuestion.paired(token: stored,
+                                            address: UserDefaults.standard.string(forKey: Prefs.addressKey) ?? "")
+        // A pairing made without encryption, by an earlier build, is not used.
+        let plain = wasPaired && UserDefaults.standard.string(forKey: Prefs.schemeKey) != "https"
+        token = wasPaired && !plain ? stored : nil
         pinning = PinningDelegate(pin: Keychain.load(Keychain.pinAccount))
         session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
         queue.onAck = { [weak self] photo, ack in
             self?.live.acknowledged(index: photo.index, photoID: ack.photoId)
         }
-        if let data = UserDefaults.standard.data(forKey: Prefs.projectKey),
-           let saved = try? JSONDecoder().decode(ProjectSummary.self, from: data) { project = saved }
-        catalog = UserDefaults.standard.data(forKey: Prefs.catalogKey)
-            .flatMap { try? JSONDecoder().decode(OpenCatalog.self, from: $0) }
+        project = Self.savedProject()
+        catalog = Self.savedCatalog()
         let saved = UserDefaults.standard.data(forKey: Prefs.runKey).flatMap { try? JSONDecoder().decode(RunState.self, from: $0) }
         Self.migrate(saved)
         queue.openCatalog(catalog?.id)  // the one a later read is compared with
@@ -111,6 +113,7 @@ final class AppState: ObservableObject {
         queue.load(client: token == nil || unconfirmed ? nil : client, studio: token == nil ? nil : identity,
                    studioName: studioName)
         if unconfirmed { pinToCompare = pinning.pin }
+        if plain { message = StudioError.plainHTTPWords }
         guard token != nil else { return }
         projects = listCache.load(in: scope)
         afterSplash = .start
@@ -127,6 +130,65 @@ final class AppState: ObservableObject {
         followCatalog()
     }
 
+    private static func savedProject() -> ProjectSummary? {
+        UserDefaults.standard.data(forKey: Prefs.projectKey)
+            .flatMap { try? JSONDecoder().decode(ProjectSummary.self, from: $0) }
+    }
+
+    private static func savedCatalog() -> OpenCatalog? {
+        UserDefaults.standard.data(forKey: Prefs.catalogKey)
+            .flatMap { try? JSONDecoder().decode(OpenCatalog.self, from: $0) }
+    }
+
+    /// The Studio the screens read from: the demo's, else the paired one.
+    var studio: (any StudioBrowsing)? {
+        if let demo { return demo }
+        return client
+    }
+
+    var isDemo: Bool { demo != nil }
+
+    /// Offered only to a phone that is not paired, so the demo never stands beside a real Studio's work.
+    func enterDemo() {
+        guard token == nil, demo == nil else { return }
+        let sample: DemoStudio
+        do { sample = try DemoStudio() } catch {
+            message = error.localizedDescription
+            return
+        }
+        demo = sample
+        queue = DemoQueue()
+        clearScreens()
+        projects = [sample.sample.project]
+        project = nil
+        catalog = nil
+        stage = .start
+    }
+
+    /// Back to pairing, with what the phone had before the demo.
+    func leaveDemo() {
+        guard demo != nil else { return }
+        demo = nil
+        queue = Sends.queue
+        clearScreens()
+        projects = []
+        project = Self.savedProject()
+        catalog = Self.savedCatalog()
+        stage = .pair
+    }
+
+    private func clearScreens() {
+        live.clear()
+        run = nil
+        summary = nil
+        advice = nil
+        guided = false
+        message = nil
+        unreachable = nil
+        catalogNotice = nil
+        path = []
+    }
+
     var scope: ProjectScope { ProjectScope(studio: studioName ?? "", catalog: catalog?.id ?? "") }
 
     var recentProjects: [ProjectSummary] { RecentProjects.row(projects, opened: recents.ids(in: scope)) }
@@ -134,18 +196,16 @@ final class AppState: ObservableObject {
     /// Opens a project's screen; capture and uploads then go into it.
     func enter(_ project: ProjectSummary) {
         choose(project)
-        recents.opened(project.id, in: scope)
+        if demo == nil { recents.opened(project.id, in: scope) }
         path = [project.id]
     }
 
     var client: StudioClient? {
-        guard let base = StudioClient.apiBase(from: address, scheme: scheme) else { return nil }
+        guard demo == nil, let base = StudioClient.apiBase(from: address) else { return nil }
         return StudioClient(base: base, token: token, session: session)
     }
 
     var identity: String { StudioIdentity.of(pin: pinning.pin, address: address) }
-
-    var isEncrypted: Bool { PairQuestion.encrypted(scheme: scheme, pin: pinning.pin) }
 
     /// Where a project's results page is read from, with what the web view needs to read it.
     var resultsSite: ResultsSite? {
@@ -154,6 +214,7 @@ final class AppState: ObservableObject {
     }
 
     private func persist() {
+        guard demo == nil else { return }
         // A capture with nothing taken is not one to come back to.
         if let run, run.runID != nil, let data = try? JSONEncoder().encode(run) {
             UserDefaults.standard.set(data, forKey: Prefs.runKey)
@@ -170,12 +231,12 @@ final class AppState: ObservableObject {
         do { try await work() } catch { message = error.localizedDescription }
     }
 
-    private func question(name: String, address newAddress: String, encrypted: Bool) -> PairQuestion {
+    private func question(name: String, address newAddress: String) -> PairQuestion {
         let now = token == nil ? nil : PairQuestion.Current(
             name: studioName ?? "a Studio", address: address,
             sending: Sends.coordinator.record.map { $0.isDone ? 0 : $0.total - $0.sent } ?? 0,
             waiting: queue.waiting + queue.waitingElsewhere)
-        return PairQuestion(newName: name, newAddress: newAddress, replaces: now, encrypted: encrypted)
+        return PairQuestion(newName: name, newAddress: newAddress, replaces: now)
     }
 
     private func ask(_ question: PairQuestion, then: @escaping () async -> Void) async {
@@ -198,23 +259,22 @@ final class AppState: ObservableObject {
         return (URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil), delegate)
     }
 
-    /// A typed address and code: HTTPS unless the address says `http://`, and the first key seen is kept
-    /// only if the pairing answer names the same one.
+    /// A typed address and code: HTTPS only, and the first key seen is kept only if the pairing answer
+    /// names the same one.
     func pair(code: String, address typedAddress: String) async {
-        let typed = typedAddress.lowercased().hasPrefix("http://") ? "http" : "https"
-        await ask(question(name: "the Studio", address: typedAddress, encrypted: typed == "https")) { [weak self] in
+        if typedAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+            message = StudioError.plainHTTPWords
+            return
+        }
+        await ask(question(name: "the Studio", address: typedAddress)) { [weak self] in
             await self?.attempt {
-                guard let base = StudioClient.apiBase(from: typedAddress, scheme: typed) else { throw StudioError.badAddress }
+                guard let base = StudioClient.apiBase(from: typedAddress) else { throw StudioError.badAddress }
                 guard let self else { return }
                 let (session, delegate) = self.pairingSession(pin: nil)
                 let result = try await StudioClient(base: base, session: session)
                     .pair(code: code, clientName: UIDevice.current.name)
-                var pin: String?
-                if typed == "https" {
-                    guard let seen = delegate.lastSeen, result.fingerprint == seen else { throw StudioError.pinMismatch }
-                    pin = seen
-                }
-                self.paired(result, address: typedAddress, scheme: typed, pin: pin, compare: pin != nil)
+                guard let seen = delegate.lastSeen, result.fingerprint == seen else { throw StudioError.pinMismatch }
+                self.paired(result, address: typedAddress, pin: seen, compare: true)
             }
         }
     }
@@ -222,19 +282,18 @@ final class AppState: ObservableObject {
     /// A pair URL from the Studio's QR code: the pin is known before the first byte, and each address is
     /// tried in the Studio's order.
     func pair(link: PairLink) async {
-        await ask(question(name: link.name ?? "a Studio", address: link.addresses.first ?? "",
-                           encrypted: link.pin != nil)) { [weak self] in
+        await ask(question(name: link.name ?? "a Studio", address: link.addresses.first ?? "")) { [weak self] in
             await self?.attempt {
                 guard let self else { return }
                 var lastError: Error = StudioError.badAddress
                 for addr in link.addresses {
-                    guard let base = StudioClient.apiBase(from: addr, scheme: link.scheme) else { continue }
+                    guard let base = StudioClient.apiBase(from: addr) else { continue }
                     let (session, delegate) = self.pairingSession(pin: link.pin)
                     do {
                         let result = try await StudioClient(base: base, session: session)
                             .pair(code: link.code, clientName: UIDevice.current.name)
                         guard result.fingerprint == link.pin else { throw StudioError.pinMismatch }
-                        self.paired(result, address: addr, scheme: link.scheme, pin: link.pin, compare: false)
+                        self.paired(result, address: addr, pin: link.pin, compare: false)
                         return
                     } catch let error as StudioError {
                         guard case .transport = error else { throw error }
@@ -251,15 +310,16 @@ final class AppState: ObservableObject {
     func open(_ url: URL) {
         do {
             let link = try PairLink(url: url)
+            leaveDemo()
             Task { await pair(link: link) }
         } catch {
             message = error.localizedDescription
         }
     }
 
-    private func paired(_ result: PairResult, address: String, scheme: String, pin: String?, compare: Bool) {
+    private func paired(_ result: PairResult, address: String, pin: String, compare: Bool) {
         Keychain.save(token: result.token)
-        if let pin { Keychain.save(pin, as: Keychain.pinAccount) } else { Keychain.delete(Keychain.pinAccount) }
+        Keychain.save(pin, as: Keychain.pinAccount)
         if result.studioName != studioName || address != self.address { forgetProject(); forgetCatalog() }
         catalogEvents?.cancel()
         queue.suspend()
@@ -267,10 +327,9 @@ final class AppState: ObservableObject {
         pinning.pin = pin
         token = result.token
         self.address = address
-        self.scheme = scheme
         studioName = result.studioName
         UserDefaults.standard.set(address, forKey: Prefs.addressKey)
-        UserDefaults.standard.set(scheme, forKey: Prefs.schemeKey)
+        UserDefaults.standard.set("https", forKey: Prefs.schemeKey)
         UserDefaults.standard.set(result.studioName, forKey: Prefs.studioNameKey)
         UserDefaults.standard.set(compare, forKey: Prefs.pinUnconfirmedKey)
         stage = run == nil ? .start : .capture
@@ -320,7 +379,7 @@ final class AppState: ObservableObject {
 
     private func remember(_ p: ProjectSummary) {
         project = p
-        if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Prefs.projectKey) }
+        if demo == nil, let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Prefs.projectKey) }
     }
 
     /// Opens the capture screen for the chosen project, or for a new one named for today when none is chosen.
@@ -494,25 +553,30 @@ final class AppState: ObservableObject {
     }
 
     private func beginCapture(in project: ProjectSummary, withDepth: Bool) {
-        guard let client else { return }
+        guard studio != nil else { return }
         opening = RunOpening()
         run = RunState(projectID: project.id, projectName: project.name, withDepth: withDepth)
         persist()
         capture.newRun(keepCoverage: guided)
-        live.start(client: client, projectID: project.id, runID: nil)
+        follow(projectID: project.id)
         stage = .capture
+    }
+
+    /// The Studio's side of a run; the demo has none.
+    private func follow(projectID: String) {
+        if let client { live.start(client: client, projectID: projectID, runID: nil) } else { live.clear() }
     }
 
     /// The run the next photograph goes into, made at the Studio if there is none yet.
     func openRun() async throws -> String {
-        guard let wanted = run, let client else { throw StudioError.transport("no capture is running") }
+        guard let wanted = run, let studio else { throw StudioError.transport("no capture is running") }
         if let id = wanted.runID { return id }
         let lastKnown = catalog
         let opening = self.opening
         openingRun = true
         defer { openingRun = false }
         let made = try await opening.open {
-            try await client.startRun(projectID: wanted.projectID, device: UIDevice.current.name,
+            try await studio.startRun(projectID: wanted.projectID, device: UIDevice.current.name,
                                       header: RunHeader(withDepth: wanted.withDepth))
         }
         guard opening === self.opening, var now = run else {
@@ -628,7 +692,7 @@ final class AppState: ObservableObject {
 
     /// ARKit did not find the room again: the run in the old world ends and the capture goes on in a new one.
     func newWorld() {
-        guard let current = run, let client else { return }
+        guard let current = run, studio != nil else { return }
         if let runID = current.runID { queue.end(runID: runID) }
         runsInThisWorld = []
         capture.resetWorld()
@@ -636,7 +700,7 @@ final class AppState: ObservableObject {
         run = RunState(projectID: current.projectID, projectName: current.projectName, withDepth: current.withDepth)
         persist()
         capture.newRun(keepCoverage: false)
-        live.start(client: client, projectID: current.projectID, runID: nil)
+        follow(projectID: current.projectID)
         message = "The room was not found again: a new run starts here."
     }
 

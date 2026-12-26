@@ -107,6 +107,20 @@ put(path.join(desktop, 'python', 'supervised.py'), path.join('launcher', 'superv
 put(path.join(repo, 'LICENSE'), 'LICENSE');
 for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, file), path.join('electron-licenses', file));
 
+// What a stock Electron lets another program do with the app's own permissions is switched off, and
+// the app's code is read only from the archive whose digest the packager recorded.
+const { flipFuses, FuseV1Options, FuseVersion } = await import('@electron/fuses');
+await flipFuses(bundle, {
+  version: FuseVersion.V1,
+  [FuseV1Options.RunAsNode]: false,
+  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+  [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  [FuseV1Options.EnableCookieEncryption]: true,
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: false
+});
+
 // Ad hoc: enough to run here, and no more. Gatekeeper refuses it on another Mac.
 run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
 

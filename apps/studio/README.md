@@ -22,7 +22,8 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   to create a project.
 - **Pair a phone** (`/pairing`): calls `POST /pairing/start`, shows a QR code (`GET /pairing/qr`, the
   `recce://pair` URL the app scans) with the six-digit code beside it and the time left, the Studio's
-  addresses, each with a copy button, and the certificate pin when the engine serves TLS.
+  addresses, each with a copy button, and the certificate pin when the engine serves TLS. Below it,
+  [which address the phone uses](#which-address-the-phone-uses).
 - **Live** (`/projects/{id}`): subscribes to the event stream, then loads `GET /projects/{id}/preview`
   and the gaps, and applies the stream from there, in the RC-05 frame:
   - the outliner: layers to show or hide (surface or full-pass mesh, photographs, gap pins, matched points),
@@ -53,6 +54,71 @@ weight for a selected state. The licences ship in the build at `/licenses/`.
   "Not placed" after a reload.
 - **Settings** (`/settings`): theme, reduced motion (`data-motion`), sign-in and the Recce server
   address. Everything stays in this browser.
+
+## Which address the phone uses
+
+The iPhone only trusts the Studio's own certificate on a home network or over Tailscale. With that
+certificate it takes an IP address of the home network, a `.local` name, or a Tailscale address or
+`*.ts.net` name, and refuses any other DNS name and a public IP address; [a certificate of your
+own](#a-certificate-of-your-own) lifts that for its name. The app always refuses plain HTTP
+(`--no-tls`), and cannot reach a Studio that listens on this computer only. Phones talk to the Studio, never to the Recce server or its render nodes.
+
+The **Pair a phone** page shows the address to use and marks the others (`GET /pairing/addresses`;
+`src/lib/PhoneAddresses.svelte`). Render nodes and Settings link to it. The classes and the reason
+are in [the technical architecture
+reference](../../docs/adr/RC-TA.md#which-addresses-a-phone-can-reach-a-studio-at).
+
+## A certificate of your own
+
+With a certificate from a public authority for a domain you control, a phone can reach the Studio
+by that name. These steps are not tried against Let's Encrypt or on a phone yet.
+
+1. **Get the certificate with an ECDSA P-256 key, and keep the key on renewal** (`--reuse-key`).
+   The phone remembers the key, so another key means pairing every phone again. certbot proves you
+   control the domain in one of two ways:
+   - **DNS challenge:** you add a TXT record at your DNS provider. It opens no port. It needs no
+     root when certbot keeps its files in your own folder:
+
+     ```sh
+     certbot certonly --manual --preferred-challenges dns -d studio.example.org \
+       --key-type ecdsa --elliptic-curve secp256r1 --reuse-key \
+       --config-dir ~/certbot --work-dir ~/certbot/work --logs-dir ~/certbot/logs
+     ```
+
+     A manual challenge is repeated by hand at each renewal. certbot has plugins and hooks that
+     answer it for some providers; see its documentation.
+   - **HTTP challenge:** certbot answers on port 80 of the name (`certbot certonly --standalone`,
+     with the same key options), so port 80 must reach this computer from the internet. This
+     usually runs as root and leaves a key only root can read: copy `fullchain.pem` and
+     `privkey.pem` after each renewal (a certbot `--deploy-hook`) to a folder of the user who runs
+     the Studio, with the key at mode 600.
+2. **Start the Studio** with all three options. `name:port` is for when the port phones connect to
+   from outside is not the Studio's.
+
+   ```sh
+   recon studio --host 0.0.0.0 \
+     --tls-cert ~/certbot/live/studio.example.org/fullchain.pem \
+     --tls-key ~/certbot/live/studio.example.org/privkey.pem \
+     --public-name studio.example.org
+   ```
+
+   The pair code tries the home addresses before the public name, so a phone at home does not wait
+   for that name; **Pair a phone** says which address to use away from home.
+
+3. **Pair each phone again, once.** The key changed from the Studio's own to yours. After that, a
+   renewal with the same key needs nothing: the Studio reads the new file at the next connection.
+   It does not take a file with another key; restart it for that, and pair again.
+
+The Studio warns within 21 days of expiry, at start and on **Pair a phone**.
+
+**Reaching it from the internet is your own network's setup**: a DNS record for the name, and a
+router or tunnel that brings the port to this computer. The Studio does none of it. An exposed
+Studio is reachable by anyone who finds it. In front of your projects stand the Studio's bearer
+tokens and pairing: every API route needs a token except `GET /health`, `POST /pair` and, where
+sign-in links are on, `POST /login`, and a download link the Studio made carries a ticket instead.
+A pairing code has six digits, works once and expires after five minutes; an address that sends
+five wrong codes waits a minute. The web UI, the API's description and the node installer under
+`/install/` answer without a token. Treat opening the port as a decision, not a default.
 
 ## How the code is laid out
 

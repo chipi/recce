@@ -189,7 +189,7 @@ struct StoredRun: Identifiable, Equatable {
 /// app is active again those tasks are called off and the queue sends what is left. What was handed over is not
 /// written down: the run's folder says what is unsent, and each task's name says whose it is.
 @MainActor
-final class UploadQueue: ObservableObject {
+class UploadQueue: ObservableObject {
     @Published private(set) var waiting = 0
     @Published private(set) var sent = 0
     @Published private(set) var rejected = 0

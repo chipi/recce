@@ -102,7 +102,8 @@ rows are the likeliest to go stale: check them against `src/recon/service/app.py
 page when they differ.
 
 Base `http://127.0.0.1:<port>/api/v1` for the Studio UI; a phone uses `https://<address>:<port>/api/v1`
-and pins the certificate's public key (`recon studio --no-tls` keeps plain HTTP). Every request
+and pins the certificate's public key ([which addresses work](#which-addresses-a-phone-can-reach-a-studio-at);
+`recon studio --no-tls` keeps plain HTTP, which the phone refuses). Every request
 except `GET /health`, `POST /pair` and `POST /login` carries `Authorization: Bearer <token>`. JSON
 unless stated; a [download](#downloads) carries a ticket in its address instead.
 
@@ -115,8 +116,9 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
 | `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
 | `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach` and `reach_words` |
-| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and list a MagicDNS name first; the Studio UI shows it |
+| `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "usable_addresses": [those an iPhone can use], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and come [in the order the phone tries them](#which-addresses-a-phone-can-reach-a-studio-at); the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
+| `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
 | `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
 | `POST /catalogs` | `{"name", "path"?, "existing"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters. With `existing: true` only a folder that holds projects is taken in, and nothing is made: `409` for one that is gone or holds none. The Studio's **Add** beside a folder found during the [repair of a damaged list](#what-a-studio-cannot-read) sends it, with the folder's name as the catalog's |
@@ -184,6 +186,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET`, `POST /servers/{id}/invitations`, `DELETE .../{invitation_id}` | `{"name", "address"}` | The server's [member routes](#members-and-isolation) passed through, its refusals in its own words; the owner's link only |
 | `GET /servers/{id}/members`, `DELETE .../{member_id}?confirm=<name>` | | The same |
 | `PATCH /servers/{id}/members/{member_id}`, `GET`, `PUT /servers/{id}/queue` | `{"weight"?, "max_running_jobs"?}`, `{"window_hours", "owner_hours"}` | A member's [limits and the queue settings](#usage-and-the-queue) passed through; the owner's link only |
+| `GET`, `PUT /servers/{id}/scores` | `{"on": true or false}` | The server's [node scoring](#which-node-runs-a-task) switch, passed through; the owner's link only. Settings shows it on each server the Studio owns |
 | `GET /servers/{id}/usage?from=&to=&by=` | | The server's [usage](#usage-and-the-queue) passed through: everyone's for the owner's link, the member's own for a member's |
 | `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
 | `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build"}`, asked of every server at once with a short limit each; phones may read |
@@ -296,6 +299,52 @@ as it is, and a gap whose kind or numbers cannot be read keeps its stored text. 
 photograph and no run: `place.from.run_id` is set when the list has one run, or the gap's own views
 are of one run and include that photograph, and is absent otherwise.
 
+#### Which addresses a phone can reach a Studio at
+
+The iPhone app connects over HTTPS only and trusts the Studio's own self-signed certificate by the
+pin it got at pairing. iOS lets an app do that only where App Transport Security is relaxed
+(`apps/ios/Config/Info.plist`: `NSAllowsLocalNetworking`, and exceptions for `ts.net` and
+`100.64.0.0/10`), so with the Studio's own certificate a phone reaches it on a home network or over Tailscale only.
+`src/recon/service/phone_address.py` sorts every address the same way.
+
+| Address | Class | Phone |
+|---|---|---|
+| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local, IPv6 `fc00::/7` and `fe80::/10` | home network | works, on the same network |
+| A `.local` name, or a name without a dot | local name | works, on the same network |
+| The public name of a certificate of the person's own | public name | works if the iPhone trusts the issuer, as it does a public authority |
+| `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, a `*.ts.net` name | Tailscale | works, with Tailscale on the phone |
+| Any other DNS name (`studio.lan`, `.home.arpa`, an own or a Headscale domain) | other name | refused |
+| A public IP address | public address | refused |
+| `127.0.0.0/8`, `::1`, `0.0.0.0`, `localhost` | loopback | never offered |
+
+Plain `http://` is refused by the app itself at every address, so a Studio started with `--no-tls`
+takes no phone. A Studio listening on loopback only takes none either.
+
+The Studio offers the addresses it has: its MagicDNS name, its interfaces' IPv4 addresses, its
+tailnet addresses and, where it listens on every address and its host name ends in `.local`, that
+name. The pair code and the pairing answer list them in the order the phone tries them: Tailscale
+name, home network, `.local` name, public name (below), bare Tailscale address, then those it cannot
+use. The public name follows the home network so that a phone at home is not kept waiting for it,
+and the recommendation names it for use away. A Tailscale name fails its lookup at once on a phone without Tailscale, so it may lead; a bare
+Tailscale address would be waited for, so it follows the home network. The first usable one is the
+recommended address. The pages list only usable addresses under a pair code (`usable_addresses`).
+
+**A certificate of the person's own.** `recon studio --tls-cert <fullchain.pem> --tls-key
+<privkey.pem> --public-name <host[:port]>` serves that certificate on the network listener, so a
+phone reaches the Studio by that name from wherever the person's network lets it. The app pins the
+key, not the certificate: a renewal with the same key keeps every phone paired, and a new key, or
+moving to or from the Studio's own certificate, means pairing again. The key is ECDSA P-256. At
+start the Studio refuses, with one sentence and exit status 2: a file it cannot read, another kind
+of key, a certificate that does not belong to the key, does not cover the name or has expired. It
+warns when others can read the key file, and, at start and in `GET /pairing/addresses`, within 21
+days of expiry. A renewed file is read at the next connection; one that fails a check or has
+another key is not taken, and the certificate loaded before stays. Whether the iPhone trusts the
+issuer cannot be checked from the Studio, so the page says who issued it and does not claim it; a
+self-signed one is marked as not working under the public name.
+
+`--network-port <n>` puts the HTTPS listener on its own port, which the pair code carries; the
+loopback listener keeps `--port`.
+
 ### contracts/event-stream
 
 The engine's event stream (the second half of contract 2).
@@ -407,7 +456,7 @@ where they start with `/projects` or a name under it.
 
 | Routes | Anyone | A paired phone too | The Studio's own token only |
 |---|---|---|---|
-| Health and pairing | `GET /health`, `POST /pair` (with sign-in links on, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairings`, `DELETE /pairings/{id}` |
+| Health and pairing | `GET /health`, `POST /pair` (with sign-in links on, `POST /login`) | `POST /downloads` | `POST /pairing/start`, `GET /pairing/qr`, `GET /pairing/addresses`, `GET /pairings`, `DELETE /pairings/{id}` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
 | Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
@@ -1733,19 +1782,27 @@ under `/install/` (RFC-0020):
 | `POST /pairing/start` | `{"role"?: "studio" or "node"}` | Only from the server's own machine, and not [through a proxy](#tls-and-the-pin) (`403` otherwise): `{"code": "6 digits", "expires_in_s": 300, "fingerprint", "scheme", "role"}` |
 | `POST /pair` | `{"code": "...", "client_name": "...", "replaces"?: "<old token>"}` | `{"token", "server_name", "fingerprint", "scheme", "role", "protocol"}`; single use; a wrong code is `403`, and wrong codes [are counted](#logins); `replaces` ends the old pairing and keeps its pause |
 
-The share gateway is a separate process: `GET /s/{share_id}/` serves the bundle's `index.html`
-(a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
+The share gateway is a separate process: `GET /s/{share_id}/` serves the gateway's own viewer
+page (a three.js viewer of the mesh and the About card); it reads only its own bundle directory.
 
 ### contracts/share-gateway
 
 The server mounts the share gateway at `/s/` on its own port and certificate (ADR-0009);
-`recon share` runs it apart. `GET /s/{share_id}/` serves the bundle's `index.html`
-(a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
+`recon share` runs it apart. `GET /s/{share_id}/` serves the gateway's own viewer
+page (a three.js viewer of the mesh and the About card); it reads only its own bundle directory. An
 expired share answers `410` with a short page. A protected share answers `401` with a password
 form until `POST /s/{share_id}/` (form field `password`) succeeds with `303` and a one-hour signed
 cookie scoped to `/s/{share_id}/`; five wrong passwords per share in five minutes answer `429`. The
 gateway counts each served index page in `.views/` beside the bundles; settings live in `.meta/`.
 The password form's body is read up to 4 KiB (`413` beyond), and no page may be framed.
+
+The viewer page loads nothing from another origin. Its script, its style and three.js (the copy
+that `scripts/vendor_three.py` takes from the Studio's installed version) are the gateway's own
+files, served under `/s/_viewer/<digest>/` without a password; the digest is of their content, so
+they are cached as immutable. The page's policy allows the gateway's files and one inline import
+map, named by hash. `connect-src` includes `blob:`, through which three.js reads a texture held
+inside a GLB. `GET /s/{share_id}` answers `308` to the address with the slash, keeping the query;
+an unknown or expired share answers `404` or `410` as it does with the slash.
 
 A link starts with the address set by `--public-url` or `PUT /settings/public-url`, else with the
 address the server was asked at; `POST /shares` answers `409` when neither is an address, and adds
@@ -1956,7 +2013,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0020](../rfc/RFC-0020-render-agents-anywhere.md) | Render agents anywhere | Draft v0.1 | ADR (pending) | Owner captures (the desk and the living room) |
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
-| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.2 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
+| [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.3 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
 
 ### ADRs
 
@@ -2076,3 +2133,13 @@ ADR (no RFC) once the first build confirms it:
   `POST /catalogs` takes `existing`; both share routes answer `reach` and `reach_words`; sign-in links
   are on by default where the Studio opens the browser; the decoder's scratch and the phone's light
   copies leave the system's temporary folder.
+- **2026-12-26.** The share page is served whole by the gateway: three.js vendored from the
+  Studio's version under `/s/_viewer/`, a policy with no outside origin, textures inside a GLB
+  allowed, and a `308` from a share address without its slash. The Studio gains
+  `/servers/{id}/scores`, the node-scoring switch in Settings.
+- **2026-12-26.** Which addresses a phone can reach a Studio at is said: `GET /pairing/addresses`,
+  the "Which address the phone uses" section of the pairing page, and a pair code that lists a
+  Tailscale address before the home network's and the unusable ones last.
+- **2026-12-26.** The Studio takes a certificate of the person's own (`--tls-cert`, `--tls-key`,
+  `--public-name`) and a port of its own for phones (`--network-port`). The pair code's order puts
+  a bare Tailscale address after the home network's, and offers the host's `.local` name.

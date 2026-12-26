@@ -673,10 +673,29 @@ export interface Share {
   views?: number | null;
 }
 
+/** An address of the Studio as the iPhone sees it (recon.service.phone_address). */
+export interface PhoneAddress {
+  host: string;
+  url: string;
+  kind: string;
+  works: boolean;
+  reason: string;
+}
+
+export interface PhoneReach {
+  addresses: PhoneAddress[];
+  recommended: (PhoneAddress & { why: string }) | null;
+  blockers: { id: string; text: string }[];
+  /** About a certificate of the person's own. */
+  warnings?: string[];
+}
+
 export interface PairingStart {
   code: string;
   expires_in_s: number;
   addresses: string[];
+  /** Those of `addresses` an iPhone can use; absent from an older Studio. */
+  usable_addresses?: string[];
   fingerprint?: string | null;
   scheme?: string;
   studio_name?: string;
@@ -782,6 +801,7 @@ export const api = {
     if (!res.ok) await fail(res);
     return await res.blob();
   },
+  pairingAddresses: (signal?: AbortSignal) => request<PhoneReach>('/pairing/addresses', { signal }),
   pairings: (signal?: AbortSignal) => request<{ pairings: PairedPhone[] }>('/pairings', { signal }),
   removePairing: (id: string) => send(`/pairings/${enc(id)}`, { method: 'DELETE' }),
   projects: (signal?: AbortSignal) => request<ProjectRow[]>('/projects', { signal }),
@@ -892,6 +912,8 @@ export const api = {
   withdrawInvitation: (id: string, invitation: string) =>
     request<unknown>(`/servers/${enc(id)}/invitations/${enc(invitation)}`, { method: 'DELETE' }),
   members: (id: string) => request<Member[]>(`/servers/${enc(id)}/members`),
+  nodeScores: (id: string) => request<{ on: boolean }>(`/servers/${enc(id)}/scores`),
+  setNodeScores: (id: string, on: boolean) => request<{ on: boolean }>(`/servers/${enc(id)}/scores`, { method: 'PUT', body: JSON.stringify({ on }) }),
   publicUrl: (id: string) => request<{ url: string | null }>(`/servers/${enc(id)}/public-url`),
   setPublicUrl: (id: string, url: string | null) => request<{ url: string | null }>(`/servers/${enc(id)}/public-url`, { method: 'PUT', body: JSON.stringify({ url }) }),
   deleteServerJob: (id: string, jobId: string) => request<{ freed_bytes: number }>(`/projects/${id}/jobs/${enc(jobId)}/server`, { method: 'DELETE' }),

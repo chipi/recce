@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { api, type PairingStart } from '../api.ts';
   import { onlyHere } from '../setup.ts';
+  import { codeAddresses } from '../phones.ts';
   import Icon from '../Icon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
 
@@ -54,7 +55,7 @@
       {#if qr}<img src={qr} alt="QR code that pairs the phone with this Studio" />{/if}
       <div>
         <p class="code mono">{pairing.code}</p>
-        {#each pairing.addresses as a (a)}<p class="mono at">{a}</p>{/each}
+        {#each codeAddresses(pairing) as a (a)}<p class="mono at">{a}</p>{/each}
       </div>
     </div>
     {#if pairing.addresses.every(onlyHere)}<p class="note err">This Studio answers only on this computer. Start it with <span class="mono">--host</span> so that the phone can reach it.</p>{/if}

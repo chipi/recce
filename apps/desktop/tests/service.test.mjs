@@ -38,11 +38,14 @@ test('the service is started on loopback, without a browser and with no token in
     '--home', '/h', '--ui', '/r/apps/studio/build', '--no-open'
   ]);
   assert.ok(!args.includes('--token'));
+  assert.ok(!args.includes('--network-port'), 'the service refuses it on loopback');
 });
 
 test('switched on, phones are served by the same command as recon studio on the network', () => {
   const args = buildArgs({ runtime: resolveRuntime({ repoRoot: '/r' }), home: '/h', port: 5000, network: true });
   assert.equal(args[args.indexOf('--host') + 1], '0.0.0.0');
+  assert.equal(args[args.indexOf('--port') + 1], '5000', 'the window keeps its port');
+  assert.equal(args[args.indexOf('--network-port') + 1], '8710');
   assert.ok(!args.includes('--no-tls'));
 });
 

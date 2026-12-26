@@ -49,6 +49,16 @@ export function actionsFor(role: ServerRole): Actions {
   return { steer: owner, pair: owner, invite: owner, members: owner, leave: !owner, allowOwner: !owner };
 }
 
+export const SCORES_HELP = {
+  on: 'On, a task goes to the node that would finish it first, and may wait up to 30 s for a faster node that is about to be free.',
+  off: 'Off, a task goes to the first free node that can run it, with no wait.'
+};
+
+/** What to say when the server did not take the change: only a server started with --no-scores does that. */
+export function scoresRefused(asked: boolean, got: boolean): string {
+  return asked && !got ? 'This server was started with --no-scores: it stays off until it is started without it.' : '';
+}
+
 /** A node's tasks so far; null where the server does not say (a member is not told). */
 export function tasksWords(n: RenderNode): string | null {
   if (n.done === undefined) return null;

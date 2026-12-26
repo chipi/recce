@@ -111,12 +111,15 @@ struct ProjectScreen: View {
         layout {
             way("Capture", "camera.viewfinder", primary: true) { Task { await app.startCapture() } }
             way("Photographs", "photo.on.rectangle") { app.catalogNotice = nil; adding = .photographs }
+                .disabled(app.isDemo).opacity(app.isDemo ? 0.5 : 1)
             way("Video", "video") { app.catalogNotice = nil; adding = .videos }
+                .disabled(app.isDemo).opacity(app.isDemo ? 0.5 : 1)
         }
         .disabled(!blocks.canStart)
         .opacity(blocks.canStart ? 1 : 0.5)
         Text("Capture: a frame every 15 cm or 10° · up to \(rate, specifier: "%g") a second")
             .font(.caption).foregroundStyle(Ink.dim)
+        if app.isDemo { Text(DemoWords.needsStudio).font(.caption).foregroundStyle(Ink.dim) }
     }
 
     private func way(_ title: String, _ icon: String, primary: Bool = false,
@@ -141,7 +144,7 @@ struct ProjectScreen: View {
 
     /// What the list does not say: the runs, and a finished pass in short.
     private func read() async {
-        guard let client = app.client else { return }
+        guard let client = app.studio else { return }
         if let got = try? await client.detail(projectID: projectID) { detail = got }
         guard let got = try? await client.phoneSummary(projectID: projectID) else { return }
         phone = got

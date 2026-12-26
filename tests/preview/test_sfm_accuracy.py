@@ -5,6 +5,8 @@ Skipped unless the sets are under `$RECCE_DATA_DIR/datasets/eth3d`; they are onl
 `-s` to see the figures.
 """
 
+import shutil
+import time
 from pathlib import Path
 
 import numpy as np
@@ -107,5 +109,26 @@ def test_a_photo_only_model_is_accurate(data_dir, tmp_path, name):
     )
     assert len(names) >= 0.9 * len(images)
     assert got["focal"]["state"] == "determined"
+    over = {k: measured[k] for k, bound in BOUNDS.items() if measured[k] >= bound}
+    if over:
+        print(_keep(data_dir, tmp_path / "model", name, rec))
     for key, bound in BOUNDS.items():
         assert measured[key] < bound, (key, measured[key])
+
+
+def _keep(data_dir: Path, model: Path, name: str, rec: pycolmap.Reconstruction) -> str:
+    """A run over a bound is kept with its database, and what the agreement check saw is said: one
+    failure in about 140 runs (2026-12-26) left a number and nothing to examine."""
+    kept = data_dir / "kept" / "sfm-accuracy" / f"{name}-{time.strftime('%Y%m%dT%H%M%S')}"
+    shutil.copytree(model, kept)
+    shares = {}
+    for db in model.rglob("*.db"):
+        agree: dict[str, int] = {}
+        total: dict[str, int] = {}
+        for a, b, ok, n in sfm._agreeing(rec, db):
+            for photo in (a, b):
+                agree[photo] = agree.get(photo, 0) + ok
+                total[photo] = total.get(photo, 0) + n
+        shares = {photo: round(agree[photo] / total[photo], 3) for photo in total if total[photo]}
+    lowest = sorted(shares.items(), key=lambda item: item[1])[:3]
+    return f"{name}: over a bound; the run is kept in {kept}; lowest agreeing shares {lowest}"

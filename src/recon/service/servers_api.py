@@ -92,6 +92,10 @@ class QueueBody(BaseModel):
     owner_hours: dict[str, str] | None
 
 
+class ScoresBody(BaseModel):
+    on: StrictBool
+
+
 def _text(value: object) -> str:
     """Words from another machine: printable, and no longer than a person reads."""
     return "".join(c for c in str(value) if c.isprintable())[:_MOST_SAID]
@@ -528,6 +532,15 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     def set_queue_settings(server_id: str, body: QueueBody) -> dict:
         sent = body.model_dump()
         return links.relay(as_owner(server_id), "PUT", "settings/queue", json=sent)
+
+    @api.get("/servers/{server_id}/scores", dependencies=owner)
+    def score_settings(server_id: str) -> dict:
+        return links.relay(as_owner(server_id), "GET", "settings/scores")
+
+    @api.put("/servers/{server_id}/scores", dependencies=owner)
+    def set_score_settings(server_id: str, body: ScoresBody) -> dict:
+        sent = body.model_dump()
+        return links.relay(as_owner(server_id), "PUT", "settings/scores", json=sent)
 
     @api.get("/servers/{server_id}/public-url", dependencies=owner)
     def public_url(server_id: str) -> dict:

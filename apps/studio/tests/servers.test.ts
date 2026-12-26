@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Login, NodesView, RenderNode, ServerNodes } from '../src/lib/api.ts';
-import { actionsFor, chosenServer, connectionWords, deletedWords, groups, nodesOf, ownerStudios, parseInvitation, tasksWords, unusedWords, freedWords } from '../src/lib/servers.ts';
+import { actionsFor, chosenServer, connectionWords, deletedWords, groups, nodesOf, ownerStudios, parseInvitation, tasksWords, unusedWords, freedWords, scoresRefused } from '../src/lib/servers.ts';
 import { targetsOf, waitReason } from '../src/lib/workflows.ts';
 
 const node = (name: string, state: RenderNode['state'] = 'idle', stages = ['mesh/tsdf']): RenderNode => ({
@@ -119,4 +119,10 @@ test('what deleting a job from the server freed, in one line', () => {
   assert.equal(freedWords(1_250_000_000), 'Deleted from the server: 1.3 GB freed.');
   assert.equal(freedWords(4_200_000), 'Deleted from the server: 4 MB freed.');
   assert.equal(freedWords(900), 'Deleted from the server: 1 MB freed.');
+});
+
+test('the node-scoring switch says why it did not go on, and nothing otherwise', () => {
+  assert.match(scoresRefused(true, false), /--no-scores/);
+  assert.equal(scoresRefused(true, true), '');
+  assert.equal(scoresRefused(false, false), '');
 });

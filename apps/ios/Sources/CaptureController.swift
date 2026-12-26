@@ -483,14 +483,15 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             defer { capturing = false }
             let runID: String
             do { runID = try await app.openRun() } catch { return noRun(error, video: nil) }
-            app.queue.captureBegan(runID: runID)
-            defer { app.queue.captureEnded(runID: runID) }
+            let queue = app.queue
+            queue.captureBegan(runID: runID)
+            defer { queue.captureEnded(runID: runID) }
             let shot = replay.removeFirst()
             guard let index = app.takeIndex() else { return }
             do {
                 let (photo, record) = try ReplayFeeder.store(shot, index: index, dir: QueuedPhoto.dir(runID: runID, index: index))
                 app.noteIntrinsics(record.intrinsics)
-                app.queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
+                queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
                 taken += 1
                 lastIndex = index
                 let t = shot.transform.columns.3
@@ -518,8 +519,9 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
         let runID: String
         do { runID = try await app.openRun() } catch { return noRun(error, video: given) }
         // Until the photograph is written, the run is neither ended nor removed.
-        app.queue.captureBegan(runID: runID)
-        defer { app.queue.captureEnded(runID: runID) }
+        let queue = app.queue
+        queue.captureBegan(runID: runID)
+        defer { queue.captureEnded(runID: runID) }
 
         // Photo mode: the high-resolution still carries its own pose; where it fails, the video frame stands in.
         let still: ARFrame? = given == nil ? try? await session.captureHighResolutionFrame() : nil
@@ -536,7 +538,7 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
                                format: format, quality: quality)
             }.value
             app.noteIntrinsics(record.intrinsics)
-            app.queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
+            queue.enqueue(photo, ledger: Ledger.items(of: record, id: photo.photoID))
             taken += 1
             lastIndex = index
             lastError = nil

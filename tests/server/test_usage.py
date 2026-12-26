@@ -174,6 +174,8 @@ def test_a_member_sees_its_own_usage_and_nothing_of_others(app, owner, clock):
         assert bob.get(f"{B}/{path}").status_code == 403
     assert bob.patch(f"{B}/members/{ids['bob']}", json={"weight": 9}).status_code == 403
     assert bob.put(f"{B}/settings/queue", json={}).status_code == 403
+    assert bob.get(f"{B}/settings/scores").status_code == 403
+    assert bob.put(f"{B}/settings/scores", json={"on": False}).status_code == 403
     assert node.client.get(f"{B}/usage").status_code == 403
 
 

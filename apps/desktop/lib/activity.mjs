@@ -1,7 +1,18 @@
-// What a quit would cut, from what the service tells today (RFC-0023, "Running work at quit").
+// What a quit would cut, as the service tells it (RFC-0023, "Running work at quit").
 const PARTS = { originals: 'originals', results: 'results', caches: 'caches', catalog: 'the catalog folder' };
 
 export async function findWork(get) {
+  try {
+    const { items } = await get('/activity');
+    return [...new Set(items.map((item) => item.label))];
+  } catch (err) {
+    // A service that predates the route: what its other routes tell, which is less.
+    if (err.status !== 404) throw err;
+    return derivedWork(get);
+  }
+}
+
+async function derivedWork(get) {
   const { catalogs } = await get('/catalogs');
   const work = catalogs
     .filter((c) => c.move?.running)
@@ -39,7 +50,7 @@ export function quitQuestion(work) {
     type: 'question',
     message: work ? 'Work is running in Recce Studio.' : 'The Studio did not say whether work is running.',
     detail: work
-      ? `${work.join('\n')}\n\nStopping cuts it. A move can be resumed and an upload is taken up at the next start; a folder import ends as broken off.`
+      ? `${work.join('\n')}\n\nStopping cuts it. A move can be resumed and an upload that is being taken in goes on at the next start; a folder import ends as broken off, and what was still arriving is sent again.`
       : 'Stopping may cut an import, an upload or a move between disks.',
     buttons: ['Keep running in the menu bar', 'Stop and quit'],
     defaultId: 0,

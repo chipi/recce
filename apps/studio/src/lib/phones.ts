@@ -1,5 +1,14 @@
-// What the paired phones list says (times are epoch seconds).
-import type { PairedPhone } from './api.ts';
+// What the paired phones list and the phone's addresses say (times are epoch seconds).
+import type { PairedPhone, PairingStart, PhoneAddress, PhoneReach } from './api.ts';
+
+/** What is listed under a pair code: only what a phone can use. */
+export const codeAddresses = (p: PairingStart) => p.usable_addresses ?? p.addresses;
+
+/** Every address but the one shown large. */
+export const otherAddresses = (r: PhoneReach) => r.addresses.filter((a) => a.url !== r.recommended?.url);
+
+/** While the Studio itself keeps phones out, a good address only works once that is fixed. */
+export const addressMark = (a: PhoneAddress, r: PhoneReach) => (!a.works ? 'Does not work' : r.blockers.length ? 'Works once fixed' : 'Works');
 
 const SPANS: [string, number][] = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]];
 
