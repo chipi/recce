@@ -404,6 +404,32 @@ def _moved_off(journal: dict) -> set[Path]:
     return out
 
 
+_PROJECT_RECORD = "recce/project.json"
+# Never taken in: a database or its log beside a live one corrupts it, and a record of one
+# place says nothing true of another.
+_NOT_TAKEN = (*_DATABASES, *_SIDECARS, moves.PART)
+
+
+def _takeable(path: Path) -> bool:
+    return not path.name.endswith(_NOT_TAKEN) and path.name not in (
+        "project.json",
+        "catalog.json",
+        "batch.json",
+    )
+
+
+def _files_in(root: Path) -> Iterator[tuple[str, Path]]:
+    """(path under `root`, path) of every file in it, `root` itself when it is one."""
+    if root.is_file():
+        yield "", root
+        return
+    for where, _, names in os.walk(root):
+        for name in sorted(names):
+            path = Path(where) / name
+            if name not in ("studio.lock", ".DS_Store", layout.MARKER) and not path.is_symlink():
+                yield path.relative_to(root).as_posix(), path
+
+
 def _spare(journal: dict) -> str:
     """Where a closed move's spare copies are: "abandoned" in the old place, else in the new one,
     as after a discard."""
@@ -907,7 +933,7 @@ class Moves:
         with self._lock:
             listed = self.catalogs.all()
             ids = {c.id for c in listed}
-            for journal in moves.open_moves(self.journals):
+            for journal in self._all_journals():
                 subject = journal["subject"]
                 if subject["catalog"] in ids:
                     continue
@@ -1225,38 +1251,175 @@ class Moves:
             return True
         return config.locations.get(subject["kind"]) == spare
 
-    def _carried(self, catalog_id: str, since: str) -> Callable[[Path], Path]:
-        """Where a path inside the catalog's folder is after the catalog moves that followed."""
-        later = []
-        for path in self.journals.glob("*.json"):
-            try:
-                journal = json.loads(path.read_bytes())
-                subject = journal["subject"]
-                if (subject["catalog"], subject["kind"], journal["phase"]) == (
-                    catalog_id,
-                    CATALOG,
-                    "done",
-                ) and journal["started"] >= since:
-                    later.append((journal["started"], Path(subject["old"]), Path(subject["new"])))
-            except (OSError, ValueError, KeyError):
-                continue
-
-        def now(path: Path) -> Path:
-            for _, old, new in sorted(later):
-                if path.is_relative_to(old) and not os.path.lexists(path):
-                    path = new / path.relative_to(old)
-            return path
-
-        return now
-
-    def old_copies(self, catalog_id: str) -> list[dict]:
-        """What closed moves of the catalog left that can be seen now and was not acted on."""
-        self.catalogs.get(catalog_id)
+    def _all_journals(self) -> list[dict]:
         out = []
         for path in sorted(self.journals.glob("*.json")):
             try:
                 journal = json.loads(path.read_bytes())
-                if journal["subject"]["catalog"] != catalog_id or journal.get("dismissed"):
+                if isinstance(journal.get("subject"), dict) and journal.get("phase"):
+                    out.append(journal)
+            except (OSError, ValueError, AttributeError):
+                continue
+        return out
+
+    def _carried(self, journal: dict) -> Callable[[Path], Path]:
+        """Where a path in a closed journal is now: what lay in the catalog's folder went
+        with it through every move since, or by hand."""
+        subject = journal["subject"]
+        catalog = self.catalogs.get(subject["catalog"])
+        current = catalog.path
+        folders = [Path(subject["catalog_path"])]
+        if subject["kind"] == CATALOG:
+            folders.append(Path(subject["new"]))
+        folders += [
+            Path(later["subject"]["old"])
+            for later in self._all_journals()
+            if later["subject"].get("catalog") == catalog.id
+            and (later["subject"].get("kind"), later["phase"]) == (CATALOG, "done")
+            and later["started"] > journal["started"]
+        ]
+        others = [c.path for c in self.catalogs.all() if c.id != catalog.id]
+
+        def now(path: Path) -> Path:
+            for folder in folders:
+                if folder == current or not path.is_relative_to(folder):
+                    continue
+                there = current / path.relative_to(folder)
+                # Another catalog in the old folder has files of its own there.
+                if any(_inside(path, other) for other in others) or (
+                    not os.path.lexists(path) and os.path.lexists(there)
+                ):
+                    return there
+            return path
+
+        return now
+
+    # What was written into a place a move had left
+
+    def _old_roots(  # noqa: C901 - one case per kind of old place
+        self, journal: dict
+    ) -> Iterator[tuple[Path, Callable[[str], Path | None]]]:
+        """(a folder of the old place, where its file of a path belongs now; None for one that
+        is not the move's to speak of) of a move that switched, while the old place is not in
+        use again."""
+        subject = journal["subject"]
+        catalog = self.catalogs.get(subject["catalog"]).path
+        if not (catalog / layout.CONFIG).is_file():
+            return
+        config = layout.read_config(catalog)
+        ids = {}
+        for folder in project_folders(catalog):
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                record = json.loads((folder / _PROJECT_RECORD).read_bytes())
+                ids[record["id"]] = folder
+        kind = subject["kind"]
+        if kind == CATALOG:
+            yield from self._old_catalog_roots(journal, catalog, ids)
+            return
+        was = None if subject["old"] is None else Path(subject["old"])
+        if config.locations.get(kind) == was:
+            return
+
+        def project_file(folder: Path, key: str) -> Callable[[str], Path | None]:
+            def target(relative: str) -> Path | None:
+                if layout.kind_of(relative) != kind:
+                    return None
+                return layout.of_project(folder, key).where(relative)
+
+            return target
+
+        def shared_file(name: str) -> Callable[[str], Path | None]:
+            def target(relative: str) -> Path | None:
+                whole = f"{name}/{relative}"
+                if layout.kind_of(whole) != kind or relative.startswith(".senders/"):
+                    return None
+                return layout.of_catalog(catalog).where(whole)
+
+            return target
+
+        if was is None:
+            for key, folder in ids.items():
+                yield folder, project_file(folder, key)
+            if kind == "caches":
+                for name in (".uploads", ".exports"):
+                    yield catalog / name, shared_file(name)
+            return
+        others = [c.path for c in self.catalogs.all() if c.path != catalog]
+        if config.uid is None or any(layout._uid_at(c) == config.uid for c in others):
+            return
+        tree = was / config.uid
+        for child in _names(tree):
+            if child in (".uploads", ".exports"):
+                yield tree / child, shared_file(child)
+            elif child in ids:
+                yield tree / child, project_file(ids[child], child)
+
+    def _old_catalog_roots(
+        self, journal: dict, catalog: Path, ids: dict[str, Path]
+    ) -> Iterator[tuple[Path, Callable[[str], Path | None]]]:
+        """As `_old_roots`, for a move of the catalog itself."""
+        old = Path(journal["subject"]["catalog_path"])
+        listed = [c.path for c in self.catalogs.all()]
+        if not old.is_dir() or any(_inside(old, c) or _inside(c, old) for c in listed):
+            return
+        names = {r.split("/")[0] for pair in journal["pairs"] for r in pair["relpaths"] or ()}
+        names |= {entry.name for entry in _own_entries(old)[0]}
+        by_name = {folder.name: (key, folder) for key, folder in ids.items()}
+
+        def moved(relative: str, name: str) -> Path | None:
+            if name in by_name:
+                key, folder = by_name[name]
+                rest = relative.partition("/")[2]
+                if rest:
+                    return layout.of_project(folder, key).where(rest)
+            return catalog / relative
+
+        for name in sorted(names):
+            yield old / name, lambda rel, name=name: moved(f"{name}/{rel}" if rel else name, name)
+
+    def arrivals(self, catalog_id: str) -> dict[str, list[tuple[Path, Path, bool]]]:
+        """By move, (the file, its place now, whether it may be taken in) of what is in an old
+        place now: looked for anew each time, so that nothing written there later goes
+        unseen."""
+        found: dict[str, list[tuple[Path, Path, bool]]] = {}
+        seen: set[Path] = set()
+        roots: set[tuple[Path, str]] = set()  # one folder is the old place of several kinds
+        # A move not over may be using an old place again: listed, not taken.
+        held = self.open_of(catalog_id) is not None
+        journals = sorted(self._all_journals(), key=lambda j: j["started"], reverse=True)
+        for journal in journals:
+            report = journal.get("abandoned") or {}
+            switched = journal["phase"] == "done" or (
+                journal["phase"] == "abandoned" and not report.get("unswitched")
+            )
+            if journal["subject"].get("catalog") != catalog_id or not switched:
+                continue
+            if journal.get("forgotten"):
+                continue
+            try:
+                for root, place in self._old_roots(journal):
+                    if (root, journal["kind"]) in roots:
+                        continue
+                    roots.add((root, journal["kind"]))
+                    for relative, path in _files_in(root):
+                        target = place(relative)
+                        if target is None or path in seen or target == path:
+                            continue
+                        seen.add(path)
+                        takeable = not held and _takeable(path) and not os.path.lexists(target)
+                        found.setdefault(journal["id"], []).append((path, target, takeable))
+            except (OSError, ValueError, KeyError, layout.LocationError, UnsafeNameError):
+                log.warning("the old place of %s cannot be looked at", journal["id"], exc_info=True)
+        return found
+
+    def old_copies(self, catalog_id: str) -> list[dict]:
+        """What closed moves of the catalog left that can be seen now and was not acted on."""
+        self.catalogs.get(catalog_id)
+        arrived = self.arrivals(catalog_id)
+        out = []
+        for journal in self._all_journals():
+            try:
+                if journal["subject"]["catalog"] != catalog_id:
                     continue
                 if not (
                     journal["phase"] == "abandoned"
@@ -1264,16 +1427,10 @@ class Moves:
                     or journal.get("kept")
                     or journal.get("strays")
                     or journal.get("left")
+                    or journal["id"] in arrived
                 ):
                     continue
-                move, subject = self._closed(journal["id"])
-                in_use = self._in_use_again(subject, _spare(journal))
-                removable = [] if in_use else move.old_copies()
-                # Once the old place is in use again its files are simply the catalog's.
-                stayed = move.stayed(
-                    left=not self._in_use_again(subject, "abandoned"),
-                    now=self._carried(catalog_id, journal["started"]),
-                )
+                _move, subject, removable, stayed = self._left_of(journal["id"], arrived)
             except (MoveError, OSError, ValueError, KeyError, layout.LocationError):
                 continue
             abandoned = _spare(journal) == "abandoned"
@@ -1281,7 +1438,7 @@ class Moves:
                 "move": journal["id"],
                 "kind": journal["kind"],
                 "disk": (subject["old"] or subject["catalog_path"])
-                if abandoned
+                if abandoned or journal["phase"] == "done"
                 else (subject["new"] or subject["catalog_path"]),
             }
             if removable:
@@ -1296,6 +1453,7 @@ class Moves:
                     }
                 )
             if stayed:
+                takeable = {path for path, _, may in arrived.get(journal["id"], []) if may}
                 out.append(
                     item
                     | {
@@ -1304,8 +1462,65 @@ class Moves:
                         "files": len(stayed),
                         "bytes": sum(p.stat().st_size for p in stayed),
                         "paths": [str(p) for p in stayed[:_SHOWN]],
+                        "takeable": sum(p in takeable for p in stayed),
                     }
                 )
+        return out
+
+    def _left_of(self, move_id: str, arrived: dict) -> tuple[Move, dict, list, list[Path]]:
+        """A closed move's (spare copies that may be removed, files left where they are)."""
+        move, subject = self._closed(move_id)
+        journal = move.status()
+        now = self._carried(journal)
+        in_use = self._in_use_again(subject, _spare(journal))
+        removable = [] if in_use else move.old_copies(now=now)
+        stayed: list[Path] = []
+        if not journal.get("forgotten"):
+            # Once the old place is in use again its files are simply the catalog's.
+            left = not self._in_use_again(subject, "abandoned")
+            stayed = move.stayed(left=left, now=now)
+        spare = {path for path, _, _ in removable}
+        stayed += [
+            path
+            for path, _, _ in arrived.get(move_id, [])
+            if not moves.left_alone(journal, path) and path not in spare and path not in stayed
+        ]
+        return move, subject, removable, stayed
+
+    def take_in(self, move_id: str) -> dict:
+        """Brings what was written into an old place to where it belongs now. Only a file the
+        new place lacks is taken, and its old copy goes once the new one reads back."""
+        subject = self._closed(move_id)[1]
+        with self.returning(subject["catalog"]) as catalog:
+            arrived = self.arrivals(subject["catalog"])
+            stayed = self._left_of(move_id, arrived)[3]
+            taken = 0
+            for path, target, takeable in arrived.get(move_id, []):
+                if not takeable or path not in stayed:
+                    continue
+                kind = subject["kind"]
+                if kind != CATALOG:
+                    layout.of_catalog(catalog).require(kind, write=True)
+                if forgotten.copy_in(path, target):
+                    path.unlink()
+                    taken += 1
+        return {"taken": taken, "stayed": len(stayed) - taken}
+
+    def new_arrivals(self) -> list[tuple[str, str]]:
+        """(catalog's name, path) of every file now in an old place of any catalog."""
+        out = []
+        for catalog in self.catalogs.all():
+            with contextlib.suppress(OSError, layout.LocationError):
+                if catalog.path.is_dir() and not self.open_of(catalog.id):
+                    closed = [
+                        j for j in self._all_journals() if j["subject"].get("catalog") == catalog.id
+                    ]
+                    out += [
+                        (catalog.name, str(path))
+                        for found in self.arrivals(catalog.id).values()
+                        for path, _, _ in found
+                        if not any(moves.left_alone(j, path) for j in closed)
+                    ]
         return out
 
     def remove_old_copies(self, move_id: str, confirm: str) -> dict:
@@ -1315,24 +1530,18 @@ class Moves:
                 raise MoveError(409, "type the catalog's name, as it is shown")
             if self._in_use_again(subject, _spare(move.status())):
                 raise MoveError(409, "that folder is in use again: nothing in it is a spare copy")
-            return move.remove_old_copies()
+            return move.remove_old_copies(now=self._carried(move.status()))
 
     def keep_old_copies(self, move_id: str, cause: str | None = None) -> None:
         """Stops listing one line of the move, the files left as they were ("kept") or its spare
-        copies; without `cause`, both."""
+        copies; without `cause`, both. What arrives later is listed."""
         with self._lock:
-            move, subject = self._closed(move_id)
-            if cause is None:
-                move.keep_old_copies()
-                return
-            in_use = self._in_use_again(subject, _spare(move.status()))
-            if cause == "kept":
-                journal = move.status()
-                left = not self._in_use_again(subject, "abandoned")
-                now = self._carried(subject["catalog"], journal["started"])
-                paths = move.stayed(left=left, now=now)
-            else:
-                paths = [] if in_use else [path for path, _, _ in move.old_copies()]
+            subject = self._closed(move_id)[1]
+            arrived = self.arrivals(subject["catalog"])
+            move, _, removable, stayed = self._left_of(move_id, arrived)
+            paths = [] if cause == "kept" else [path for path, _, _ in removable]
+            if cause in (None, "kept"):
+                paths += stayed
             move.keep_old_copies([str(p) for p in paths])
 
     # A part file no move wrote

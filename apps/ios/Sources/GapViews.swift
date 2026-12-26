@@ -102,6 +102,11 @@ struct GapMap: View {
             }
             gc.stroke(path, with: .color(Ink.accent.opacity(0.6)), lineWidth: 2)
         }
+        for entry in gaps where entry.gap.outline.count > 1 {
+            var edge = Path()
+            edge.addLines(entry.gap.outline.map { map.place(CGPoint(x: $0.x, y: $0.y)) })
+            gc.stroke(edge, with: .color(Ink.warn), lineWidth: 2.5)
+        }
         guard let you else { return }
         let at = map.place(you.at)
         // The screen's y runs down, the room's up.
@@ -175,7 +180,8 @@ struct GapSection: View {
         let camera = preview.flatMap { GapGeometry.camera(for: g, among: $0.cameras) }
         return GapCardText(number: number, gap: g, away: away) {
             if let camera, let centre = g.studioCentre {
-                GapPicture(projectID: projectID, camera: camera, centre: centre, radius: Double(g.radius))
+                GapPicture(projectID: projectID, camera: camera, centre: centre, radius: Double(g.radius),
+                           outline: g.outline, closes: g.outlineCloses)
                 if let caption = g.caption(for: camera.photoId) {
                     Text(caption).font(.caption).foregroundStyle(Ink.dim)
                 }
@@ -231,6 +237,9 @@ struct GapPicture: View {
     let centre: SIMD3<Double>
     let radius: Double
     var height: CGFloat = 220
+    /// The gap's boundary in the Studio's world; the box around its sphere when there is none.
+    var outline: [SIMD3<Double>] = []
+    var closes = false
     @EnvironmentObject var app: AppState
     @State private var image: UIImage?
 
@@ -238,7 +247,7 @@ struct GapPicture: View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
-                    .overlay { GeometryReader { geo in outline(in: geo.size) } }
+                    .overlay { GeometryReader { geo in outlined(in: geo.size) } }
                     .clipShape(RoundedRectangle(cornerRadius: 14))
             } else {
                 RoundedRectangle(cornerRadius: 14).fill(Ink.faint).aspectRatio(4 / 3, contentMode: .fit)
@@ -250,8 +259,24 @@ struct GapPicture: View {
     }
 
     /// The place bright, the rest of the picture dimmed.
-    @ViewBuilder private func outline(in size: CGSize) -> some View {
-        if let place = GapGeometry.outline(centre: centre, radius: radius, camera: camera, shown: size) {
+    @ViewBuilder private func outlined(in size: CGSize) -> some View {
+        if let points = GapGeometry.outlinePoints(outline, camera: camera, shown: size) {
+            let edge = Path { p in
+                p.addLines(points)
+                if closes { p.closeSubpath() }
+            }
+            ZStack {
+                if closes {
+                    Path { p in
+                        p.addRect(CGRect(origin: .zero, size: size))
+                        p.addPath(edge)
+                    }
+                    .fill(.black.opacity(0.35), style: FillStyle(eoFill: true))
+                }
+                edge.stroke(.black.opacity(0.5), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                edge.stroke(Ink.warn, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+        } else if let place = GapGeometry.outline(centre: centre, radius: radius, camera: camera, shown: size) {
             ZStack {
                 Path { p in
                     p.addRect(CGRect(origin: .zero, size: size))

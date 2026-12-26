@@ -409,6 +409,23 @@ class Catalogs:
                 folders.append({"path": str(folder), "bytes": None, "state": "missing"})
             return {"folders": folders, "left_behind": gone["left_behind"]}
 
+    @staticmethod
+    def _forgotten(folder: Path, gone: dict) -> set[Path]:
+        """The catalog's folders on disks it stopped using: said, and never deleted, though
+        another kind still lives in one."""
+        try:
+            entries = forgotten.entries(folder)
+        except OSError as exc:
+            raise CatalogError(str(exc)) from exc
+        out = {}
+        for entry in entries:
+            out[Path(entry["path"]) / entry["uid"]] = (
+                "on a disk this catalog stopped using: not deleted, at"
+                f" {entry['path']} if it returns"
+            )
+        gone["left_behind"] += [{"path": str(p), "why": why} for p, why in out.items()]
+        return set(out)
+
     def _trees(self, data: dict, entry: dict, folder: Path, gone: dict) -> list[Path]:
         """The catalog's own folders in other locations, listed with their sizes before any
         goes. One that is another catalog's, or whose disk is away, is left and said so."""
@@ -420,7 +437,10 @@ class Catalogs:
         others = [Path(e["path"]) for e in data["catalogs"] if e is not entry]
         shared = any(_uid_at(other) == uid for other in others) if uid else False
         out = []
+        dropped = self._forgotten(folder, gone)
         for tree in found:
+            if tree.path in dropped:
+                continue
             why = None
             if tree.state == "missing":
                 why = "not connected"

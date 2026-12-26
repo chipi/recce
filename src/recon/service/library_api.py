@@ -10,12 +10,12 @@ from contextlib import contextmanager
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from recon.project import Project, ProjectError, library
+from recon.project import Project, ProjectError, empty_runs, library
 from recon.project.layout import LocationError
-from recon.service import turn, videos
+from recon.service import pending, turn, videos
 from recon.service.importing import capture_time, iso
 from recon.service.photo_info import photo_info
 from recon.service.runtime import ProjectRuntime
@@ -121,6 +121,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
     runtimes: dict[str, ProjectRuntime],
     switch_lock: threading.RLock,
     owner: list,
+    phone_of: Callable[[Request], str | None],
 ) -> None:
     filler = _Filler()
 
@@ -249,11 +250,27 @@ def add_routes(  # noqa: C901 - a route table in one closure
         project.log(f"deleted {answer['deleted']} rejected photographs into the trash")
         return answer
 
-    @router.delete("/projects/{project_id}/runs/{run_id}", dependencies=owner)
-    def delete_run(project_id: str, run_id: str) -> dict:
+    @router.delete("/projects/{project_id}/runs/{run_id}")
+    def delete_run(project_id: str, run_id: str, request: Request) -> dict:
+        """The Studio deletes any run; a paired phone only an empty one of its own."""
         project = project_of(project_id)
+        phone = phone_of(request)
         with nothing_running(project) as rt:
-            if run_of(project, run_id)["ended_at"] is None:
+            run = run_of(project, run_id)
+            kept = empty_runs.why_kept(project, run_id)
+            if kept is None and pending.waits_for(project, run_id):
+                kept = "an upload still has files for this run"
+            if phone is not None:
+                if run["notes"] != empty_runs.made_by(phone):
+                    why = "this phone did not start the run: only the Studio removes it"
+                    raise HTTPException(409, why)
+                if kept is not None:
+                    raise HTTPException(409, kept)
+            if kept is None:
+                empty_runs.remove(project, run_id)
+                rt.drop_run(run_id)
+                return {"deleted": 0, "bytes": 0, "trash": None}
+            if run["ended_at"] is None:
                 raise HTTPException(409, "the run is still open: end it first")
             videos.rehome(project, run_id)
             answer = binned(project, library.delete_run(project, run_id), rt)

@@ -35,27 +35,43 @@ def _place(gap: dict, run_id: str | None) -> dict:
     return out
 
 
-def _words(gap: dict, run_id: str | None) -> tuple[dict, dict]:
+def _run_of(gap: dict, run_id: str | None) -> str | None:
+    """The run of the photograph the old `where` names: the only one of the list, else the only
+    one of the gap's own views when that photograph is among them."""
+    if run_id:
+        return run_id
+    evidence = gap.get("evidence") or {}
+    anchor = _FROM.search((gap.get("text") or {}).get("where") or "")
+    runs = evidence.get("runs") or []
+    if anchor and len(runs) == 1 and anchor[2] in (evidence.get("photos") or []):
+        return runs[0]
+    return None
+
+
+def _words(gap: dict, run_id: str | None, mode: str) -> tuple[dict, dict]:
     """The new `text` of a gap, and its `place` (empty for a gap without measures)."""
     kind, evidence = gap["kind"], gap["evidence"]
     if kind == "photo_not_joined":
         solver = evidence.get("solver") or {}
         return wording.words(
-            "not_used", photo_id=evidence["photo"]["id"], reason=solver.get("reason_code")
+            "not_used",
+            photo_id=evidence["photo"]["id"],
+            reason=solver.get("reason_code"),
+            mode=mode,
         ), {}
     if kind == "pose_disagreement":
         photos = sorted(evidence["photos"])
         if not photos:
             raise ValueError(kind)
         where = wording.photo_list(photos)
-        return wording.words("misplaced", count=len(photos), where=where), {}
+        return wording.words("misplaced", count=len(photos), where=where, mode=mode), {}
     if kind == "thin_angle":
-        return wording.words("one_side"), {}
+        return wording.words("one_side", mode=mode), {}
     if kind == "few_photos":
         if gap.get("scope") == "reconstruction":
-            return wording.words("too_few_in_all", photos=rules.MIN_PHOTOS), {}
+            return wording.words("too_few_in_all", photos=rules.MIN_PHOTOS, mode=mode), {}
         if "observations_per_point" in evidence:
-            return wording.words("seen_by_two"), {}
+            return wording.words("seen_by_two", mode=mode), {}
         variant = "seen_by_one"
     elif kind == "not_seen":
         verdicts = evidence["edge_verdicts"]
@@ -66,11 +82,11 @@ def _words(gap: dict, run_id: str | None) -> tuple[dict, dict]:
     else:
         raise ValueError(kind)
     place = _place(gap, run_id)
-    return wording.words(variant, place=place), place
+    return wording.words(variant, place=place, mode=mode), place
 
 
-def reworded(doc: dict) -> dict:
-    """`doc` with every gap that lacks `text.short` in today's words."""
+def reworded(doc: dict, mode: str = "phone") -> dict:
+    """`doc` with every gap that lacks `text.short` in today's words, for that capture mode."""
     listed = doc.get("gaps") or []
     runs = set(doc.get("runs") or [])
     for gap in listed:
@@ -82,7 +98,7 @@ def reworded(doc: dict) -> dict:
     for gap in listed:
         if not (gap.get("text") or {}).get("short"):
             try:
-                text, place = _words(gap, run_id)
+                text, place = _words(gap, _run_of(gap, run_id), mode)
                 gap = {**gap, "text": text, **({"place": place} if place else {})}
             except (KeyError, TypeError, ValueError, AttributeError):
                 pass

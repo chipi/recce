@@ -2,6 +2,7 @@
 
 import hashlib
 import shutil
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -272,3 +273,67 @@ def test_a_project_is_still_readable(tmp_path, studio):
     assert len(photos(client, pid)) == 3
     assert Project(tmp_path / "projects" / "Room").photo_count() == 3
     captured(client, name="Next")
+
+
+def test_deleting_a_catalog_says_what_is_on_a_forgotten_disk_and_leaves_it(tmp_path, studio):
+    app, client = studio
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    made = client.post(f"{API}/catalogs", json={"name": "B", "path": str(tmp_path / "b")})
+    cat = made.json()["catalogs"][1]
+    first = made.json()["catalogs"][0]["id"]
+    client.post(f"{API}/catalogs/{cat['id']}/open").raise_for_status()
+    layout.configure(tmp_path / "b", {"originals": disk, "results": disk})
+    pid, _run = captured(client)
+    app.state.drain(pid)
+    before = digests(disk)
+    gone(disk)
+    assert forget(client, cat, "originals").status_code == 200
+    back(disk)
+    client.post(f"{API}/catalogs/{first}/open").raise_for_status()
+
+    said = client.get(f"{API}/catalogs/{cat['id']}/delete-preview").json()
+    [line] = [x for x in said["left_behind"] if "stopped using" in x["why"]]
+    assert line["path"].startswith(str(disk)) and "not deleted" in line["why"]
+    assert not [f for f in said["folders"] if f["path"].startswith(str(disk))]
+    got = client.delete(
+        f"{API}/catalogs/{cat['id']}", params={"delete_files": True, "confirm": "B"}
+    )
+    assert got.status_code == 200, got.text
+    assert line["path"] in [x["path"] for x in got.json()["left_behind"]]
+    assert before <= digests(disk)
+
+
+@pytest.mark.parametrize("trashed", ["before", "after"])
+def test_a_photograph_restored_from_the_trash_reads_as_it_is_at_once(tmp_path, studio, trashed):
+    _app, client = studio
+    cat, disk = placed(tmp_path, client, "originals")
+    pid, run = captured(client)
+    first = photos(client, pid)[0]
+    chosen = {"photos": [{"run_id": run, "photo_id": first["photo_id"]}], "flag": "rejected"}
+
+    def trash() -> str:
+        assert client.patch(f"{API}/projects/{pid}/photos", json=chosen).status_code == 200
+        batch = client.post(f"{API}/projects/{pid}/photos/delete-rejected", json={})
+        assert batch.status_code == 200, batch.text
+        return client.get(f"{API}/projects/{pid}/trash").json()["batches"][0]["id"]
+
+    def restored(batch: str) -> dict:
+        got = client.post(f"{API}/projects/{pid}/trash/{batch}/restore")
+        assert got.status_code == 200, got.text
+        return next(r for r in photos(client, pid) if r["photo_id"] == first["photo_id"])
+
+    if trashed == "before":
+        batch = trash()
+    gone(disk)
+    assert forget(client, cat, "originals").status_code == 200
+    if trashed == "after":
+        batch = trash()
+    row = restored(batch)
+    assert row["attention"] == f"missing: was on {disk}", "the file is nowhere"
+    time.sleep(1.1)  # a batch is named by its second: this one has another name
+    batch = trash()
+    back(disk)
+    [item] = offered(client)
+    client.post(f"{API}/catalogs/{cat['id']}/forgotten/{item['id']}/bring-back").raise_for_status()
+    assert restored(batch)["attention"] is None

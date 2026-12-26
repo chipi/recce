@@ -742,7 +742,8 @@ def add_routes(
             "running": job is not None,
             "products": _products(project, rec, sheet, job),
             "photographs": photographs,
-            "line": None if photographs else _line(sheet, factor),
+            # A pass that placed nothing by matching is told from its datasheet.
+            "line": None if "placed" in (photographs or {}) else _line(sheet, factor),
             "viewpoint": _viewpoint(project, rec),
             "up": frame["up"] is not None,
             "warnings": _warnings(project, sheet),

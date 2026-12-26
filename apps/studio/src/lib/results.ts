@@ -6,10 +6,11 @@ export interface PassPhotographs {
   /** Photographs the project holds. */
   stored: number;
   sent: number;
-  placed: number;
+  /** Absent, here and per run, for a pass at the device's own poses: it matched nothing. */
+  placed?: number;
   added: number;
   removed: number;
-  runs: { run_id: string; sent: number; placed: number }[];
+  runs: { run_id: string; sent: number; placed?: number }[];
   /** `said`: why, in one sentence; absent where the pass says nothing. */
   unplaced: { run_id: string; photo_id: string; name: string; why?: string | null; best_inliers?: number | null; said?: string }[];
   /** Placed with relaxed thresholds; absent from a Studio's older answer. */
@@ -62,7 +63,7 @@ function staleNote(added: number, removed: number) {
 
 export function results(preview: PreviewCounts, pass: PassPhotographs | null, choice: Source | null, arrived: number): Results {
   const state = passState(pass, arrived);
-  if (pass && state === 'current' && choice !== 'preview') {
+  if (pass && pass.placed !== undefined && state === 'current' && choice !== 'preview') {
     return {
       source: 'pass',
       pass: state,
@@ -72,7 +73,7 @@ export function results(preview: PreviewCounts, pass: PassPhotographs | null, ch
       byDevice: 0,
       confirmed: 0,
       reprojection: null,
-      runs: pass.runs.map((r) => ({ id: r.run_id, placed: r.placed, of: r.sent, confirmed: 0 })),
+      runs: pass.runs.map((r) => ({ id: r.run_id, placed: r.placed ?? 0, of: r.sent, confirmed: 0 })),
       unplaced: pass.unplaced
     };
   }

@@ -92,6 +92,7 @@ Set aside: a camera attached by cable.
 | `make ui` under Node 25 | done: the test command names its files |
 | Delete the X3's old agent checkout `/work/recce-agent` (unused since the reinstall) | asks |
 | Windows: PowerShell installer | open |
+| Nodes scored and tasks assigned by predicted finish (owner, 2026-12-25) | built, ADR-0008; open: seen on the real nodes, a switch in the Studio's UI |
 
 ## Projects and the phone
 
@@ -358,5 +359,7 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 | The gap list and the advice in a photographer's words: action first, the scene's terms, numbers apart, a `short` line (owner, 2026-12-25: not clear where to go) | built in the engine, the Studio and the phone app; open: seen on a real capture by the owner |
 | Capture guidance after the owner's first phone run (2026-12-25): the NEXT line whole, labelled arrows, the "i" sheet, no empty runs, "This run" apart from the project, gaps shown on a floor map, in the room and on their photographs | built; checked by unit tests and, without a camera, in the simulator; open: the markers, arrows and live map on the real phone |
 | The Studio sends each gap a `short` instruction of about 34 characters, and words a stored gap list again when it is read | built; open: a real phone |
-| A gap's marker is its sphere, and the place to stand is worked out on the phone from the photograph that saw it: a gap's boundary points and a suggested viewpoint (`viewpoints` is empty) would place both better | open |
-| A phone cannot delete a run (`DELETE …/runs/{id}` is the owner's): the empty run of 2026-12-25 19:25Z stays until it is deleted in the Studio | open: the owner |
+| A gap's marker is its sphere, and the place to stand is worked out on the phone from the photograph that saw it: a gap's boundary points and a suggested viewpoint would place both better | built in the engine (`outline`, `viewpoints`), tested on synthetic surfaces; open: the phone draws them, and a real capture. Seen on the way: a perfectly straight clean edge has about 7 points a 15 cm cell and the gap rule asks 8 |
+| A phone cannot delete a run: the empty run of 2026-12-25 19:25Z stays until it is deleted | built: a phone removes its own empty run, and a run ended empty is removed; that run has no pairing recorded, so the owner deletes it in the Studio |
+| A pass at the phone's poses never read as out of date | built: `added` and `removed` against its datasheet's list; open: the phone app's `placed` is optional |
+| Gap cards of an underwater, drone or camera project speak as a phone walk | built, from the workflow; the advice still guesses its kind from the photographs when none is asked |

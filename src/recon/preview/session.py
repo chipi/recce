@@ -187,6 +187,9 @@ class PreviewSession:
         self._boundary_kind = np.zeros(0, int)
         self._surface_version = 0
         self._surface_views = 0
+        self._views: list = []
+        # Whom the gaps speak to; the Studio sets it from the project's workflow.
+        self.capture_mode = "phone"
         self._fused_since = 0
         # Counted from creation: a first extraction from one photograph is all holes.
         self._extracted_at = time.monotonic()
@@ -207,6 +210,16 @@ class PreviewSession:
                 raise PreviewError(f"run {run_id} already started")
             self._runs[run_id] = RunHeader.from_dict(header)
             self._run_order.append(run_id)
+
+    def drop_run(self, run_id: str) -> None:
+        """Forget a run that had no photographs; one with photographs stays."""
+        with self._model_lock, self._state_lock:
+            if run_id not in self._runs or any(p.run_id == run_id for p in self._photos):
+                return
+            del self._runs[run_id]
+            self._run_order.remove(run_id)
+            before = self._run_order[-1] if self._run_order else None
+            self._gap_tracker.forget_run(run_id, before)
 
     def add_photo(self, image_path: Path, meta: PhotoMeta, on_event=None) -> list[Event]:
         """Take one photograph: place it, refresh the surface when due, then match it.
@@ -1112,6 +1125,7 @@ class PreviewSession:
             self._surface_mesh, self._coverage, self._boundary = mesh, coverage, boundary
             self._boundary_kind = boundary_kind
             self._floor_z, self._surface_views = floor_z, len(views)
+            self._views = views
         return [
             {
                 "type": "surface_updated",
@@ -1200,6 +1214,8 @@ class PreviewSession:
             boundary=self._boundary,
             boundary_kind=self._boundary_kind,
             floor_z=self._floor_z,
+            views=self._views,
+            mode=self.capture_mode,
             disagreements=self._disagreements(),
             device=self._device_summary(),
             table=self._point_table(),

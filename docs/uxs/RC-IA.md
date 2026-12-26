@@ -188,6 +188,10 @@ a shoot, often under water.
   a step to the right of where photo 19 was taken." A numbered photograph is "photo 19", never its
   file name.
 - **The same tags everywhere.** The Studio and the phone show the tag the engine sends.
+- **The capture's own terms.** An underwater project's gaps say "bottom" and "a fin kick to either
+  side", a drone's "ground" and "fly"; the workflow decides.
+- **Out of date.** Every full pass, one at the phone's poses too, says what has changed since:
+  "Out of date: 12 photographs added since".
 
 ## Servers
 
@@ -197,9 +201,9 @@ owner or member, and a surface offers only what the role may do.
 | Surface | What it shows |
 |---|---|
 | Settings, "Recce servers" | Each server: label, role, default marker, answering or the error, address, "encrypted" with the pin or "not encrypted by Recce". Make default, Forget; for a member, "Leave…" (the label typed) and the switch "Let the owner open my results", off unless switched on. "Link a server" opens one dialog with a segmented bar: Invitation, Pairing code, Token; it says that whoever runs the server or a node can read what is processed there |
-| Render nodes | One group per server, the default first. An owner's group has the pipeline, the node cards with Pause and Unpair, the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts |
+| Render nodes | One group per server, the default first. An owner's group has the pipeline, the node cards with Pause and Unpair (and, per node, its measured speed per stage in words, "camera positions: about 3.6 s a photograph at 1920 px, from 7 runs", a rating against the other nodes, and "marked down until 21:40: stopped answering" while that applies), the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts |
 | Workflows | "Renders on" above the flow: the default or a server, a segmented bar up to three servers and a menu beyond. A step's nodes are that server's |
-| Jobs | Each job names its server's label. No surface has a field for a server's address |
+| Jobs | Each job names its server's label, and each stage that has a node says why it was chosen ("Node chosen: held 18 s for x3"). No surface has a field for a server's address |
 
 ## Settings: storage
 
@@ -235,6 +239,10 @@ is moved or deleted, what can no longer be opened, per project with counts, size
 repairs it, and asks for the catalog's name. A forgotten disk seen again is listed under the rows as
 "Files of this catalog on <path>, from before it was forgotten: N files, M GB" with **Bring them
 back** and **Leave them**.
+
+Files found in a folder a move has left, also long after, are listed with **Take in** (those the
+current folder lacks) and **Leave**. Deleting a catalog with its files names what stays on a disk it
+stopped using.
 
 Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
 **Give up the move and remove**.

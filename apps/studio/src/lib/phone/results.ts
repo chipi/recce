@@ -25,7 +25,8 @@ export interface Unplaced {
 export interface Photographs {
   made_at: string | null;
   sent: number;
-  placed: number;
+  /** Absent for a pass at the phone's poses: it matched nothing. */
+  placed?: number;
   added: number;
   removed: number;
   unplaced: Unplaced[];

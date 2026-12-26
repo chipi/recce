@@ -3,6 +3,7 @@
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -572,3 +573,170 @@ def test_keep_on_one_line_leaves_the_other_line_of_the_move_listed(tmp_path, sto
         assert left["cause"] == "kept" and left["paths"] == [str(late)]
         assert c.post(url, json={"cause": "kept"}).status_code == 200
         assert old_copies(c) == []
+
+
+# What was still open after the third review
+
+
+def moved_originals(tmp_path, client, app, to: Path) -> str:
+    move = put(client, "originals", place(client, tmp_path, to)).json()
+    assert finished(client, app, move)["phase"] == "done"
+    return move["id"]
+
+
+def listed_paths(client) -> list[str]:
+    return [p for item in old_copies(client) for p in item["paths"]]
+
+
+def test_a_file_written_into_an_old_place_after_the_move_is_listed_and_taken_in(tmp_path):
+    target = disk(tmp_path, "disk-b")
+    app, client = start(tmp_path)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        move = moved_originals(tmp_path, c, app, target)
+        assert old_copies(c) == []
+        late = room / "runs" / run / "images" / "late.jpg"
+        late.parent.mkdir(parents=True)
+        late.write_bytes(b"written after the move was over")
+        wal = room / "runs" / run / "images" / "stray.sqlite3-wal"
+        wal.write_bytes(b"a database's log is never taken in")
+        [item] = old_copies(c)
+        assert item["cause"] == "kept" and set(item["paths"]) == {str(late), str(wal)}
+        assert item["takeable"] == 1
+
+        url = f"{API}/moves/{move}/old-copies/take-in"
+        got = c.post(url)
+        assert got.status_code == 200, got.text
+        assert got.json() == {"taken": 1, "stayed": 1}
+        [there] = target.rglob("late.jpg")
+        assert there.read_bytes() == b"written after the move was over" and not late.exists()
+        assert listed_paths(c) == [str(wal)] and wal.is_file()
+
+
+def test_taking_in_overwrites_nothing_and_leaving_stops_the_listing(tmp_path):
+    target = disk(tmp_path, "disk-b")
+    app, client = start(tmp_path)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        move = moved_originals(tmp_path, c, app, target)
+        [kept] = target.rglob("images/000001.png")
+        late = room / "runs" / run / "images" / "000001.png"
+        late.parent.mkdir(parents=True)
+        late.write_bytes(b"another file of that name")
+        before = kept.read_bytes()
+        got = c.post(f"{API}/moves/{move}/old-copies/take-in").json()
+        assert got == {"taken": 0, "stayed": 1}
+        assert kept.read_bytes() == before and late.read_bytes() == b"another file of that name"
+        url = f"{API}/moves/{move}/old-copies/keep"
+        assert c.post(url, json={"cause": "kept"}).status_code == 200
+        assert old_copies(c) == [] and late.is_file()
+        new = late.with_name("newer.png")
+        new.write_bytes(b"after the leaving")
+        assert listed_paths(c) == [str(new)]
+
+
+def test_a_start_says_that_an_old_place_has_new_files(tmp_path):
+    target = disk(tmp_path, "disk-b")
+    app, client = start(tmp_path)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        moved_originals(tmp_path, c, app, target)
+    late = room / "runs" / run / "images" / "late.jpg"
+    late.parent.mkdir(parents=True)
+    late.write_bytes(b"late")
+
+    def said(client) -> int:
+        found = client.get(f"{API}/notifications").json()["notices"]
+        return sum(n["kind"] == "left_behind" for n in found)
+
+    for _ in range(2):
+        app, client = start(tmp_path)
+        with client as c:
+            app.state.look_again()
+            assert said(c) == 1
+
+
+def test_old_copies_follow_a_catalog_that_moves_twice(tmp_path, stops, copying):
+    target = disk(tmp_path, "disk-a")
+    app, client = start(tmp_path, stops)
+    with client as c:
+        captured(c)
+        move = die_at(
+            app, stops, "removing", "", lambda: put(c, "originals", place(c, tmp_path, target))
+        )
+    target.rename(tmp_path / "unplugged")
+    app, client = start(tmp_path)
+    with client as c:
+        said = c.get(f"{API}/moves/{move}").json()
+        body = {"confirm": "Default", "disk": said["missing"][0]}
+        assert c.post(f"{API}/moves/{move}/abandon", json=body).status_code == 200
+        (tmp_path / "unplugged").rename(target)
+        for name in ("second", "third"):
+            where = place(c, tmp_path, disk(tmp_path, "shelf"), name)
+            assert finished(c, app, move_catalog(c, where).json())["phase"] == "done"
+        now = tmp_path / "shelf" / "third"
+        [item] = [i for i in old_copies(c) if i["removable"]]
+        assert all(Path(p).is_relative_to(now) and Path(p).is_file() for p in item["paths"])
+        url = f"{API}/moves/{item['move']}/old-copies/remove"
+        got = c.post(url, json={"confirm": "Default"})
+        assert got.status_code == 200 and got.json()["removed"] == item["files"], got.text
+        assert not list(now.rglob("images/*.png"))
+
+
+def test_two_kinds_moved_out_of_one_folder_are_each_looked_for_there(tmp_path):
+    app, client = start(tmp_path)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        moved_originals(tmp_path, c, app, disk(tmp_path, "disk-a"))
+        made = room / "recce" / "reconstructions" / "one"
+        made.mkdir(parents=True, exist_ok=True)
+        (made / "1.ply").write_bytes(b"one")
+        time.sleep(1.1)  # a move's start is kept to the second: this one is the later
+        move = put(c, "results", place(c, tmp_path, disk(tmp_path, "disk-b"))).json()
+        assert finished(c, app, move)["phase"] == "done"
+        late = room / "runs" / run / "images" / "late.jpg"
+        late.parent.mkdir(parents=True)
+        late.write_bytes(b"a photograph written after its move")
+        assert str(late) in listed_paths(c)
+
+
+def test_nothing_is_offered_to_take_in_while_a_move_is_open(tmp_path, stops, copying):
+    app, client = start(tmp_path, stops)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        move = moved_originals(tmp_path, c, app, disk(tmp_path, "disk-a"))
+        late = room / "runs" / run / "images" / "late.jpg"
+        late.parent.mkdir(parents=True)
+        late.write_bytes(b"late")
+        die_at(
+            app,
+            stops,
+            "copying",
+            "before copy",
+            lambda: put(c, "originals", place(c, tmp_path, disk(tmp_path, "disk-b"))),
+        )
+        [item] = old_copies(c)
+        assert item["takeable"] == 0 and item["paths"] == [str(late)]
+        assert c.post(f"{API}/moves/{move}/old-copies/take-in").status_code == 409
+        assert late.is_file()
+
+
+def test_a_new_file_at_a_path_that_was_left_is_listed(tmp_path):
+    app, client = start(tmp_path)
+    with client as c:
+        _pid, run = captured(c)
+        room = project_folder(tmp_path / "projects")
+        move = moved_originals(tmp_path, c, app, disk(tmp_path, "disk-a"))
+        late = room / "runs" / run / "images" / "late.jpg"
+        late.parent.mkdir(parents=True)
+        late.write_bytes(b"first")
+        url = f"{API}/moves/{move}/old-copies/keep"
+        assert c.post(url, json={"cause": "kept"}).status_code == 200
+        assert old_copies(c) == []
+        late.write_bytes(b"another file, written later under the same name")
+        assert listed_paths(c) == [str(late)]

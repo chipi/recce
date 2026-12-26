@@ -103,6 +103,42 @@ enum GapGeometry {
             .intersection(CGRect(origin: .zero, size: shown))
     }
 
+    /// The box around an outline in the room, never thinner than the frame's arms.
+    static func extent(_ points: [SIMD3<Float>]) -> (centre: SIMD3<Float>, size: SIMD3<Float>) {
+        guard var low = points.first else { return (.zero, SIMD3(repeating: 0.12)) }
+        var high = low
+        for p in points { low = simd_min(low, p); high = simd_max(high, p) }
+        return ((low + high) / 2, simd_max(high - low, SIMD3(repeating: 0.12)))
+    }
+
+    /// An outline on its photograph as shown; nil when any of it is behind the camera or none is in the picture.
+    static func outlinePoints(_ outline: [SIMD3<Double>], camera: PreviewData.Camera, shown: CGSize) -> [CGPoint]? {
+        guard outline.count > 1, let k = camera.intrinsics else { return nil }
+        let degrees = camera.upright == true ? camera.turn ?? 0 : uprightTurn(camera)
+        let pixels = CGSize(width: k.width, height: k.height)
+        var out: [CGPoint] = [], inside = false
+        for point in outline {
+            guard let seen = project(point, radius: 0, into: camera) else { return nil }
+            let (p, size) = turned(seen.pixel, in: pixels, by: degrees)
+            if p.x >= 0, p.x <= size.width, p.y >= 0, p.y <= size.height { inside = true }
+            out.append(CGPoint(x: p.x * shown.width / size.width, y: p.y * shown.height / size.height))
+        }
+        return inside ? out : nil
+    }
+
+    /// The first viewpoint nothing stands in front of; the first when all are blocked.
+    static func viewpoint(count: Int, blocked: (Int) -> Bool) -> Int? {
+        guard count > 0 else { return nil }
+        return (0..<count).first { !blocked($0) } ?? 0
+    }
+
+    /// The ring under a viewpoint, on the floor, and what to face from it, in ARKit's world.
+    static func stand(at view: GapItem.Viewpoint, floor: Float?) -> (place: SIMD3<Float>, aim: SIMD3<Float>)? {
+        guard let p = GapItem.arkit(fromStudio: [view.position.x, view.position.y, view.position.z]),
+              let aim = GapItem.arkit(fromStudio: [view.lookAt.x, view.lookAt.y, view.lookAt.z]) else { return nil }
+        return (SIMD3(p.x, floor ?? p.y - holding, p.z), aim)
+    }
+
     static let standDistance: ClosedRange<Float> = 0.8...1.8
     static let standReach: Float = 0.6
     static let usableDistance: ClosedRange<Float> = 0.5...3

@@ -26,6 +26,8 @@ class ServerConfig:
     server_name: str = "recce-server"
     lease_s: int = 60
     max_attempts: int = 3
+    # False: every task goes to the node that asks first, whatever is stored (ADR-0008).
+    score_nodes: bool = True
     pairing_ttl_s: int = 300
     max_bundle_bytes: int = 200 * 1024 * 1024
     # One blob (RFC-0022 section 7). A photograph or a depth map, whoever sends it; anything else

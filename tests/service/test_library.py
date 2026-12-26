@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,7 @@ from PIL import Image
 from svc_helpers import AUTH, HEADER, make_app, png_bytes, record, upload
 from test_fullpass import FakeServer, start, wait_for
 
-from recon.project import inventory, library
+from recon.project import Project, inventory, library
 from recon.project import store as store_mod
 from recon.service import auth as auth_mod
 
@@ -149,9 +150,47 @@ def fill_rows(app, pid, total=500):
     return a, b
 
 
-def test_every_filter_and_page_over_500_rows_is_quick(client, app, project):
+@contextmanager
+def counted(monkeypatch):
+    """The database's work, whatever the machine's load: [statements, thousands of the engine's
+    instructions] of every catalog connection opened meanwhile."""
+    work = [0, 0]
+    real = Project.db
+
+    def said(_):
+        work[0] += 1
+
+    def ticked():
+        work[1] += 1
+
+    @contextmanager
+    def db(self, *args, **kw):
+        with real(self, *args, **kw) as conn:
+            conn.set_trace_callback(said)
+            conn.set_progress_handler(ticked, 1000)
+            yield conn
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Project, "db", db)
+        yield work
+
+
+def test_every_filter_and_page_over_500_rows_is_quick(client, app, project, monkeypatch):
     a, b = fill_rows(app, project)
-    began = time.monotonic()
+    larger = client.post(f"{API}/projects", json={"name": "Larger"}).json()["id"]
+    fill_rows(app, larger, total=2000)
+    spent = {}
+    for pid in (project, larger):
+        with counted(monkeypatch) as work:
+            listed(client, pid, status="mismatch")
+            listed(client, pid, q="dsc_0001")
+        spent[pid] = work
+    (statements, ticks), (more_statements, more_ticks) = spent[project], spent[larger]
+    # No statement per row: four times the rows ask the same number of questions.
+    assert more_statements == statements, spent
+    # And every row is found by an index: linear work is four times as much, a scan of one
+    # table per row of another sixteen.
+    assert more_ticks < 8 * ticks, spent
     got = listed(client, project)
     assert got["total"] == 500 and len(got["photos"]) == 200
     assert got["counts"] == {"all": 500, "rejected": 100, "held": 72, "damaged": 46}
@@ -176,7 +215,6 @@ def test_every_filter_and_page_over_500_rows_is_quick(client, app, project):
     assert [p["name"] for p in by_name] == ["DSC_00001.JPG", "DSC_00002.JPG"]
     by_run = listed(client, project, sort="run", offset=249, limit=2)["photos"]
     assert [p["run_id"] for p in by_run] == [a, b]
-    assert time.monotonic() - began < 2.0  # seventeen requests
 
 
 @pytest.mark.parametrize(
@@ -596,9 +634,10 @@ def test_a_phone_may_list_and_read_but_change_nothing(client, app, filled):
         client.get(f"{API}/projects/{pid}/trash", headers=phone),
         client.post(f"{API}/projects/{pid}/trash/x/restore", headers=phone),
         client.delete(f"{API}/projects/{pid}/trash/x", headers=phone),
-        client.delete(f"{API}/projects/{pid}/runs/{run}", headers=phone),
     ]
-    assert [r.status_code for r in refused] == [403] * 6
+    assert [r.status_code for r in refused] == [403] * 5
+    # A phone may drop a run of its own that is empty, and no other.
+    assert client.delete(f"{API}/projects/{pid}/runs/{run}", headers=phone).status_code == 409
     assert listed(client, pid)["counts"]["rejected"] == 0
     assert auth_mod.ROUTES[("PATCH", "/api/v1/projects/{project_id}/photos")] == "owner"
 

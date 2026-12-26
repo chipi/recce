@@ -71,6 +71,8 @@ struct RunRecord: Codable, Equatable {
     var ledger: [LedgerItem]?
     /// What the Studio said it holds when the run ended; nil from an older Studio.
     var inventory: RunInventory?
+    /// Nothing was taken: the run is removed at the Studio instead of ended.
+    var empty: Bool?
 
     static func url(runID: String) -> URL { QueuedPhoto.root(runID: runID).appendingPathComponent("run.json") }
 
@@ -295,6 +297,31 @@ final class UploadQueue: ObservableObject {
         counts()
         pump()
         topUp()
+    }
+
+    /// No photograph of the run was ever stored: nothing queued, sent, listed or parked.
+    func isUntouched(runID: String) -> Bool {
+        guard let r = records[runID] else { return false }
+        return r.acknowledged.isEmpty && (r.ledger ?? []).isEmpty && !Self.holdsPhotographs(runID: runID)
+            && !items.contains { $0.runID == runID }
+    }
+
+    /// Removes a run with nothing in it from the Studio; an older Studio gets it ended.
+    func discard(runID: String) {
+        guard var r = records[runID] else { return }
+        r.empty = true
+        records[runID] = r
+        end(runID: runID)
+    }
+
+    /// A run the Studio made for a capture that is gone by the time it answers.
+    func discardOrphan(_ record: RunRecord) {
+        var r = record
+        r.empty = true
+        r.ended = true
+        r.save()
+        records[r.runID] = r
+        pump()
     }
 
     /// The run is over on the phone: it ends at the Studio as soon as its last photograph is there.
@@ -542,6 +569,15 @@ final class UploadQueue: ObservableObject {
             ending = true
             defer { ending = false }
             do {
+                if r.empty == true {
+                    do {
+                        try await client.deleteRun(projectID: r.projectID, runID: r.runID)
+                        finish(r)
+                        continue
+                    } catch let err as StudioError where err.isPermanent {
+                        // An older Studio: the run is ended as any other.
+                    }
+                }
                 var cameras: [String: Any] = [:]
                 if let k = r.firstIntrinsics {
                     cameras["cam0"] = ["model": "pinhole", "width": k.width, "height": k.height,

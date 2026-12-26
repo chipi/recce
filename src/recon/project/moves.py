@@ -532,6 +532,18 @@ def open_moves(journal_dir: Path) -> list[dict]:
     return sorted(out, key=lambda j: (j["started"], j["id"]))
 
 
+def _signature(path: str | Path) -> list[int] | None:
+    found = _lstat(Path(path))
+    return None if found is None else [found.st_size, found.st_mtime_ns]
+
+
+def left_alone(journal: dict, path: str | Path) -> bool:
+    """Whether the person said to keep or leave the file that is at `path`: one written there
+    since is another file, and is listed."""
+    hidden = journal.get("hidden", {})
+    return str(path) in hidden and hidden[str(path)] == _signature(path)
+
+
 class Move:
     """One move, in the caller's thread. `status` and `cancel` may be called from another.
 
@@ -922,7 +934,7 @@ class Move:
 
     # What a closed move left, for the person to see and act on
 
-    def old_copies(self) -> list[tuple[Path, Path, dict]]:
+    def old_copies(self, *, now: Callable[[Path], Path] = Path) -> list[tuple[Path, Path, dict]]:
         """(the copy not in use, its counterpart, record) of each that can be seen now: the old
         copies of an abandoned move, and what a discarded one left on a disk that was away."""
         if _is_open(self._journal) or self._journal.get("dismissed"):
@@ -937,17 +949,18 @@ class Move:
         out = []
         for key, here, there in found:
             entry = self._files.get(key)
-            seen = _lstat(here / key[1])
+            seen = _lstat(now(here / key[1]))
             if entry and _is_file(seen) and seen.st_size == entry["size"]:
                 out.append((here / key[1], there / key[1], entry))
         for index, relative in self._journal.get("stranded", []):
             pair = self.pairs[index]
             part = pair.target / (relative + PART)
-            if _is_file(seen := _lstat(part)):
+            if _is_file(seen := _lstat(now(part))):
                 entry = {"size": seen.st_size, "sha256": None, "part": True}
                 out.append((part, pair.source / relative, entry))
-        hidden = set(self._journal.get("hidden", []))
-        return [found for found in out if str(found[0]) not in hidden]
+        out = [(now(here), now(there), entry) for here, there, entry in out]
+        # Moved since with the catalog's folder, or still where they were.
+        return [f for f in out if not left_alone(self._journal, f[0]) and _lstat(f[0])]
 
     def stayed(self, *, left: bool = True, now: Callable[[Path], Path] = Path) -> list[Path]:
         """The files a closed move left where they were, or could not account for."""
@@ -959,7 +972,7 @@ class Move:
         if left and self._journal["phase"] == "abandoned":
             # Given up with a disk away: what is new in the old place is seen when it is back.
             named += self._not_taken(lambda path: False)[0]
-        removable = {path for path, _, _ in self.old_copies()}
+        removable = {path for path, _, _ in self.old_copies(now=now)}
         found: list[Path] = []
         for path in map(now, map(Path, dict.fromkeys(named))):
             # A project's folder renamed across is named as one: its files are what stayed.
@@ -967,14 +980,17 @@ class Move:
                 found += sorted(p for p in path.rglob("*") if p.is_file())[:_LISTED]
             elif _is_file(_lstat(path)):
                 found.append(path)
-        hidden = set(self._journal.get("hidden", []))
-        return [p for p in dict.fromkeys(found) if p not in removable and str(p) not in hidden]
+        return [
+            p
+            for p in dict.fromkeys(found)
+            if p not in removable and not left_alone(self._journal, p)
+        ]
 
-    def remove_old_copies(self) -> dict:
+    def remove_old_copies(self, *, now: Callable[[Path], Path] = Path) -> dict:
         """Remove each copy not in use that is still what was copied, and whose counterpart is."""
         removed = size = kept = 0
         with self._working():
-            for path, other, entry in self.old_copies():
+            for path, other, entry in self.old_copies(now=now):
                 if entry.get("part"):
                     # Never finished: it goes while the file it was a copy of is there.
                     if _is_file(_lstat(other)):
@@ -1001,8 +1017,8 @@ class Move:
             if paths is None:
                 self._set(dismissed=True)
             else:
-                held = self._journal.get("hidden", [])
-                self._set(hidden=list(dict.fromkeys([*held, *paths])))
+                held = self._journal.get("hidden", {})
+                self._set(hidden=held | {path: _signature(path) for path in paths})
             self._save()
 
     def forget(self) -> None:

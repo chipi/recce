@@ -1,3 +1,4 @@
+import simd
 import SwiftUI
 
 /// Makes the run at the Studio when the first photograph is taken, once however often it is asked. A failed
@@ -20,6 +21,16 @@ final class RunOpening {
 extension GapItem {
     /// The line over the camera, the arrow and the pin: the Studio's few words, else its title.
     var short: String { studioShort ?? title }
+
+    var outlineInRoom: [SIMD3<Float>] { outline.compactMap { Self.arkit(fromStudio: [$0.x, $0.y, $0.z]) } }
+
+    /// A region's outline is a loop; an edge's is a line unless it meets itself.
+    var outlineCloses: Bool {
+        guard outline.count > 2, let first = outline.first, let last = outline.last else { return false }
+        if kind != "not_seen" && kind != "no_depth" { return true }
+        // The Studio chains an edge's points at most 0.15 m apart, so a closed one ends that near its start.
+        return simd_distance(first, last) <= 0.16
+    }
 
     /// The card's tag: the Studio's label, else the kind.
     var tag: String { label ?? kind.replacingOccurrences(of: "_", with: " ") }

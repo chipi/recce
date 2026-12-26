@@ -495,11 +495,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
     p.add_argument("--bundles", type=Path, help="the gateway's bundle dir")
     p.add_argument("--share-base-url", default="http://127.0.0.1:8712")
+    p.add_argument(
+        "--no-scores",
+        action="store_true",
+        help="give each task to the node that asks first, not the one that would finish it first",
+    )
     p.add_argument("--no-tls", action="store_true", help="plain HTTP: no pin, no invitations")
     args = p.parse_args(argv)
     kwargs = {"bundles_dir": args.bundles, "share_base_url": args.share_base_url}
     root = service.data_dir(args.dir)
     kwargs["root"] = root
+    kwargs["score_nodes"] = not args.no_scores
     ssl_files: dict = {}
     # A photograph's size is read from its header to place a task; HEIC needs its plug-in.
     limits.register_heif()

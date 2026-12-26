@@ -244,7 +244,8 @@ def _wanted(catalog: Path, entry: dict, projects: list[tuple[Project, bool]]) ->
         trashed = {f["was"]: f["rel"] for f in found if "was" in f}
         for f in p["files"]:
             # Deleted since, it is wanted in the trash; restored since, back in its run.
-            places = (f["rel"], trashed.get(f["rel"]), f.get("was"))
+            original = f.get("was", f["rel"])
+            places = (f["rel"], trashed.get(original), original)
             rel = next((r for r in places if r in now), None)
             if rel is None:
                 continue
@@ -346,6 +347,14 @@ def _copy_wanted(wanted: list[tuple]) -> tuple[int, int, list[str], list[str], s
     return copied, size, differs, failed, short
 
 
+def copy_in(source: Path, target: Path) -> bool:
+    """A verified copy where there is no file; False when something is in the way or the source
+    changed meanwhile."""
+    if os.path.lexists(target) or _copy(source, target, None) is not None:
+        return False
+    return sha256_file(target) == sha256_file(source)
+
+
 def bring_back(catalog: Path, entry_id: str, projects: list[tuple[Project, bool]]) -> dict:
     """Copies what the catalog expects and lacks into where the kind is now. Run again after
     anything cut it short."""
@@ -402,6 +411,36 @@ def leave(catalog: Path, entry_id: str) -> None:
             raise KeyError(entry_id)
         entry["settled"] = "left"
         _save(catalog, found)
+
+
+def recheck(project: Project, keys: set[tuple[str, str]]) -> None:
+    """Says at once whether the files of these photographs, (run, id), are there: the rows a
+    batch brings back say what was so when it was made."""
+    if not project.layout.available("originals"):
+        return
+    was = {
+        f["sha256"]: e["path"]
+        for e in entries(project.catalog_layout.catalog)
+        if e["kind"] == "originals"
+        for p in e["projects"]
+        if p["id"] == project.id
+        for f in p["files"]
+    }
+    absent: dict[str, list[tuple]] = {}
+    there: set[tuple] = set()
+    for photo in project.photos():
+        if (photo["run"], photo["id"]) not in keys:
+            continue
+        for role, relative, sha in inventory.photo_files(photo):
+            path = project.stored(photo["run"], relative)
+            if path is not None and path.is_file():
+                there.add((photo["run"], photo["id"], role))
+            else:
+                reason = GONE + was[sha] if sha in was else None
+                absent.setdefault(reason, []).append((photo["run"], photo["id"], role, sha))
+    inventory.present(project, there)
+    for reason, places in absent.items():
+        inventory.mark_gone(project, places, reason)
 
 
 def lost_of(project: Project) -> list[dict]:

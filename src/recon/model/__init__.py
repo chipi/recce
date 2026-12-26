@@ -98,6 +98,9 @@ class Inputs:
     boundary: np.ndarray | None = None
     boundary_kind: np.ndarray | None = None
     floor_z: float | None = None
+    # The fused depth maps (`recon.surface.View`), and whom the gaps speak to (`recon.gaps.mode`).
+    views: list = field(default_factory=list)
+    mode: str = "phone"
     # Device-posed photographs whose tracks the device pose contradicts: uid, reason,
     # reprojection_px, tracks, limit_px.
     disagreements: list[dict] = field(default_factory=list)

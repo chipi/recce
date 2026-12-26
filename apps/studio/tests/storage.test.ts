@@ -113,3 +113,8 @@ test('a move that stands still is still asked about, and one that is over is not
   assert.equal(pollEvery({ ...move, running: false, phase: 'done' }), null);
   assert.ok(asksToGiveUp('... or confirm giving it up'));
 });
+
+test('the forget dialog says where unfinished uploads stay', () => {
+  const held = { path: '/d', files: 0, bytes: 0, photographs: 0, reconstructions: 0, projects: [] };
+  assert.match(forgetText({ ...held, kind: 'caches' }).at(-1)!, /stay on that disk, untouched/);
+});

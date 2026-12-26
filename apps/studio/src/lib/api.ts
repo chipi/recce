@@ -71,6 +71,10 @@ export type RenderNode = {
   versions?: Record<string, string>;
   /** Stages whose version is not the server's: the server gives the node no task of these. */
   behind?: string[];
+  /** Measured from finished runs; the server's owner only. */
+  speed?: { rating: string | null; stages: { stage: string; seconds_per_photo: number; long_side: number | null; runs: number; words: string }[] };
+  /** Its own failure counts against it until then; it still gets work. */
+  marked_down?: { until: number; why: string; words: string };
 };
 export type QueuedTask = { job_id: string; stage: string; waiting_s: number; need_gb: number; can_run: string[]; reason?: string };
 /** What this Studio is to a server: its owner, or a member who was invited (RFC-0021). */
@@ -477,6 +481,8 @@ export interface JobStage {
   error?: string;
   /** No node of the server could ever run it. */
   blocked?: boolean;
+  /** Why the node that has it, or had it, was given it. */
+  assigned_because?: string;
 }
 
 export interface Job {

@@ -366,6 +366,16 @@ struct StudioClient {
         try json(SizeState.self, try await send("projects/\(projectID)/scale", method: "GET"))
     }
 
+    /// Removes an unfinished upload of this phone's from the Studio.
+    func deleteUpload(projectID: String, uploadID: String) async throws {
+        _ = try await send("projects/\(projectID)/uploads/\(uploadID)", method: "DELETE")
+    }
+
+    /// Removes a run that holds no photograph; only the pairing that made it may.
+    func deleteRun(projectID: String, runID: String) async throws {
+        _ = try await send("projects/\(projectID)/runs/\(runID)", method: "DELETE")
+    }
+
     func createProject(name: String, workflow: String? = nil) async throws -> String {
         var object: [String: Any] = ["name": name]
         if let workflow { object["workflow"] = ["id": workflow] }

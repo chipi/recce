@@ -263,6 +263,17 @@ def found_again(project, reason: str) -> None:
         )
 
 
+def present(project, keys: set[tuple[str, str, str]]) -> None:
+    """(run, id, role) whose files are there again are as they were before they were missed."""
+    with project.db(durable_commit=True) as conn:
+        conn.executemany(
+            "update inventory set status = coalesce(was, 'verified'), was = null, reason = null"
+            " where scope_id = ? and item_id = ? and role = ? and status = 'missing'"
+            " and reason like 'was on %'",
+            list(keys),
+        )
+
+
 def record_verification(project, result: dict) -> None:
     """The verdict of `verify_files`, in each run's inventory."""
     bad = {(e["run"], e["id"], e["role"]): ("missing", None) for e in result["missing"]}

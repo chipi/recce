@@ -102,7 +102,9 @@ def test_a_run_header_takes_only_what_a_capture_says(app, client, project):
     assert set(kept) == {"pose_convention", "frame", "clock", "depth", "site"}
     cameras = {"cam0": {"model": "pinhole", "width": 64, "height": 48, "fx": 1, "fy": 1,
                         "cx": 1, "cy": 1, "file": "/x"}}  # fmt: skip
-    end = {"manifest": {"manifest": 9, "sha256": [], "workflow": "x", "run_id": "y"},
+    # With a photograph: a run ended empty is removed, and there is no manifest to read.
+    sent = upload(client, project, run, 1).json()["sha256"]
+    end = {"manifest": {"manifest": 9, "sha256": [sent], "workflow": "x", "run_id": "y"},
            "cameras": cameras}  # fmt: skip
     assert client.post(f"{API}/projects/{project}/runs/{run}/end", json=end).status_code == 200
     folder = app.state.store.get(project).run_dir(run)

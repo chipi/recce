@@ -91,7 +91,7 @@ struct CaptureView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("capture")).maxY } action: { stripBottom = $0 }
                 Spacer()
                 if app.guided { guideCard } else { countsBar }
-                dock.dynamicTypeSize(...Self.largestControlType)
+                dock
             }
             .padding(.horizontal, 12)
             .foregroundStyle(.white)
@@ -136,12 +136,27 @@ struct CaptureView: View {
 
     private static let largestControlType = DynamicTypeSize.large
 
-    /// Where to stand for a gap: toward the photograph that saw it from nearest.
-    private func stand(_ gap: GapItem) -> SIMD3<Float>? {
-        guard let centre = gap.centre, let preview,
-              let seer = GapGeometry.camera(for: gap, among: preview.cameras),
-              let at = seer.centre, let from = GapItem.arkit(fromStudio: [at.x, at.y, at.z]) else { return nil }
-        return GapGeometry.stand(gap: centre, seenFrom: from, floor: preview.floorZ.map(Float.init))
+    /// Where to stand for a gap and what to face from there: the Studio's viewpoint, else toward the
+    /// photograph that saw it.
+    private func stand(_ gap: GapItem, in view: ARSCNView, at now: TimeInterval) -> (place: SIMD3<Float>, aim: SIMD3<Float>)? {
+        guard let centre = gap.centre else { return nil }
+        let floor = preview?.floorZ.map(Float.init)
+        let index = markers.viewpoint(of: gap, now: now) { i in
+            guard let spot = GapGeometry.stand(at: gap.viewpoints[i], floor: floor),
+                  let eye = GapItem.arkit(fromStudio: [gap.viewpoints[i].position.x, gap.viewpoints[i].position.y,
+                                                       gap.viewpoints[i].position.z]) else { return true }
+            let reach = simd_distance(eye, spot.aim)
+            return view.scene.rootNode.hitTestWithSegment(from: SCNVector3(eye.x, eye.y, eye.z),
+                                                          to: SCNVector3(spot.aim.x, spot.aim.y, spot.aim.z), options: nil)
+                .contains { hit in
+                    !markers.holds(hit.node) && simd_distance(SIMD3<Float>(hit.worldCoordinates), eye) < reach - max(0.3, gap.radius)
+                }
+        }
+        if let index, let spot = GapGeometry.stand(at: gap.viewpoints[index], floor: floor) { return spot }
+        guard let preview, let seer = GapGeometry.camera(for: gap, among: preview.cameras),
+              let at = seer.centre, let from = GapItem.arkit(fromStudio: [at.x, at.y, at.z]),
+              let place = GapGeometry.stand(gap: centre, seenFrom: from, floor: floor) else { return nil }
+        return (place, centre)
     }
 
     /// Ten times a second: the labels' distances, the ring's fill and the path to it. The objects themselves
@@ -151,7 +166,8 @@ struct CaptureView: View {
             if let view = holder.view, let frame = view.session.currentFrame {
                 if markers.root.parent == nil { view.scene.rootNode.addChildNode(markers.root) }
                 let target = guide.target.flatMap { app.isInRoom($0) ? $0 : nil }
-                markers.update(gap: target, closed: guide.closed, place: target.flatMap(stand),
+                let spot = target.flatMap { stand($0, in: view, at: frame.timestamp) }
+                markers.update(gap: target, closed: guide.closed, place: spot?.place, aim: spot?.aim,
                                camera: frame.camera.transform, reduceMotion: reduceMotion)
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -351,6 +367,7 @@ struct CaptureView: View {
                     swatch(0.30, "half · seen once")
                     swatch(0, "clear · done")
                 }
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
             } else {
                 HStack(spacing: 12) {
                     HStack(spacing: 6) {
@@ -379,6 +396,8 @@ struct CaptureView: View {
         }
         .font(.footnote.monospacedDigit().weight(.semibold))
         .lineLimit(1).minimumScaleFactor(0.75)
+        // Gauges over the view: they grow a little and then stay one line.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 14).frame(height: 40).glass()
         .padding(.bottom, 6)
         .onTapGesture { showKey(for: 5) }
@@ -401,7 +420,8 @@ struct CaptureView: View {
     private var guideCard: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(guide.closed ? "CLOSED" : "GAP").font(.caption2.monospaced().weight(.semibold)).tracking(2)
+                Text(guide.closed ? "CLOSED" : guide.target?.tag.uppercased() ?? "GAP")
+                    .font(.caption2.monospaced().weight(.semibold)).tracking(2)
                     .foregroundStyle(guide.closed ? Ink.truth : Ink.new)
                 Spacer()
                 Text("\(guide.done) closed of \(guide.done + live.gaps.count)").font(.caption2.monospaced()).foregroundStyle(Ink.dim)
@@ -414,10 +434,10 @@ struct CaptureView: View {
                         .font(.footnote).foregroundStyle(Ink.warn).fixedSize(horizontal: false, vertical: true)
                     if let centre = g.studioCentre, let preview, let project = app.run?.projectID,
                        let camera = GapGeometry.camera(for: g, among: preview.cameras) {
-                        GapPicture(projectID: project, camera: camera, centre: centre, radius: Double(g.radius), height: 120)
+                        GapPicture(projectID: project, camera: camera, centre: centre, radius: Double(g.radius), height: 120,
+                                   outline: g.outline, closes: g.outlineCloses)
                     }
                 }
-                Text(g.tag.uppercased()).font(.caption2.monospaced()).tracking(1.5).foregroundStyle(Ink.warn)
                 Text(g.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 if let i = g.lines.instruction {
                     Text(i).font(.footnote).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
@@ -439,22 +459,58 @@ struct CaptureView: View {
                 Button("VIDEO") { photoMode = false }.foregroundStyle(photoMode ? .white.opacity(0.6) : Ink.warn)
             }
             .font(.footnote.weight(.bold)).tracking(1)
-            .frame(height: 28)
+            .frame(minHeight: 28)
             .opacity(recording ? 0 : 1)
-            HStack {
-                Button {
-                    capture.rate = capture.rate == 2 ? 0.5 : capture.rate == 0.5 ? 1 : 2
-                } label: { Text("\(capture.rate, specifier: "%g") / s").font(.footnote.monospaced().weight(.semibold)).frame(width: 64, height: 40) }
-                    .glass()
-                Spacer()
-                shutter
-                Spacer()
-                Button { endRun() } label: { Text("End").font(.subheadline.weight(.bold)).frame(width: 64, height: 40) }.glass()
-                    .disabled(app.openingRun)
+            // Side by side while they fit; at large text the two controls go under the shutter.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    rateButton
+                    Spacer(minLength: 8)
+                    shutter
+                    Spacer(minLength: 8)
+                    endButton
+                }
+                VStack(spacing: 10) {
+                    shutter
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            rateButton
+                            Spacer(minLength: 8)
+                            endButton
+                        }
+                        VStack(spacing: 8) {
+                            rateButton
+                            endButton
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 16)
         }
         .padding(.bottom, 8)
+    }
+
+    private var rateButton: some View {
+        Button {
+            capture.rate = capture.rate == 2 ? 0.5 : capture.rate == 0.5 ? 1 : 2
+        } label: {
+            Label("\(capture.rate, specifier: "%g") / s", systemImage: "speedometer")
+                .font(.footnote.monospaced().weight(.semibold))
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).padding(.vertical, 8).frame(minWidth: 64, minHeight: 44)
+        }
+        .glass()
+        .accessibilityLabel("Video takes up to \(String(format: "%g", capture.rate)) frames a second")
+    }
+
+    private var endButton: some View {
+        Button { endRun() } label: {
+            Label("End", systemImage: "stop.circle").font(.subheadline.weight(.bold))
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).padding(.vertical, 8).frame(minWidth: 64, minHeight: 44)
+        }
+        .glass()
+        .disabled(app.openingRun)
     }
 
     /// The shutter: white for Photo, red for Video; while Video records it becomes the stop button with the
@@ -526,7 +582,7 @@ struct CaptureView: View {
         if args.contains("-legend") { legend = true }
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if args.contains("-openNext") { opened = live.gaps.first?.id }
+            if args.contains("-openNext") { opened = live.gaps.first?.id ?? advice?.id }
             guard args.contains("-endCapture") else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             endRun()

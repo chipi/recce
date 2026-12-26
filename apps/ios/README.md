@@ -17,7 +17,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Project | The picture, the counts, Results, Capture · Photographs · Video, and what the phone holds of this project |
 | Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
 | Add video | Sends one or more videos the same way; the Studio takes the frames |
-| Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and a debug panel |
+| Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and "i" for what each element means. The rate and End controls grow with the text size and move under the shutter when they no longer fit beside it; the top bar and the counts stay compact |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | This run: what reached the Studio, how it placed the photographs, why it held the rest. The project so far: its advice and the open gaps, on a floor map with the chosen gap's card, its photograph outlined and "Show me" |
 | Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
@@ -33,13 +33,17 @@ and nothing starts.
 
 **A run is made at the first photograph** (`AppState.openRun`, `RunOpening`). A capture that ends with nothing
 taken leaves no run at the Studio and shows no report: it returns to where it was opened from. End waits while
-the run is being made.
+the run is being made. A run made and left empty (the first photograph could not be stored) is removed with
+`DELETE .../runs/{id}`; an older Studio refuses, and it is ended as any run.
 
 **Guidance to a gap** reads one state (`GapGuide`), so the NEXT strip, the marker in the room and the floor map
 change together.
 
-- The marker (`Sources/GapMarkers.swift`) is SceneKit objects in the AR view: corner brackets of the gap's
-  sphere with a leader to a label (the Studio's `short`, else its title, and the distance), a ring
+- Where the Studio sends a gap's `outline` (in the world `region.centre` is in), the marker, the outline on the
+  photograph and the maps follow that boundary: a line for an edge, a filled loop for a region. Where it sends
+  `viewpoints`, the floor ring stands under the first one the room's mesh does not hide.
+- The marker (`Sources/GapMarkers.swift`) is SceneKit objects in the AR view: the boundary, or corner brackets
+  of the gap's sphere, with a leader to a label (the Studio's `short`, else its title, and the distance), a ring
   on the floor toward the photograph that saw the gap, which fills as the phone gets there, and chevrons to it.
   Each is drawn a second time without the depth test, faintly, so the room's mesh fades it and does not hide it.
   Reduce Motion stops the breathing and the easing.
@@ -93,6 +97,15 @@ The app deletes no original. It reads a library item without Photos permission, 
 opens a file in Files or on a card for reading only. What it removes is its own: the scratch copy of a library
 item once the body is written, and the body, a photograph's when the file's answer settles it and a video's
 under the rule above.
+
+**A photograph's body stays until the finish confirms it.** A file's own 200 is not the word to delete on: the
+body is kept until the upload's finish is answered, so a file the Studio then lacks (409, `missing_indices`)
+goes again from it, after a relaunch too. Settings, "On this phone", counts them. A phone that runs short of
+room lets them go, those it can read again first (`Sources/SendRoom.swift`). A send that finishes partial
+closes the upload, and what the Studio lacks by then is reported, not sent again.
+
+**A full Studio** (507 naming this phone's unfinished uploads) holds the send: the screen lists them with
+"Clear them", which removes them (`DELETE .../uploads/{id}`) and goes on. Nothing is removed without the tap.
 
 **What goes on in the background, and what does not.** The background uploader sends only bodies that are
 already on disk, and writing one needs the app running. So the app prepares ahead: as many bodies as fit in 2 GB

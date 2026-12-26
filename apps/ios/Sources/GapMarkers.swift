@@ -47,17 +47,18 @@ enum MarkerArt {
     }
 
     /// Corner brackets of a cube around the missing part, with a soft core that breathes.
-    static func bracket(side: Float, thickness: Float, colour: UIColor, pulses: Bool) -> SCNNode {
+    /// Corner brackets of a box of `size`.
+    static func corners(size: SIMD3<Float>, thickness: Float, colour: UIColor) -> SCNNode {
         let out = SCNNode()
-        let half = side / 2, arm = side * 0.28
-        let metal = material(colour)
-        for x in [-half, half] {
-            for y in [-half, half] {
-                for z in [-half, half] {
+        let half = size / 2, metal = material(colour)
+        for x in [-half.x, half.x] {
+            for y in [-half.y, half.y] {
+                for z in [-half.z, half.z] {
                     for axis in 0..<3 {
-                        var size = SIMD3<Float>(repeating: thickness)
-                        size[axis] = arm
-                        let box = SCNBox(width: CGFloat(size.x), height: CGFloat(size.y), length: CGFloat(size.z),
+                        let arm = size[axis] * 0.28
+                        var bar = SIMD3<Float>(repeating: thickness)
+                        bar[axis] = arm
+                        let box = SCNBox(width: CGFloat(bar.x), height: CGFloat(bar.y), length: CGFloat(bar.z),
                                          chamferRadius: CGFloat(thickness / 2))
                         let n = node(box, metal)
                         var p = SIMD3<Float>(x, y, z)
@@ -68,6 +69,46 @@ enum MarkerArt {
                 }
             }
         }
+        return out
+    }
+
+    /// A glowing line along the real boundary, the points taken from the pin's place; a loop is filled softly.
+    static func boundary(_ points: [SIMD3<Float>], closes: Bool, thickness: Float, colour: UIColor,
+                         pulses: Bool) -> SCNNode {
+        let out = SCNNode()
+        // Named below the root: a layered copy renames the root.
+        let lines = SCNNode()
+        lines.name = "outline"
+        out.addChildNode(lines)
+        var ends = points
+        if closes, let first = points.first { ends.append(first) }
+        for (a, b) in zip(ends, ends.dropFirst()) where simd_distance(a, b) > 0.001 {
+            lines.addChildNode(line(from: a, to: b, thickness: thickness, colour: colour))
+            let halo = line(from: a, to: b, thickness: thickness * 3.5, colour: colour)
+            halo.opacity = 0.22
+            lines.addChildNode(halo)
+        }
+        if closes, points.count > 2 {
+            let middle = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
+            let corners = [middle] + points
+            let indices: [Int32] = (0..<points.count).flatMap { i -> [Int32] in
+                [0, Int32(i + 1), Int32((i + 1) % points.count + 1)]
+            }
+            let fan = SCNGeometry(sources: [SCNGeometrySource(vertices: corners.map { SCNVector3($0.x, $0.y, $0.z) })],
+                                  elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+            let fill = node(fan, material(colour, opacity: 0.16))
+            fill.name = "fill"
+            if pulses {
+                fill.runAction(.repeatForever(.sequence([.fadeOpacity(to: 0.45, duration: 0.9),
+                                                         .fadeOpacity(to: 1, duration: 0.9)])))
+            }
+            out.addChildNode(fill)
+        }
+        return out
+    }
+
+    static func bracket(side: Float, thickness: Float, colour: UIColor, pulses: Bool) -> SCNNode {
+        let out = corners(size: SIMD3(repeating: side), thickness: thickness, colour: colour)
         let core = glow(radius: side * 0.6, colour: colour)
         core.name = "core"
         if pulses {
@@ -232,7 +273,27 @@ final class GapMarkers: ObservableObject {
     private var shown: String?
     private var closing = false
     private var standDrawn = ""
+    private var choice: (gap: String, index: Int, at: TimeInterval)?
+
+    /// Which of the Studio's viewpoints to use, looked at again every two seconds: the mesh grows.
+    func viewpoint(of gap: GapItem, now: TimeInterval, blocked: (Int) -> Bool) -> Int? {
+        if let choice, choice.gap == gap.id, now - choice.at < 2, choice.index < gap.viewpoints.count {
+            return choice.index
+        }
+        let found = GapGeometry.viewpoint(count: gap.viewpoints.count, blocked: blocked)
+        choice = found.map { (gap.id, $0, now) }
+        return found
+    }
     private var trailDrawn = ""
+
+    func holds(_ node: SCNNode) -> Bool {
+        var at: SCNNode? = node
+        while let n = at {
+            if n === root { return true }
+            at = n.parent
+        }
+        return false
+    }
 
     func clear() {
         root.childNodes.forEach { $0.removeFromParentNode() }
@@ -246,7 +307,8 @@ final class GapMarkers: ObservableObject {
     }
 
     /// `camera` is the phone's pose; `place` is where to stand, on the floor, when it is known.
-    func update(gap: GapItem?, closed: Bool, place: SIMD3<Float>?, camera: simd_float4x4, reduceMotion: Bool) {
+    func update(gap: GapItem?, closed: Bool, place: SIMD3<Float>?, aim: SIMD3<Float>? = nil,
+                camera: simd_float4x4, reduceMotion: Bool) {
         guard let gap, let centre = gap.centre else { return clear() }
         let phone = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
         let distance = simd_distance(phone, centre)
@@ -276,10 +338,13 @@ final class GapMarkers: ObservableObject {
             if !closing { resolve(side: side, reduceMotion: reduceMotion) }
             return
         }
-        // Near by the frame shrinks, so it never fills the view.
-        let fit = GapGeometry.frameScale(side: side, distance: distance)
-        labelAnchor = centre + SIMD3(0, side / 2 * fit + 0.16, 0)
-        defer { draw(side: side, fit: fit, distance: distance, reduceMotion: reduceMotion) }
+        // Near by the cube shrinks, so it never fills the view; a real boundary stays where it is.
+        let outline = gap.outlineInRoom
+        let fit = outline.count > 1 ? 1 : GapGeometry.frameScale(side: side, distance: distance)
+        let box = GapGeometry.extent(outline)
+        let top = outline.count > 1 ? box.centre - centre + SIMD3(0, box.size.y / 2, 0) : SIMD3(0, side / 2, 0)
+        labelAnchor = centre + top * fit + SIMD3(0, 0.16, 0)
+        defer { draw(gap, side: side, fit: fit, distance: distance, reduceMotion: reduceMotion) }
         guard let place else {
             if inPosition { inPosition = false }
             stand.childNodes.forEach { $0.removeFromParentNode() }
@@ -289,7 +354,8 @@ final class GapMarkers: ObservableObject {
             return
         }
         let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
-        let progress = GapGeometry.readiness(phone: phone, forward: forward, gap: centre, stand: place)
+        let faced = aim ?? centre
+        let progress = GapGeometry.readiness(phone: phone, forward: forward, gap: faced, stand: place)
         let there = progress >= 1
         if there != inPosition {
             inPosition = there
@@ -302,7 +368,7 @@ final class GapMarkers: ObservableObject {
             stand.childNodes.forEach { $0.removeFromParentNode() }
             stand.simdPosition = place
             stand.addChildNode(MarkerArt.layered(MarkerArt.stand(
-                progress: progress, toward: SIMD2(centre.x - place.x, centre.z - place.z), inPosition: there)))
+                progress: progress, toward: SIMD2(faced.x - place.x, faced.z - place.z), inPosition: there)))
         }
         // Built again only after a step of 10 cm: standing still costs nothing.
         let walked = "\(there) \(Int(phone.x * 10)) \(Int(phone.z * 10)) \(place)"
@@ -312,16 +378,29 @@ final class GapMarkers: ObservableObject {
         if !there { trail.addChildNode(MarkerArt.layered(MarkerArt.trail(from: SIMD3(phone.x, place.y, phone.z), to: place))) }
     }
 
-    private func draw(side: Float, fit: Float, distance: Float, reduceMotion: Bool) {
+    private func draw(_ gap: GapItem, side: Float, fit: Float, distance: Float, reduceMotion: Bool) {
         if framed != inPosition {
             framed = inPosition
             let colour = inPosition ? MarkerArt.truth : MarkerArt.warn
             let thickness = GapGeometry.lineThickness(distance: distance)
             frameNode.childNodes.forEach { $0.removeFromParentNode() }
-            frameNode.addChildNode(MarkerArt.layered(MarkerArt.bracket(side: side, thickness: thickness,
-                                                                       colour: colour, pulses: !reduceMotion)))
+            let outline = gap.outlineInRoom
+            var top = SIMD3<Float>(0, side / 2, 0)
+            if outline.count > 1, let centre = gap.centre {
+                let points = outline.map { $0 - centre }
+                let box = GapGeometry.extent(points)
+                frameNode.addChildNode(MarkerArt.layered(MarkerArt.boundary(
+                    points, closes: gap.outlineCloses, thickness: thickness, colour: colour, pulses: !reduceMotion)))
+                let corners = MarkerArt.corners(size: box.size, thickness: thickness, colour: colour)
+                corners.simdPosition = box.centre
+                frameNode.addChildNode(MarkerArt.layered(corners))
+                top = box.centre + SIMD3(0, box.size.y / 2, 0)
+            } else {
+                frameNode.addChildNode(MarkerArt.layered(MarkerArt.bracket(side: side, thickness: thickness,
+                                                                           colour: colour, pulses: !reduceMotion)))
+            }
             frameNode.addChildNode(MarkerArt.layered(MarkerArt.line(
-                from: SIMD3(0, side / 2, 0), to: SIMD3(0, side / 2 + 0.16, 0), thickness: thickness * 0.6, colour: colour)))
+                from: top, to: top + SIMD3(0, 0.16, 0), thickness: thickness * 0.6, colour: colour)))
         }
         frameNode.simdScale = SIMD3(repeating: fit)
     }

@@ -52,6 +52,7 @@ from recon.project import (
     Project,
     ProjectError,
     ProjectStore,
+    empty_runs,
     forgotten,
     imported,
     inventory,
@@ -1280,11 +1281,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     app.state.catalogs = catalogs
     app.state.moves = moves
 
+    def workflow_record(workflow_id: str) -> dict | None:
+        try:
+            return workflows.get(workflow_id)
+        except wf.WorkflowError:
+            return None
+
     def runtime(project: Project) -> ProjectRuntime:
         key = str(project.path)
         with runtimes_lock:
             if key not in runtimes:
-                runtimes[key] = ProjectRuntime(project, factory, bus)
+                runtimes[key] = ProjectRuntime(project, factory, bus, workflow_record)
             return runtimes[key]
 
     def drain(project_id: str) -> None:
@@ -1304,6 +1311,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if header.lower().startswith("bearer "):
             return header[7:].strip()
         return None
+
+    def phone_of(request: Request) -> str | None:
+        """The pairing's id, as `auth.pairings` lists it; None for the Studio itself."""
+        token = bearer(request)
+        if auth.is_launch(token):
+            return None
+        return hashlib.sha256(str(token).encode()).hexdigest()[:12]
 
     def require_auth(request: Request) -> None:
         if not auth.valid(bearer(request)):
@@ -1662,10 +1676,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, str(exc)) from exc
 
     @protected.post("/projects/{project_id}/runs")
-    def create_run(project_id: str, body: RunBody) -> dict:
+    def create_run(project_id: str, body: RunBody, request: Request) -> dict:
         # A run made while the catalog changes would be missed by the switch's list of open runs.
         with switch_lock:
-            return start_run(project_id, body)
+            made = start_run(project_id, body)
+            if phone := phone_of(request):
+                with project_of(project_id).db() as conn:
+                    sql = "update runs set notes = ? where id = ?"
+                    conn.execute(sql, (empty_runs.made_by(phone), made["run_id"]))
+            return made
 
     def start_run(project_id: str, body: RunBody) -> dict:
         project = project_of(project_id)
@@ -1732,9 +1751,28 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "files": integrity.answer_files(parts, hashes, statuses),
         }
 
+    def drop_if_empty(project: Project, run_id: str, listed: object) -> dict | None:
+        """A run ended with nothing in it, and nothing `listed` as sent, is removed."""
+        rt = runtime(project)
+        if listed or not rt.import_lock.acquire(blocking=False):
+            return None
+        try:
+            with rt.upload_lock:
+                if empty_runs.why_kept(project, run_id) or pending.waits_for(project, run_id):
+                    return None
+                answer = {"ok": True, "removed": True}
+                answer["inventory"] = integrity.ended_inventory(project, run_id)
+                empty_runs.remove(project, run_id)
+        finally:
+            rt.import_lock.release()
+        rt.drop_run(run_id)
+        return answer
+
     @protected.post("/projects/{project_id}/runs/{run_id}/end")
     def end_run(project_id: str, run_id: str, body: EndBody | None = None) -> dict:
         project = capture_project(project_id, run_id)
+        if empty_runs.was_removed(project, run_id):
+            return {"ok": True, "removed": True}
         run = run_of(project, run_id)
         if run["ended_at"]:
             return {"ok": True, "inventory": integrity.ended_inventory(project, run_id)}
@@ -1746,6 +1784,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             ledger = None if listing is None else client_json.ledger(listing)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        if done := drop_if_empty(project, run_id, ledger or manifest.get("sha256")):
+            return done
         if ledger is not None:
             return end_with_ledger(project, run, ledger, manifest, cameras)
         if "sha256" in manifest:
@@ -4241,7 +4281,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     )
     storage_api.add_routes(protected, catalogs, moves, staging, require_owner)
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
-    library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner)
+    library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
     phone_copies.add_routes(protected, project_of, runtime)
@@ -4319,6 +4359,32 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         name="node-watch", daemon=True,
     ).start()  # fmt: skip
     app.state.count_expired = count_expired
+    looking = threading.Lock()
+
+    def look_again() -> None:
+        """One notice when files have appeared in a folder a move had left."""
+        with looking:
+            stamp = catalogs.home / "left-behind.json"
+            try:
+                told = set(json.loads(stamp.read_bytes()))
+            except (OSError, ValueError, TypeError):
+                told = set()
+            found = moves.new_arrivals()
+            new = [(name, path) for name, path in found if path not in told]
+            if not new:
+                return
+            many = "1 file" if len(new) == 1 else f"{len(new)} files"
+            notices.add(
+                "left_behind",
+                "warning",
+                f"{many} appeared in a folder a move had left",
+                f"In the catalog {new[0][0]}. Settings lists them, to take in or leave.",
+                "/settings",
+            )
+            atomic_write(stamp, json.dumps([path for _, path in found]).encode())
+
+    app.state.look_again = look_again
+    threading.Thread(target=look_again, name="look-again", daemon=True).start()
     threading.Thread(target=count_daily, args=(closing,), name="expired-count", daemon=True).start()
 
     # A Studio that restarts mid-pass follows its unfinished jobs again through the server they

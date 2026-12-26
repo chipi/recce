@@ -383,6 +383,11 @@ def add_routes(  # noqa: C901 - a route table
             moves.keep_old_copies(move_id, body.cause if body else None)
             return {"kept": move_id}
 
+    @router.post("/moves/{move_id}/old-copies/take-in", dependencies=owner)
+    def old_copies_take_in(move_id: str) -> dict:
+        with move_errors():
+            return moves.take_in(move_id)
+
     @router.post("/catalogs/{catalog_id}/leftover", dependencies=owner)
     def leftover_remove(catalog_id: str, body: LeftoverBody) -> dict:
         with move_errors():

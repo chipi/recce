@@ -3,7 +3,9 @@
 Each gap's `text` has a tag (`label`), a line for the strip over the camera (`short`, at most
 `SHORT_MAX` characters), what to do (`title`), how many photographs and from where
 (`instruction`), what goes wrong in the result otherwise (`why`) and, apart from all of them,
-the measured facts (`where`). The words speak of the scene, never of the model or the solver.
+the measured facts (`where`). The words speak of the scene, never of the model or the solver,
+and in the terms of the capture's mode, as the advice does: a phone walk, a drone flight, a diver,
+a handheld camera.
 """
 
 SHORT_MAX = 34
@@ -23,8 +25,9 @@ LABELS = {
 # An anchor farther than this from the gap is not where to stand.
 NEAR_M = 2.0
 
-# variant -> (kind, short, title, instruction, why). `{two}` is "one from a step to the left and
-# one from a step to the right", with the photograph to start from when one is near.
+# variant -> (kind, short, title, instruction, why), as said on a phone; `_OTHER` holds what the
+# other modes say instead. `{two}` and `{round}` are the mode's way of getting to both sides, with
+# the photograph to start from when one is near.
 _WORDS = {
     "hidden": (
         "not_seen",
@@ -109,6 +112,77 @@ _WORDS = {
 
 VARIANTS = {variant: row[0] for variant, row in _WORDS.items()}
 
+# What the measured line calls the ground.
+_GROUND = {"phone": "floor", "camera": "floor", "diver": "bottom", "drone": "ground"}
+
+_STEP = {
+    "two": "one from a step to the left and one from a step to the right",
+    "round": "stepping to the left and to the right",
+}
+_WAYS = {
+    "phone": _STEP,
+    "camera": _STEP,
+    "diver": {
+        "two": "a fin kick to either side",
+        "round": "a fin kick to the left and to the right",
+    },
+    "drone": {
+        "two": "one from further left and one from further right",
+        "round": "from further left and further right",
+    },
+}
+
+_FIELDS = ("short", "title", "instruction", "why")
+# (variant, mode) -> the fields that mode says in its own way.
+_OTHER = {
+    ("hidden", "camera"): {"instruction": "3 more photos from close by, {round}."},
+    ("hidden", "diver"): {
+        "title": "Swim round and shoot behind this",
+        "instruction": "3 more photos from close up, {round}.",
+    },
+    ("hidden", "drone"): {
+        "title": "Fly round and shoot behind this",
+        "instruction": "3 more photos from lower down, {round}.",
+    },
+    ("no_depth", "camera"): {
+        "instruction": "2 photos from closer, a step apart. Glass or a mirror needs nothing.",
+    },
+    ("no_depth", "diver"): {
+        "instruction": "2 photos from closer, a fin kick apart. Glass or a mirror needs nothing.",
+    },
+    ("no_depth", "drone"): {
+        "instruction": "2 photos from a lower pass, a little apart. Glass or water needs nothing.",
+    },
+    ("far", "camera"): {
+        "short": "Move closer to this",
+        "title": "Move closer to this",
+        "instruction": "2 photos of it from much closer, a step apart.",
+    },
+    ("far", "diver"): {
+        "short": "Swim closer to this",
+        "title": "Swim closer to this",
+        "instruction": "2 photos of it from close up, a fin kick apart.",
+        "why": "From this far, water takes its colour and detail.",
+    },
+    ("far", "drone"): {
+        "short": "Fly lower over this",
+        "title": "Fly lower over this",
+        "instruction": "2 photos from a lower pass, a little apart.",
+        "why": "From this high, it comes out blurred and rough.",
+    },
+    ("one_side", "diver"): {"short": "Swim to the side, shoot again"},
+    ("one_side", "drone"): {"short": "Fly round it, shoot again"},
+    ("too_few_in_all", "drone"): {"short": "Keep flying, with overlap", "title": "Keep flying"},
+    ("misplaced", "diver"): {
+        "short": "Swim this stretch again, slowly",
+        "title": "Swim this stretch again, slowly",
+    },
+    ("misplaced", "drone"): {
+        "short": "Fly this stretch again, slowly",
+        "title": "Fly this stretch again, slowly",
+    },
+}
+
 _LEFT_OUT = {
     "no_pairs_matched": "it shows nothing that the other photos show",
     "too_few_matches": "too little of it shows in the other photos",
@@ -139,7 +213,11 @@ def photo_list(photo_ids: list[str], most: int = 5) -> str:
 
 
 def place_line(
-    height_m: float | None, length_m: float | None, anchor: dict | None, named: bool = False
+    height_m: float | None,
+    length_m: float | None,
+    anchor: dict | None,
+    named: bool = False,
+    mode: str = "phone",
 ) -> str:
     """The measured facts, apart from the instruction. With `named`, the instruction above already
     names the anchor's photograph."""
@@ -147,12 +225,13 @@ def place_line(
     if length_m is not None:
         parts.append(f"{length_m:.1f} m long")
     if height_m is not None:
+        ground = _GROUND[mode]
         if height_m < 0.3:
-            parts.append("at floor level")
+            parts.append(f"at {ground} level")
         elif height_m > 2.0:
-            parts.append(f"high up, {height_m:.1f} m above the floor")
+            parts.append(f"high up, {height_m:.1f} m above the {ground}")
         else:
-            parts.append(f"{height_m:.1f} m above the floor")
+            parts.append(f"{height_m:.1f} m above the {ground}")
     if anchor:
         there = "there" if named else f"where {photo_name(anchor['photo_id'])} was taken"
         parts.append(f"{anchor['distance_m']:.1f} m from {there}")
@@ -169,18 +248,23 @@ def words(
     count: int = 0,
     photos: int = 3,
     where: str = "",
+    mode: str = "phone",
 ) -> dict:
     """The `text` of one gap. `place` is what was measured: `length_m`, `height_m` and `from`, the
     nearest photograph as `{photo_id, distance_m}`; `where` stands in for it."""
-    kind, short, title, instruction, why = _WORDS[variant]
+    kind, *said = _WORDS[variant]
+    own = _OTHER.get((variant, mode), {})
+    short, title, instruction, why = (
+        own.get(f, default) for f, default in zip(_FIELDS, said, strict=True)
+    )
     place = place or {}
     anchor = place.get("from")
     near = anchor if anchor and anchor["distance_m"] <= NEAR_M else None
     at = f" of where {photo_name(near['photo_id'])} was taken" if near else ""
     name = photo_name(photo_id) if photo_id else ""
     fill = {
-        "two": f"one from a step to the left and one from a step to the right{at}",
-        "round": f"stepping to the left and to the right{at}",
+        "two": f"{_WAYS[mode]['two']}{at}",
+        "round": f"{_WAYS[mode]['round']}{at}",
         "photo": name,
         "reason": _LEFT_OUT.get(reason, "it does not fit with the other photos"),
         "count": f"{count} photo" if count == 1 else f"{count} photos",
@@ -197,6 +281,8 @@ def words(
         "why": why.format(**fill),
     }
     named = near is not None and ("{two}" in instruction or "{round}" in instruction)
-    if line := where or place_line(place.get("height_m"), place.get("length_m"), anchor, named):
+    if line := where or place_line(
+        place.get("height_m"), place.get("length_m"), anchor, named, mode
+    ):
         out["where"] = line
     return out

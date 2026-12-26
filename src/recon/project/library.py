@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from recon import develop, photo_reason
 from recon.capture_set import sha256_file
-from recon.project import imported, inventory, placement
+from recon.project import forgotten, imported, inventory, placement
 from recon.project.layout import LocationError, kind_of
 from recon.project.store import Project, atomic_write, flush, now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
@@ -832,6 +832,7 @@ def _finish_restore(project: Project, folder: Path, batch: dict) -> None:
         _insert_returned(conn, batch, returning, back_run)
     for run in needed:
         project.write_images_json(run)
+    forgotten.recheck(project, {(row["run"], row["id"]) for _, row, _ in returning})
     if not staying:
         for emptied in _batch_trees(project, folder):
             shutil.rmtree(emptied, ignore_errors=True)

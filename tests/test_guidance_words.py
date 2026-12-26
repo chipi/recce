@@ -9,6 +9,7 @@ import pytest
 
 from recon import advice
 from recon.gaps import words
+from recon.gaps.mode import mode_of
 from recon.gaps.reword import reworded
 from recon.service.runtime import ProjectRuntime
 
@@ -162,6 +163,7 @@ def test_the_studio_serves_a_stored_list_in_todays_words(tmp_path):
     old = {"gaps": [_old("thin_angle", {})], "left_out": {}}
     (tmp_path / "gaps.json").write_text(json.dumps(old))
     runtime = object.__new__(ProjectRuntime)
+    runtime._mode = lambda: "phone"
     runtime._read = lambda live, name: json.loads((tmp_path / name).read_text())
     assert runtime.gaps()["gaps"][0]["text"]["short"] == "Move to the side, shoot again"
     assert json.loads((tmp_path / "gaps.json").read_text()) == old
@@ -201,3 +203,71 @@ def test_one_of_a_thing_reads_as_one():
 def test_no_advice_line_is_too_long_for_the_strip(key, kind):
     if kind in advice._WORDS[key]:
         assert len(advice._WORDS[key][kind][0]) <= words.SHORT_MAX
+
+
+# Each mode speaks of its own ground and its own way of moving.
+_NOT_SAID = {
+    "diver": r"\b(walk|step|floor|drone|fly)",
+    "drone": r"\b(walk|step|floor|swim|fin)",
+    "camera": r"within 2 m|full pass|\b(swim|fly|fin)\b",
+    "phone": r"\b(swim|fly|fin)\b",
+}
+
+
+@pytest.mark.parametrize("mode, variant", list(itertools.product(advice.KINDS, words.VARIANTS)))
+def test_every_gap_in_every_mode_speaks_that_modes_language(mode, variant):
+    place = {"height_m": 1.0, "length_m": 1.6, "from": ANCHOR}
+    where = words.photo_list(["000019.heic"]) if variant == "misplaced" else ""
+    text = words.words(
+        variant, place=place, photo_id="000019.heic", count=3, where=where, mode=mode
+    )
+    _check(text)
+    _no_repeats(text)
+    said = " ".join(v for k, v in text.items() if k != "label").lower()
+    assert not re.search(_NOT_SAID[mode], said), said
+    if variant in ("seen_once", "seen_by_one"):
+        way = {"diver": "fin kick", "drone": "further left", "phone": "step", "camera": "step"}
+        assert way[mode] in said, said
+
+
+def test_the_ground_has_each_modes_name():
+    for mode, ground in {"phone": "floor", "diver": "bottom", "drone": "ground"}.items():
+        assert ground in words.place_line(1.0, None, None, mode=mode)
+        assert words.place_line(0.0, None, None, mode=mode) == f"At {ground} level"
+
+
+@pytest.mark.parametrize(
+    "workflow, mode",
+    [("iphone", "phone"), ("camera", "camera"), ("dslr", "camera"), ("action", "camera"),
+     ("uw-dslr", "diver"), ("uw-action", "diver"), ("drone", "drone"), ("gone", "phone"),
+     ("my-reef", "diver")],
+)  # fmt: skip
+def test_the_mode_comes_from_the_workflow_or_the_one_it_was_copied_from(workflow, mode):
+    records = {"my-reef": {"based_on": {"id": "my-first", "version": 1}},
+               "my-first": {"based_on": {"id": "uw-dslr", "version": 1}}}  # fmt: skip
+    assert mode_of(workflow, records.get) == mode
+
+
+def test_an_old_list_of_a_project_with_several_runs_names_the_run_where_it_can():
+    def edge(name, evidence):
+        return _old("not_seen", {"extent_m": 1.6, "edge_verdicts": {}, **evidence},
+                    where=_OLD_WHERE) | {"id": name}  # fmt: skip
+
+    both = {"runs": ["r1", "r2"], "photos": ["000019.heic"]}
+    doc = {
+        "runs": ["r1", "r2"],
+        "gaps": [
+            edge("one", {"runs": ["r2"], "photos": ["000019.heic", "000020.heic"]}),
+            edge("two", both),
+            edge("three", {"runs": ["r2"], "photos": ["000004.heic"]}),
+        ],
+    }
+    one, two, three = reworded(doc)["gaps"]
+    assert one["place"]["from"]["run_id"] == "r2"
+    assert "run_id" not in two["place"]["from"] and "run_id" not in three["place"]["from"]
+
+
+def test_an_old_list_is_worded_for_the_mode():
+    doc = {"gaps": [_old("few_photos", {"views_median": 1}, where=_OLD_WHERE)]}
+    text = reworded(doc, "diver")["gaps"][0]["text"]
+    assert "fin kick" in text["instruction"] and "bottom" in text["where"]

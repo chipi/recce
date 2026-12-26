@@ -422,7 +422,11 @@ final class AppState: ObservableObject {
             try await client.startRun(projectID: wanted.projectID, device: UIDevice.current.name,
                                       header: RunHeader(withDepth: wanted.withDepth))
         }
-        guard opening === self.opening, var now = run else { throw StudioError.transport("no capture is running") }
+        guard opening === self.opening, var now = run else {
+            queue.discardOrphan(RunRecord(projectID: wanted.projectID, projectName: wanted.projectName,
+                                          runID: made.runId, startedAt: Date()))
+            throw StudioError.transport("no capture is running")
+        }
         if let id = now.runID { return id }
         now.runID = made.runId
         runsInThisWorld.insert(made.runId)
@@ -498,6 +502,12 @@ final class AppState: ObservableObject {
     func endRun(dropUnsent: Bool) async {
         guard let current = run else { return }
         guard let runID = current.runID else { return leaveEmptyCapture() }
+        // A run was made and nothing came of it, as when the first photograph could not be stored.
+        if !capture.capturing, queue.isUntouched(runID: runID) {
+            queue.discard(runID: runID)
+            runsInThisWorld.remove(runID)
+            return leaveEmptyCapture()
+        }
         if dropUnsent { queue.dropWaiting(runID: runID) }
         summary = makeSummary(current, runID: runID)
         summary?.you = capture.standing

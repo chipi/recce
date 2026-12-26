@@ -159,7 +159,7 @@ export function forgetText(f: Forgotten): string[] {
   return [
     'Previews, thumbnails and developed copies are made again: nothing of them is lost.',
     ...(f.files ? [staged] : []),
-    'Uploads that never finished and old exports there are not brought back.'
+    'Uploads that never finished and old exports there are not brought back: they stay on that disk, untouched.'
   ];
 }
 
@@ -235,6 +235,8 @@ export type OldCopies = {
   files: number;
   bytes: number;
   paths: string[];
+  /** How many of a "kept" line's files the current place lacks and may take. */
+  takeable?: number;
 };
 
 export const canAbandon = (move: StuckMove) =>
@@ -280,6 +282,7 @@ export const stuck = {
   removeOld: (move: string, confirm: string) =>
     post<{ removed: number; bytes: number; kept: number }>(`/moves/${id(move)}/old-copies/remove`, { confirm }),
   /** One line of the move: the other stays listed. */
+  takeIn: (move: string) => post<{ taken: number; stayed: number }>(`/moves/${id(move)}/old-copies/take-in`),
   keepOld: (move: string, cause: OldCopies['cause']) => post<unknown>(`/moves/${id(move)}/old-copies/keep`, { cause }),
   removeLeftover: (catalog: string, path: string, confirm: string) => post<unknown>(`/catalogs/${id(catalog)}/leftover`, { path, confirm })
 };

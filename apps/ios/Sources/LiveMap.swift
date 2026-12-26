@@ -36,6 +36,8 @@ struct LiveMapContent: Equatable {
         let at: CGPoint
         let target: Bool
         let closed: Bool
+        /// The gap's boundary from above.
+        var outline: [CGPoint] = []
     }
 
     /// The gaps the guide holds that have a place in this room, the target marked: the same state the NEXT
@@ -44,7 +46,7 @@ struct LiveMapContent: Equatable {
         gaps.filter(inRoom).enumerated().compactMap { n, g in
             g.studioCentre.map {
                 Mark(id: g.id, number: n + 1, at: CGPoint(x: $0.x, y: $0.y), target: g.id == target,
-                     closed: closed && g.id == target)
+                     closed: closed && g.id == target, outline: g.outline.map { CGPoint(x: $0.x, y: $0.y) })
             }
         }
     }
@@ -63,7 +65,10 @@ struct LiveMapContent: Equatable {
         out.footprint = footprint.map(turn)
         out.earlier = earlier.map { $0.map(turn) }
         out.track = track.map(turn)
-        out.gaps = gaps.map { Mark(id: $0.id, number: $0.number, at: turn($0.at), target: $0.target, closed: $0.closed) }
+        out.gaps = gaps.map {
+            Mark(id: $0.id, number: $0.number, at: turn($0.at), target: $0.target, closed: $0.closed,
+                 outline: $0.outline.map(turn))
+        }
         out.you = Standing(at: you.at, heading: CGVector(dx: 0, dy: 1))
         return out
     }
@@ -87,6 +92,11 @@ struct LiveMapContent: Equatable {
         }
         let radius: CGFloat = numbered ? 10 : 4
         for mark in gaps {
+            if mark.outline.count > 1 {
+                var edge = Path()
+                edge.addLines(mark.outline.map(map.place))
+                gc.stroke(edge, with: .color(mark.closed ? Ink.truth : Ink.warn.opacity(mark.target ? 1 : 0.5)), lineWidth: 2)
+            }
             let at = map.place(mark.at)
             let dot = Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: 2 * radius, height: 2 * radius))
             gc.fill(dot, with: .color(mark.closed ? Ink.truth : Ink.warn.opacity(mark.target ? 1 : 0.6)))

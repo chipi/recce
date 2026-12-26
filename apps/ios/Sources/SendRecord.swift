@@ -218,6 +218,8 @@ struct SendRecord: Codable, Equatable {
     var recent: [Date] = []
     /// The SHA-256 of the token that opened the upload: the Studio takes nothing for it under another.
     var owner: String?
+    /// The send waits: the Studio is full and this phone's unfinished uploads there can be cleared.
+    var full: StudioFull?
 
     var isDone: Bool { outcome != nil }
     /// A send holds photographs or videos, never both.
@@ -348,7 +350,17 @@ struct SendRecord: Codable, Equatable {
         return true
     }
 
+    /// Nothing is handed over until the person decides; what was going goes again from its body.
+    mutating func wait(for full: StudioFull) {
+        self.full = full
+        problem = nil
+        for at in items.indices {
+            if case .uploading = items[at].state { items[at].state = .prepared }
+        }
+    }
+
     mutating func stop(_ message: String) {
+        full = nil
         stopped = message
         drop(.stopped)
     }
@@ -356,6 +368,7 @@ struct SendRecord: Codable, Equatable {
     mutating func cancel() {
         guard !isDone else { return }
         cancelled = true
+        full = nil
         drop(.cancelled)
     }
 
@@ -401,16 +414,17 @@ struct SendRecord: Codable, Equatable {
         return .finish(partial: sent < total)
     }
 
-    /// The Studio still waits for files. The first time they are sent once more; after that they count as
-    /// missing and the finish takes what there is.
-    mutating func studioLacks(_ indices: [Int], canReadAgain: (SendItem) -> Bool) {
+    /// The Studio still waits for files. The first time they are sent once more, from the body kept where
+    /// there is one; after that they count as missing and the finish takes what there is.
+    mutating func studioLacks(_ indices: [Int], hasBody: (SendItem) -> Bool = { _ in false },
+                              canReadAgain: (SendItem) -> Bool) {
         let again = !resent && !cancelled && stopped == nil
         resent = true
         for index in indices {
             guard let item = item(index), case .sent = item.state else { continue }
             change(index) {
-                if again && canReadAgain(item) {
-                    $0.state = .waiting
+                if again && (hasBody(item) || canReadAgain(item)) {
+                    $0.state = hasBody(item) ? .prepared : .waiting
                     $0.attempts = 0
                     $0.notBefore = nil
                 } else {
@@ -454,7 +468,7 @@ struct SendRecord: Codable, Equatable {
 
     /// What goes on without the app in front.
     var note: String? {
-        guard !isDone, held + toPrepare > 0 else { return nil }
+        guard !isDone, full == nil, held + toPrepare > 0 else { return nil }
         let noun = isVideo ? "videos" : "photographs"
         if toPrepare == 0 { return "All are prepared: sending continues in the background." }
         if held == 0 { return "Keep Recce open while it prepares the \(noun)." }
@@ -466,7 +480,9 @@ struct SendRecord: Codable, Equatable {
 
     /// The one line on the projects and project screens.
     var startLine: String {
-        isDone ? report.headline(project: projectName) : "Sending \(sent) of \(total) to \(projectName)"
+        if isDone { return report.headline(project: projectName) }
+        let line = "Sending \(sent) of \(total) to \(projectName)"
+        return full == nil ? line : line + " · waits: the Studio's disk is full"
     }
 
     /// Old, and nothing left to do with it.
@@ -586,9 +602,15 @@ struct SendStore {
         })
     }
 
-    /// Removes every body no item of the record is waiting on, a half-written one included.
+    /// Removes every body the record has no more use for, a half-written one included. Until the finish is
+    /// answered a sent photograph's is kept: the Studio may still ask for it.
     func sweep(keeping record: SendRecord?) {
-        let wanted = Set(record.map { r in r.items.filter(\.isHeld).map { "\(r.id)-\($0.index)" } } ?? [])
+        let wanted = Set(record.map { r in
+            r.items.filter { item in
+                if case .sent = item.state { return !r.isDone }
+                return item.isHeld
+            }.map { "\(r.id)-\($0.index)" }
+        } ?? [])
         for name in (try? FileManager.default.contentsOfDirectory(atPath: bodies.path)) ?? []
         where !wanted.contains(name) {
             try? FileManager.default.removeItem(at: bodies.appendingPathComponent(name))

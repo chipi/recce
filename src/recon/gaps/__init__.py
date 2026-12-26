@@ -47,7 +47,8 @@ Without a surface the region rules read the sparse points:
 Gap ids are allocated per session and kept while a later list still has a gap of the same kind
 overlapping the same region (or the same photograph); an id is never reused.
 
-What each gap says is in `recon.gaps.words`.
+What each gap says is in `recon.gaps.words`. Where it has a surface, `outline` traces it and
+`viewpoints` says where to stand (`recon.gaps.geometry`).
 """
 
 import hashlib
@@ -62,6 +63,7 @@ from scipy.spatial.distance import pdist, squareform
 
 from recon import model as mv
 from recon import surface as surf
+from recon.gaps import geometry
 from recon.gaps import words as wording
 from recon.quality import frame_id
 
@@ -114,6 +116,15 @@ class GapTracker:
         self.current_run = run_id
         for k in self._known:
             k["claimed"] = False
+
+    def forget_run(self, run_id: str, before: str | None) -> None:
+        """A removed run found and closed nothing: what names it names the run before."""
+        for k in self._known:
+            for field in ("found_in_run", "closed_in_run"):
+                if k[field] == run_id:
+                    k[field] = before
+        if self.current_run == run_id:
+            self.current_run = before
 
     def assign(
         self,
@@ -305,9 +316,10 @@ def _thin_gaps(inp: mv.Inputs, table: mv.PointTable, tracker: GapTracker) -> lis
                     "median_angle_deg_min": THIN_ANGLE_DEG,
                     "points_min": CELL_MIN_POINTS,
                 },
+                **_outlined(geometry.outline_region(table.xyz[pts])),
                 "viewpoints": [],
                 "landmark": None,
-                "text": wording.words("one_side"),
+                "text": wording.words("one_side", mode=inp.mode),
                 "hints": {
                     "baseline_deg": {"min": 10, "target": 20},
                     "photos": {"min": 3, "target": 5},
@@ -341,9 +353,10 @@ def _few_gaps(inp: mv.Inputs, table: mv.PointTable, tracker: GapTracker) -> list
                     "observations_per_point": {"median": med},
                 },
                 "close_when": {"observations_per_point_median_min": FEW_PHOTOS_MAX_OBS + 1},
+                **_outlined(geometry.outline_region(table.xyz[pts])),
                 "viewpoints": [],
                 "landmark": None,
-                "text": wording.words("seen_by_two"),
+                "text": wording.words("seen_by_two", mode=inp.mode),
                 "hints": {"photos": {"min": 2, "target": 3}},
             }
         )
@@ -373,7 +386,7 @@ def _few_total_gap(inp: mv.Inputs, tracker: GapTracker, registered: int) -> list
             "close_when": {"registered_photos_min": MIN_PHOTOS},
             "viewpoints": [],
             "landmark": None,
-            "text": wording.words("too_few_in_all", photos=MIN_PHOTOS),
+            "text": wording.words("too_few_in_all", photos=MIN_PHOTOS, mode=inp.mode),
             "hints": {"photos": {"min": MIN_PHOTOS, "target": 10}},
         }
     ]
@@ -418,7 +431,9 @@ def _unjoined_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                 "close_when": {"photo_registered": True},
                 "viewpoints": [],
                 "landmark": None,
-                "text": wording.words("not_used", photo_id=p.photo_id, reason=why["reason_code"]),
+                "text": wording.words(
+                    "not_used", photo_id=p.photo_id, reason=why["reason_code"], mode=inp.mode
+                ),
                 "hints": {
                     "photos": {"min": 2, "target": 3},
                     "overlap_min": 0.5,
@@ -537,11 +552,22 @@ def _place(inp: mv.Inputs, centre: np.ndarray, length_m: float | None = None) ->
     return out
 
 
+def _outlined(outline: list | None) -> dict:
+    return {"outline": outline} if outline else {}
+
+
+def _scene(inp: mv.Inputs) -> geometry.Scene | None:
+    if inp.coverage is None or not inp.views:
+        return None
+    return geometry.Scene(inp.coverage.xyz, inp.views, inp.floor_z)
+
+
 def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
     cov = inp.coverage
     out: list[dict] = []
     if cov is None or len(cov.xyz) == 0:
         return out
+    scene = _scene(inp)
     rules = {
         "few_photos": (cov.n_views <= 1, "views_min", 2),
         "grazing": (cov.best_angle_deg > GRAZING_DEG, "best_angle_deg_max", GRAZING_DEG),
@@ -579,20 +605,29 @@ def _surface_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[d
                         ),
                     },
                     "close_when": {key: limit},
-                    "viewpoints": [],
+                    **_outlined(geometry.outline_region(cov.xyz[members])),
+                    "viewpoints": geometry.viewpoints(
+                        scene, kind, np.array(c["region"]["centre"]), cov.normal[members]
+                    )
+                    if scene
+                    else [],
                     "landmark": None,
                     "place": place,
                     "text": wording.words(
-                        "seen_by_one" if kind == "few_photos" else kind, place=place
+                        "seen_by_one" if kind == "few_photos" else kind,
+                        place=place,
+                        mode=inp.mode,
                     ),
                     "hints": {"photos": {"min": 2, "target": 3}},
                 }
             )
-    out += _edge_gaps(inp, tracker, left_out)
+    out += _edge_gaps(inp, tracker, left_out, scene)
     return out
 
 
-def _edge_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict]:
+def _edge_gaps(
+    inp: mv.Inputs, tracker: GapTracker, left_out: dict, scene: geometry.Scene | None
+) -> list[dict]:
     """Where the surface stops: `not_seen` at the frontier, `no_depth` at a sensor hole.
 
     An edge where the photographs saw past to something farther is the object's own edge and
@@ -620,7 +655,8 @@ def _edge_gaps(inp: mv.Inputs, tracker: GapTracker, left_out: dict) -> list[dict
                 (pieces if strong else weak).append(piece)
         cands = _candidates(edge, pieces, kind, tracker, CELL_M, weak)
         out += [
-            _edge_gap(inp, tracker, edge, kind, c) for c in _shown(cands, kind, tracker, left_out)
+            _edge_gap(inp, tracker, edge, kind, c, scene)
+            for c in _shown(cands, kind, tracker, left_out)
         ]
     return out
 
@@ -635,7 +671,14 @@ def _pieces(
     return [m for m in pieces if len(m) >= min_vertices]
 
 
-def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, c: dict) -> dict:
+def _edge_gap(
+    inp: mv.Inputs,
+    tracker: GapTracker,
+    edge: np.ndarray,
+    kind: str,
+    c: dict,
+    scene: geometry.Scene | None,
+) -> dict:
     xyz = edge[c["members"]]
     extent = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0)))
     cov = inp.coverage
@@ -647,6 +690,12 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
     once = kind == "not_seen" and counts.get("seen_once", 0) * 2 > len(verdicts)
     place = _place(inp, c["centre"], extent)
     variant = "seen_once" if once else "hidden" if kind == "not_seen" else "no_depth"
+    views = []
+    if scene and near.any():
+        # The surface continues from its samples towards the edge and past it.
+        onward = xyz.mean(axis=0) - cov.xyz[near].mean(axis=0)
+        at = np.array(c["region"]["centre"])
+        views = geometry.viewpoints(scene, kind, at, cov.normal[near], onward)
     return {
         "id": c["id"],
         "kind": kind,
@@ -663,10 +712,11 @@ def _edge_gap(inp: mv.Inputs, tracker: GapTracker, edge: np.ndarray, kind: str, 
             **_photos_by_key(inp, cov.seen_by(near)),
         },
         "close_when": {"edge_extent_m_max": NOT_SEEN_MIN_EXTENT_M},
-        "viewpoints": [],
+        **_outlined(geometry.outline_edge(xyz)),
+        "viewpoints": views,
         "landmark": None,
         "place": place,
-        "text": wording.words(variant, place=place),
+        "text": wording.words(variant, place=place, mode=inp.mode),
         "hints": {"photos": {"min": 2, "target": 3}},
     }
 
@@ -734,6 +784,7 @@ def _disagreement_gaps(inp: mv.Inputs, tracker: GapTracker) -> list[dict]:
                     "misplaced",
                     count=len(photos),
                     where=wording.photo_list(sorted(p.photo_id for p in photos)),
+                    mode=inp.mode,
                 ),
                 "hints": {"photos": {"min": 3, "target": 6}},
             }

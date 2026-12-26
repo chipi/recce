@@ -82,6 +82,7 @@ nav:
       - ADR-0005 Where an import may read: adr/ADR-0005-where-an-import-may-read.md
       - ADR-0006 Where a catalog's parts live: adr/ADR-0006-where-a-catalogs-parts-live.md
       - ADR-0007 Forgetting a location: adr/ADR-0007-forgetting-a-location.md
+      - ADR-0008 Which node runs a task: adr/ADR-0008-tasks-go-to-the-node-that-finishes-first.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

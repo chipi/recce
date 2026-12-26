@@ -81,12 +81,13 @@ class Accounting:
             output = sum(v or 0 for v in json.loads(task["sizes"] or "{}").values())
         self._db.execute(
             "INSERT INTO usage (attempt_id, member_id, job_id, task_id, stage, node, started_at,"
-            " ended_at, wall_s, outcome, input_bytes, output_bytes, peak_bytes, attempts)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+            " ended_at, wall_s, outcome, input_bytes, output_bytes, peak_bytes, attempts,"
+            " machine, photos, long_side) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)",
             (attempt["rowid"], task["member_id"], task["job_id"], task["task_id"], task["stage"],
              attempt["node"], attempt["started_at"], ended,
              max(ended - attempt["started_at"], 0.0), outcome,
-             self._bytes(set(json.loads(task["inputs"]).values())), output, peak),
+             self._bytes(set(json.loads(task["inputs"]).values())), output, peak,
+             attempt["machine"], task["photos"], task["long_side"]),
         )  # fmt: skip
 
     def _retire_usage(self, member_id: str) -> None:

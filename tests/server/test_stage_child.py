@@ -36,10 +36,14 @@ STAGE_MODULE = """
 
     def hungry(inputs, params, workdir):
         held = []
-        for _ in range(60):
-            held.append(b"x" * 20_000_000)
+        while True:  # it ends only by being stopped
+            if len(held) < 60:
+                held.append(bytearray(20_000_000))
+            # Written again and again: macOS compresses pages left alone, and they stop counting
+            # as resident.
+            for block in held:
+                block[::4096] = os.urandom(len(range(0, len(block), 4096)))
             time.sleep(0.05)
-        time.sleep(60)
 
     def with_grandchild(inputs, params, workdir):
         proc = subprocess.Popen(SLEEP)
@@ -138,8 +142,10 @@ def test_a_registered_stage_runs_by_its_name_alone(folder):
 
 
 def test_a_stage_over_its_memory_is_stopped(folder):
+    # What stops it is under test, not how soon: the watcher reads with `ps`, and at a load of
+    # 900 a test of this repository took ten times its usual time (2026-12-25), past a 60 s limit.
     with pytest.raises(child.StageMemoryError, match=r"may use 0\.20 GB here"):
-        _run(folder, "hungry", memory_gb=0.2)
+        _run(folder, "hungry", memory_gb=0.2, time_s=600)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no process groups")

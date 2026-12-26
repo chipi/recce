@@ -483,7 +483,8 @@ def lidar_pass(client, app, sheet) -> dict:
 
 def test_a_pass_at_the_phones_poses_is_summed_up_from_its_datasheet(studio):
     got = lidar_pass(*studio, LIDAR)
-    assert got["photographs"] is None
+    said = got["photographs"]
+    assert (said["sent"], said["added"], said["removed"]) == (2, 0, 0) and "placed" not in said
     assert got["line"] == (
         "102 of 102 photographs used · positions from the phone · about 7.4 \u00d7 7.0 \u00d7 3.1 m"
     )
@@ -500,6 +501,25 @@ def test_a_photographs_pass_keeps_its_own_line(studio):
     finished_pass(app, pid, kinds=("mesh",))
     got = client.get(f"{API}/projects/{pid}/phone").json()
     assert got["photographs"]["placed"] == 1 and got["line"] is None
+
+
+def test_a_pass_at_the_phones_poses_goes_out_of_date(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    _, _, folder = finished_pass(app, pid, kinds=("mesh",), **LIDAR)
+    (folder / "cameras.json").unlink()
+    run = app.state.store.get(pid).run_ids()[0]
+    assert upload(client, pid, run, 3).status_code == 202
+    app.state.drain(pid)
+    one = f"{API}/projects/{pid}/photos"
+    client.patch(
+        one, json={"photos": [{"run_id": run, "photo_id": "000001.png"}], "flag": "rejected"}
+    ).raise_for_status()
+    said = client.get(f"{API}/projects/{pid}/phone").json()
+    got = said["photographs"]
+    assert (got["sent"], got["added"], got["removed"]) == (2, 1, 1)
+    assert "placed" not in got and got["unplaced"] == []
+    assert said["line"].startswith("102 of 102 photographs used")
 
 
 def test_the_staging_folder_is_never_pythons_own_temporary_folder(tmp_path, monkeypatch):

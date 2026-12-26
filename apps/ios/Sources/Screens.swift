@@ -48,6 +48,7 @@ struct SettingsView: View {
     @State private var stored: [StoredRun] = []
     @State private var dropping: StoredRun?
     @State private var videos = (count: 0, bytes: Int64(0))
+    @State private var unconfirmed = (count: 0, bytes: Int64(0))
 
     var body: some View {
         NavigationStack {
@@ -67,7 +68,11 @@ struct SettingsView: View {
                 }
                 Section {
                     LabeledContent("Free on this phone", value: ByteCountFormatter.string(fromByteCount: Prefs.freeBytes(), countStyle: .file))
-                    LabeledContent("Stored by Recce", value: ByteCountFormatter.string(fromByteCount: stored.reduce(0) { $0 + $1.bytes }, countStyle: .file))
+                    LabeledContent("Stored by Recce", value: ByteCountFormatter.string(fromByteCount: stored.reduce(unconfirmed.bytes + videos.bytes) { $0 + $1.bytes }, countStyle: .file))
+                    if unconfirmed.count > 0 {
+                        LabeledContent("Photographs the Studio has not confirmed",
+                                       value: "\(unconfirmed.count) · " + ByteCountFormatter.string(fromByteCount: unconfirmed.bytes, countStyle: .file))
+                    }
                     ForEach(stored) { r in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(r.projectName).font(.subheadline.weight(.semibold))
@@ -129,5 +134,6 @@ struct SettingsView: View {
     private func refresh() {
         stored = app.queue.stored()
         videos = Sends.coordinator.keptVideos
+        unconfirmed = Sends.coordinator.keptBodies
     }
 }

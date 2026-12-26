@@ -126,6 +126,7 @@
           {#if n.task}
             <p class="task">Running <b class="mono">{n.task.stage}</b> for <span class="mono">{n.task.job_id}</span>{n.task.attempts > 1 ? ` (attempt ${n.task.attempts})` : ''}</p>
           {/if}
+          {#if n.marked_down}<p class="advice warn"><Icon of={Warning} /><span>{n.marked_down.words}</span></p>{/if}
           <dl class="kv">
             <dt>Machine</dt><dd>{n.machine.os ?? '?'} {n.machine.arch ?? ''}, {n.machine.cores ?? '?'} cores</dd>
             <dt>Memory</dt><dd>{n.memory_gb ?? '?'} GB allowed{n.machine.memory_total_gb ? ` of ${n.machine.memory_total_gb}` : ''}</dd>
@@ -133,6 +134,7 @@
             <dt>Last seen</dt><dd>{ago(n.last_seen_s)}</dd>
             <dt>Build</dt><dd class="mono">{n.machine.build ?? 'from a checkout'}{#if studioBuild && n.machine.build && n.machine.build !== studioBuild}<span class="err"> · this Studio ships {studioBuild}: run the install line again</span>{/if}</dd>
             {#if tasksWords(n)}<dt>Tasks</dt><dd>{tasksWords(n)}</dd>{/if}
+            {#if n.speed}<dt>Speed</dt><dd>{n.speed.rating ?? 'no other node to compare with'}{#each n.speed.stages as s (s.stage)}<span class="rate">{s.words}</span>{/each}</dd>{/if}
           </dl>
           <div class="chips">
             {#each n.stages as st (st)}
@@ -237,6 +239,7 @@
   .card .state { margin-left: auto; color: var(--text-dim); font-size: 12px; }
   .task { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .rate { display: block; color: var(--text-dim); }
   .chips .chip { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
   .chip.behind { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--warn-ink); border-color: var(--warn-ink); }

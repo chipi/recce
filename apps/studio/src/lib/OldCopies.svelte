@@ -56,7 +56,10 @@
     </div>
     <span class="acts">
       {#if item.removable}<button class="btn" onclick={() => ((typed = ''), (error = ''), (asking = item))}>Remove…</button>{/if}
-      <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move, item.cause)))}>Keep</button>
+      {#if item.takeable}
+        <button class="btn" disabled={busy} title="Move the files the current folder lacks into it; nothing there is overwritten" onclick={() => act(async () => void (await stuck.takeIn(item.move)))}>Take in</button>
+      {/if}
+      <button class="btn" disabled={busy} onclick={() => act(async () => void (await stuck.keepOld(item.move, item.cause)))}>{item.takeable ? 'Leave' : 'Keep'}</button>
     </span>
   </div>
 {/each}

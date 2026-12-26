@@ -153,6 +153,10 @@ class InviteBody(BaseModel):
     address: str = Field(max_length=_MAX_TEXT)
 
 
+class ScoreSettingsBody(BaseModel):
+    on: StrictBool
+
+
 class RedeemBody(BaseModel):
     code: str = Field(max_length=_MAX_TEXT)
     name: str | None = None
@@ -547,6 +551,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         store.get,
         store.remove,
     )
+    coord.scores_allowed = cfg.score_nodes
     pin = _server_pin(cfg)
     scheme = "https" if pin else "http"
     coord.identity = {
@@ -600,7 +605,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             "name": cfg.server_name,
             "version": __version__,
             "protocol": SERVER_PROTOCOL,
-            "features": ["members", "logins", "usage", "extras"],
+            "features": ["members", "logins", "usage", "extras", "scores"],
             "scheme": scheme,
             "fingerprint": pin,
         }
@@ -1224,6 +1229,18 @@ def create_app(  # noqa: C901 -- one closure holds the route table
             body.window_hours, {"from": hours.start, "to": hours.to} if hours else None
         )
         return coord.queue_settings()
+
+    # Whether tasks are placed by the nodes' scores (ADR-0008) or go to whoever asks first.
+    @app.get(f"{base}/settings/scores")
+    @caller("admin")
+    def score_settings() -> dict:
+        return {"on": coord.scores_on()}
+
+    @app.put(f"{base}/settings/scores")
+    @caller("admin")
+    def set_score_settings(body: ScoreSettingsBody) -> dict:
+        coord.set_scores(body.on)
+        return {"on": coord.scores_on()}
 
     @app.get(f"{base}/settings/limits")
     @caller("admin")

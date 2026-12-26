@@ -20,6 +20,7 @@ from ..stages import RESTARTED, STAGES, Stage
 from .accounting import Accounting
 from .fairness import Queueing
 from .members import OWNER, Ownership, new_login_id
+from .scores import Placing, Scoring, machine_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -71,7 +72,7 @@ CREATE INDEX IF NOT EXISTS usage_ended ON usage (ended_at);
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # A Studio's login, over the row `t` of tokens. One from before roles is a Studio's until it
 # registers an agent.
@@ -210,7 +211,7 @@ class _Node(NamedTuple):
     drops: bool  # it deletes what a member's task brought to it
 
 
-class Coordinator(Ownership, Accounting, Queueing):
+class Coordinator(Ownership, Accounting, Queueing, Scoring):
     def __init__(
         self,
         db_path: Path,
@@ -256,7 +257,9 @@ class Coordinator(Ownership, Accounting, Queueing):
             ),
             "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT", "member_id TEXT",
                       "need_gb REAL", "targets TEXT", "photos INTEGER", "long_side INTEGER",
-                      "extra INTEGER DEFAULT 0"),
+                      "extra INTEGER DEFAULT 0", "held_since REAL", "held_for TEXT"),
+            "attempts": ("machine TEXT", "because TEXT"),
+            "usage": ("machine TEXT", "photos INTEGER", "long_side INTEGER"),
             "jobs": ("inventory TEXT", "member_id TEXT", "warnings TEXT"),
             "members": ("weight REAL DEFAULT 1", "max_running_jobs INTEGER", "max_stored_gb REAL",
                         "max_open_jobs INTEGER", "stored_bytes INTEGER DEFAULT 0"),
@@ -276,9 +279,28 @@ class Coordinator(Ownership, Accounting, Queueing):
                 "UPDATE tokens SET login_id=? WHERE token_sha256=?",
                 [(new_login_id(), r["token_sha256"]) for r in unnamed.fetchall()],
             )
+            self._measure_old_runs()
             self._db.execute(
                 "INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
             )
+
+    def _measure_old_runs(self) -> None:
+        """A run from before schema 9 gets the machine of the latest node of its name, and its
+        task's size, so that the rates start from the history there is."""
+        machines = {
+            a["name"]: machine_of(a["name"], json.loads(a["machine"] or "{}"))
+            for a in self._db.execute("SELECT name, machine FROM agents ORDER BY registered_at")
+        }
+        old = self._db.execute(
+            "SELECT u.rowid AS id, u.node, t.photos, t.long_side FROM usage u"
+            " LEFT JOIN tasks t ON t.task_id = u.task_id"
+            " WHERE u.machine IS NULL AND u.node IS NOT NULL"
+        ).fetchall()
+        self._db.executemany(
+            "UPDATE usage SET machine=?, photos=?, long_side=? WHERE rowid=?",
+            [(machines.get(r["node"], r["node"]), r["photos"], r["long_side"], r["id"])
+             for r in old],
+        )  # fmt: skip
 
     def _refuse_a_newer_schema(self) -> None:
         if not self._db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
@@ -483,6 +505,7 @@ class Coordinator(Ownership, Accounting, Queueing):
                     "SELECT 1 FROM members WHERE role='member' AND removed_at IS NULL"
                 ).fetchone()
             )
+            fleet, down = self._fleet(), self._down(now)
             for row in self._node_rows():
                 sha = row["token_sha256"]
                 ids = [r["agent_id"] for r in self._db.execute(
@@ -526,6 +549,12 @@ class Coordinator(Ownership, Accounting, Queueing):
                     "task": task,
                     **(totals if member_id is None else {}),
                 })  # fmt: skip
+                if member_id is None:
+                    machine = machine_of(row["name"], out[-1]["machine"])
+                    if speed := fleet.speed(machine):
+                        out[-1]["speed"] = speed
+                    if marked := self.marked_down(down, machine):
+                        out[-1]["marked_down"] = marked
                 if shared and not out[-1]["machine"].get("drops_members_files"):
                     out[-1]["warning"] = (
                         "this node keeps members' files, so it takes no member's work: update it"
@@ -1042,15 +1071,28 @@ class Coordinator(Ownership, Accounting, Queueing):
         blocked: dict[str, str],
         turn: dict[str, str],
         before: dict[str, str],
+        assigned: dict[str, str],
     ) -> None:
-        """Say under each stage why it waits and how it has gone so far."""
+        """Say under each stage why it waits, how it has gone so far and why its node has it."""
         for stage in stages:
+            # A stage back in the queue has no assignment to explain.
+            if stage["state"] in ("running", "done", "failed") and stage["stage"] in assigned:
+                stage["assigned_because"] = assigned[stage["stage"]]
             if reason := blocked.get(stage["stage"]):
                 stage |= {"state": "waiting for a node", "reason": reason}
             if said := turn.get(stage["stage"]):
                 stage["reason"] = said
             if said := before.get(stage["stage"]):
                 stage["reason"] = "; ".join(filter(None, (stage.get("reason"), said)))
+
+    def _assigned(self, job_id: str) -> dict[str, str]:
+        """By stage, what its latest attempt recorded of why that node was given it."""
+        rows = self._db.execute(
+            "SELECT t.stage, a.because FROM attempts a JOIN tasks t USING (task_id)"
+            " WHERE t.job_id=? AND a.because IS NOT NULL ORDER BY a.rowid",
+            (job_id,),
+        )
+        return {r["stage"]: r["because"] for r in rows}
 
     def _turns(
         self, tasks: list[sqlite3.Row], blocked: dict[str, str], viewer: str | None
@@ -1099,6 +1141,7 @@ class Coordinator(Ownership, Accounting, Queueing):
                 if t["state"] in ("queued", "leased") and (said := self._before(t))
             }
             turn = self._turns(tasks, blocked, viewer)
+            assigned = self._assigned(job_id)
         spec = json.loads(row["spec"])
         total_tasks = len(recipe_stages(spec)) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
@@ -1113,7 +1156,7 @@ class Coordinator(Ownership, Accounting, Queueing):
                 "cancelled" if row["state"] == "cancelled" else "waiting",
             ),
         }
-        self._explain(out["stages"], blocked, turn, before)
+        self._explain(out["stages"], blocked, turn, before, assigned)
         errors = {t["stage"]: t["error"] for t in tasks if t["state"] == "failed"}
         warnings = self._stage_warnings(tasks)
         for stage in out["stages"]:
@@ -1314,6 +1357,27 @@ class Coordinator(Ownership, Accounting, Queueing):
             raise ForbiddenError("this agent belongs to another pairing")
         return row
 
+    def _heads(
+        self, agent: sqlite3.Row, now: float, members: bool
+    ) -> tuple[dict[str, sqlite3.Row], Placing | None]:
+        """Each member's oldest task the asking node may be given now; with it what placed them,
+        None where scoring is off or nothing was takeable."""
+        held = self._holds()
+        heads: dict[str, sqlite3.Row] = {}
+        node, tried = self._info(agent), self._tried()
+        queued, placing, scoring = self._queued(), None, self.scores_on()
+        for row in queued:
+            member = row["member_id"]
+            if member in heads or not (members or member == OWNER):
+                continue
+            if self._takes(row, node, tried) and not held(row):
+                if scoring:
+                    placing = placing or Placing(self, agent, tried, now)
+                    if placing.leaves(row, queued, held):
+                        continue
+                heads[member] = row
+        return heads, placing
+
     def lease(
         self, agent_id: str, token_sha256: str | None = None, members: bool = True
     ) -> dict[str, Any] | None:
@@ -1332,15 +1396,7 @@ class Coordinator(Ownership, Accounting, Queueing):
                 ).fetchone()
                 if paused is not None and paused["paused"]:
                     return None
-            held = self._holds()
-            heads: dict[str, sqlite3.Row] = {}
-            node, tried = self._info(agent), self._tried()
-            for row in self._queued():
-                member = row["member_id"]
-                if member in heads or not (members or member == OWNER):
-                    continue
-                if self._takes(row, node, tried) and not held(row):
-                    heads[member] = row
+            heads, placing = self._heads(agent, now, members)
             if not heads:
                 return None
             row = self._db.execute(
@@ -1348,18 +1404,28 @@ class Coordinator(Ownership, Accounting, Queueing):
                 (self._turn(list(heads.values()))["task_id"],),
             ).fetchone()
             stage = STAGES[row["stage"]]
+            because = placing.because(row) if placing else "first to ask: scoring is off"
             inputs, params = json.loads(row["inputs"]), json.loads(row["params"])
             holders = [*json.loads(row["holders"] or "[]"), agent_id]
             # The key is taken again: a task queued before an update is made by the new code.
             key = stage.cache_key(inputs, params)
             self._db.execute(
                 "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?,"
-                " attempts=attempts+1, holders=?, cache_key=? WHERE task_id=?",
+                " attempts=attempts+1, holders=?, cache_key=?, held_since=NULL, held_for=NULL"
+                " WHERE task_id=?",
                 (agent_id, now + self.lease_s, json.dumps(holders), key, row["task_id"]),
             )
             self._db.execute(
-                "INSERT INTO attempts (task_id, attempt, node, started_at) VALUES (?,?,?,?)",
-                (row["task_id"], row["attempts"] + 1, agent["name"], now),
+                "INSERT INTO attempts (task_id, attempt, node, started_at, machine, because)"
+                " VALUES (?,?,?,?,?,?)",
+                (
+                    row["task_id"],
+                    row["attempts"] + 1,
+                    agent["name"],
+                    now,
+                    machine_of(agent["name"], json.loads(agent["machine"] or "{}")),
+                    because,
+                ),
             )
             self._db.execute(
                 "UPDATE jobs SET state='running' WHERE job_id=? AND state='queued'",

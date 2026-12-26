@@ -43,6 +43,16 @@ struct GapItem: Identifiable, Equatable {
     let why: String?
     let from: Anchor?
 
+    /// The boundary of the missing area, in the Studio's world; empty from a Studio that sends none.
+    let outline: [SIMD3<Double>]
+    /// Where the Studio says to stand and look.
+    let viewpoints: [Viewpoint]
+
+    struct Viewpoint: Equatable {
+        let position: SIMD3<Double>
+        let lookAt: SIMD3<Double>
+    }
+
     struct Anchor: Equatable {
         let photoID: String
         let runID: String
@@ -73,6 +83,14 @@ struct GapItem: Identifiable, Equatable {
         self.title = title
         where_ = text["where"] as? String
         instruction = text["instruction"] as? String
+        func point(_ value: Any?) -> SIMD3<Double>? {
+            (value as? [Double]).flatMap { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : nil }
+        }
+        outline = Array(((g["outline"] as? [Any]) ?? []).compactMap(point).prefix(64))
+        viewpoints = ((g["viewpoints"] as? [[String: Any]]) ?? []).compactMap { view in
+            guard let from = point(view["position"]), let to = point(view["look_at"]) else { return nil }
+            return Viewpoint(position: from, lookAt: to)
+        }
         label = (text["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         why = text["why"] as? String
         let anchor = (g["place"] as? [String: Any])?["from"] as? [String: Any]

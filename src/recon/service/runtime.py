@@ -16,6 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
+from recon.gaps.mode import capture_mode
 from recon.gaps.reword import reworded
 from recon.project import Project, ProjectError, library
 from recon.project.layout import LocationError
@@ -41,8 +42,15 @@ PREVIEW_ERROR = "preview_error"
 
 
 class ProjectRuntime:
-    def __init__(self, project: Project, factory: PreviewFactory, bus: EventBus) -> None:
+    def __init__(
+        self,
+        project: Project,
+        factory: PreviewFactory,
+        bus: EventBus,
+        workflow_record: Callable[[str], dict | None] = lambda _: None,
+    ) -> None:
         self.project = project
+        self._workflow_record = workflow_record
         self._factory = factory
         self._bus = bus
         self.lock = threading.Lock()
@@ -104,6 +112,12 @@ class ProjectRuntime:
             self._marks[key] = mark
         cam.update(self._marks[key])
 
+    def _mode(self) -> str:
+        try:
+            return capture_mode(self.project, self._workflow_record)
+        except (ProjectError, sqlite3.Error, OSError):
+            return "phone"
+
     def publish(self, event_type: str, data: dict) -> None:
         self._bus.publish(self.project.id, event_type, data)
 
@@ -123,6 +137,8 @@ class ProjectRuntime:
             if run_id in self._declared:
                 return None
             self._declared.add(run_id)
+        # The words of its gaps follow the workflow this run is captured under.
+        session.capture_mode = self._mode()
         try:
             return session.start_run(run_id, header)
         except Exception:
@@ -414,6 +430,19 @@ class ProjectRuntime:
 
         self.surfacer.submit(work)
 
+    def drop_run(self, run_id: str) -> None:
+        """A run removed for being empty leaves the session too, behind what was queued for it."""
+
+        def work() -> None:
+            with self._count_lock:
+                self._declared.discard(run_id)
+            with self.lock:
+                if drop := getattr(self._session, "drop_run", None):
+                    drop(run_id)
+            self.publish("run_ended", {"run_id": run_id})
+
+        self.placer.submit(lambda: self.executor.submit(work))
+
     def submit_end(self, run_id: str) -> None:
         self._rebuild()
         with self._count_lock:
@@ -516,7 +545,7 @@ class ProjectRuntime:
         got = self._read(lambda s: s.gaps(), "gaps.json")
         if got is None:
             return {"gaps": []}
-        return reworded(got if isinstance(got, dict) else {"gaps": got})
+        return reworded(got if isinstance(got, dict) else {"gaps": got}, self._mode())
 
     def preview_datasheet(self) -> dict | None:
         return self._read(lambda s: s.datasheet(), "datasheet.json") or None

@@ -183,6 +183,15 @@ def kept_out(project: Project, record: dict) -> set[str]:
     return set(record["refused"]) | since
 
 
+def waits_for(project: Project, run_id: str) -> bool:
+    """Whether an unfinished import still has files for this run."""
+    return any(
+        g.get("run_id") == run_id
+        for record in of_project(project)
+        for g in (*record.get("runs", []), *record.get("clips", []))
+    )
+
+
 def _complete(project: Project, run_id: str | None, sha: str) -> bool:
     if run_id not in project.run_ids():
         return False

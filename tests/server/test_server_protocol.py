@@ -254,7 +254,12 @@ def test_a_leased_stage_shows_as_running_and_a_failed_one_as_failed(server, cloc
     job = _job(server)
     agent_id = _register(server)
     task = server.post(f"{B}/tasks/lease", json={"agent_id": agent_id}).json()
-    assert _stages(server, job)[0] == {"stage": "mesh/tsdf", "state": "running", "attempts": 1}
+    assert _stages(server, job)[0] == {
+        "stage": "mesh/tsdf",
+        "state": "running",
+        "attempts": 1,
+        "assigned_because": "only node that can run it",
+    }
     server.post(f"{B}/tasks/{task['task_id']}/fail", json={"agent_id": agent_id, "error": "x"})
     assert _stages(server, job)[0]["state"] == "failed"
 

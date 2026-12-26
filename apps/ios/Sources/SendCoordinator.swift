@@ -146,6 +146,50 @@ final class SendCoordinator: ObservableObject {
         return (kept.count, kept.reduce(0) { $0 + store.bytes(of: $1) })
     }
 
+    /// The photographs' bodies still here for a finish to confirm.
+    private var kept: [KeptBody] {
+        guard let record, !record.isDone, !record.isVideo else { return [] }
+        let onDisk = store.bodyIndices(sendID: record.id)
+        return record.items.compactMap { item in
+            guard case .sent = item.state, onDisk.contains(item.index) else { return nil }
+            return KeptBody(index: item.index, bytes: Int64(item.bodyBytes ?? 0),
+                            rereadable: sources[item.index] != nil || item.bookmark != nil)
+        }
+    }
+
+    var keptBodies: (count: Int, bytes: Int64) {
+        let kept = self.kept
+        return (kept.count, kept.reduce(0) { $0 + $1.bytes })
+    }
+
+    /// A full phone lets kept bodies go so that the send can go on. Gives the bytes freed.
+    private func makeRoom(for bytes: Int64) -> Int64 {
+        guard let record else { return 0 }
+        let kept = self.kept
+        let gone = KeptBody.toDrop(kept, free: host.freeBytes(), need: bytes + window.margin)
+        for index in gone { try? FileManager.default.removeItem(at: store.body(sendID: record.id, index: index)) }
+        return kept.filter { gone.contains($0.index) }.reduce(0) { $0 + $1.bytes }
+    }
+
+    /// The person's tap: this phone's unfinished uploads are removed from the Studio, and the send goes on.
+    func clearUnfinished() async {
+        guard let current = record, !current.isDone, let full = current.full, let client = client() else { return }
+        for upload in full.uploads where upload.uploadId != current.uploadID {
+            do {
+                try await client.deleteUpload(projectID: upload.projectId, uploadID: upload.uploadId)
+            } catch let error as StudioError where error.isNotFound {
+                continue
+            } catch {
+                guard record?.id == current.id else { return }
+                update { $0.problem = "They were not cleared. " + UploadReport.words(for: error) }
+                return
+            }
+        }
+        guard record?.id == current.id else { return }
+        update { $0.full = nil; $0.problem = nil }
+        kick()
+    }
+
     func keptVideos(projectID: String) -> (count: Int, bytes: Int64) {
         let kept = store.copies().filter { $0.projectID == projectID && !isSendingCopy($0) }
         return (kept.count, kept.reduce(0) { $0 + store.bytes(of: $1) })
@@ -314,6 +358,14 @@ final class SendCoordinator: ObservableObject {
     }
 
     private func completed(_ task: TransportTask, _ result: TransportResult) {
+        if case .answer(507, let data) = result, var current = record, !current.isDone, current.id == task.sendID,
+           let full = StudioFull.from(data, current: current.uploadID) {
+            current.wait(for: full)
+            record = current
+            save()
+            transport.cancel(sendID: current.id)
+            return
+        }
         guard var current = record, current.completed(task, result, policy: policy, now: Date()),
               let item = current.item(task.index) else { return }
         record = current
@@ -330,11 +382,13 @@ final class SendCoordinator: ObservableObject {
             transport.cancel(sendID: current.id)
             store.sweep(keeping: current)
         } else if item.state.isFinal {
+            var confirmable = false
+            if case .sent = item.state { confirmable = true }
             // A late success leaves the later handover of the same file to be called off.
             if task.serial != item.serial {
                 transport.cancel([TransportTask(id: -1, sendID: current.id, index: task.index, serial: item.serial)])
             }
-            try? FileManager.default.removeItem(at: store.body(sendID: current.id, index: task.index))
+            if !confirmable { try? FileManager.default.removeItem(at: store.body(sendID: current.id, index: task.index)) }
         }
         // At once, so that a retry does not wait behind a file being prepared.
         handOver()
@@ -342,7 +396,8 @@ final class SendCoordinator: ObservableObject {
     }
 
     private func handOver(soon: Bool = false) {
-        guard recovered, var current = record, !current.isDone, let client = client() else { return }
+        guard recovered, var current = record, !current.isDone, current.full == nil,
+              let client = client() else { return }
         if disown(current, client) { return }
         let url = client.base.appendingPathComponent(
             "projects/\(current.projectID)/uploads/\(current.uploadID)/\(current.isVideo ? "videos" : "files")")
@@ -398,10 +453,11 @@ final class SendCoordinator: ObservableObject {
                 giveBack()
             }
         }
-        while let current = record, !current.isDone, let next = current.items.first(where: { $0.state == .waiting }) {
+        while let current = record, !current.isDone, current.full == nil, let next = current.items.first(where: { $0.state == .waiting }) {
             let estimate = current.items.compactMap(\.bytes).max().map(Int64.init)
+            let freed = makeRoom(for: next.bytes.map(Int64.init) ?? estimate ?? window.assumed)
             let ready = window.count(next: [next.bytes.map(Int64.init)], estimate: estimate, held: current.heldBytes,
-                                     heldCount: current.held, free: host.freeBytes())
+                                     heldCount: current.held, free: host.freeBytes() + min(freed, Int64.max / 2))
             if ready == 0 {
                 if current.held == 0 {
                     let noun = current.isVideo ? "video" : "photograph"
@@ -517,7 +573,12 @@ final class SendCoordinator: ObservableObject {
                 outcome = .finished(finished)
             case .missing(let indices):
                 let inMemory = Set(sources.keys)
-                update { $0.studioLacks(indices) { inMemory.contains($0.index) || $0.bookmark != nil } }
+                let onDisk = store.bodyIndices(sendID: current.id)
+                update {
+                    $0.studioLacks(indices, hasBody: { onDisk.contains($0.index) }) {
+                        inMemory.contains($0.index) || $0.bookmark != nil
+                    }
+                }
                 // A 409 that names nothing of ours cannot be answered by sending.
                 if record?.closing == .finish(partial: false) {
                     update { $0.outcome = .closeFailed("It still waits for photographs.") }

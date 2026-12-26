@@ -126,15 +126,24 @@ def account(project: Project) -> tuple[dict, frozenset]:
 def standing(project: Project) -> dict | None:
     """The photographs as they are now against the latest finished full pass: how many it was given
     and placed, which it did not place, and how many were added or taken away since. None when the
-    pass does not say what went in or brought no cameras home."""
+    pass does not say what went in.
+
+    A pass at the device's own poses brings no cameras home, so nothing in it was "placed":
+    its answer has no `placed`, in all or per run."""
     from recon.project import library  # it imports this module
 
-    was = placed(project)
     folder = project.latest_reconstruction("full", status="done")
-    if not was or folder is None:
+    if folder is None:
         return None
     sheet = _document(folder / "datasheet.json")
-    omitted = sheet["inputs"].get("omitted")
+    inputs = sheet.get("inputs")
+    was = placed(project)
+    matched = bool(was)
+    if not matched and not (folder / "cameras.json").exists() and isinstance(inputs, dict):
+        was = dict.fromkeys(_named(inputs.get("photos")), False)
+    if not was:
+        return None
+    omitted = inputs.get("omitted")
     left_out = {
         o["id"]: o.get("reason")
         for o in (omitted if isinstance(omitted, list) else [])
@@ -154,7 +163,7 @@ def standing(project: Project) -> dict | None:
         row["placed"] += got
     said, relaxed = account(project)
     made_at = sheet.get("made_at")
-    return {
+    found = {
         "made_at": made_at if isinstance(made_at, str) else None,
         "stored": len(photos),
         "sent": len(was),
@@ -170,6 +179,12 @@ def standing(project: Project) -> dict | None:
         ],
         "relaxed": [{"run_id": run, "photo_id": pid} for run, pid in sorted(relaxed & now)],
     }
+    if not matched:
+        del found["placed"]
+        for row in found["runs"]:
+            del row["placed"]
+        found["unplaced"] = []
+    return found
 
 
 def share(project: Project) -> float | None:

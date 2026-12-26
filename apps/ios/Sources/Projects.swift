@@ -260,7 +260,8 @@ struct PhoneSummary: Decodable, Equatable {
     }
     struct Photographs: Decodable, Equatable {
         let sent: Int
-        let placed: Int
+        /// Absent for a pass on the device's own poses: nothing was placed by matching.
+        var placed: Int? = nil
         var added: Int? = nil
         var removed: Int? = nil
     }
@@ -320,7 +321,7 @@ struct ProjectBlocks: Equatable {
         // The phone's own answer is newer than the list's.
         let hasPass = phone.map { $0.pass != nil } ?? (project.hasFullPass == true)
         if hasPass {
-            let placed = phone?.photographs.map { "\($0.placed) of \($0.sent) photographs placed" }
+            let placed = phone?.photographs.flatMap { p in p.placed.map { "\($0) of \(p.sent) photographs placed" } }
             let line = phone?.line ?? [placed, size?.words].compactMap { $0 }.joined(separator: " · ")
             let added = phone?.photographs?.added ?? 0, removed = phone?.photographs?.removed ?? 0
             let since = [added > 0 ? "\(added) photograph\(added == 1 ? "" : "s") added" : nil,

@@ -42,6 +42,7 @@ struct AddPhotosView: View {
     @State private var override: String??
     @State private var message: String?
     @State private var outcomeSeen = false
+    @State private var clearing = false
 
     static let fileTypes: [UTType] = [.rawImage, .image]
         + ["dng", "nef", "arw", "raf", "cr2", "cr3", "orf", "rw2", "heic", "jpg", "jpeg", "png"]
@@ -145,6 +146,7 @@ struct AddPhotosView: View {
                     Text(pace).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
                 }
                 if !record.isDone { MessageLine(text: record.problem) }
+                if !record.isDone, let full = record.full { fullStudio(full) }
                 if record.isDone {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(report.headline(project: record.projectName)).font(.headline)
@@ -177,6 +179,33 @@ struct AddPhotosView: View {
             .padding(20)
         }
         .background(Ink.bg)
+    }
+
+    /// What holds the Studio's disk, and the one button that clears it.
+    private func fullStudio(_ full: StudioFull) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("The Studio's disk is full", systemImage: "externaldrive.badge.exclamationmark")
+                .font(.headline).foregroundStyle(Ink.warn)
+            Text(full.words).font(.subheadline)
+            ForEach(full.uploads) { upload in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.projects.first { $0.id == upload.projectId }?.name ?? "A project not listed here")
+                        .font(.footnote.weight(.semibold))
+                    Text([ByteCountFormatter.string(fromByteCount: upload.bytes, countStyle: .file),
+                          ProjectBlocks.date(upload.at)?.formatted(date: .abbreviated, time: .shortened)]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Ink.dim)
+                }
+            }
+            Button {
+                clearing = true
+                Task { await sends.clearUnfinished(); clearing = false }
+            } label: { PrimaryLabel(title: "Clear them", icon: "trash") }
+            .disabled(clearing)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(14)
+        .background(Ink.panel, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func send() {

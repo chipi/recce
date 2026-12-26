@@ -30,7 +30,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit); Electron shell planned |
-| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets and the task's earlier attempts, not cost or privacy; the web module is not built |
+| §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets, the task's earlier attempts, members' file rules and [each node's measured speed](#which-node-runs-a-task), not cost; the web module is not built |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
@@ -129,6 +129,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /moves/{id}/abandon` | `{"confirm": "<catalog name>", "disk": "<a path in `missing`>"}` | The Move in phase `abandoned`, with `abandoned`: what was not removed and what is only on the missing disk; `409` before the switch, with no disk missing, or for another name; deletes nothing |
 | `GET /catalogs/{id}/old-copies` | | `{"items": [{"move", "kind", "disk", "files", "bytes"}]}`: old copies of abandoned moves that can be seen now |
 | `POST /moves/{id}/old-copies/remove`, `/keep` | `{"confirm": "<catalog name>"}` for `remove`; `{"cause"?}` for `keep`, the line to stop listing, else all of the move's | `{"removed", "bytes", "kept"}`; removes a file only while it and its new copy hash as recorded; `keep` stops the listing |
+| `POST /moves/{id}/old-copies/take-in` | | `{"taken", "stayed"}`: of the files in the move's old places, those the current place lacks are copied there, read back and removed from the old one; databases, their logs and project records are never taken; `409` while a move or another copy runs |
 | `POST /catalogs/{id}/leftover` | `{"path", "confirm": "<file name>"}` | `{"removed"}`; only a `.recce-part` file inside the catalog, its locations or an open move's source; else `422` |
 | `POST /storage/staging/clear?catalog=` | `{"ids"}` | `{"removed", "bytes"}`; only items the listing still holds, and never one of `kind: "pending"` |
 | `POST /storage/staging/put-aside?catalog=` | `{"id"}` | `{"put_aside"}`: ends a `pending` item's import and [keeps its files](#an-import-that-breaks-off); `409` when its project was deleted; the Studio's own token only |
@@ -139,7 +140,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422`; a name is 1 to 30 characters (`limits.PROJECT_NAME_CHARS`), on create and on rename, and an older longer name is kept as it is |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
-| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)) |
+| `POST /projects/{id}/runs/{run_id}/end` | `{"manifest": {..., "items"?}, "cameras": {...}}` | `{"ok": true}`, with `inventory` when the manifest carries `items` or the run has ended; `409` while something is missing ([transfers](#transfers-and-their-answers)). A run ended with no photograph, no `sha256` and no `items` listed is removed: `{"ok": true, "removed": true, "inventory"}`, and the same `removed` to a repeat of the call |
 | `GET /projects/{id}/events` | | Server-sent events, below |
 | `POST /projects/{id}/import` | `{"root", "rel"?}` or `{"folder": "/path"}`, and optionally `"workflow": {"id"}`, `"include_deleted": true` | `{"run_id", "found", "runs": [{"run_id", "found", "captured": {"from", "to"} or "undated": true}], "already", "deleted", "unreadable", "not_imported_files": [{"name", "reason"}], "not_imported", "unreadable_folders", "message"?}`, and with nothing to add `{"found": 0, "runs": [], "already", "deleted", "unreadable", ..}` with no `run_id` and no run made: which files are new is settled before any run is. The folder is a [place](#where-the-studio-looks) (`root`, `rel`) or a `folder` that lies inside one. The engine reads JPEG, PNG, HEIC and camera RAW from it and every folder under it, with [videos](#videos) (MP4, MOV, M4V, MKV, AVI), on its own computer (hidden and system folders and the Studio's own are passed over, links to files and folders are not followed), at most 50,000 new files (past that nothing is read; a folder of more than 200,000 photographs and videos is `422`); a file with a photograph's or a video's suffix that is not taken (TIFF, WebP and other formats the Studio does not read, a hidden file, a link) is named in `not_supported` (`[{"name", "why"}]`, at most 100) and counted in `not_supported_count`, both absent when there is none; a file that is a [damaged or missing original](#what-an-import-remembers) is written back and counted in `repaired`, absent when none; `unreadable` counts the files that are no photograph it can store, judged by their headers, and `not_imported_files` names at most 100 of them (beside new files they are also recorded on the first run); `not_imported` counts the new ones over the limit (`message` says so) and `unreadable_folders` the folders it could not open. `found` counts the files of the runs made. `already` counts those the project holds and `deleted` those a person [deleted from it](#what-an-import-remembers), which `include_deleted` brings back. It splits the photographs into runs by EXIF capture time (a gap over 30 minutes starts a run; undated ones form the last run; a RAW file with no EXIF to read is dated by the file), and ends each run. `run_id` is the first run. Each video makes a run of its own, listed in `runs` as `{"run_id", "found": 0, "video": name}`; `already` and `deleted` count videos too. `503` with `Retry-After` while another import runs; `422` for a folder outside every place, the home folder or above it, one that holds no photograph or video or cannot be read, both or neither of `root` and `folder`, or an unknown workflow; a chosen workflow is recorded in each run's header |
 | `POST /projects/{id}/import/cancel` | | `{"cancelling"}`: whether an import was running; no more video is read and no more of its frames are stored, what is stored stays; photographs of the same import still come in; the Studio's own token only |
@@ -190,7 +191,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"]}` | `{"job_id", "redo"?}`; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
-| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read |
+| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
 | `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
@@ -213,7 +214,7 @@ except `GET /health` and `POST /pair` carries `Authorization: Bearer <token>`. J
 | `GET /projects/{id}/thumbs/{run_id}/{photo_id}?size=` | | A JPEG with a long side of 192 px (the default) or 512 px; `422` for another size; phones may read |
 | `PATCH /projects/{id}/photos` | `{"photos": [{"run_id", "photo_id"}]}` or `{"select": {"run"?, "flag"?, "status"?, "q"?}}`, and `"flag": "rejected"` or null | `{"changed", "counts"}`; `422` unless exactly one of `photos` and `select` is given, for an unknown key in `select`, and past 50,000 photographs; `404` for an unknown photograph, and then nothing changes; the Studio's own token only |
 | `POST /projects/{id}/photos/delete-rejected` | `{"run"?}` | `{"deleted", "bytes", "trash": ".trash/photos/<batch>" or null}`; `404` for an unknown run; `409` while an import or a full pass runs; the Studio's own token only |
-| `DELETE /projects/{id}/runs/{run_id}` | | The whole run to the trash, answered as the row above; `409` while the run is open, or an import or a full pass runs; the Studio's own token only |
+| `DELETE /projects/{id}/runs/{run_id}` | | The Studio's own token: the whole run to the trash, answered as the row above; `409` while the run is open, or an import or a full pass runs. A run with nothing in it (no photograph, none in the trash, no record of a file that did not arrive, no import waiting for it) is removed with no trash batch, open or not. A paired phone may remove only such a run that its own pairing started; `409` with the reason otherwise |
 | `GET /projects/{id}/trash` | | `{"batches": [{"id", "at", "photos", "bytes"}]}`, newest first; the Studio's own token only |
 | `POST /projects/{id}/trash/{batch}/restore` | | `{"restored", "skipped"}`; `404` for an unknown batch; the Studio's own token only |
 | `DELETE /projects/{id}/trash/{batch}` | | `{"removed", "bytes"}`: the batch is removed for good; the Studio's own token only |
@@ -257,10 +258,25 @@ An item of `GET /advice` is `{"id", "priority", "short", "title", "do", "why", "
 for the capture's kind. `title`, `instruction`, `why` and `where` are the fields earlier readers
 know; `label`, `short` and `place` are additions, and a reader does without them.
 
+**The mode.** A gap speaks as a phone walk, a drone flight, a diver or a handheld camera
+(`src/recon/gaps/mode.py`): the workflow of the latest run, else the project's; `uw-*` is a diver,
+`drone` a drone, `camera`, `action` and `dslr` a camera, anything else a phone, and a person's own
+workflow takes the mode of the one it was copied from. A diver's ground is the bottom and a way to
+both sides a fin kick; a drone's is the ground.
+
+**Where it is** (`src/recon/gaps/geometry.py`), in the frame of `region.centre`:
+
+| Field | Holds |
+|---|---|
+| `outline` | `[[x, y, z], ..]`, at most 64 points: an edge gap's open edge as a polyline (the longest chain of its points); for a patch of surface or of sparse points, which is only a set of samples, their convex outline on the fitted plane, a closed ring without its first point repeated. Absent where the gap has no surface location (`pose_disagreement`, `photo_not_joined`, too few photographs in all) and on closed lists written before |
+| `viewpoints` | Up to two of `{"position", "look_at", "distance_m"}`, on gaps of a depth surface: 0.8 to 1.6 m from the gap before the height is set, on the side the photographs saw, past an open edge first, at the gap's height between 0.5 and 1.6 m above the floor, else at 1.4 m. A position is offered only in known air (a depth map saw through it, or a photograph was taken within 0.3 m), 0.25 m clear of the surface and with no surface in the line to the gap; otherwise the list is empty |
+
 The advice is computed at each request. A gap list is stored in the reconstruction's `gaps.json`
 with its words. A stored gap without `text.short` is worded again when it is read
 (`src/recon/gaps/reword.py`), from its kind, its evidence and its old `where` line; the file is left
-as it is, and a gap whose kind or numbers cannot be read keeps its stored text.
+as it is, and a gap whose kind or numbers cannot be read keeps its stored text. The old line names a
+photograph and no run: `place.from.run_id` is set when the list has one run, or the gap's own views
+are of one run and include that photograph, and is absent otherwise.
 
 ### contracts/event-stream
 
@@ -927,6 +943,9 @@ on record.
   (`[{"id", "kind", "created_at", "was_on"}]`) and none counts as the latest.
 - **Caches:** the staged copies of unfinished imports; everything else is made again. Uploads that
   never finished and old exports are not recorded.
+- **Deleting the catalog with its files** lists each forgotten disk's folder under `left_behind` and
+  deletes nothing in it, also where another kind is still kept there.
+- A photograph restored from the trash is checked at once: a file that is not there reads missing.
 - **A disk seen again** is one whose `<path>/<uid>` marker reads. "Bring them back" copies what the
   catalog still expects and lacks, checking each file against its recorded hash and reading the copy
   back; a different file in the way is listed and left. No move goes into that folder until its
@@ -986,6 +1005,12 @@ outside the [places](#where-the-studio-looks) is named with `--import-from`.
 - **A disk pulled while a move runs** is not made again as a folder, and the move switches only
   while each end is on the disk it started on. A cancel renames nothing back onto another disk.
 - A moved catalog's location markers are all written or none.
+- **Old places are looked at again** each time the list is asked for, and at start: a file written
+  into one after the move was over is listed as left behind (`takeable` counts those a
+  [take-in](#contracts) would move), until the old place is in use again. A start that finds new
+  ones adds one notice. "Keep" and "Leave" hide the file as it is; another written at that path
+  later is listed.
+- A closed move's lists follow the catalog through every later move of it.
 - A move's request answers `409` for a database that cannot be written.
 - **What was made in the old place since the move began** is taken across inside the same journal,
   in phase `removing`: the move is not `done` before it is. A file the new place has differently
@@ -1158,9 +1183,9 @@ node's. Another member's task is leased only to a `node` token.
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (8), and an older server refuses a
+line), then the Studios. The database records a schema number (9), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
-has beyond it: `members`, `logins`, `usage`, `extras`.
+has beyond it: `members`, `logins`, `usage`, `extras`, `scores`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -1169,14 +1194,14 @@ has beyond it: `members`, `logins`, `usage`, `extras`.
 | `GET /blobs/{sha256}` | | raw bytes, by the rule of `HEAD`; the owner's Studio also reads the blobs of a member who [allows it](#members-and-isolation) |
 | `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
 | `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
-| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
+| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}`; `machine.drops_members_files` says the agent [deletes members' files](#members-files-on-nodes) | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again); `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a lease not held (a cancelled task among them), before anything about its blobs; `400` for an output the node neither sent while it held the task nor was given as its input; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job, or for an [extra](#extras) the stage alone; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
-| `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts |
+| `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
 | `DELETE /nodes/{node_id}` | | `{"node", "unpaired": true}`; `409` for the caller's own pairing; the owner's Studio only |
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; the share is the caller's member's; `400` for a bundle the member holds no grant on; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
@@ -1311,6 +1336,7 @@ in them. The emptied task rows keep their job ids.
 |---|---|---|---|
 | `GET /usage` | any Studio | `from`, `to` (a date or a date and time, UTC unless it says; rows that started in [`from`, `to`)), `by`: one or more of `member`, `month`, `stage`, `node`, comma-separated (default `member`) | `{"from", "to", "by", "totals", "rows"}`; a row is `{"member_id", "member", "month"?, "stage"?, "node"?}` with `attempts`, `jobs`, `wall_s`, `input_bytes`, `output_bytes`, `peak_bytes` and `outcomes`, `totals` the same without the names. Rows are always per member. The owner's Studio gets everyone's, a member its own only, in the same shape |
 | `GET`, `PUT /settings/queue` | owner's Studio | `{"window_hours": 1 to 720, "owner_hours": {"from": "HH:MM", "to": "HH:MM"} or null}` | The settings; 24 hours and none by default; `422` for hours that start and end at once |
+| `GET`, `PUT /settings/scores` | owner's Studio | `{"on": true or false}` | Whether tasks are placed [by the nodes' speed](#which-node-runs-a-task); on by default, and off whatever is stored when the server is started with `--no-scores` |
 
 **The queue** (RFC-0021 section 3). Which tasks a node can be given is decided first: the stage at
 the server's version, a backend, the job's targets, the node's memory and
@@ -1439,6 +1465,27 @@ within 180 s, offers the stage at the server's version with one of its backends,
 job targets the stage, has the memory, and has not refused the task since it registered. Being busy
 does not rule it out. A death counts toward the three attempts, so a task whose third attempt ends
 in one fails its job.
+
+#### Which node runs a task
+
+ADR-0008. Of the nodes the rules above allow, a node that asks is given the oldest task of the
+member whose turn it is, unless another node would finish that task clearly sooner; then the asker
+gets the next task it is the right node for, or `204`.
+
+| Part | Rule |
+|---|---|
+| Rate | Per machine (`machine.host`, else the node's name) and stage: the median over its last 8 `done` rows of `usage`, after a fixed overhead per stage; per photograph, and for `sfm/colmap` per photograph times the long side squared. Without a row of its own, the other machines' rates scaled by cores and CUDA; without any row for the stage, no comparison |
+| Finish | When the node is free (now; for a busy one, what is left of its predicted run; unpredicted, or more than 30 s past it, when its lease ends) plus its predicted run |
+| Clearly sooner | Earlier by more than 15% and more than 60 s |
+| Waited for | A node that is not paused, takes the task by every rule for an asker, and either holds a live lease or asked within 10 s; free within what is left of the hold |
+| Hold | 30 s at most from the first time any node was told to leave the task (`tasks.held_since`), cleared at the lease |
+| Marked down | Within the last hour the machine had a node fault and no `done` since: `lapsed`, `memory`, or `failed` with `FileNotFoundError`, `ModuleNotFoundError`, `ImportError`, `MemoryError` or a full disk. Predicted times are multiplied by 2, falling to 1 over the hour |
+| Memory | While a task waits that only the asker can run, a smaller one is left to a node free within the hold |
+
+`assigned_because` of a stage in `GET /jobs/{job_id}` is what the latest attempt recorded:
+`fastest free node for this step`, `only node that can run it`, `held 18 s for x3`,
+`x3 did not take it within 30 s`, `first to ask: no history yet`, `first to ask: scoring is off`,
+or `free now; no other node would finish it clearly sooner`.
 
 #### A stage runs in a child process
 
@@ -1699,6 +1746,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
 | [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; built |
 | [ADR-0007](ADR-0007-forgetting-a-location.md) | A location whose disk is gone for good is forgotten, not moved | Accepted; built |
+| [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -1728,6 +1776,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-25.** The server API after the release review: limits per member and a disk reserve,
   extras and `blocked`, tokens from before roles given one at start, `tls --enable` ends every
   login, checks on the loopback routes and on pairing, schema 8.
+- **2026-12-25.** Tasks are placed by the nodes' measured speed (ADR-0008): `assigned_because`,
+  `speed` and `marked_down`, `/settings/scores`, `--no-scores`, the `scores` feature, schema 9.
 - **2026-12-25.** A catalog's originals, results and caches may each lie in another folder: the
   layout, `catalog.json`, the marker and the `503` for a disk that is not connected (ADR-0006).
 - **2026-12-25.** The engine API gains a phone's results page: `GET /projects/{id}/phone` and
@@ -1778,3 +1828,6 @@ ADR (no RFC) once the first build confirms it:
   `thorough` feature search (`sfm/colmap` 9, `datasheet/full` 16).
 - **2026-12-25.** The gap list and the advice speak to the person capturing: `text.label`,
   `text.short`, `place` on a gap and `short` on an advice item.
+- **2026-12-25.** A gap carries `outline` and `viewpoints` and speaks as its capture's mode; a
+  paired phone may remove its own empty run, and a run ended empty is removed; a pass at the
+  device's poses says when it is out of date.

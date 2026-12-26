@@ -56,6 +56,7 @@ def test_two_lapses_are_said_while_it_waits_and_runs(server, clock):
         "state": "running",
         "attempts": 3,
         "reason": want,
+        "assigned_because": "only node that can run it",
     }
 
 

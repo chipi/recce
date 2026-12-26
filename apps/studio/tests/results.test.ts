@@ -73,3 +73,15 @@ test("the pass's sentence for a photograph it left out reaches the list", () => 
   const got = results(preview, { ...pass, unplaced: [{ run_id: 'r', photo_id: 'a', name: 'a', said: 'Too dark' }] }, null, 0);
   assert.equal(got.unplaced[0].said, 'Too dark');
 });
+
+test("a pass that matched nothing leaves the preview's numbers, and says when it is out of date", () => {
+  const { placed: _placed, ...rest } = pass;
+  const lidar: PassPhotographs = { ...rest, runs: [{ run_id: 'run-a', sent: 155 }], unplaced: [] };
+  const current = results(preview, lidar, null, 0);
+  assert.equal(current.source, 'preview');
+  assert.equal(current.placed, 115);
+  assert.equal(current.note, '');
+  const stale = results(preview, { ...lidar, added: 12 }, null, 0);
+  assert.equal(stale.pass, 'stale');
+  assert.match(stale.note, /out of date: 12 photographs added since/);
+});
