@@ -1,0 +1,4496 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Recce, an open-source photogrammetry reconstruction engine; concept package, reference docs and working notes.">
+      
+      
+      
+        <link rel="canonical" href="https://chipi.github.io/recce/rfc/RFC-0023-studio-desktop-app/">
+      
+      
+        <link rel="prev" href="../RFC-0022-integrity-and-hostile-payloads/">
+      
+      
+        <link rel="next" href="../../live-lidar/concept/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RFC-0023 The Studio as a desktop app - Recce</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rfc-0023-the-studio-as-a-desktop-app" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Recce" class="md-header__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Recce
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RFC-0023 The Studio as a desktop app
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Recce" class="md-nav__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Recce
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../photogrammetry/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry (Recce)
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Photogrammetry (Recce)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-00-introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-00 Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-02-project-concept/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-02 Project Concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-03-data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-03 Data Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-04-technical-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-04 Technical Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-05-design-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-05 Design System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-brief/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brief
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-architecture-sketch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture sketch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-use-cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../prd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Product
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/RC-PA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-PA Product reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../uxs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UX
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    UX
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/RC-IA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical reference and decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Technical reference and decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/RC-TA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-TA Technical architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0001-preview-poses-from-the-device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 Preview poses from the device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0002-confirm-per-photograph-by-triangulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 Confirm each photograph by triangulation at its device pose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0003-confirmation-limit-is-an-angle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 The confirmation limit is an angle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0004-catalogs-and-storage-locations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Catalogs and storage locations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0005-where-an-import-may-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Where an import may read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Where a catalog's parts live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0007-forgetting-a-location/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Forgetting a location
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Which node runs a task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0009-the-server-serves-its-shares/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 Share links and what is kept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 What photographs do not determine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFCs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RFCs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0001-preview-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0001 The preview's budget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0002-coverage-rule-thresholds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0002 The coverage rule's thresholds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0003-partitioning-large-registrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0003 Partitioning large registrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0004-rented-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0004 Rented agents: provider and access rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0005-when-renting-pays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0005 When renting pays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0006-when-an-original-travels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0006 When an original must travel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0007-one-project-on-two-computers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0007 One project on two computers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0008-texturing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0008 Texturing quality
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0009-refraction-and-housing-ports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0009 Refraction through housing ports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0010-the-develop-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0010 The develop module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0011-point-level-of-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0011 The point level-of-detail format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0012-next-best-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0012 Capture advice: next-best view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0013-recipe-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0013 Recipe selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0014-benchmark-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0014 The benchmark set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0015-dense-path-on-macs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0015 A dense path on Macs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0016-sharing-with-live-lidar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0016 Sharing with live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0017-photo-identity-in-outgoing-documents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0017 Photo identity in outgoing documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0018-structured-model-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0018 The structured model's format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0019-robot-link/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0019 The robot link
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0020-render-agents-anywhere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0020 Render agents anywhere
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0021-shared-render-capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0021 Shared render capacity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0022-integrity-and-hostile-payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0022 Integrity and hostile payloads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-26)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-approach-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed approach (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed approach (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#process-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#one-set-of-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One set of data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trust-and-sign-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trust and sign-in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The window
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#macos-permissions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        macOS permissions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-menu-bar-and-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The menu bar and notices
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-server-and-node-on-this-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The server and node on this machine
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Packaging
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#signing-and-notarisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing and notarisation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#windows-first-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows, first pass
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-packager" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The packager
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-service-needs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the service needs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#links" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Links
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../live-lidar/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live lidar scouting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../live-lidar/concept/LL-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LL-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/step0-closeout-2026-11-27/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 close-out report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/RC-audit-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC audit, 2026-12-23
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/run-a-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a server on its own machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hardware-and-parallelism/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware and parallelism
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gpu-rental-p7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU rental for RC-P7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/robotics-lab-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robotics-lab contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gap-list-interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gap list as an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/capture-set-amendments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture-set amendments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/photogrammetry-primer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry primer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tools-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/product-feature-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product feature analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/public-datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Public datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LICENSING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../wip/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9" id="__nav_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Working notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/step0-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 status and findings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-benchmark-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater benchmark spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-matching-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, matching, lenses and scale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-overnight-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, an end-to-end result (overnight)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-products-and-nodes-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, products and render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-landscape-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-metashape-underwater-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, Metashape and underwater
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-fable-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of the concept-phase start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/verification-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification of open facts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/build-plan-e2e-2026-12-22/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build plan: end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/visual-ideas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visual ideas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-flows-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater flows: dive to print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-cameras-scale-print-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: cameras, scale, print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-items-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-workflows-develop-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: workflows and develop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-catalogs-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: catalogs and storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-learned-matcher-2026-12-25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-ux-inspiration-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, UX inspiration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-drone-phone-datasets-2026-11-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, drone and phone datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-26)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Constraints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-approach-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed approach (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed approach (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#process-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#one-set-of-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One set of data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trust-and-sign-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trust and sign-in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The window
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#macos-permissions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        macOS permissions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-menu-bar-and-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The menu bar and notices
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-server-and-node-on-this-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The server and node on this machine
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Packaging
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#signing-and-notarisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing and notarisation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Updates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#windows-first-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows, first pass
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-packager" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The packager
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-service-needs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the service needs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#links" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Links
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="rfc-0023-the-studio-as-a-desktop-app">RFC-0023: The Studio as a desktop app<a class="headerlink" href="#rfc-0023-the-studio-as-a-desktop-app" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Status · Draft v0.2 · 2026-12-26
+TA anchor · <a href="../../adr/RC-TA/#components">RC-TA §components/studio-engine</a> · §components/studio-ui · §contracts/engine-api
+Related · <a href="../../adr/ADR-0004-catalogs-and-storage-locations/">ADR-0004</a> · <a href="../../adr/ADR-0005-where-an-import-may-read/">ADR-0005</a> · <a href="../../LICENSING/">LICENSING</a>
+Closes into · ADR (pending)
+Why this is an RFC · The owner has decided that the Studio ships as a desktop app, an Electron shell that carries the service with its own Python (2026-12-25). How the shell starts, trusts, packages, signs and updates that service has several workable shapes, and they set what a person installs, what the system asks them, and which data two programs on one machine share.</p>
+</blockquote>
+<h2 id="the-question">The question<a class="headerlink" href="#the-question" title="Permanent link">&para;</a></h2>
+<p>How does the Studio become an app installed by a double-click, without becoming a second Studio
+beside <code>recon studio</code>, and without the window weakening what the service already guards?</p>
+<h2 id="what-exists-2026-12-26">What exists (2026-12-26)<a class="headerlink" href="#what-exists-2026-12-26" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The service (<code>recon studio</code>) serves the built web UI and the API over plain HTTP on loopback,
+  and over TLS with a pinned key on other addresses when <code>--host</code> names one.</li>
+<li>One Studio holds a home at a time, by a lock in it. The Studio's token is kept in the home.</li>
+<li>The render agent build (<code>make dist</code>) already packages a standalone CPython
+  (python-build-standalone) and every wheel per platform.</li>
+<li>The app is in <code>apps/desktop/</code>: a shell that runs from a checkout, and a script that builds
+  <code>Recce Studio.app</code> with its own Python. The build is signed ad hoc and runs on the Mac that
+  built it. No Developer ID certificate exists yet, so signing, notarisation and updates have not
+  run.</li>
+</ul>
+<h2 id="decisions">Decisions<a class="headerlink" href="#decisions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Date</th>
+<th>Decision (the owner)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-12-26</td>
+<td>The first build serves Apple silicon Macs on macOS 15 or newer. Windows is a later unsigned try. Intel Macs and macOS 14 are not served</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>A Studio already running on the computer: the app refuses to start and says so, naming what runs and how to stop it. It does not attach</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>Phones are off until switched on. The switch restarts the service on the network with TLS</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>Quitting while local work runs asks, naming it: "Keep running in the menu bar" or "Stop and quit"</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>The packager is <code>@electron/packager</code>, with signing and packaging scripts of our own</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>Updates use Electron's <code>autoUpdater</code>, inert until a feed URL is configured</td>
+</tr>
+<tr>
+<td>2026-12-26</td>
+<td>The desktop app's tests are part of <code>make ui</code> and of CI's first job</td>
+</tr>
+</tbody>
+</table>
+<h2 id="constraints">Constraints<a class="headerlink" href="#constraints" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Copyleft tools stay external programs, installed by the user
+  (<a href="../../LICENSING/">LICENSING</a>).</li>
+<li>The dependencies approved are Electron and <code>@electron/packager</code>.</li>
+<li>An import reads only from named places
+  (<a href="../../adr/ADR-0005-where-an-import-may-read/">ADR-0005</a>).</li>
+<li>A node downloads nothing from outside its Studio (the owner, 2026-12-24).</li>
+</ul>
+<h2 id="proposed-approach-proposed">Proposed approach <em>(proposed)</em><a class="headerlink" href="#proposed-approach-proposed" title="Permanent link">&para;</a></h2>
+<h3 id="process-model">Process model<a class="headerlink" href="#process-model" title="Permanent link">&para;</a></h3>
+<p>The Electron main process is the only supervisor.</p>
+<ol>
+<li>It takes a single-instance lock. A second start shows the first one's window.</li>
+<li>It chooses a port: the one used last if free, else any free one. The port is part of the page's
+   origin, so a new one at each start loses what the page stores, and it is part of the address a
+   paired phone keeps.</li>
+<li>It starts the service as a child, with no token on the command line.</li>
+<li>It waits, at most 60 s, for the child's own line saying it listens on that port and then for
+   <code>GET /api/v1/health</code>. Health alone proves nothing, since any program that holds the port
+   answers it.</li>
+<li>If the child does not come up, a window shows the reason and the service's last lines, with the
+   token removed.</li>
+<li>A child that ends by itself is started again, at most three times in five minutes.</li>
+<li>On quit it sends SIGTERM and waits at most 30 s, then kills. The service gives open requests
+   3 s and a running import 10 s for each listener it serves.</li>
+</ol>
+<p>A child whose parent dies must not live on. The shell starts Python through a small launcher
+(<code>apps/desktop/python/supervised.py</code>) that reads the pipe from its parent: the kernel closes the
+pipe however the parent dies, and the launcher then stops the service as SIGTERM does, and ends it
+outright after 20 s. It does not reach programs the service started in process groups of their
+own, such as a stage container.</p>
+<p><strong>Running work at quit.</strong> Before it quits, the app asks the service what runs and, when something
+does, names it and offers "Keep running in the menu bar" (the default; the windows are hidden) and
+"Stop and quit". An answer that does not come is asked about too.</p>
+<table>
+<thead>
+<tr>
+<th>Work</th>
+<th>Read from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A move between disks, in any catalog</td>
+<td><code>GET /api/v1/catalogs</code>, a move with <code>running</code></td>
+</tr>
+<tr>
+<td>An import, and an upload being taken in</td>
+<td><code>GET /api/v1/projects/{id}</code>, a run with <code>import</code> and no <code>ended_at</code></td>
+</tr>
+<tr>
+<td>A full pass still being sent to its server</td>
+<td><code>GET /api/v1/projects/{id}/jobs</code>, <code>queued</code> or <code>running</code> without <code>on_server</code></td>
+</tr>
+</tbody>
+</table>
+<p>A full pass its server holds is not cut: the Studio only follows it, and follows it again at the
+next start. The service runs no full pass itself; a server or node installed on the same computer
+is its own service and outlives the app. What no route tells today, and so is not asked about, is
+listed under <a href="#what-the-service-needs">what the service needs</a>. Keeping the computer from sleeping
+while work runs is not built.</p>
+<p><strong>Closing the window</strong> leaves the app and the service running, with its mark in the menu bar, so
+phones keep sending and a finished pass is still told. Quit is in that menu and in the app menu.</p>
+<h3 id="one-set-of-data">One set of data<a class="headerlink" href="#one-set-of-data" title="Permanent link">&para;</a></h3>
+<p>The app uses the same home as <code>recon studio</code> (<code>$RECCE_STUDIO_HOME</code>, else
+<code>~/.local/share/recce/studio</code>) and therefore the same catalogs, pairings, certificate, workflows,
+linked servers and token. It never copies or forks them. What the app's person chooses (phones, the
+update feed) is in <code>desktop.json</code> in that home; the port and the window are in Electron's user-data
+folder.</p>
+<p>When a <code>recon studio</code> already holds the home, the app does not start a Studio and does not attach:
+its error window says that a Studio is already running, names its process and port as the home's
+lock tells them, and says how to stop it.</p>
+<p>An app and a checkout can be different versions. Whether every catalog change is refused cleanly
+by an older Studio is not checked, and is part of the closing evidence.</p>
+<h3 id="trust-and-sign-in">Trust and sign-in<a class="headerlink" href="#trust-and-sign-in" title="Permanent link">&para;</a></h3>
+<p>The window loads <code>http://127.0.0.1:&lt;port&gt;</code>. Loopback traffic does not leave the machine, and the
+service serves it this way already. Phones reach the same process over TLS on the LAN addresses,
+with the same pin, when the person turns "Use the iPhone app with this Studio" on; the app then
+starts the child with <code>--host 0.0.0.0</code>, and the window stays on loopback. It is off until switched
+on.</p>
+<p>The page reaches the switch through the preload: <code>window.recceDesktop.phones()</code> reads it and
+<code>phones(true)</code> or <code>phones(false)</code> sets it, each answering <code>{on, listening, problem}</code>. A change
+restarts the service. It is refused, with the reason, while work runs. When the network cannot be
+served, the setting stays as it was; at a start without a network the Studio comes up on loopback
+and keeps the choice. The Studio's pages do not call the switch yet.</p>
+<p>The window is signed in without the token entering the page:</p>
+<ul>
+<li>The main process reads the token from the home (<code>token</code>, mode 0600) once the service is up.</li>
+<li>The preload stores a fixed placeholder where the page keeps its token.</li>
+<li>The main process replaces <code>Bearer &lt;placeholder&gt;</code> with the real token on requests to the
+  Studio's own origin under <code>/api/</code>, in a session only the Studio's windows use. A request without
+  the placeholder is left as it is.</li>
+</ul>
+<p>The token is never in an address, on a command line or in the page's storage. A script injected
+into the page can still call the API while the window is open, as it can in a browser; it cannot
+carry the token away. This works with the UI and the service unchanged. The UI's "Sign out" means
+nothing in the app and is hidden there.</p>
+<h3 id="the-window">The window<a class="headerlink" href="#the-window" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Renderer</td>
+<td><code>sandbox</code>, <code>contextIsolation</code>, no <code>nodeIntegration</code>, no <code>webview</code></td>
+</tr>
+<tr>
+<td>Preload</td>
+<td>Four calls: choose a folder, show a notification, reveal a path in Finder, read or set the phone switch; each checked in the main process for the sender's origin</td>
+</tr>
+<tr>
+<td>Navigation</td>
+<td>Locked to the Studio's origin; <code>http</code> and <code>https</code> links open in the system browser; every other scheme is refused</td>
+</tr>
+<tr>
+<td>New windows</td>
+<td>The Studio's own pages and the blank window it fills afterwards; others as for navigation</td>
+</tr>
+<tr>
+<td>Permissions</td>
+<td>Writing the clipboard and full screen, for the Studio's origin; all else refused</td>
+</tr>
+<tr>
+<td>CSP</td>
+<td>Added by the shell to the Studio's pages: own origin only, the page's two inline scripts by hash, WebAssembly and blob workers for the splat viewer, no <code>eval</code></td>
+</tr>
+<tr>
+<td>Unload</td>
+<td>A page that asks to stay (an upload is running) raises a question instead of silently blocking</td>
+</tr>
+</tbody>
+</table>
+<p>The CSP belongs in the service, which also serves browsers. Until it is there the shell adds it.</p>
+<p><strong>The folder picker</strong> returns any folder. ADR-0005 limits an import to named places, so a picked
+folder outside them is refused. The picker is a shortcut within the places; adding a place from the
+app is an <a href="#open-questions">open question</a>.</p>
+<h3 id="macos-permissions">macOS permissions<a class="headerlink" href="#macos-permissions" title="Permanent link">&para;</a></h3>
+<p>A child the app starts counts as the app's own for the system's privacy questions, so the prompts
+carry the app's name. The bundle's <code>Info.plist</code> states why:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NSDesktopFolderUsageDescription</code></td>
+<td>Importing from Desktop</td>
+</tr>
+<tr>
+<td><code>NSDocumentsFolderUsageDescription</code></td>
+<td>Importing from or keeping a catalog in Documents</td>
+</tr>
+<tr>
+<td><code>NSDownloadsFolderUsageDescription</code></td>
+<td>Importing from Downloads</td>
+</tr>
+<tr>
+<td><code>NSRemovableVolumesUsageDescription</code></td>
+<td>Cards and external disks</td>
+</tr>
+<tr>
+<td><code>NSNetworkVolumesUsageDescription</code></td>
+<td>Network mounts</td>
+</tr>
+<tr>
+<td><code>NSLocalNetworkUsageDescription</code></td>
+<td>Reaching a server or node on the LAN</td>
+</tr>
+</tbody>
+</table>
+<p>The Studio's one-step permissions question (<code>POST /import/permissions</code>) stays the place where the
+person is asked. A server or node installed as a <code>launchd</code> service is not the app's child: it asks,
+if at all, in its own name. Attribution, the local-network prompt and the firewall's question for
+incoming connections can be checked only on a signed build on real hardware.</p>
+<h3 id="the-menu-bar-and-notices">The menu bar and notices<a class="headerlink" href="#the-menu-bar-and-notices" title="Permanent link">&para;</a></h3>
+<p>The Studio has no route that lists running passes, so the shell asks for the projects and then for
+each project's jobs, every 10 s. The menu bar shows the percentage of one pass or the number of
+several. A pass seen running and then done or failed raises a system notification that opens the
+project's jobs. A cancelled one raises none. The cost grows with the number of projects;
+<code>GET /api/v1/activity</code> replaces the loop.</p>
+<h3 id="the-server-and-node-on-this-machine">The server and node on this machine<a class="headerlink" href="#the-server-and-node-on-this-machine" title="Permanent link">&para;</a></h3>
+<p><code>recon server install</code> and <code>recon agent install</code> write services that run the Python that
+installed them. A path inside an app bundle breaks when the app moves or updates, and an app opened
+from Downloads runs from a temporary read-only path. The app therefore copies its bundled Python
+and packages to <code>~/.local/share/recce-server</code> and <code>recce-agent</code>, where the install scripts put
+them, and runs the install commands from there, after asking. An app update offers to update these
+copies.</p>
+<h3 id="packaging">Packaging<a class="headerlink" href="#packaging" title="Permanent link">&para;</a></h3>
+<p><code>apps/desktop/scripts/package.mjs</code> builds <code>Recce Studio.app</code> (<code>net.recce.studio</code>) into
+<code>dist/desktop/</code> with <code>@electron/packager</code>. The engine is made the way <code>make dist</code> makes a node's:
+<code>scripts/dist_platforms.py</code> fetches the Python and the wheels and checks them against the release's
+sums and <code>uv.lock</code>, and they are installed into that Python inside <code>Resources/engine</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Source</th>
+<th>Installed size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Electron 45.8.2 (arm64)</td>
+<td>The npm package's download</td>
+<td>about 0.25 GB</td>
+</tr>
+<tr>
+<td>CPython 3.12, the wheels <code>uv.lock</code> names, the <code>recon</code> wheel</td>
+<td>python-build-standalone and PyPI</td>
+<td>about 0.8 GB</td>
+</tr>
+<tr>
+<td>The built UI</td>
+<td><code>apps/studio/build</code></td>
+<td>under 0.01 GB</td>
+</tr>
+<tr>
+<td><strong>Total</strong> (measured 2026-12-26)</td>
+<td></td>
+<td><strong>about 1.0 GB</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The download is estimated at about 0.33 GB; no disk image or archive has been measured. Open3D,
+SciPy, OpenCV and pycolmap are the largest packages; Open3D's viewer requirements (plotly, dash,
+IPython) come with it.</p>
+<ul>
+<li><code>resolveRuntime</code> in the shell is the one place that names the interpreter: <code>Resources/engine</code> in
+  the packaged app, the repository's <code>.venv</code> otherwise.</li>
+<li><code>.pyc</code> files are compiled at packaging and the child runs without writing more: a file written
+  into a signed bundle breaks its signature. The packaged interpreter also runs isolated (<code>-I</code>),
+  so a Python package of the person's own is never imported.</li>
+<li><strong>macOS 15 or later, Apple silicon only.</strong> <code>LSMinimumSystemVersion</code> is 15.0, and packaging fails
+  on a wheel that needs a newer macOS. The locked OpenCV wheel requires macOS 15; Open3D, pycolmap
+  and rawpy have no wheel for Intel Macs.</li>
+<li><strong>External tools are not bundled.</strong> OpenMVS, OpenSplat, darktable and PyMeshLab stay the user's
+  own installs, run as separate processes. An app opened from the Finder has a short <code>PATH</code>;
+  whether it finds tools installed by Homebrew is not checked.</li>
+<li><strong>This is the first time the project distributes binaries.</strong> The wheels carry libraries of their
+  own (FFmpeg in OpenCV, libheif and libde265 in pi-heif, LibRaw in rawpy, and what pycolmap links
+  statically). Their licence texts ship with the app, and their terms are audited before the first
+  release. That audit is not done.</li>
+<li><strong>The node kit is not in the bundle.</strong> The install builds the Studio serves to other machines
+  are several times the app's size across platforms. Fetching them on request is not built.</li>
+</ul>
+<h3 id="signing-and-notarisation">Signing and notarisation<a class="headerlink" href="#signing-and-notarisation" title="Permanent link">&para;</a></h3>
+<p>The owner supplies:</p>
+<ul>
+<li>membership of the Apple Developer Program;</li>
+<li>a "Developer ID Application" certificate with its private key in the build Mac's keychain;</li>
+<li>an App Store Connect API key (the <code>.p8</code> file, key ID, issuer ID).</li>
+</ul>
+<p><code>apps/desktop/scripts/sign.mjs</code> reads <code>RECCE_SIGN_IDENTITY</code>, <code>RECCE_NOTARY_KEY</code>,
+<code>RECCE_NOTARY_KEY_ID</code> and <code>RECCE_NOTARY_ISSUER</code>, and signs nothing when one is absent. It:</p>
+<ol>
+<li>signs every Mach-O file inside out with <code>@electron/osx-sign</code>, with the hardened runtime and a
+   secure timestamp;</li>
+<li>gives Electron's processes <code>com.apple.security.cs.allow-jit</code>, and Python no entitlement unless
+   a test shows one is needed;</li>
+<li>notarises and staples with <code>@electron/notarize</code>, checks with <code>codesign --verify --deep --strict</code>
+   and <code>spctl --assess</code>, and writes the zip an update feed points at.</li>
+</ol>
+<p>No credential is in the repository. None of this has run: there is no certificate yet. The disk
+image for the first download is not built.</p>
+<h3 id="updates">Updates<a class="headerlink" href="#updates" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Way</th>
+<th>Dependency cost</th>
+<th>Gives</th>
+<th>Lacks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Electron's <code>autoUpdater</code> with a static JSON feed beside the releases</td>
+<td>None</td>
+<td>Download and install in place on a signed macOS app</td>
+<td>On Windows it needs an installer format of its own, made by a further tool</td>
+</tr>
+<tr>
+<td><code>electron-updater</code></td>
+<td>One package and, in practice, <code>electron-builder</code></td>
+<td>Both systems, differential downloads</td>
+<td>Two dependencies</td>
+</tr>
+<tr>
+<td>A check that only says a newer version exists and opens its page</td>
+<td>None</td>
+<td>Works everywhere, unsigned too</td>
+<td>The person installs by hand</td>
+</tr>
+</tbody>
+</table>
+<p>The packaged app uses the built-in <code>autoUpdater</code> when <code>updateFeed</code> in <code>desktop.json</code> is an <code>https</code>
+address, and does nothing otherwise. A downloaded update is applied when the app next quits and
+starts, so the question about running work guards it too. The feed needs:</p>
+<ul>
+<li>a JSON file at a fixed <code>https</code> address, in Squirrel.Mac's static form:</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"currentRelease"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.2.0"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"releases"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.2.0"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"updateTo"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.2.0"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.2.0"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="s2">"What changed, and whether an older version still reads the data"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"pub_date"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-01-01T00:00:00Z"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://.../Recce-Studio-1.2.0-arm64.zip"</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div>
+<ul>
+<li>the zip <code>sign.mjs</code> writes, signed by the same Developer ID as the app it replaces: an unsigned
+  app cannot update itself;</li>
+<li>a version in <code>apps/desktop/package.json</code> that rises with each release (it is <code>0.0.0</code> today);</li>
+<li>a release build that sets the address, since no person types it. That is not built.</li>
+</ul>
+<p>The previous release stays downloadable. Going back to it is safe only if the older version still
+reads the home and the catalogs.</p>
+<h3 id="windows-first-pass">Windows, first pass<a class="headerlink" href="#windows-first-pass" title="Permanent link">&para;</a></h3>
+<p>Known from the code and <code>uv.lock</code>; nothing has run on Windows.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wheels</td>
+<td>Every compiled dependency has a Windows x64 wheel. Open3D, pycolmap, lib3mf and pi-heif have none for Windows on ARM: x64 only</td>
+</tr>
+<tr>
+<td>Start of the Studio</td>
+<td>Fails: <code>recon/project/moves.py</code> imports <code>fcntl</code>, which Windows lacks, and the service imports it</td>
+</tr>
+<tr>
+<td>Python</td>
+<td>python-build-standalone has Windows builds; <code>scripts/dist_platforms.py</code> names none, and the layout differs (<code>python.exe</code> at the root)</td>
+</tr>
+<tr>
+<td>Stopping</td>
+<td>No SIGTERM: the shell closes the launcher's pipe instead</td>
+</tr>
+<tr>
+<td>Child processes</td>
+<td>A stage's process tree is not killed as a group</td>
+</tr>
+<tr>
+<td>Server and node</td>
+<td>No service file: <code>recon agent install</code> and <code>recon server install</code> refuse</td>
+</tr>
+<tr>
+<td>Paths</td>
+<td><code>~/.local/share/...</code> and <code>~/.config/recce</code> work but are not the system's custom; keeping them keeps one set of data</td>
+</tr>
+<tr>
+<td>Stages</td>
+<td>OpenMVS runs only in Docker; its Windows use is untried</td>
+</tr>
+<tr>
+<td>Signing</td>
+<td>An unsigned installer meets SmartScreen; a code-signing certificate is a separate purchase</td>
+</tr>
+</tbody>
+</table>
+<p>The first pass is: the Studio starts, imports, previews and links to a server on another machine.
+Server and node on Windows come after.</p>
+<h3 id="the-packager">The packager<a class="headerlink" href="#the-packager" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Cost</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@electron/packager</code> with scripts of our own</td>
+<td>One dependency, which brings <code>@electron/osx-sign</code> and <code>@electron/notarize</code></td>
+<td>The scripts place and sign the Python tree explicitly</td>
+</tr>
+<tr>
+<td><code>electron-builder</code></td>
+<td>A large dependency tree</td>
+<td>Signing, notarising, installers for both systems and updates, configured rather than written</td>
+</tr>
+<tr>
+<td>Electron Forge</td>
+<td>The most packages</td>
+<td>A project layout and plugins around the packager</td>
+</tr>
+</tbody>
+</table>
+<p>The owner approved <code>@electron/packager</code> (2026-12-26). The unusual part of this app is a signed
+Python tree, which each option leaves to configuration or a script, so the smallest tool that
+exposes the steps serves best.</p>
+<h3 id="what-the-service-needs">What the service needs<a class="headerlink" href="#what-the-service-needs" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/activity</code> (the Studio's own token): running passes, imports, uploads, moves, archive imports, exports and checks, in every catalog</td>
+<td>One request for the menu bar and the quit question, which today miss: files a phone is still sending; an import in a catalog that is not open; an archive being imported, an export and a check of stored files</td>
+</tr>
+<tr>
+<td>The CSP on the pages the service serves</td>
+<td>It protects browsers too</td>
+</tr>
+<tr>
+<td><code>moves.py</code> without a top-level <code>fcntl</code></td>
+<td>The Studio starts on Windows</td>
+</tr>
+<tr>
+<td>The UI: a "signed in by the app" state with no "Sign out", calls to the preload, and the phone switch</td>
+<td>The placeholder is a stopgap for the first; the rest has no page yet</td>
+</tr>
+</tbody>
+</table>
+<h2 id="alternatives-considered">Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Attaching to a <code>recon studio</code> that holds the home.</strong> The window would show a version other
+  than the app's, over a service the app does not stop. The owner chose refusal (2026-12-26).</li>
+<li><strong>The Studio stays a browser tab, with a launcher that opens it.</strong> Rejected by the owner's
+  decision: no permissions in the app's name, no menu-bar mark, no updates.</li>
+<li><strong>A native shell (SwiftUI with a web view).</strong> Smaller, and a second shell to write for Windows.
+  The owner approved Electron.</li>
+<li><strong>The window over the service's own TLS with its pin.</strong> The shell can verify the pin, but the
+  service serves TLS only on non-loopback addresses, so this needs a service change and guards
+  nothing on loopback.</li>
+<li><strong>A new token for each run, passed by environment variable.</strong> It signs out every browser and
+  <code>recon studio</code> user of the home at each start.</li>
+<li><strong>The token on the command line (<code>--token</code>).</strong> Every user of the machine can read it in the
+  process list.</li>
+<li><strong>The token in the page's storage.</strong> What the page can read, a script injected into it can take
+  away.</li>
+<li><strong>A login link (<code>--login-links</code>).</strong> It adds a route that needs no token, and ends with the token
+  in the page's storage.</li>
+<li><strong>The app keeps a home of its own.</strong> Two Studios with two catalog lists on one machine.</li>
+<li><strong>A frozen Python (PyInstaller).</strong> A second packaging of what <code>make dist</code> already packages, and
+  a new dependency.</li>
+</ul>
+<h2 id="trade-offs">Trade-offs<a class="headerlink" href="#trade-offs" title="Permanent link">&para;</a></h2>
+<ul>
+<li>About 1.0 GB installed, most of it the reconstruction libraries.</li>
+<li>The shell adds headers and a placeholder that the service and UI do not know about.</li>
+<li>A person who runs <code>recon studio</code> stops it before the app starts.</li>
+<li>Any script in the Studio's page can turn the phone switch, as it can call the API.</li>
+</ul>
+<h2 id="open-questions">Open questions<a class="headerlink" href="#open-questions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A port for phones</td>
+<td>8710 when free, then remembered; say so when it is taken. Today it is the port the window uses</td>
+</tr>
+<tr>
+<td>Folders outside the places</td>
+<td>A route that adds a place, with the Studio's own token, from the native picker only; a new ADR over ADR-0005</td>
+</tr>
+<tr>
+<td>Server and node on this machine</td>
+<td>Copy the bundled Python out, then run the install commands, after asking</td>
+</tr>
+<tr>
+<td>The node kit</td>
+<td>Fetched on request, not bundled</td>
+</tr>
+<tr>
+<td>Where the update feed and archives live</td>
+<td>The repository's GitHub releases</td>
+</tr>
+<tr>
+<td>Switching off what a packaged Electron app allows by default (<code>--inspect</code>, running as Node)</td>
+<td>Electron's fuses, before the first release: another program could otherwise use the app's permissions. <code>@electron/fuses</code> is a further dependency</td>
+</tr>
+</tbody>
+</table>
+<h2 id="closing-evidence">Closing evidence<a class="headerlink" href="#closing-evidence" title="Permanent link">&para;</a></h2>
+<p>A signed, notarised build installed by double-click on a Mac that has never held the repository
+shows, with what was seen recorded:</p>
+<ol>
+<li>Gatekeeper opens it without a warning.</li>
+<li>The window is signed in, and the token is absent from the page's storage, the process list and
+   the logs.</li>
+<li>An import from Desktop, Downloads and a card asks in the app's name, once each.</li>
+<li>Phones switched on, a phone pairs and sends over the pinned certificate.</li>
+<li>A full pass shows in the menu bar and raises a notice when it ends.</li>
+<li>Quitting during an import, and killing the app outright, leave no Python process, and the next
+   start takes the import up.</li>
+<li>A server and a node switched on from the setup survive a restart of the Mac and an app update.</li>
+<li>An update installs from the feed.</li>
+<li>The same home serves the app and a <code>recon studio</code> of the previous release without loss.</li>
+</ol>
+<p>For Windows: the Studio starts, imports a folder, builds a preview and completes a full pass on a
+linked server.</p>
+<h2 id="how-this-closes">How this closes<a class="headerlink" href="#how-this-closes" title="Permanent link">&para;</a></h2>
+<p>An ADR for the process model, the shared home and the sign-in, once the signed build shows them;
+an ADR for packaging and updates once the owner has chosen the packager. ADR-0005 is superseded
+only if a place can be added from the app.</p>
+<h2 id="links">Links<a class="headerlink" href="#links" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="https://www.electronjs.org/docs/latest/tutorial/security">Electron security checklist</a></li>
+<li><a href="https://www.electronjs.org/docs/latest/api/auto-updater">Electron <code>autoUpdater</code></a></li>
+<li><a href="https://github.com/astral-sh/python-build-standalone">python-build-standalone</a></li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT, Marko Dragoljevic and contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.indexes", "navigation.tracking", "navigation.top", "search.highlight", "search.suggest", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

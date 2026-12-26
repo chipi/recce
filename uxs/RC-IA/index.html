@@ -1,0 +1,4696 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Recce, an open-source photogrammetry reconstruction engine; concept package, reference docs and working notes.">
+      
+      
+      
+        <link rel="canonical" href="https://chipi.github.io/recce/uxs/RC-IA/">
+      
+      
+        <link rel="prev" href="../">
+      
+      
+        <link rel="next" href="../../adr/RC-TA/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RC-IA Information architecture - Recce</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rc-ia-information-architecture" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Recce" class="md-header__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Recce
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RC-IA Information architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Recce" class="md-nav__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Recce
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../photogrammetry/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry (Recce)
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Photogrammetry (Recce)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-00-introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-00 Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-02-project-concept/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-02 Project Concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-03-data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-03 Data Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-04-technical-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-04 Technical Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-05-design-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-05 Design System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-brief/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brief
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-architecture-sketch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture sketch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-use-cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../prd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Product
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/RC-PA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-PA Product reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UX
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    UX
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surfaces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#library" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Library
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#protected-projects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protected projects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#live-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live view
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Live view">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#measure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-full-pass-left-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a full pass left out
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-phone-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The phone app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-projects-results-on-the-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A project's results on the phone
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#words-that-guide-a-capture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Words that guide a capture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#servers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Servers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings: storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#topbar-patterns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Topbar patterns
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-setup-after-the-first-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The setup after the first start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signing-in-sends-and-downloads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in, sends and downloads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#url-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        URL structure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shell-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shell regions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shared-tokens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared tokens
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#state-persistence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        State persistence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#entry-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entry points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surface-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surface map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surfaces-that-need-a-ux-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surfaces that need a UX spec
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical reference and decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Technical reference and decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/RC-TA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-TA Technical architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0001-preview-poses-from-the-device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 Preview poses from the device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0002-confirm-per-photograph-by-triangulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 Confirm each photograph by triangulation at its device pose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0003-confirmation-limit-is-an-angle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 The confirmation limit is an angle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0004-catalogs-and-storage-locations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Catalogs and storage locations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0005-where-an-import-may-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Where an import may read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Where a catalog's parts live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0007-forgetting-a-location/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Forgetting a location
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Which node runs a task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0009-the-server-serves-its-shares/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 Share links and what is kept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 What photographs do not determine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../rfc/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFCs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RFCs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0001-preview-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0001 The preview's budget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0002-coverage-rule-thresholds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0002 The coverage rule's thresholds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0003-partitioning-large-registrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0003 Partitioning large registrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0004-rented-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0004 Rented agents: provider and access rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0005-when-renting-pays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0005 When renting pays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0006-when-an-original-travels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0006 When an original must travel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0007-one-project-on-two-computers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0007 One project on two computers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0008-texturing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0008 Texturing quality
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0009-refraction-and-housing-ports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0009 Refraction through housing ports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0010-the-develop-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0010 The develop module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0011-point-level-of-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0011 The point level-of-detail format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0012-next-best-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0012 Capture advice: next-best view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0013-recipe-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0013 Recipe selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0014-benchmark-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0014 The benchmark set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0015-dense-path-on-macs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0015 A dense path on Macs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0016-sharing-with-live-lidar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0016 Sharing with live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0017-photo-identity-in-outgoing-documents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0017 Photo identity in outgoing documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0018-structured-model-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0018 The structured model's format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0019-robot-link/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0019 The robot link
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0020-render-agents-anywhere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0020 Render agents anywhere
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0021-shared-render-capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0021 Shared render capacity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0022-integrity-and-hostile-payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0022 Integrity and hostile payloads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0023-studio-desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../live-lidar/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live lidar scouting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../live-lidar/concept/LL-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LL-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/step0-closeout-2026-11-27/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 close-out report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/RC-audit-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC audit, 2026-12-23
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/run-a-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a server on its own machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hardware-and-parallelism/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware and parallelism
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gpu-rental-p7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU rental for RC-P7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/robotics-lab-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robotics-lab contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gap-list-interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gap list as an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/capture-set-amendments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture-set amendments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/photogrammetry-primer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry primer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tools-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/product-feature-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product feature analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/public-datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Public datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LICENSING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../wip/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9" id="__nav_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Working notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/step0-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 status and findings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-benchmark-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater benchmark spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-matching-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, matching, lenses and scale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-overnight-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, an end-to-end result (overnight)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-products-and-nodes-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, products and render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-landscape-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-metashape-underwater-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, Metashape and underwater
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-fable-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of the concept-phase start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/verification-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification of open facts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/build-plan-e2e-2026-12-22/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build plan: end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/visual-ideas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visual ideas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-flows-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater flows: dive to print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-cameras-scale-print-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: cameras, scale, print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-items-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-workflows-develop-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: workflows and develop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-catalogs-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: catalogs and storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-learned-matcher-2026-12-25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-ux-inspiration-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, UX inspiration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-drone-phone-datasets-2026-11-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, drone and phone datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surfaces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#library" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Library
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#protected-projects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protected projects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#live-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live view
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Live view">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#measure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Export
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-full-pass-left-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a full pass left out
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-phone-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The phone app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-projects-results-on-the-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A project's results on the phone
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#words-that-guide-a-capture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Words that guide a capture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#servers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Servers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings: storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#topbar-patterns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Topbar patterns
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-setup-after-the-first-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The setup after the first start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#signing-in-sends-and-downloads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Signing in, sends and downloads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#url-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        URL structure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shell-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shell regions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shared-tokens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared tokens
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#state-persistence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        State persistence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#entry-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entry points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surface-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surface map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#surfaces-that-need-a-ux-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surfaces that need a UX spec
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="rc-ia-information-architecture">RC-IA: Information architecture<a class="headerlink" href="#rc-ia-information-architecture" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Status · v0.11 · 2026-12-26
+Mode · Reference: read by linking into a section, never end to end
+Sources · <a href="../../photogrammetry/concept/RC-05-design-system/">RC-05 Design System</a> ·
+<a href="../../photogrammetry/concept/RC-02-project-concept/">RC-02 Project Concept</a> · <code>apps/studio/src/routes/</code>
+Anchors · §surfaces/X · §topbar-patterns/X · §shared-tokens · §controls · §navigation · §url-structure</p>
+</blockquote>
+<p>RC-IA holds what a UX spec points at: which surfaces exist, how a person moves between them, the
+persistent frame and the tokens every surface shares. A UXS names the surface it specifies and the
+tokens it inherits and links here. The Studio's routes are the source for what is built; RC-05
+holds the visual language this page indexes.</p>
+<h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h2>
+<p>Recce has three kinds of surface: the Studio's pages (one web application, packaged on the desktop
+and served by the Recce server to the web), the capture app on the phone, and a share's viewer.
+The Studio's pages share one frame (RC-05 §5). The capture app follows Apple's controls and uses
+Recce's meanings (RC-05 §9). The viewer is one fixed page with the model and the "About this
+model" card.</p>
+<h2 id="surfaces">Surfaces<a class="headerlink" href="#surfaces" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Anchor</th>
+<th>Surface</th>
+<th>Route or place</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>§surfaces/projects</td>
+<td>Projects</td>
+<td><code>/</code></td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/setup</td>
+<td><a href="#the-setup-after-the-first-start">The setup after the first start</a></td>
+<td>Over any page; "Run the setup again" in Settings and the command palette</td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/pairing</td>
+<td>Pair a phone</td>
+<td><code>/pairing</code></td>
+<td>Built: a QR code, or a code and address</td>
+</tr>
+<tr>
+<td>§surfaces/live</td>
+<td>Live view</td>
+<td><code>/projects/{id}</code></td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/report</td>
+<td>Report</td>
+<td><code>/projects/{id}/report</code></td>
+<td>Built, partial</td>
+</tr>
+<tr>
+<td>§surfaces/jobs</td>
+<td>Jobs</td>
+<td><code>/projects/{id}/jobs</code></td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/shares</td>
+<td>Shares</td>
+<td><code>/projects/{id}/shares</code></td>
+<td>Built: anonymous or protected, expiry, views</td>
+</tr>
+<tr>
+<td>§surfaces/import</td>
+<td>Add photographs</td>
+<td><code>/projects/{id}/import</code></td>
+<td>Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions (<a href="../../adr/ADR-0005-where-an-import-may-read/">ADR-0005</a>)</td>
+</tr>
+<tr>
+<td>§surfaces/library</td>
+<td>Library</td>
+<td><code>/projects/{id}/library</code></td>
+<td>Built: a project's photographs, culling, details, trash</td>
+</tr>
+<tr>
+<td>§surfaces/develop</td>
+<td>Develop</td>
+<td><code>/projects/{id}/develop</code></td>
+<td>Built: per light group</td>
+</tr>
+<tr>
+<td>§surfaces/settings</td>
+<td>Settings</td>
+<td><code>/settings</code></td>
+<td>Built: catalogs and storage, the <a href="#servers">linked servers</a>, the theme and motion, paired phones</td>
+</tr>
+<tr>
+<td>§surfaces/nodes</td>
+<td>Render nodes</td>
+<td><code>/nodes</code></td>
+<td>Built: <a href="#servers">grouped by server</a></td>
+</tr>
+<tr>
+<td>§surfaces/workflows</td>
+<td>Workflows</td>
+<td><code>/workflows</code></td>
+<td>Built: a workflow <a href="#servers">renders on one server</a></td>
+</tr>
+<tr>
+<td>§surfaces/phone-capture</td>
+<td><a href="#the-phone-app">The phone app</a>: pair, projects, a project, capture, add photographs and video, settings</td>
+<td><code>apps/ios/</code></td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/phone-results</td>
+<td><a href="#a-projects-results-on-the-phone">A project's results on the phone</a></td>
+<td>The app's Results, showing <code>/phone/projects/{id}</code></td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/share-viewer</td>
+<td>A share's viewer</td>
+<td><code>/s/{share_id}/</code> on the gateway</td>
+<td>Built</td>
+</tr>
+<tr>
+<td>§surfaces/compare, learn, presentation, underwater</td>
+<td>Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7)</td>
+<td>Mock-ups only</td>
+<td>Not built</td>
+</tr>
+<tr>
+<td>§surfaces/station</td>
+<td>A robot operator's station</td>
+<td>none</td>
+<td>Planned</td>
+</tr>
+</tbody>
+</table>
+<h2 id="library">Library<a class="headerlink" href="#library" title="Permanent link">&para;</a></h2>
+<p>A project's photographs in one grid (§surfaces/library).</p>
+<ul>
+<li><strong>Show:</strong> one run or all of them; All, Picks or Rejected, each with its count for the chosen run
+  and search; "Needs attention" (held by the preview, or a damaged file), with its count; "Not
+  placed" (left out of the latest full pass's model), with its count, while there are any; a search
+  by name; sorted by time taken, name or run; a thumbnail size, with or without names. A cell
+  carries a badge for each of the two. A photograph whose folder was forgotten is greyed, with
+  "missing: was on <path>" on it.</li>
+<li><strong>Cull:</strong> rejecting marks a photograph and removes nothing; a full pass leaves it out, and so
+  does a preview built afterwards. Restore
+  takes the mark off, and Undo follows each change.</li>
+<li><strong>Details:</strong> one photograph larger, what its file says, its run, whether each of its files
+  arrived whole, and why it needs attention. A pane beside the grid; a sheet from the bottom below
+  900 px.</li>
+<li><strong>Act on a selection:</strong> reject, restore, open in Develop, set as the project's picture, select
+  the whole run.</li>
+<li><strong>Trash:</strong> "Delete rejected" and "Delete this run" move photographs to the project's trash; each
+  delete is a batch that is put back whole, or deleted for good.</li>
+<li><strong>Verify the originals:</strong> reads every original again and names those that no longer match or are
+  missing.</li>
+<li>A picture set here stays until "Use the 3D view as the picture" in the project's menu on
+  Projects (§surfaces/projects).</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Arrows, Page Up, Page Down, Home, End</td>
+<td>Move the focus; with Shift, extend the selection</td>
+</tr>
+<tr>
+<td>Space</td>
+<td>Select or unselect the focused photograph</td>
+</tr>
+<tr>
+<td>Cmd+A or Ctrl+A</td>
+<td>Select everything the filter shows</td>
+</tr>
+<tr>
+<td>X</td>
+<td>Reject</td>
+</tr>
+<tr>
+<td>U</td>
+<td>Restore</td>
+</tr>
+<tr>
+<td>Enter</td>
+<td>Details</td>
+</tr>
+<tr>
+<td>D</td>
+<td>Open in Develop</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>Clear the selection; with none, close the details</td>
+</tr>
+</tbody>
+</table>
+<p>A click selects one, Shift-click a range, Cmd-click or Ctrl-click adds or removes one, and a
+double click opens the details.</p>
+<h2 id="protected-projects">Protected projects<a class="headerlink" href="#protected-projects" title="Permanent link">&para;</a></h2>
+<p>A project is protected from its menu on Projects (<strong>Protect</strong>, <strong>Switch protection off</strong>) or with the
+<strong>Protection</strong> panel of its Live page; a lock marks it on Projects. While it is on, <strong>Delete</strong> is
+disabled for the project, its runs, rejected photographs, trash batches and set-aside files, and
+"Protected: switch protection off first" says why. Deleting its catalog with the files names the
+protected projects and is disabled.</p>
+<h2 id="live-view">Live view<a class="headerlink" href="#live-view" title="Permanent link">&para;</a></h2>
+<p>What the scene (§surfaces/live) shows follows what the project has.</p>
+<ul>
+<li>The view's control switches the pass's products: Textured, Dense (mesh), Dense points, Splat and
+  Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
+  pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
+  on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
+  the entry is off and a note says why.</li>
+<li>A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
+  splat's frame.</li>
+<li>A project of photographs alone, without the phone's poses or depth, shows no depth surface
+  layer and no "Placed by the phone" count.</li>
+</ul>
+<h3 id="measure">Measure<a class="headerlink" href="#measure" title="Permanent link">&para;</a></h3>
+<p>The Measure button over the scene, or M, turns the tool on. Two clicks on the model draw a line
+with its length: metres where the size is known, model units where it is not. Esc drops a pending
+point, then puts the tool away. A point is picked on the mesh shown; on a splat, on the mesh loaded
+before it. Without a mesh the button is off and its title says why.</p>
+<p>The outliner holds two sections of the tool:</p>
+<ul>
+<li><strong>Measurements:</strong> each with its name and length; show, hide, rename, delete, bring into view, and
+  "Set the size from this".</li>
+<li><strong>Size:</strong> what the size rests on and its uncertainty, the distances a person has given, each
+  removable, and, for a model that has a scale of its own, one choice between that and the
+  distances.</li>
+</ul>
+<h3 id="export">Export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h3>
+<p>The inspector writes the model as files. For a print format one control chooses between "Fit to a
+size" (the longest side) and "True size 1:N" (1 to 10,000; 1, 10, 20, 50 and 100 offered). True
+size is off, with its reason, while the size is unknown. The sides the print will have, and how many
+pieces the bed cuts it into, are said before the export.</p>
+<h2 id="what-a-full-pass-left-out">What a full pass left out<a class="headerlink" href="#what-a-full-pass-left-out" title="Permanent link">&para;</a></h2>
+<p>Where a full pass placed fewer photographs than it was given, the Report and the datasheet panel
+say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured, error-coloured
+under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
+on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
+its latest pass placed under 80%.</p>
+<h2 id="the-phone-app">The phone app<a class="headerlink" href="#the-phone-app" title="Permanent link">&para;</a></h2>
+<p>Two levels, projects first. A paired phone opens on <strong>Projects</strong>, or in the project the person was
+in; a capture in progress opens first.</p>
+<table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Projects</td>
+<td>The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged</td>
+</tr>
+<tr>
+<td>A card</td>
+<td>The project's picture, else its initial on a tinted tile; its name; its photographs; "89% placed" after a full pass, with a warn mark under 80%</td>
+</tr>
+<tr>
+<td>New project</td>
+<td>A name of at most 30 characters; left empty, the project is named for today</td>
+</tr>
+<tr>
+<td>A project</td>
+<td>Its picture, name, photographs, runs and last capture; <strong>Results</strong> (the pass's line, date and "View results", or "No full pass yet. Start one in the Studio."); <strong>Add to this project</strong>: Capture, Photographs, Video; <strong>On this phone</strong>, only while something is held</td>
+</tr>
+</tbody>
+</table>
+<p>The workflow is chosen where an upload is reviewed (Add photographs, Add video).</p>
+<p><strong>Capturing.</strong> The NEXT strip names one gap in the Studio's few words; a tap opens all of it. The
+gap stands in the room as a frame with its distance, with a ring on the floor to stand in; out of
+view, a double chevron at the edge points to it, labelled, and a triangle labelled "Turn here ·
+not shot" points to the unphotographed. A floor map can be switched on: you, your path and the
+gaps, as a corner inset or wide under the strip, north up or following you. "i" explains every
+element. A gap from before the app was last started has no marker in the room; its photograph
+stands for it.</p>
+<p><strong>The end of a run</strong> says "This run" over its counts and "The project so far" over the advice
+(what to do first, then what was found, then why) and the gaps: a floor map with numbered dots,
+and under it the chosen gap's card with the photograph it was seen in, the place outlined, and
+"Show me". A capture with nothing taken has no end screen. The end of a run returns to its
+project. While the Studio does not answer, the cards read earlier show greyed, the
+pairing action is offered and nothing starts.</p>
+<h2 id="a-projects-results-on-the-phone">A project's results on the phone<a class="headerlink" href="#a-projects-results-on-the-phone" title="Permanent link">&para;</a></h2>
+<p>At a site the question is whether the pass gave what the person came for.</p>
+<ul>
+<li><strong>The app.</strong> A project with a full pass has <strong>View results</strong> on its screen. It opens
+  full screen with <strong>Close</strong>, the project's name and <strong>Reload</strong>. The screen stays awake. On low
+  memory the results are unloaded and the screen says so.</li>
+<li><strong>The view.</strong> The model fills the screen. One finger orbits, two pan and pinch, <strong>Fit</strong> or a
+  double tap frames it. A splat is first seen from where a photograph was taken.</li>
+<li><strong>The sheet.</strong> The switch <strong>Model · Points · Splat</strong> holds what the pass has; a product still
+  being made or failed stays in it and says so. Under it: "139 of 155 photographs placed · size
+  unknown" and the pass's date, the first warning (out of date, a failed or skipped extra), and
+  <strong>Light copy · load the full splat, 387 MB</strong> for the product shown. A copy not made yet reads
+  <strong>Preparing a light copy…</strong>; one that cannot be made says why and offers the full file. A tap opens what the model is fit for,
+  in the Report's words, and <strong>Not placed: 16</strong>, each photograph with its one sentence.</li>
+<li><strong>Without a full pass</strong> the page says so, with the preview's count, and nothing else.</li>
+</ul>
+<h2 id="words-that-guide-a-capture">Words that guide a capture<a class="headerlink" href="#words-that-guide-a-capture" title="Permanent link">&para;</a></h2>
+<p>The gap list, the advice and every line over the camera are read by a photographer in the middle of
+a shoot, often under water.</p>
+<ul>
+<li><strong>Action first.</strong> A title and a short line start with a verb and say what to do: "Shoot behind
+  this from two sides", not what the model lacks.</li>
+<li><strong>The scene's terms.</strong> The reason is what the person sees wrong in the result: "What is behind
+  this edge will be a hole." No word for the solver or the model: no surface that stops, no device
+  position, no angle of rays, nothing held, registered or triangulated.</li>
+<li><strong>Numbers apart.</strong> Distances, heights and lengths stand on a line of their own, small, or give way
+  to the photograph they are measured from. A number belongs in an instruction only when it is the
+  instruction: "Get closer: within 2 m".</li>
+<li><strong>How many and from where</strong>, concretely: "2 more photos, one from a step to the left and one from
+  a step to the right of where photo 19 was taken." A numbered photograph is "photo 19", never its
+  file name.</li>
+<li><strong>The same tags everywhere.</strong> The Studio and the phone show the tag the engine sends.</li>
+<li><strong>The capture's own terms.</strong> An underwater project's gaps say "bottom" and "a fin kick to either
+  side", a drone's "ground" and "fly"; the workflow decides.</li>
+<li><strong>Out of date.</strong> Every full pass, one at the phone's poses too, says what has changed since:
+  "Out of date: 12 photographs added since".</li>
+<li><strong>Never send a person somewhere unsafe.</strong> A place to stand is shown only over floor the
+  photographs saw, with a way there; without one the card says what to shoot and no more.</li>
+<li><strong>"Covered" is measured.</strong> No surface says "Coverage was not measured"; an open gap says how many
+  places remain.</li>
+</ul>
+<h2 id="servers">Servers<a class="headerlink" href="#servers" title="Permanent link">&para;</a></h2>
+<p>A Studio is linked to any number of Recce servers, one of them the default. Its role on each is
+owner or member, and a surface offers only what the role may do.</p>
+<table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Settings, "Recce servers"</td>
+<td>Each server: label, role, default marker, answering or the error, address, "encrypted" with the pin or "not encrypted by Recce". Make default, Forget; for a member, "Leave…" (the label typed) and the switch "Let the owner open my results", off unless switched on. "Link a server" opens one dialog with a segmented bar: Invitation, Pairing code, Token; it says that whoever runs the server or a node can read what is processed there</td>
+</tr>
+<tr>
+<td>Render nodes</td>
+<td>One group per server, the default first. An owner's group has the pipeline, the node cards with Pause and Unpair (and, per node, its measured speed per stage in words, "camera positions: about 3.6 s a photograph at 1920 px, from 7 runs", a rating against the other nodes, and "marked down until 21:40: stopped answering" while that applies), the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts</td>
+</tr>
+<tr>
+<td>Workflows</td>
+<td>"Renders on" above the flow: the default or a server, a segmented bar up to three servers and a menu beyond. A step's nodes are that server's</td>
+</tr>
+<tr>
+<td>Jobs</td>
+<td>Each job names its server's label, and each stage that has a node says why it was chosen ("Node chosen: held 18 s for x3"). No surface has a field for a server's address</td>
+</tr>
+</tbody>
+</table>
+<h2 id="settings-storage">Settings: storage<a class="headerlink" href="#settings-storage" title="Permanent link">&para;</a></h2>
+<p>Each catalog's card in Settings has four rows: Catalog, Photographs, Results, Caches. A row has
+the path, the disk's name and kind in words (<code>local disk</code>, <code>network</code>, <code>not connected</code>, <code>belongs to
+a catalog that was at ...</code>), the free space as a bar with the numbers and, past 90%, <code>nearly full</code>,
+the size held, and one action: <strong>Change...</strong>, <strong>Confirm it is this catalog...</strong> or none.</p>
+<p><strong>Change...</strong> opens one dialog: the folder picker (the places of "Add photographs", a new folder
+when wanted), the check in a sentence or the refusal, <strong>Move</strong>, then the phase in words, files,
+bytes, the current file and the time left, with <strong>Cancel</strong> until the switch. After an interruption
+it offers <strong>Resume</strong> and, while the old place is in use, <strong>Discard</strong>; until
+one of the two, deleting, importing and capturing in that catalog are refused with a sentence that
+names the move.</p>
+<p>When a disk the move stands on is not connected, the dialog says so. After the switch it offers
+<strong>Give up on</strong> that disk, with the catalog's name typed, and states that nothing is deleted and what
+is only there is lost unless the disk returns. Old copies on a disk seen again are listed under the
+rows with <strong>Remove...</strong> (typed) and <strong>Keep</strong>. Done, it names what was kept
+or damaged.</p>
+<p>While the open catalog moves, Projects and project pages say so. The catalog's menu marks it
+<code>moving</code> or <code>move interrupted</code>, with an icon.</p>
+<p>Under the rows, <strong>Left over</strong> lists abandoned staging with what each is, its size and date, and
+<strong>Clear</strong>; nothing is cleared by itself. Deleting a catalog's files lists every folder with its
+size before the name is typed. An upload nothing was sent to for 7 days reads "expired, idle N days",
+stands first, and <strong>Clear expired (N, M GB)</strong> removes those after a confirmation. Nothing is cleared
+by itself; past 1 GB of them a notification says so, at most once a week.</p>
+<p>A row whose disk is not connected offers <strong>Stop using this folder...</strong>. The dialog says that nothing
+is moved or deleted, what can no longer be opened, per project with counts, sizes and file names, what
+repairs it, and asks for the catalog's name. A forgotten disk seen again is listed under the rows as
+"Files of this catalog on <path>, from before it was forgotten: N files, M GB" with <strong>Bring them
+back</strong> and <strong>Leave them</strong>.</p>
+<p>Files found in a folder a move has left, also long after, are listed with <strong>Take in</strong> (those the
+current folder lacks) and <strong>Leave</strong>. Deleting a catalog with its files names what stays on a disk it
+stopped using.</p>
+<p>After a damaged list of catalogs is made again, each folder found beside it and not added has an
+<strong>Add</strong> button. It adds the folder under the folder's name, and a line says that the name may differ
+from what the catalog was called before.</p>
+<p>Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
+<strong>Give up the move and remove</strong>.</p>
+<h2 id="topbar-patterns">Topbar patterns<a class="headerlink" href="#topbar-patterns" title="Permanent link">&para;</a></h2>
+<p>The top bar is contextual, not a global menu of surfaces (RC-05 §5).</p>
+<table>
+<thead>
+<tr>
+<th>Anchor</th>
+<th>Pattern</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>§topbar-patterns/project</td>
+<td>Inside a project</td>
+<td>Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Add photographs, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, the theme, the Studio token</td>
+</tr>
+<tr>
+<td>§topbar-patterns/projects</td>
+<td>On Projects, Pair a phone, Render nodes, Workflows and Settings</td>
+<td>These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, the theme, the Studio token</td>
+</tr>
+</tbody>
+</table>
+<p>A 401 from the engine opens the token prompt on any page.</p>
+<p><strong>The project's bar gives way by measure.</strong> The project's name and the scale chip are always
+whole, at every width from 390 px. A name is as long as a person made it, so the bar is measured
+(<code>apps/studio/src/lib/fit.ts</code>) and takes the first shape that holds everything whole: the other
+chips leave from the end; then the palette button loses its word, the tabs theirs (each keeps its
+name for assistive technology and its tooltip), and "Projects" becomes its icon; then the tabs and
+chips move to a second row, and at the last the name takes a row of its own and wraps.</p>
+<h2 id="the-setup-after-the-first-start">The setup after the first start<a class="headerlink" href="#the-setup-after-the-first-start" title="Permanent link">&para;</a></h2>
+<p>A full page with a rail of steps (§surfaces/setup), shown once to a Studio that has not been used.
+It stands over the address the person opened, which shows when the setup closes. "Skip all" closes
+it ("Close" on a second run), every step has "Skip this step", and nothing in it is required. The
+rail marks each step done, skipped or not yet by an icon with its words, and wraps above the step
+on a narrow window.</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>What it offers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Catalog</td>
+<td>The open catalog's folder, disk and free room. "Keep it here"; while it holds no project, "Choose another folder…", which creates a catalog there and opens it</td>
+</tr>
+<tr>
+<td>Permissions</td>
+<td>Only on a Mac with the browser on the Studio's computer: the question of §surfaces/import</td>
+</tr>
+<tr>
+<td>Rendering</td>
+<td>One segmented bar: "Join someone's server" (the invitation line), "Run your own" ("On this computer": two commands to copy; "On another machine": its address, then the install line; both end in address, pairing code and pin) and "Not now", which says what works without a server</td>
+</tr>
+<tr>
+<td>Render nodes</td>
+<td>Once a server is linked. An owner sees its nodes, live, and "This computer", "Another machine" or "Later", with the install line to copy; a member is told the nodes are the owner's</td>
+</tr>
+<tr>
+<td>Phone</td>
+<td>The pairing QR code and who has paired</td>
+</tr>
+</tbody>
+</table>
+<p>The summary lists each step as done, skipped or not yet, with the place that changes it.</p>
+<h2 id="signing-in-sends-and-downloads">Signing in, sends and downloads<a class="headerlink" href="#signing-in-sends-and-downloads" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Signing in.</strong> The key button says whether the browser is signed in and takes the token the
+  Studio prints. A Studio with sign-in links on, the default when it opens the browser itself, is
+  opened with the link it prints instead, or one from <code>recon studio --login-link</code>.</li>
+<li><strong>A send from this computer</strong> goes on while the person looks at other pages. A chip at the bottom
+  right says how far it is, with <strong>Open</strong> and <strong>Cancel</strong> (which asks). Closing the tab warns, and
+  opening another catalog is refused until the send ends or is cancelled.</li>
+<li><strong>Downloads</strong> (export, model export, marker sheet) are the browser's own, with its progress. An
+  export says that it is being prepared, and names the files that were gone already.</li>
+<li><strong>What a model does not know</strong> stands first: on the Report above every number, in the datasheet
+  panel, and on the phone's results page. A failed pass says its own sentence.</li>
+<li><strong>Shares and servers.</strong> Each share says who can open it; one on a local or Tailscale address says
+  "Opens only on your network or Tailscale". A finished job can be deleted from its
+  server, after a question. A server's owner sets the public address of share links in Settings.</li>
+<li><strong>Workflows</strong> show <strong>Housing port</strong> (Flat, Dome, Not sure) where the workflow is under water.</li>
+</ul>
+<h2 id="navigation">Navigation<a class="headerlink" href="#navigation" title="Permanent link">&para;</a></h2>
+<ul>
+<li>From Projects a person opens a project, creates one, or opens pairing or settings. On the phone a
+  project is pushed over Projects, with the system's back gesture.</li>
+<li>Inside a project the tabs move between pages; the scene's selection and the timeline's cursor
+  belong to the Live page and reset elsewhere.</li>
+<li>Every action on a page is a verb in the command palette (Cmd+K or Ctrl+K). The palette lists the
+  view, gap, full-pass and share verbs today; the CLI and MCP verbs are planned (RC-05 §5).</li>
+<li>Breadcrumbs drill in without losing place.</li>
+</ul>
+<h2 id="url-structure">URL structure<a class="headerlink" href="#url-structure" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Surface</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/</code></td>
+<td>Projects</td>
+</tr>
+<tr>
+<td><code>/pairing</code></td>
+<td>Pair a phone</td>
+</tr>
+<tr>
+<td><code>/settings</code></td>
+<td>Settings</td>
+</tr>
+<tr>
+<td><code>/nodes</code></td>
+<td>Render nodes</td>
+</tr>
+<tr>
+<td><code>/workflows</code></td>
+<td>Workflows</td>
+</tr>
+<tr>
+<td><code>/projects/{id}</code></td>
+<td>Live view</td>
+</tr>
+<tr>
+<td><code>/projects/{id}/report</code>, <code>/jobs</code>, <code>/shares</code>, <code>/import</code>, <code>/library</code>, <code>/develop</code></td>
+<td>A project's other pages</td>
+</tr>
+<tr>
+<td><code>/phone/projects/{id}</code></td>
+<td>A project's results for the phone app, without the Studio's bars</td>
+</tr>
+</tbody>
+</table>
+<p>The app is a single-page build with a fallback page, because project ids are runtime data. The API
+sits beside it at <code>/api/v1</code> (<a href="../../adr/RC-TA/#contracts">RC-TA</a>).</p>
+<h2 id="shell-regions">Shell regions<a class="headerlink" href="#shell-regions" title="Permanent link">&para;</a></h2>
+<p>The persistent frame, from top to bottom (RC-05 §5): the top bar (48 px, taller where a project's
+bar takes more rows); the outliner (264 px),
+the scene and the inspector (300 px; 392 px wide when open); the timeline (176 px); the status bar
+(28 px). Below 1,280 px the outliner and inspector open as drawers over the scene; below 760 px
+they are sheets from the bottom.</p>
+<h2 id="shared-tokens">Shared tokens<a class="headerlink" href="#shared-tokens" title="Permanent link">&para;</a></h2>
+<p>The tokens every surface inherits, by name. Values live in RC-05 and in
+<code>apps/studio/src/app.css</code>; a UXS never restates them.</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Tokens</th>
+<th>Defined in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Surfaces and text</td>
+<td><code>--bg-app</code>, <code>--bg-panel</code>, <code>--bg-raised</code>, <code>--bg-field</code>, <code>--bg-hover</code>, <code>--border</code>, <code>--border-strong</code>, <code>--text</code>, <code>--text-dim</code>, <code>--text-faint</code></td>
+<td>RC-05 §2.1</td>
+</tr>
+<tr>
+<td>Supporting</td>
+<td><code>--accent-soft</code>, <code>--on-fill</code>, <code>--on-photo</code>, <code>--bg-label</code>, <code>--scrim</code>, <code>--grid-line</code>, <code>--shadow-pop</code></td>
+<td>RC-05 §2.1</td>
+</tr>
+<tr>
+<td>Meaning</td>
+<td>fill and ink pairs: accent, new, truth, warn, error, measured, inferred, not seen, pass, fail, undecided, AI</td>
+<td>RC-05 §2.2</td>
+</tr>
+<tr>
+<td>Ramps</td>
+<td>coverage and confidence ramps</td>
+<td>RC-05 §2.3 and §2.4</td>
+</tr>
+<tr>
+<td>Type</td>
+<td><code>--fs-xs</code> to <code>--fs-2xl</code>, <code>--fs-read-md</code> to <code>--fs-read-xl</code>; IBM Plex Sans, Mono and Serif</td>
+<td>RC-05 §3</td>
+</tr>
+<tr>
+<td>Space and shape</td>
+<td><code>--sp-1</code> to <code>--sp-8</code>, <code>--r-1</code> to <code>--r-3</code>, <code>--r-pill</code>, <code>--dur-fast</code>, <code>--dur</code>, <code>--ease</code></td>
+<td>RC-05 §4</td>
+</tr>
+</tbody>
+</table>
+<p>A token that a second surface would want a different value for is per-UXS; one that no surface
+would is here (the test for where a token belongs).</p>
+<h2 id="controls">Controls<a class="headerlink" href="#controls" title="Permanent link">&para;</a></h2>
+<p>Rules every surface follows for its controls (owner, 2026-12-24). The components live in
+<code>apps/studio/src/lib/ui/</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>Control</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One choice out of a few</td>
+<td>A segmented bar (<code>Segmented.svelte</code>): one line, exactly one segment on</td>
+<td>Never a row of separate buttons or chips for an exclusive choice. Up to about five short labels in the bar; further options go in the menu at the bar's end, so it stays one line</td>
+</tr>
+<tr>
+<td>One choice out of many, or with long names</td>
+<td>A menu (<code>select</code>)</td>
+<td>The same rule: one control that shows the one chosen</td>
+</tr>
+<tr>
+<td>Any number out of a set</td>
+<td>Checkboxes, or chips that each toggle</td>
+<td>Chips are for filters and tags, where several can be on</td>
+</tr>
+<tr>
+<td>On or off</td>
+<td>A switch with its state in words (ON, OFF), or a checkbox</td>
+<td>Colour never carries the state alone</td>
+</tr>
+<tr>
+<td>A value on a scale</td>
+<td>A slider that fills from its zero toward the handle, stronger the further it is (<code>Slider.svelte</code>), with the number beside it</td>
+<td>A tick marks zero; a double click returns to it</td>
+</tr>
+<tr>
+<td>Controls in one row or group</td>
+<td>One height (36 px)</td>
+<td>A field never stands taller than the menu beside it</td>
+</tr>
+</tbody>
+</table>
+<p>Words are kept few: an icon stands before a label where it helps recognition (the colour and tone
+controls of Develop, the steps of a workflow), a phase or kind of thing has its own colour, and a
+hint goes in the control's title, not in a sentence beside it.</p>
+<h2 id="state-persistence">State persistence<a class="headerlink" href="#state-persistence" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+<th>Key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The Studio token</td>
+<td>Browser <code>localStorage</code></td>
+<td><code>recce.studio.token</code></td>
+</tr>
+<tr>
+<td>The send of photographs from this computer</td>
+<td>The page's memory, outside any page</td>
+<td>Ends with the tab, which warns first</td>
+</tr>
+<tr>
+<td>Theme</td>
+<td>Browser <code>localStorage</code></td>
+<td><code>recce.studio.theme</code></td>
+</tr>
+<tr>
+<td>Reduced motion</td>
+<td>Browser <code>localStorage</code></td>
+<td><code>recce.studio.motion</code></td>
+</tr>
+<tr>
+<td>The Live view's coverage and camera layers, per project</td>
+<td>Browser <code>localStorage</code></td>
+<td><code>recce.studio.view.{id}</code></td>
+</tr>
+<tr>
+<td>What of the first setup is done or skipped</td>
+<td>The Studio's home, <code>first_run.json</code></td>
+<td></td>
+</tr>
+<tr>
+<td>The phone's Studio token</td>
+<td>The phone's Keychain</td>
+<td></td>
+</tr>
+<tr>
+<td>The phone's open project, the projects opened on it (per Studio and catalog) and the last list read</td>
+<td>The phone's <code>UserDefaults</code></td>
+<td><code>openProject</code>, <code>recentProjects</code>, <code>cachedProjects</code></td>
+</tr>
+<tr>
+<td>The projects' pictures on the phone</td>
+<td>The phone's Caches, <code>Recce/thumbnails</code></td>
+<td></td>
+</tr>
+<tr>
+<td>The Library's view: thumbnail size (<code>size</code>), names shown (<code>names</code>), the key hint (<code>hint</code>)</td>
+<td>Browser <code>localStorage</code></td>
+<td><code>recce.studio.library</code></td>
+</tr>
+<tr>
+<td>A project's content</td>
+<td>The project folder and its catalog</td>
+<td>RC-03 §3</td>
+</tr>
+</tbody>
+</table>
+<h2 id="entry-points">Entry points<a class="headerlink" href="#entry-points" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The Studio:</strong> the built UI served by <code>recon studio --ui &lt;build folder&gt;</code>, opened in a browser
+  (the Electron shell is planned).</li>
+<li><strong>The phone:</strong> the capture app, paired with a Studio by its QR code, or by address and code.</li>
+<li><strong>A share link:</strong> <code>/s/{share_id}/</code> on the share gateway, with nothing installed.</li>
+<li><strong>An agent or a robot:</strong> the HTTP API, <code>gaps.json</code>, and later the MCP tools; never a page.</li>
+</ul>
+<h2 id="surface-map">Surface map<a class="headerlink" href="#surface-map" title="Permanent link">&para;</a></h2>
+<pre class="mermaid"><code>flowchart LR
+  PROJ[Projects] --&gt; PRJ[Project: Live]
+  PROJ --&gt; PAIR[Pair a phone]
+  PROJ --&gt; SET[Settings]
+  PRJ --&gt; REP[Report]
+  PRJ --&gt; JOB[Jobs]
+  PRJ --&gt; SHR[Shares]
+  PRJ --&gt; IMP[Import]
+  PRJ --&gt; LIB[Library]
+  PRJ --&gt; DEV[Develop]
+  LIB --&gt; DEV
+  SHR -. publishes .-&gt; VIEW[Share viewer]
+  PH[Phone app] -. photographs .-&gt; PRJ
+  PH --&gt; RES[Results]</code></pre>
+<h2 id="surfaces-that-need-a-ux-spec">Surfaces that need a UX spec<a class="headerlink" href="#surfaces-that-need-a-ux-spec" title="Permanent link">&para;</a></h2>
+<p>A UXS specifies one surface's static appearance: tokens, layout, component states and
+accessibility. Behaviour belongs to an RFC. No UXS exists yet; the mock-ups are the visual ground
+truth, so a first UXS carries "Verified against prototype" only once checked against the running
+Studio. The list is in <a href="../">the UXS index</a>.</p>
+<h2 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>v0.11, 2026-12-26.</strong> Protected projects; <strong>Add</strong> beside a found catalog folder; a share link that
+  opens only on the network; sign-in links on where the Studio opens the browser.</li>
+<li><strong>v0.10, 2026-12-25.</strong> The words that guide a capture.</li>
+<li><strong>v0.9, 2026-12-25.</strong> The phone app's two levels: Projects and a project.</li>
+<li><strong>v0.8, 2026-12-25.</strong> A project's results on the phone.</li>
+<li><strong>v0.7, 2026-12-25.</strong> The setup after the first start.</li>
+<li><strong>v0.6, 2026-12-25.</strong> Several linked servers: Settings, Render nodes and the workflow editor;
+  invitations and members; no server address is typed on a project's pages.</li>
+<li><strong>v0.5, 2026-12-25.</strong> The Measure tool, its key and its two sections; export at true size; what a
+  full pass left out, on the Report, the datasheet panel, the job's card, Projects and the Library;
+  the project's bar is fitted by measure, with nothing cut off.</li>
+<li><strong>v0.4, 2026-12-24.</strong> The Render nodes and Workflows pages and the menu on pages outside a
+  project; QR pairing; the Live view's splat and camera-only behaviour and its stored layers.</li>
+<li><strong>v0.3, 2026-12-24.</strong> The Library tab of a project, its keys and stored view; tabs with icons;
+  the projects page is called Projects (owner).</li>
+<li><strong>v0.2, 2026-12-24.</strong> Controls: one control for an exclusive choice, sliders that fill from
+  zero, one height in a row, icons and colour before words (owner).</li>
+<li><strong>v0.1, 2026-12-23.</strong> First version, from RC-05 and the Studio's routes.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT, Marko Dragoljevic and contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.indexes", "navigation.tracking", "navigation.top", "search.highlight", "search.suggest", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

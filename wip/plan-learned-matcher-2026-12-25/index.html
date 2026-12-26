@@ -1,0 +1,4042 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Recce, an open-source photogrammetry reconstruction engine; concept package, reference docs and working notes.">
+      
+      
+      
+        <link rel="canonical" href="https://chipi.github.io/recce/wip/plan-learned-matcher-2026-12-25/">
+      
+      
+        <link rel="prev" href="../plan-catalogs-2026-12-24/">
+      
+      
+        <link rel="next" href="../review-2026-12-24/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Plan: a learned matcher (version 2) - Recce</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#aliked-lightglue-on-onnx-plan-2026-12-25" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Recce" class="md-header__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Recce
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Plan: a learned matcher (version 2)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Recce" class="md-nav__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Recce
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../photogrammetry/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry (Recce)
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Photogrammetry (Recce)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-00-introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-00 Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-02-project-concept/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-02 Project Concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-03-data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-03 Data Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-04-technical-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-04 Technical Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-05-design-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-05 Design System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-brief/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brief
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-architecture-sketch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture sketch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-use-cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../prd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Product
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/RC-PA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-PA Product reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../uxs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UX
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    UX
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/RC-IA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical reference and decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Technical reference and decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/RC-TA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-TA Technical architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0001-preview-poses-from-the-device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 Preview poses from the device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0002-confirm-per-photograph-by-triangulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 Confirm each photograph by triangulation at its device pose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0003-confirmation-limit-is-an-angle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 The confirmation limit is an angle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0004-catalogs-and-storage-locations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Catalogs and storage locations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0005-where-an-import-may-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Where an import may read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Where a catalog's parts live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0007-forgetting-a-location/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Forgetting a location
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Which node runs a task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0009-the-server-serves-its-shares/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 Share links and what is kept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 What photographs do not determine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../rfc/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFCs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RFCs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0001-preview-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0001 The preview's budget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0002-coverage-rule-thresholds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0002 The coverage rule's thresholds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0003-partitioning-large-registrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0003 Partitioning large registrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0004-rented-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0004 Rented agents: provider and access rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0005-when-renting-pays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0005 When renting pays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0006-when-an-original-travels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0006 When an original must travel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0007-one-project-on-two-computers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0007 One project on two computers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0008-texturing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0008 Texturing quality
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0009-refraction-and-housing-ports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0009 Refraction through housing ports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0010-the-develop-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0010 The develop module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0011-point-level-of-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0011 The point level-of-detail format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0012-next-best-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0012 Capture advice: next-best view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0013-recipe-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0013 Recipe selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0014-benchmark-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0014 The benchmark set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0015-dense-path-on-macs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0015 A dense path on Macs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0016-sharing-with-live-lidar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0016 Sharing with live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0017-photo-identity-in-outgoing-documents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0017 Photo identity in outgoing documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0018-structured-model-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0018 The structured model's format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0019-robot-link/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0019 The robot link
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0020-render-agents-anywhere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0020 Render agents anywhere
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0021-shared-render-capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0021 Shared render capacity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0022-integrity-and-hostile-payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0022 Integrity and hostile payloads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rfc/RFC-0023-studio-desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../live-lidar/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live lidar scouting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../live-lidar/concept/LL-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LL-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/step0-closeout-2026-11-27/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 close-out report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/RC-audit-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC audit, 2026-12-23
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/run-a-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a server on its own machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hardware-and-parallelism/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware and parallelism
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gpu-rental-p7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU rental for RC-P7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/robotics-lab-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robotics-lab contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gap-list-interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gap list as an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/capture-set-amendments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture-set amendments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/photogrammetry-primer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry primer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tools-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/product-feature-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product feature analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/public-datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Public datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LICENSING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9" id="__nav_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Working notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../step0-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 status and findings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../underwater-benchmark-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater benchmark spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-matching-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, matching, lenses and scale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-overnight-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, an end-to-end result (overnight)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-products-and-nodes-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, products and render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-landscape-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-metashape-underwater-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, Metashape and underwater
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../review-fable-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of the concept-phase start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../verification-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification of open facts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../build-plan-e2e-2026-12-22/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build plan: end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visual-ideas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visual ideas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../underwater-flows-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater flows: dive to print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-cameras-scale-print-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: cameras, scale, print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../open-items-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-workflows-develop-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: workflows and develop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-catalogs-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: catalogs and storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-colmap-and-the-models-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What COLMAP and the models are
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#licences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Licences
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Licences">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sizes-compressed-wheels-cp312-onnxruntime-1320" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sizes (compressed wheels, cp312, onnxruntime 1.32.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#experiment-this-mac-load-average-35-to-over-100-so-times-are-pessimistic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experiment (this Mac, load average 35 to over 100, so times are pessimistic)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#published-performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Published performance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#three-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Three routes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-plan-route-a-each-step-ends-with-check-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build plan (route A); each step ends with CHECK: PASS
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-measurement-that-decides-the-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The measurement that decides the default
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions-for-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions for the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#not-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not verified
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../review-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-ux-inspiration-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, UX inspiration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-drone-phone-datasets-2026-11-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, drone and phone datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-colmap-and-the-models-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What COLMAP and the models are
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#licences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Licences
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Licences">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sizes-compressed-wheels-cp312-onnxruntime-1320" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sizes (compressed wheels, cp312, onnxruntime 1.32.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#experiment-this-mac-load-average-35-to-over-100-so-times-are-pessimistic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experiment (this Mac, load average 35 to over 100, so times are pessimistic)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#published-performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Published performance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#three-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Three routes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-plan-route-a-each-step-ends-with-check-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build plan (route A); each step ends with CHECK: PASS
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-measurement-that-decides-the-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The measurement that decides the default
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions-for-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions for the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#not-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not verified
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="aliked-lightglue-on-onnx-plan-2026-12-25">ALIKED + LightGlue on ONNX: plan (2026-12-25)<a class="headerlink" href="#aliked-lightglue-on-onnx-plan-2026-12-25" title="Permanent link">&para;</a></h1>
+<p>Working note for version 2 (owner, 2026-12-25): a plan, not built. It is listed in the
+<a href="../open-items-2026-12-24/">open items</a> under "For version 2".</p>
+<h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Recommendation: route A.</strong> Add <code>onnxruntime</code> to the node package, run COLMAP's published ALIKED and ALIKED-LightGlue ONNX files from Python, write keypoints and matches into the COLMAP database, and keep verification and mapping as they are. SIFT stays the default until the measurement below says otherwise.</li>
+<li><strong>No official pycolmap wheel runs ALIKED.</strong> COLMAP's wheel scripts build macOS, Linux (CPU and CUDA 12) and Windows with <code>-DONNX_ENABLED=OFF</code>.</li>
+<li><strong>No node gets a GPU from this yet.</strong> CoreML is slower than the CPU on this Mac, the x86_64 box has no CUDA GPU in use, and the DGX has no pycolmap wheel, so <code>sfm/colmap</code> does not run there today with any matcher.</li>
+<li><strong>First evidence is strong but narrow.</strong> On 60 kitchen photographs ALIKED placed 57 in one model; SIFT made two, of 36 and 15. No ground truth.</li>
+<li><strong>The two costs are time and memory.</strong> On the CPU, matching is far slower than SIFT, and extraction at 1600 px takes over 4 GB.</li>
+</ul>
+<h2 id="what-colmap-and-the-models-are">What COLMAP and the models are<a class="headerlink" href="#what-colmap-and-the-models-are" title="Permanent link">&para;</a></h2>
+<ul>
+<li>COLMAP 3.13.0 publishes <code>aliked-n16rot</code>, <code>aliked-n32</code>, <code>aliked-lightglue</code>, <code>sift-lightglue</code> and <code>bruteforce-matcher</code> ONNX files, and ALIKED vocabulary trees (<a href="https://github.com/colmap/colmap/releases/tag/3.13.0">release 3.13.0</a>).</li>
+<li>Support in code, from the <a href="https://github.com/colmap/colmap/releases">release notes</a>: <strong>4.0.0</strong> (2026-03-15) added ALIKED extraction, ONNX, brute-force and LightGlue matching (SIFT and ALIKED) and ALIKED vocabulary-tree retrieval; 4.0.2 fixed ALIKED in pycolmap; <strong>4.2.0</strong> (2026-09-01) added LoMa and the CoreML provider; 4.2.1 moved to ONNX Runtime 1.30.0. LoMa model mirrors date from 2026-11-21 (<a href="https://github.com/colmap/colmap/releases/tag/models-loma-v1.0.0">models-loma-v1.0.0</a>).</li>
+<li>Build options: <code>ONNX_ENABLED</code> (default ON), <code>FETCH_ONNX</code> (ON), <code>DOWNLOAD_ENABLED</code> (ON) (<a href="https://github.com/colmap/colmap/blob/4.2.1/CMakeLists.txt">CMakeLists 4.2.1</a>). The wheel scripts turn ONNX off: <a href="https://github.com/colmap/colmap/blob/4.2.1/python/ci/install-colmap-macos.sh">macOS</a>, <a href="https://github.com/colmap/colmap/blob/4.2.1/python/ci/install-colmap-almalinux.sh">Linux, also used for CUDA</a>, <a href="https://github.com/colmap/colmap/blob/4.2.1/python/ci/install-colmap-windows.ps1">Windows</a>. The two Linux wheels on PyPI (<code>pycolmap</code>, <code>pycolmap-cuda12</code>) were downloaded and inspected: no onnxruntime library in either. Neither has an aarch64 build (<a href="https://pypi.org/project/pycolmap/#files">pycolmap</a>, <a href="https://pypi.org/project/pycolmap-cuda12/#files">pycolmap-cuda12</a>).</li>
+<li>Weights in an ONNX-enabled build are fetched at first use from URLs of the form <code>url;name;sha256</code> and cached; a plain local path is used as is (<a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/feature/resources.h">resources.h</a>, <a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/util/file.cc">file.cc</a>).</li>
+<li>Fields (bound only in ONNX builds, so absent from the installed stubs): <code>FeatureExtractionOptions.aliked.{max_num_features=2048, min_score=0.2, n16rot_model_path, n32_model_path}</code>; <code>FeatureMatchingOptions.aliked.lightglue.{min_score=0.1, model_path}</code> and <code>.brute_force.{min_cossim=0.85, max_ratio=1.0, cross_check, model_path}</code> (<a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/feature/aliked.h">aliked.h</a>, <a href="https://github.com/colmap/colmap/tree/4.2.1/src/pycolmap/feature">bindings</a>). Default ALIKED image size is 1600 px, SIFT 3200 (<a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/feature/extractor.cc">extractor.cc</a>).</li>
+<li><strong>LoMa</strong> is a DaD detector, DeDoDe descriptors and a LightGlue-style matcher (<a href="https://arxiv.org/html/2604.04931v1">paper</a>). Code is MIT, matcher Apache-2.0 (<a href="https://github.com/davnords/LoMa">repo</a>). No licence text for the weights was found (<a href="https://github.com/davnords/storage/releases/tag/loma">weights release</a>). The default descriptor is 1.3 GB. Not a first candidate.</li>
+</ul>
+<h2 id="licences">Licences<a class="headerlink" href="#licences" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Licence</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ALIKED code</td>
+<td>BSD-3, (c) 2022 Zhao Xiaoming (<a href="https://github.com/Shiaoming/ALIKED/blob/main/LICENSE">LICENSE</a>)</td>
+<td></td>
+</tr>
+<tr>
+<td>ALIKED weights</td>
+<td>Published in the same BSD-3 repository</td>
+<td>No separate weight licence found. Trained on MegaDepth and homography pairs from Oxford/Paris and Aachen images (<a href="https://arxiv.org/html/2304.03608v2">paper</a>); those datasets' terms were not reviewed</td>
+</tr>
+<tr>
+<td>LightGlue code and weights, ALIKED included</td>
+<td>Apache-2.0; SuperPoint weights alone are restrictive (<a href="https://github.com/cvg/LightGlue">README</a>)</td>
+<td>Confirmed</td>
+</tr>
+<tr>
+<td>COLMAP's ONNX exports</td>
+<td>COLMAP is BSD-3 (<a href="https://github.com/colmap/colmap/blob/4.2.1/COPYING.txt">COPYING</a>)</td>
+<td>Who exported these files, and any licence stated for the files themselves: <strong>not verified</strong></td>
+</tr>
+<tr>
+<td>onnxruntime, onnxruntime-gpu</td>
+<td>MIT (<a href="https://pypi.org/project/onnxruntime/">PyPI</a>)</td>
+<td>The GPU extra pulls NVIDIA proprietary libraries</td>
+</tr>
+<tr>
+<td>COLMAP C++ pre/post-processing, if ported</td>
+<td>BSD-3</td>
+<td>Keep the notice in the ported module</td>
+</tr>
+</tbody>
+</table>
+<p>By these, ALIKED + LightGlue is not "restricted" in the sense of <code>docs/LICENSING.md</code>, so it can ship in the package with its notices. The open provenance point is the owner's call.</p>
+<h3 id="sizes-compressed-wheels-cp312-onnxruntime-1320">Sizes (compressed wheels, cp312, <a href="https://pypi.org/project/onnxruntime/#files">onnxruntime 1.32.0</a>)<a class="headerlink" href="#sizes-compressed-wheels-cp312-onnxruntime-1320" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>onnxruntime</th>
+<th>onnxruntime-gpu (<a href="https://pypi.org/project/onnxruntime-gpu/#files">files</a>)</th>
+<th>Wheels tar today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macos-arm64</td>
+<td>22.5 MB</td>
+<td>none</td>
+<td>187 MB</td>
+</tr>
+<tr>
+<td>linux-x86_64</td>
+<td>27.8 MB</td>
+<td>251 MB</td>
+<td>319 MB</td>
+</tr>
+<tr>
+<td>linux-aarch64</td>
+<td>23.2 MB</td>
+<td>312 MB</td>
+<td>201 MB</td>
+</tr>
+</tbody>
+</table>
+<p>Models: n16rot 3.0 MB, LightGlue 45.8 MB. onnxruntime also brings <code>flatbuffers</code>, <code>protobuf</code> and <code>packaging</code> (all new locks to approve; numpy is present). A GPU install needs CUDA 13 runtime libraries on top: cuBLAS 401/516 MB, cuFFT 166 MB, plus cuDNN (PyPI <a href="https://pypi.org/project/nvidia-cublas/">nvidia packages</a>), roughly 1 GB per platform. PyPI carries an official aarch64 GPU wheel (<code>manylinux_2_34_aarch64</code>); it was not run on the DGX. <a href="https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html">CUDA version table</a>.</p>
+<h2 id="experiment-this-mac-load-average-35-to-over-100-so-times-are-pessimistic">Experiment (this Mac, load average 35 to over 100, so times are pessimistic)<a class="headerlink" href="#experiment-this-mac-load-average-35-to-over-100-so-times-are-pessimistic" title="Permanent link">&para;</a></h2>
+<p>onnxruntime 1.32.0, COLMAP's files (n16rot <code>39c423d0…a547</code>, LightGlue <code>b9a5de72…eb8d</code>, matching COLMAP's pins), kitchen2 at 1600 px long side.</p>
+<p><strong>Model interface</strong></p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Inputs</th>
+<th>Outputs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>aliked-n16rot</td>
+<td><code>image</code> [1,3,H,W] float RGB in [0,1]; <code>max_keypoints</code> int64 scalar; <code>min_score</code> float scalar</td>
+<td><code>keypoints</code> [1,N,2] in [-1,1]; <code>descriptors</code> [1,N,128]; <code>scores</code> [1,N]</td>
+</tr>
+<tr>
+<td>aliked-lightglue</td>
+<td><code>kpts0/1</code> [1,N,2] pixels; <code>desc0/1</code> [1,N,128]; <code>image_size0/1</code> [1,2] as w,h</td>
+<td><code>matches0</code> [N] int64 (-1 none); <code>mscores0</code> [N]</td>
+</tr>
+<tr>
+<td>bruteforce-matcher</td>
+<td><code>descs1/2</code> [N,128]; <code>min_cossim</code>, <code>max_ratio</code> float; <code>cross_check</code> int64</td>
+<td><code>idx0</code>, <code>idx1</code>, <code>scores</code></td>
+</tr>
+</tbody>
+</table>
+<p>Processing (<a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/feature/aliked.cc">aliked.cc</a>): pad right and bottom to a multiple of 32 by edge replication; pixel = (k+1)·(padded−1)/2 + 0.5; drop points outside the unpadded image and below <code>min_score</code>.</p>
+<p><strong>Pairs</strong> (CPU, 2048 keypoints at most; inliers from two-view estimation)</p>
+<table>
+<thead>
+<tr>
+<th>Pair</th>
+<th>ALIKED keypoints</th>
+<th>LightGlue matches / inliers</th>
+<th>SIFT keypoints</th>
+<th>SIFT matches / inliers (guided)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>60-61 (consecutive)</td>
+<td>1003 / 1245</td>
+<td>311 / 300</td>
+<td>2355 / 1333</td>
+<td>115 / 195</td>
+</tr>
+<tr>
+<td>22-23 (plain fronts)</td>
+<td>1537 / 583</td>
+<td>76 / 65</td>
+<td>2264 / 467</td>
+<td>21 / 48</td>
+</tr>
+<tr>
+<td>25-26 (plain fronts)</td>
+<td>344 / 912</td>
+<td>41 / 38</td>
+<td>192 / 1237</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td>22-28 (little overlap)</td>
+<td>1537 / 910</td>
+<td>3 / none</td>
+<td>2264 / 431</td>
+<td>0 / 0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Time and memory per part</strong></p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Time</th>
+<th>Peak RSS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ALIKED, 1024 px</td>
+<td>0.2 to 0.4 s</td>
+<td>1.8 to 3.0 GB</td>
+</tr>
+<tr>
+<td>ALIKED, 1600x928</td>
+<td>0.4 to 1.7 s warm</td>
+<td>4.3 to 5.4 GB</td>
+</tr>
+<tr>
+<td>ALIKED, 3200 px</td>
+<td>8 to 10 s</td>
+<td>8.6 GB</td>
+</tr>
+<tr>
+<td>LightGlue, 512 / 2048 / 4096 keypoints (8 threads)</td>
+<td>0.05 / 0.4 / 1.8 s</td>
+<td>0.2 / 0.7 / 2.0 GB</td>
+</tr>
+<tr>
+<td>LightGlue, 2048, 1 thread</td>
+<td>0.9 s</td>
+<td>0.75 GB</td>
+</tr>
+<tr>
+<td>SIFT (8 threads)</td>
+<td>0.2 s per image, about 0.01 s per pair</td>
+<td></td>
+</tr>
+<tr>
+<td>CoreML, ALIKED as MLProgram</td>
+<td>fails to compile (<code>Required param 'pad' is missing</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>CoreML, NeuralNetwork or LightGlue</td>
+<td>4 to 17 s</td>
+<td>8.6 to 11 GB</td>
+</tr>
+</tbody>
+</table>
+<p>Brute force gave 89, 53, 23 and 1 matches on the same pairs: LightGlue is what carries the gain.</p>
+<p><strong>60 photographs (kitchen2 1-60), both exhaustive, pycolmap mapping with default options</strong> (not the full Recce pipeline: no relaxed round, one camera group per size):</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Models (photographs in each)</th>
+<th>Points</th>
+<th>Mean reprojection</th>
+<th>Extract</th>
+<th>Match and verify</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SIFT, 8,000 features, guided</td>
+<td>two: 36 and 15</td>
+<td>5,332</td>
+<td>0.88 px</td>
+<td>10 s</td>
+<td>6 s</td>
+</tr>
+<tr>
+<td>ALIKED n16rot, 2,048, LightGlue</td>
+<td><strong>one: 57</strong></td>
+<td>7,012</td>
+<td>1.18 px</td>
+<td>32 s</td>
+<td>398 s (0.22 s a pair)</td>
+</tr>
+</tbody>
+</table>
+<p>ALIKED places 57 of the 60 in one piece where SIFT's largest piece holds 36. This is one set, one run and no ground truth: the positions are not checked, and repeated cabinet fronts could make a wrong model look complete. It does show that route A works end to end through <code>write_keypoints</code>, <code>write_matches</code> and <code>verify_matches</code>.</p>
+<p><strong>What the pair cost means</strong> (extrapolated at 0.2 to 0.4 s a pair): 149 photographs exhaustive, 11,026 pairs, 40 to 75 minutes; 2,000 photographs with retrieval, roughly 60 pairs a photograph, 7 to 13 hours. A very large set on the CPU is impractical with LightGlue; SIFT stays the choice there.</p>
+<h2 id="published-performance">Published performance<a class="headerlink" href="#published-performance" title="Permanent link">&para;</a></h2>
+<ul>
+<li>ALIKED+LightGlue against SIFT+LightGlue in SfM: registration 64.1% against 22.5% (IMC24) and 88.5% against 77.7% (Niantic) (<a href="https://arxiv.org/html/2408.16445v2">Matcher benchmark</a>). The SIFT side there also uses LightGlue, so it does not measure our baseline.</li>
+<li>Underwater: a coral review finds ALIKED generally surpasses SIFT, but nearly every method registered every image, ALIKED+LightGlue had higher reprojection error, and check-point error was better on some sites and not others (<a href="https://arxiv.org/html/2502.20154v2">review</a>, first 100k characters read). An ocean SfM <a href="https://github.com/neufieldrobotics/ocean-sfm-benchmark">benchmark repo</a> shows ALIKED slower; its result files were not read. <strong>No measurement on low-visibility underwater sets was found.</strong></li>
+<li>No primary low-texture comparison was found.</li>
+<li>LightGlue on GPU: 150 FPS at 1024 and 50 FPS at 4096 keypoints (RTX 3080); CPU 20 FPS at 512 (i7 10700K) (<a href="https://github.com/cvg/LightGlue">README</a>).</li>
+<li>Weaknesses: n16rot "can still have difficulty on large image rotations" (<a href="https://github.com/Shiaoming/ALIKED">repo</a>); large scale plus viewpoint change and uneven texture (<a href="https://arxiv.org/html/2304.03608v2">paper</a>). Behaviour on repeated cabinet fronts: not measured; watch for false loop closures.</li>
+<li>Descriptors are 128 floats, 512 bytes a keypoint: 2,000 photographs x 2,048 keypoints = 2.1 GB, about what SIFT at 8,000 x 128 bytes takes.</li>
+</ul>
+<h2 id="alternatives">Alternatives<a class="headerlink" href="#alternatives" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>DISK + LightGlue.</strong> Apache-2.0 code and, per LightGlue's README, matcher weights (<a href="https://github.com/cvlab-epfl/disk">DISK</a>). Mature, but no COLMAP ONNX file or feature type, so we would export and own it. No reason over ALIKED now.</li>
+<li><strong>XFeat + LighterGlue.</strong> Apache-2.0 (<a href="https://github.com/verlab/accelerated_features">repo</a>), built for CPU speed, slightly below SuperPoint+LightGlue on MegaDepth. COLMAP published XFeat ONNX files under <a href="https://github.com/colmap/colmap/releases/tag/3.12.5">3.12.5</a> but 4.2.1 lists no XFeat type. The candidate if CPU matching time is the blocker.</li>
+<li><strong>DeDoDe.</strong> MIT, descriptor-G on Apache-2.0 DINOv2 (<a href="https://github.com/Parskatt/DeDoDe">repo</a>). Heavy; reaches COLMAP through LoMa.</li>
+<li><strong>RoMa, MASt3R.</strong> Dense matchers give per-pair correspondences without stable per-image keypoints, so a COLMAP database needs a merging step that we would own. RoMa is MIT with DINOv2 (<a href="https://github.com/Parskatt/RoMa">repo</a>) and needs a GPU in practice; MASt3R is CC BY-NC-SA (<a href="https://github.com/naver/mast3r">repo</a>), so plug-in only.</li>
+<li><strong>SuperPoint.</strong> Restricted weights: excluded.</li>
+</ul>
+<h2 id="three-routes">Three routes<a class="headerlink" href="#three-routes" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>A: onnxruntime in Python</th>
+<th>B: pycolmap built with ONNX</th>
+<th>C: external COLMAP binary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build and maintain</td>
+<td>One module (about 250 lines): pre/post-processing, pair loop, database writes, pinned models</td>
+<td>Our own wheels for 3 platforms (vcpkg, CUDA, CI, redo each pycolmap bump); no official ones exist</td>
+<td>A COLMAP build per platform; official <a href="https://github.com/colmap/colmap/releases/tag/4.2.1">4.2.1 assets</a> are macOS arm64 and Windows only, ONNX in the macOS one not verified; plus a second code path for database and versions</td>
+</tr>
+<tr>
+<td>Added per platform</td>
+<td>23 to 28 MB runtime + 49 MB models</td>
+<td>pycolmap grows by the runtime (about 11 to 14 MB compressed, <a href="https://github.com/colmap/colmap/releases/tag/deps-onnxruntime-v1.32.0">COLMAP's mirror</a>), GPU build 245 to 445 MB</td>
+<td>80 MB and up, per platform</td>
+</tr>
+<tr>
+<td>GPU: MacBook</td>
+<td>No (CoreML slower, measured)</td>
+<td>CoreML built in, same models, same expectation</td>
+<td>Same</td>
+</tr>
+<tr>
+<td>GPU: x86_64, no CUDA</td>
+<td>No</td>
+<td>No</td>
+<td>No</td>
+</tr>
+<tr>
+<td>GPU: DGX</td>
+<td>No sfm at all without pycolmap (see step 9)</td>
+<td>Possible: we would build aarch64 + CUDA</td>
+<td>Possible, we build it</td>
+</tr>
+<tr>
+<td>Weights</td>
+<td>In the package</td>
+<td>In the package, paths set</td>
+<td>In the package, paths passed</td>
+</tr>
+<tr>
+<td>Guided matching</td>
+<td>Not with LightGlue in any route (<a href="https://github.com/colmap/colmap/blob/4.2.1/src/colmap/feature/onnx_matchers.cc">onnx_matchers.cc</a>)</td>
+<td>Same</td>
+<td>Same</td>
+</tr>
+<tr>
+<td>Risk</td>
+<td>Drift from COLMAP's conventions; Python pair loop</td>
+<td>Build breakage, long CI, we own a distribution</td>
+<td>Two COLMAP versions, tool not on nodes</td>
+</tr>
+<tr>
+<td>Effort</td>
+<td>about 7.5 days (steps below)</td>
+<td>10 to 15 days, then upkeep</td>
+<td>8 to 12 days</td>
+</tr>
+</tbody>
+</table>
+<p>B is the right move later only if a GPU node or LoMa becomes worth owning a build.</p>
+<p><strong>Weights delivery (A):</strong> <code>dist_platforms.py</code> gains a pinned model list (URL, sha256), fetches into its cache like the Python tarball, and writes <code>models-&lt;p&gt;.tar</code> plus <code>MODELS</code>/<code>MODELS_SHA256</code> lines; <code>install-agent.sh</code> checks and unpacks it into the install directory, and copies the licence texts. The node downloads nothing from outside its Studio. The alternative, if the owner prefers not to redistribute: the Studio fetches on a person's click, verifies the sha256 and serves the same tar.</p>
+<h2 id="build-plan-route-a-each-step-ends-with-check-pass">Build plan (route A); each step ends with <code>CHECK: PASS</code><a class="headerlink" href="#build-plan-route-a-each-step-ends-with-check-pass" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Records (0.5 d).</strong> ADR: learned matcher via onnxruntime, models pinned by sha256. <code>LICENSING.md</code>, RC-TA.</li>
+<li><strong>Dependency (0.5 d).</strong> <code>onnxruntime</code> in <code>pyproject.toml</code> and <code>uv.lock</code>; <code>dist_platforms.py</code> picks it up from the lock. Check <code>server</code> package is unchanged (<code>SERVER_ROOTS</code>).</li>
+<li><strong><code>recon/learned.py</code> (1.5 d).</strong> Sessions, <code>extract</code>, <code>match</code>, <code>verify</code>; write with <code>Database.write_keypoints</code> (pixel coordinates with COLMAP's +0.5 convention), <code>write_descriptors(FeatureDescriptors(ALIKED_N16ROT, floats viewed as uint8))</code>, <code>write_matches</code>; then <code>pycolmap.verify_matches(database, pairs.txt)</code>. Images and cameras are created by <code>pycolmap.import_images</code> with the same reader options as today (in the stubs; the experiment used SIFT extraction and replaced the features instead). Session options: CPU provider, arena off, memory pattern off (cut peak from about 5.4 to 4.3 GB in the probe). Unit tests with a tiny ONNX-free fake session, so CI needs no weights; a real-pair test skipped when <code>RECCE_MODELS</code> lacks the files.</li>
+<li><strong>Stage and pipeline (1 d).</strong> <code>matcher</code> = <code>sift</code> | <code>aliked-lightglue</code>, default <code>sift</code>, on <code>sfm.build</code> and <code>sfm.build_from_images</code>; <code>guided</code> is false for LightGlue; the relaxed round and <code>placement</code> thresholds stay, and are reported in the measurement. Stage <code>sfm/colmap</code> version 7 to 8. <code>Param(str, choices=…)</code>.</li>
+<li><strong>Workflow setting (0.5 d).</strong> <code>matcher</code> in the <code>sfm</code> step's settings (<code>_PAIRS</code>); <code>service/app.py</code> forwards <code>sfm</code> settings (today only <code>dense</code> and <code>splat</code>); <code>SFM_JOB_PARAMS</code> carries it at both call sites in the coordinator. UI shows the choice; no default change.</li>
+<li><strong>Capability (0.5 d).</strong> A node that imports onnxruntime and holds both files with matching hashes also registers <code>sfm/colmap+aliked-lightglue</code>; the coordinator leases a task with that matcher only to such nodes and says why it waits otherwise.</li>
+<li><strong>Memory and pairs (1 d).</strong></li>
+<li>Extraction: one session, images one at a time. <code>GB = fixed sfm part + 3e-6 x padded pixels</code> (1.8 at 1024x576, 4.3 at 1600x928, 5.6 at 1600x1200, by the probe); matching at 2,048 keypoints adds under 1 GB. No guided term. Re-measure on Linux before relying on it.</li>
+<li>Size ladder: below the need at 1600, run at 1024.</li>
+<li><code>strategy</code> takes a per-matcher pair cost. At 0.4 s a pair, the 30-minute budget is exhaustive to about 95 photographs (SIFT: about 425 photographs on 14 threads by today's formula).</li>
+<li><strong>Retrieval depends on SIFT today:</strong> <code>build_vocabulary</code> hardcodes <code>FeatureExtractorType.SIFT</code> and reads raw bytes, which for ALIKED are floats seen as 512 bytes. Fix: <code>read_descriptors(i).to_float()</code> and build the tree with the set's own type, so nothing new ships. Fallback if recall is poor: COLMAP's 18.8 MB ALIKED tree (licence and training images not verified) or SIFT retrieval with ALIKED matching (costs a second extraction).</li>
+</ol>
+<p>Checked on the 60 photographs: with float descriptors, <code>VisualIndex</code> builds and <code>VocabTreePairGenerator</code> returns 600 pairs for 10 neighbours each, 214 of them within 3 places in capture order. Recall against the exhaustive matches was not measured; step 7 tests it.
+8. <strong>Datasheet (0.5 d).</strong> <code>matching.features</code>, <code>matching.matcher</code>, keypoint cap, image size, model file sha256s, onnxruntime version and provider. Datasheet stage version bump. CUDA/GPU runs are not bit-identical; record the provider.
+9. <strong>Measure, then decide (1.5 d), and only then the DGX.</strong> To use the DGX, split extraction and matching into <code>sfm/features</code> (onnxruntime only, output keypoints and matches) with mapping on a pycolmap node, or build pycolmap for aarch64. Neither is in this plan's estimate. Its 3 GB cap allows ALIKED at most at 1024 px on the CPU, with little room; GPU memory need is not measured.</p>
+<h2 id="the-measurement-that-decides-the-default">The measurement that decides the default<a class="headerlink" href="#the-measurement-that-decides-the-default" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Sets:</strong> ETH3D <code>courtyard</code>, <code>kicker</code>, <code>pipes</code> (in the local cache; <code>pipes</code> is the low-texture one), plus <code>facade</code> if unpacked; the owner's kitchen (149); at least two underwater sets with known difficulty (one clear, one turbid). Run full Recce pipeline, not the bare mapper.</li>
+<li><strong>Numbers:</strong> photographs placed in the main model; separate pieces; median and worst camera position error (percent of scene) and rotation error after Sim(3) on ETH3D; mean reprojection error; wall time; peak memory. Three runs each, fixed seed, idle machine.</li>
+<li><strong>Win rule:</strong> ALIKED becomes default only if (a) over the kitchen and underwater sets it places at least 5% more photographs in total, and no set loses more than 2%; (b) on every ETH3D set median position error is at most 1.1 x SIFT's and no camera is wrong beyond 2% of the scene that SIFT had right; (c) wall time at most 3 x SIFT's on the MacBook for 150 photographs. If (a) and (b) pass and (c) fails, offer it as "try learned matching" when SIFT leaves photographs unplaced.</li>
+<li>Tune nothing on the acceptance sets after seeing results.</li>
+</ul>
+<h2 id="decisions-for-the-owner">Decisions for the owner<a class="headerlink" href="#decisions-for-the-owner" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New dependency <code>onnxruntime</code> (with flatbuffers, protobuf, packaging)</td>
+<td>Approve, CPU wheel only</td>
+</tr>
+<tr>
+<td>Ship weights in the node package</td>
+<td>Yes: BSD-3 and Apache-2.0, 49 MB, with notices. Choose opt-in download if the unverified export provenance is unacceptable</td>
+</tr>
+<tr>
+<td>n16rot or n32</td>
+<td>n16rot first (COLMAP: faster, rotation-tolerant); n32 as a measured variant</td>
+</tr>
+<tr>
+<td>GPU builds</td>
+<td>None now. Revisit with the DGX split, after the default is decided</td>
+</tr>
+<tr>
+<td>Underwater sets as the acceptance test</td>
+<td>Yes, together with ETH3D for pose truth; the owner or friends supply them</td>
+</tr>
+<tr>
+<td>Win rule thresholds</td>
+<td>Agree before the first run</td>
+</tr>
+</tbody>
+</table>
+<h2 id="not-verified">Not verified<a class="headerlink" href="#not-verified" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Who exported COLMAP's ONNX files and under what stated licence; the terms of ALIKED's training datasets; the licence of COLMAP's vocabulary trees and of LoMa's weights.</li>
+<li>Whether COLMAP's macOS zip or Docker image has ONNX.</li>
+<li>Anything on Linux or the DGX: no run, no memory or time figure, no GPU wheel test; which CUDA version the DGX has.</li>
+<li>Numeric parity of the Python processing with COLMAP's C++ (ported from its source, not compared output by output; image resize here is Lanczos in Pillow).</li>
+<li>Full-set behaviour on all 149 kitchen photographs, the full Recce pipeline with ALIKED, underwater imagery, pose accuracy, false matches on repeated fronts, retrieval recall.</li>
+<li>The speed figures were taken on a heavily loaded machine (load average 35 to over 100).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT, Marko Dragoljevic and contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.indexes", "navigation.tracking", "navigation.top", "search.highlight", "search.suggest", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
