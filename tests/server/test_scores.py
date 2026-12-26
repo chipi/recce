@@ -13,7 +13,7 @@ from recon.stages import STAGES
 
 B = "/server/v1"
 X3 = {"host": "omarchy", "cores": 32, "drops_members_files": True}
-MBP = {"host": "Markos-MacBook-Pro.local", "cores": 14, "drops_members_files": True}
+MBP = {"host": "macbook.local", "cores": 14, "drops_members_files": True}
 OFFERED = ("sfm/colmap", "mesh/openmvs", "datasheet/full")
 
 
