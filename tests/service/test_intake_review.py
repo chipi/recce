@@ -334,7 +334,8 @@ def test_a_file_that_stops_the_studio_twice_is_set_aside(tmp_path, stop):
                 assert holds(app.state.store.root, shot(2))
                 [row] = rows_of(app, project, "rejected")
                 assert "stopped the Studio twice" in row["reason"]
-                assert not app.state.store.get(project).open_runs()
+                # The import frees its lock before it ends its last run.
+                waited(lambda: not app.state.store.get(project).open_runs())
 
 
 def test_nothing_of_a_file_not_yet_stored_is_read_in_the_studio(
