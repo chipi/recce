@@ -32,7 +32,7 @@ def hidden(scene: Scene, cameras: list[Camera], points: np.ndarray, size: float)
     those cameras can see past the mesh. Which cameras saw a point is not kept, so every camera
     that has it in its picture is asked, and the share is a lower bound."""
     pictured = np.zeros(len(points), int)
-    clear = np.zeros(len(points), int)
+    clear = np.zeros((len(LEVELS), len(points)), int)
     for camera in cameras:
         which = np.flatnonzero(in_picture(camera, points))
         if not len(which):
@@ -49,11 +49,34 @@ def hidden(scene: Scene, cameras: list[Camera], points: np.ndarray, size: float)
             ]
         )
         pictured[which] += 1
-        clear[which] += met >= length - HIDDEN_BY * size
+        for row, standoff in enumerate(LEVELS):
+            clear[row, which] += met >= length - standoff * size
     asked = pictured >= SEEN_BY
     if not asked.any():
         return not_measured("no point is in the pictures of two cameras")
-    return {"share": float((clear[asked] < SEEN_BY).mean()), "points": int(asked.sum())}
+    at = {
+        f"{standoff:g}": float((clear[row, asked] < SEEN_BY).mean())
+        for row, standoff in enumerate(LEVELS)
+    }
+    return {"share": at[f"{HIDDEN_BY:g}"], "points": int(asked.sum()), "at_standoff": at}
+
+
+def in_view(scene: Scene, camera: Camera, points: np.ndarray | None, size: float | None) -> dict:
+    """The sparse points in one camera's picture against the mesh: a camera placed in the wrong
+    spot looks at surface that the points there do not lie on. Occlusion is not asked."""
+    if points is None:
+        return not_measured("the reconstruction keeps no sparse points (a phone-pose pass)")
+    if not size:
+        return not_measured("the cameras have no spread to measure against")
+    mine = points[in_picture(camera, points)]
+    if not len(mine):
+        return not_measured("no sparse point lies in this camera's picture")
+    away = distances(scene, mine)
+    return {
+        "points": len(mine),
+        "median_distance_of_scene_size": float(np.median(away)) / size,
+        "within_1pct": float((away <= 0.01 * size).mean()),
+    }
 
 
 def surface_agreement(

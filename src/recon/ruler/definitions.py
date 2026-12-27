@@ -6,6 +6,7 @@ from __future__ import annotations
 from recon.ruler import (
     agreement,
     between,
+    blocks,
     compare,
     complete,
     panel,
@@ -105,7 +106,18 @@ _PLACEMENT = {
     "photographs_placed": _f("photographs", "datasheet.registration.registered"),
     "share_placed": _f(
         "share",
-        "datasheet.registration.share; where not stated, registered / photos (`field` says)",
+        "datasheet.registration.share; where not stated, registered / photos (`field` says). Not"
+        " measured where the cameras are the phone's poses: the pictures did not place them.",
+    ),
+    "posed_share": _f(
+        "share",
+        "at a phone's poses only: the measured (posed) cameras / datasheet.registration.photos",
+    ),
+    "confirmed_by_pictures": _f(
+        "photographs",
+        "at a phone's poses only: datasheet.registration.confirmed, else the number of the"
+        " measured photographs a live preview beside the pass marks confirmed (its preview.json;"
+        " a solve of its own); else not measured",
     ),
     "pieces": _f("pieces", "datasheet.registration.pieces"),
     "guarded": _f(
@@ -152,6 +164,8 @@ _SURFACE = {
         + ", ".join(f"{level:.1%}" for level in agreement.LEVELS)
         + " of scene_size: a description at three stated levels, no threshold",
     ),
+    "hidden_at_standoff": "the same share at standoffs of 0.5%, 1% and 2% of scene_size; the"
+    " summary takes 2%",
     "hidden": _f(
         "share of points",
         f"of the points in the pictures of {agreement.SEEN_BY} cameras or more, those that fewer"
@@ -194,9 +208,14 @@ _REPEAT = {
     " the same in every scorecard it appears in.",
     "comparable": _f(
         "yes or no",
-        "the two runs are known to have the same photographs (hashes) and the same stage versions"
-        " (made_with.json). A pair that is not comparable is no repeat; the summary notes it.",
+        "the two runs are known to have the same photographs (hashes), the same recorded stage"
+        " versions (made_with.json) and the same set of stages that ran. It cannot see a change"
+        " in a stage whose version is not recorded. A pair that is not comparable is no repeat;"
+        " the summary notes it.",
     ),
+    "same_stages_ran": "the datasheets' provenance.made_by.stages name the same set of stages;"
+    " part of `comparable`. A change in a stage whose version is not recorded (the product"
+    " records two stages' versions) cannot be seen.",
     "placed": _f(
         "photographs", "datasheet.registration.registered of each run: values, min, max, range"
     ),
@@ -216,7 +235,17 @@ _REPEAT = {
     "rotation_deg": _f(
         "degrees", "angle of the rotation between the two orientations; median, p95, max"
     ),
-    "over_10x_median": _f(
+    "cameras_over": _f(
+        "cameras",
+        "absolute bands, comparable between sets: common cameras whose position differs by more"
+        " than "
+        + " and ".join(f"{v:.0%}" for v in repeat.POSITION_BANDS.values())
+        + " of scene_size, and whose orientation differs by more than "
+        + " and ".join(f"{v:g}" for v in repeat.ROTATION_BANDS.values())
+        + " degrees: per pair, and pooled over the set as the distinct cameras over a band in at"
+        " least one pair",
+    ),
+    "relative_over_10x_median": _f(
         "list",
         f"cameras above {repeat.OUTLIER_TIMES_MEDIAN} x the pair's median and above the noise"
         f" floor ({repeat.POSITION_FLOOR:g} of scene_size; {repeat.ROTATION_FLOOR_DEG:g} deg): a"
@@ -228,6 +257,14 @@ _REPEAT = {
         " rotation): unstable_in_every_run when listed in every pair that has it;"
         " placed_differently_in <run> when listed in exactly the pairs with that run, two or more;"
         " else no_pattern",
+    ),
+    "blocks": _f(
+        "lines",
+        "the listed cameras of one pattern that follow one another in capture order (the runs'"
+        f" images.json; else by id), up to {blocks.MOST_GAP} unlisted photographs between two,"
+        " never across runs: first and last photograph, count, median and max of the position"
+        " differences (share of scene_size) and of the rotation differences over its cameras and"
+        " the pairs that make the pattern",
     ),
     "not_measured_when": "a run of the pair has no cameras.json: at the phone's poses every run"
     " has the same cameras",
@@ -297,6 +334,13 @@ _COMPLETENESS = {
     "pieces_for_90_percent_area": _f(
         "pieces", "the fewest pieces, largest first, that together hold 90% of the area"
     ),
+    "area_share_in_largest_piece": _f("share of area", "of the piece with the most area"),
+    "detached": _f(
+        "share of area, and pieces",
+        "pieces none of whose vertices is within"
+        f" {topology.DETACHED_BEYOND:.0%} of scene_size of the surface of the largest piece (by"
+        " area): their area over the whole, and their number. Not measured without cameras.",
+    ),
     "diagonal": _f("model units", "see frame.box; the mesh's own"),
 }
 
@@ -317,11 +361,32 @@ _COST = {
     ),
     "attempts": _f("attempts", "the row's attempts"),
     "total_seconds": _f("s", "sum over the done rows"),
+    "mesh_seconds": _f(
+        "s",
+        "sum over the done rows of the stages whose name begins mesh/: those that make a mesh and"
+        " its texture (not the camera stage, not the splat)",
+    ),
     "failed_seconds": _f("s", "sum over the other rows"),
+}
+
+_NAMED = {
+    "what": "--views PHOTO_ID or RUN_ID/PHOTO_ID: those cameras listed under seen_views.named, for"
+    " looking at disputed cameras. Their figures are made as the sample's are and are NOT added"
+    " to the sample, so that asking changes no other figure.",
+    "file": f"the pair at long side {views.NAMED_LONG_SIDE} px",
+    "covered_share": "as completeness, for this camera",
+    "sparse_points_in_picture": "the sparse points that project into this camera's picture"
+    " (occlusion not asked): their number, median distance to the mesh as a share of scene_size,"
+    " and share within 1%",
 }
 
 _SUMMARY = {
     "placed_share": "placement.share_placed",
+    "posed_share": "placement.posed_share",
+    "confirmed_by_pictures": "placement.confirmed_by_pictures",
+    "repeat_cameras_": "repeat_cameras_over_1pct, _over_5pct, _over_2deg, _over_10deg: the pooled"
+    " counts of repeatability.cameras_over, one figure of the set",
+    "mesh_seconds": "cost.mesh_seconds",
     "reprojection_px": "placement.reprojection_px. Read it with sparse_points and"
     " mean_track_length: a stricter outlier filter lowers the error while losing points.",
     "sparse_points": "placement.sparse_points",
@@ -329,9 +394,9 @@ _SUMMARY = {
     "repeat_position_median": "median over the compared pairs of their position medians, of"
     " scene_size; repeat_position_max: the largest pair maximum. A `note` names pairs that are"
     " not comparable. The _working ones are the same, of working_distance.",
-    "surface_distance_median": "surface_agreement of_scene_size median, per mesh",
     "surface_distance_p90": "surface_agreement of_scene_size p90, per mesh",
     "surface_points_within_1pct": "surface_agreement within 1% of scene_size, per mesh",
+    "surface_points_within_2pct": "the same within 2%",
     "surface_hidden_points": "surface_agreement hidden share, per mesh",
     "views_per_surface_median": "views_per_surface median_views, per mesh",
     "surface_seen_by_under_2": "views_per_surface share seen by fewer than 2, per mesh",
@@ -343,11 +408,13 @@ _SUMMARY = {
     "covered_median": "completeness covered median, per mesh",
     "covered_p10": "completeness covered p10, per mesh",
     "area_share_in_large_pieces": "per mesh",
-    "pieces_for_90_percent_area": "per mesh",
+    "area_share_in_largest_piece": "per mesh",
+    "detached_area_share": "completeness detached area_share, per mesh",
+    "triangles": "per mesh, after welding; noted where the meshes of one reconstruction differ:"
+    " mesh/textured decimates to a fixed count, so they are not the same geometry",
     "boundary_length": "boundary_length_of_diagonal, per mesh",
     "seen_ssim_median": "seen views ssim_raw median, per mesh",
     "seen_ssim_p10": "seen views ssim_raw p10, per mesh",
-    "seen_compared_share": "seen views compared_share median, per mesh",
     "total_seconds": "cost.total_seconds: a step's time depends on the node that ran it, so"
     " totals compare only between passes run on the same nodes",
     "stage_seconds": "seconds of the done rows of each stage, with the node",
@@ -397,14 +464,20 @@ DEFINITIONS = {
     "completeness": _COMPLETENESS,
     "scale": _SCALE,
     "cost": _COST,
+    "named_views": _NAMED,
     "summary": _SUMMARY,
     "compare": {
         "figures": "every numeric summary figure, per mesh and per stage where it is so: min,"
         " median, max and n of each group; overlap of the two ranges; effect = the gap between"
-        " them / the wider range ('inf' where both have no width and differ). Repeat figures are"
-        " made from pairs and are shown without overlap or effect. Scorecards of another ruler"
-        " version are refused.",
+        " them / the wider range. Repeat figures are one number of a set, made from its pairs:"
+        " shown as such with the number of pairs, never as a range or with a verdict. A group"
+        f" whose values are within {between.FLAT_WITHIN:.1%} of one another has no spread: it is"
+        " compared as one sample, by the difference of the medians, absolute and relative, with"
+        " no verdict. Scorecards of another ruler version are refused.",
         "rule": between.RULE,
+        "no_spread": between.ONE_SAMPLE,
+        "by_chance": "with about 30 rows at 10% each, an unchanged system shows about 3 rows apart"
+        " by chance; each table says how many rows it held to the rule",
     },
     "known_limits": _LIMITS,
 }

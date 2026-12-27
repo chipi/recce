@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import numpy as np
+import open3d as o3d
 from scipy import sparse
 from scipy.sparse import csgraph
+
+from recon.ruler import not_measured
 
 
 def welded(meshes: list) -> tuple[np.ndarray, np.ndarray]:
@@ -58,28 +61,59 @@ def caps(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
 # A piece that holds this share of the mesh's area or more is a large one.
 LARGE_PIECE = 0.01
 MOST_OF_IT = 0.9
+# A piece whose nearest vertex is farther than this share of the scene's size from the largest
+# piece floats apart from it.
+DETACHED_BEYOND = 0.05
+
+
+def _pieces_of(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each triangle's piece (from 0) and each piece's area."""
+    labels = _components(_edges(faces), len(vertices))[faces[:, 0]]
+    piece = np.unique(labels, return_inverse=True)[1].reshape(-1)
+    corner = vertices[faces]
+    area = np.linalg.norm(
+        np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1
+    )
+    return piece, np.bincount(piece, weights=area / 2)
+
+
+def detached(vertices: np.ndarray, faces: np.ndarray, size: float) -> dict:
+    """The pieces that float apart from the largest one, by area: no other figure counts a
+    cluster of fragments off by itself."""
+    piece, area = _pieces_of(vertices, faces)
+    main = int(area.argmax())
+    others = faces[piece != main]
+    if not len(others):
+        return {"area_share": 0.0, "pieces": 0}
+    largest = o3d.t.geometry.RaycastingScene()
+    largest.add_triangles(vertices.astype(np.float32), faces[piece == main].astype(np.uint32))
+    used = np.unique(others)
+    away = largest.compute_distance(o3d.core.Tensor(vertices[used].astype(np.float32))).numpy()
+    nearest = np.full(len(vertices), np.inf)
+    nearest[used] = away
+    by_piece = np.full(len(area), np.inf)
+    np.minimum.at(by_piece, piece, nearest[faces].min(axis=1))
+    far = np.flatnonzero((by_piece > DETACHED_BEYOND * size) & (np.arange(len(area)) != main))
+    return {"area_share": float(area[far].sum() / area.sum()), "pieces": len(far)}
 
 
 def pieces(vertices: np.ndarray, faces: np.ndarray) -> dict:
     """The pieces by area: a count of triangles is set by how finely a piece is cut, and the
     share of the largest one by whether a single triangle bridges two halves."""
-    labels = _components(_edges(faces), len(vertices))[faces[:, 0]]
-    corner = vertices[faces]
-    area = np.linalg.norm(
-        np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1
-    )
-    each = np.bincount(np.unique(labels, return_inverse=True)[1].reshape(-1), weights=area)
+    _, each = _pieces_of(vertices, faces)
     total = float(each.sum())
     ordered = np.sort(each)[::-1]
     return {
         "connected_components": len(each),
         "area_share_in_large_pieces": float(each[each >= LARGE_PIECE * total].sum() / total),
+        "area_share_in_largest_piece": float(ordered[0] / total),
         "pieces_for_90_percent_area": int(np.searchsorted(np.cumsum(ordered), MOST_OF_IT * total))
         + 1,
     }
 
 
-def topology(meshes: list, diagonal: float) -> dict:
+def topology(meshes: list, diagonal: float, size: float | None = None) -> dict:
+    """`size`: the scene's, for the detached pieces; without it they are not measured."""
     vertices, faces = welded(meshes)
     border, loop, crowded = boundary(faces, len(vertices))
     lengths = np.linalg.norm(vertices[border[:, 0]] - vertices[border[:, 1]], axis=1)
@@ -91,4 +125,7 @@ def topology(meshes: list, diagonal: float) -> dict:
         "boundary_length_of_diagonal": float(loops.sum() / diagonal),
         "edges_of_more_than_two_triangles": crowded,
         "diagonal": diagonal,
+        "detached": detached(vertices, faces, size)
+        if size
+        else not_measured("no cameras give the scene a size"),
     } | pieces(vertices, faces)

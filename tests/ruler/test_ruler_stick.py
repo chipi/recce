@@ -57,7 +57,7 @@ def _points():
     return np.concatenate([np.column_stack(f) for f in faces])
 
 
-def _write(root, mesh=None, cameras=None, points=None, versions=None):
+def _write(root, mesh=None, cameras=None, points=None, versions=None, stages=("sfm",)):
     mesh = mesh or _box()
     (root / "products").mkdir(parents=True)
     upright = mesh.copy()
@@ -85,6 +85,7 @@ def _write(root, mesh=None, cameras=None, points=None, versions=None):
         "reconstruction": root.name,
         "frame": {"up": "+z"},
         "inputs": {"photos": [{"run_id": "run-a", "photo_id": "1", "sha256": "ab"}]},
+        "provenance": {"made_by": {"stages": [{"stage": s, "node": "n1"} for s in stages]}},
     }
     (root / "datasheet.json").write_text(json.dumps(sheet))
     if versions:
@@ -144,9 +145,7 @@ def test_a_reconstruction_without_sparse_points_is_not_given_the_figure(tmp_path
     card = _card(tmp_path, "a", points=np.zeros((0, 3)))
     assert "keeps no sparse points" in _surface(card)["not_measured"]
     assert "keeps no sparse points" in card["gauges"]["working_distance"]["not_measured"]
-    assert (
-        "not_measured" in card["summary"]["surface_distance_median"]["per_mesh"]["mesh_dense.glb"]
-    )
+    assert "not_measured" in card["summary"]["surface_distance_p90"]["per_mesh"]["mesh_dense.glb"]
 
 
 def test_a_misplaced_camera_does_not_set_the_scenes_size():
@@ -270,18 +269,14 @@ def test_two_groups_are_held_against_each_other_by_their_ranges(tmp_path):
     assert covered["before"] == {"min": 0.50, "median": 0.52, "max": 0.54, "n": 3}
     assert covered["overlap"] is False
     assert covered["effect"] == pytest.approx((0.60 - 0.54) / 0.04)
-    assert rows["reprojection_px"]["overlap"] is True and rows["reprojection_px"]["effect"] == 0
+    # The same value in every run is no spread: no range rule.
+    assert "overlap" not in rows["reprojection_px"]
+    assert rows["reprojection_px"]["difference"] == 0
     assert "overlap" not in rows["repeat_position_max"]
     assert between.NOT_INDEPENDENT in rows["repeat_position_max"]["notes"]
     assert any("different nodes" in n for n in rows["stage_seconds[sfm]"]["notes"])
     assert "peak_memory" not in rows
     assert "10%" in found["rule"] and "half the time" in found["rule"]
-    flat = between.between(
-        _group(tmp_path, "c", [1, 1, 1], reprojection=1.0),
-        _group(tmp_path, "d", [1, 1, 1], reprojection=0.9),
-    )
-    row = next(r for r in flat["figures"] if r["figure"] == "reprojection_px")
-    assert row["overlap"] is False and row["effect"] == "inf"
 
 
 def test_the_compare_command(tmp_path, capsys):

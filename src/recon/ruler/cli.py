@@ -10,6 +10,10 @@ from pathlib import Path
 HELP = "measure a finished reconstruction: a scorecard and pictures"
 
 
+def _names(said: str) -> list[str]:
+    return [name.strip() for name in said.split(",") if name.strip()]
+
+
 def configure(parser: argparse.ArgumentParser) -> None:
     """The ruler's commands on `parser`; `func` of what it parses runs the one asked for."""
     sub = parser.add_subparsers(dest="ruler_command", required=True)
@@ -34,6 +38,13 @@ def configure(parser: argparse.ArgumentParser) -> None:
     p.add_argument("--job-id", help="the server's job, when not the reconstruction's own")
     p.add_argument("--lengths", type=Path, help="known lengths, as JSON in model coordinates")
     p.add_argument("--out", type=Path, required=True, help="where the results go")
+    p.add_argument(
+        "--views",
+        action="extend",
+        default=[],
+        type=_names,
+        help="cameras to look at by name: PHOTO_ID or RUN_ID/PHOTO_ID, separated by commas",
+    )
     c = sub.add_parser(
         "compare", help="the ranges of scorecards: of one set, or of one before and after"
     )
@@ -60,6 +71,7 @@ def _measure(args: argparse.Namespace) -> int:
             usage=args.usage,
             job_id=args.job_id,
             lengths=args.lengths,
+            named=args.views,
         )
     except (OSError, ValueError, KeyError) as exc:
         print(f"recon ruler: {type(exc).__name__}: {exc}", file=sys.stderr)

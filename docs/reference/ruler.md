@@ -1,7 +1,8 @@
 # The ruler: how a reconstruction is measured
 
-**Ruler version 0.3** (2026-12-27). Status: third build; 0.2 followed an independent review of
-the first, 0.3 adds how many cameras see the surface; tried on five sets; not yet frozen.
+**Ruler version 0.4** (2026-12-27). Status: fourth build. 0.2 followed an independent review of
+the first build, 0.3 added how many cameras see the surface, and 0.4 follows an independent
+review of the first baseline (five sets, three runs each). Not yet frozen.
 
 The ruler is one fixed procedure that measures a finished reconstruction. Two sets, or one set
 before and after a change, are compared by the same stick. It gives figures and pictures, never a
@@ -19,9 +20,16 @@ code's own constants.
   another's camera positions or meshes.
 - **Three runs against three.** A change is looked for by comparing three runs before with three
   runs after: it shows when the two ranges of a figure do not overlap. For a system that did not
-  change, that happens by chance in 10% of comparisons (2 x 3! 3! / 6!), so it is a screen and
-  not a proof; the size of the gap against the wider range is reported beside it. One new run
-  against a range of three falls outside it half the time and decides nothing.
+  change, that happens by chance in 10% of comparisons of one figure (2 x 3! 3! / 6!), so it is a
+  screen and not a proof; the size of the gap against the wider range is reported beside it. A
+  table of about 30 figures therefore shows about 3 of them apart by chance, and each table says
+  how many rows it held to the rule. One new run against a range of three falls outside it half
+  the time and decides nothing.
+- **A set with no spread is one sample.** A pass at a phone's poses solves nothing, so its three
+  runs agree to within 0.1% and are one sample, not three. For such a figure the table gives the
+  difference, absolute and relative, and no verdict.
+- **One number per set is shown as one number.** The repeat figures come from the pairs of a set's
+  runs. The table shows each as one value from three pairs, never as a range of three.
 - **A figure that cannot be measured says so**, with the reason. No default takes its place.
 - **The eye is kept apart.** Scores a person gives the pictures are recorded beside the measured
   figures, never mixed into them.
@@ -90,9 +98,16 @@ Given other runs of the same photographs:
    distance from a camera to the sparse points in its picture, which is what an error means at
    the object.
 3. Reported per pair: median, 95th percentile and maximum, and the photographs above 10 times
-   the pair's median. With three or more runs each listed camera is described: "unstable in
-   every run" when every pair lists it, "placed differently in" one run when only that run's
-   pairs list it. The list is a description, not a verdict.
+   the pair's median. That list is relative to the pair, so it does not compare between sets: a
+   move of 1% is odd on a set whose median is 0.07% and ordinary on one whose median is 0.2%.
+   Beside it stand counts that do compare: the cameras that moved by more than 1% and by more
+   than 5% of the scene's size, and that turned by more than 2 and by more than 10 degrees.
+4. With three or more runs each listed camera is described: "unstable in every run" when every
+   pair lists it, "placed differently in" one run when only that run's pairs list it. Listed
+   cameras that follow each other in the order they were taken are reported as one block, with
+   its range of photographs, its count, and its median and largest difference: runs of one set
+   were seen to differ by whole stretches of photographs moved together. The lists describe;
+   they are not a verdict, and three runs do not prove which placement is right.
 
 Also reported: the placed count of each run and its range, whether the runs used the same
 photographs (by hash) and the same stage versions. A pair is marked comparable only when both
@@ -131,8 +146,10 @@ from the mesh and the splat; that needs a change in those steps and is not built
   boundary loops, the longest loop and the total boundary length, both in units of the model
   box's diagonal.
 - **Pieces, by area.** The number of connected components, the share of the mesh's area in
-  pieces that each hold at least 1% of it, and the number of pieces that together hold 90% of
-  the area. A count by triangles swung between runs of one set (42%, 57% and 70% in the largest
+  pieces that each hold at least 1% of it, the share in the largest piece, and the number of
+  pieces that together hold 90% of the area.
+- **Detached area.** The share of the mesh's area in pieces that lie farther than 5% of the
+  scene's size from the largest piece: fragments that float apart from the model. A count by triangles swung between runs of one set (42%, 57% and 70% in the largest
   piece) because one bridging triangle joins two halves.
 
 Every figure of this part improves when a mesh is closed and in one piece, right or wrong: a
@@ -150,7 +167,8 @@ sample of them is kept with the cameras. For each mesh:
   and 2% of the scene's size. Three stated levels, no threshold.
 - **Hidden.** Among points that lie in at least two pictures, the share that fewer than two
   cameras can see past the mesh: a triangle stands more than 2% of the scene's size in front of
-  the point. Adding surface can only bring a point nearer to the mesh, so distance alone cannot
+  the point. It is also reported at 0.5% and 1%: on the first baseline it stayed under 0.7% on
+  every set, so it has not yet been seen to catch anything real. Adding surface can only bring a point nearer to the mesh, so distance alone cannot
   catch a wrong surface; a surface that stands between the cameras and the points they
   triangulated shows here. It is a lower bound.
 
@@ -181,6 +199,30 @@ Limit: only surface that exists is sampled. Where the mesh has a hole nothing is
 capture with too few photographs shows first in the open boundaries and the covered share, and
 this part is read beside them.
 
+### What the run was
+
+A scorecard states whether the pass was computed from scratch, the versions the reconstruction
+records for its steps, and which steps the datasheet says ran. A step that ran with no recorded
+version is named: the product records the versions of two steps today, so a change in the dense
+mesh or the texturing step cannot be seen from a reconstruction. Two runs count as comparable
+only when the recorded versions and the set of steps that ran are the same.
+
+At a phone's poses the share placed is not measured: the phone placed the photographs, not the
+pictures. The scorecard gives the share posed and, where the reconstruction or its preview says
+so, how many the pictures confirmed.
+
+Where a reconstruction holds two meshes with different triangle counts, the summary says so: the
+textured mesh is cut down to a fixed count, so "textured against plain" is not "the same
+geometry with and without a texture".
+
+### Named cameras
+
+`--views` names photographs to look at whatever the sample is. Their picture pairs are written
+at twice the size, and each is listed with its covered share and with how far the sparse points
+in its own picture lie from the mesh: a camera placed in the wrong spot looks at surface its own
+points do not lie on. Named cameras are not added to the sample, so that asking to look at a
+camera does not change a scorecard's figures.
+
 ### 5. Scale
 
 Given known lengths (two points in the model and the true distance in metres): the model length,
@@ -193,7 +235,8 @@ From the server's usage rows of the pass: per step the node, the seconds, the pe
 the attempts; the total seconds and the largest peak. Failed attempts are listed apart. The
 Studio's own job record holds no times, so without the rows this part is not measured. The same
 step can take very different times on different nodes, so totals compare only between passes run
-on the same nodes; the summary gives the seconds per step with its node.
+on the same nodes; the summary gives the seconds per step with its node, and the seconds of the
+steps that make geometry and texture apart from the total.
 
 ### 8. The picture panel
 
@@ -257,6 +300,13 @@ to 13 decimal places on a test pair, checked once outside the test suite.
 - "Faces the camera" trusts the triangles' winding. It is checked on one OpenMVS mesh and one
   depth mesh.
 - Splats are not rendered, so a splat gets no figure and no picture yet.
-- Tried on real data: a DSLR set of 31 photographs and four iPhone sets of 89 to 448, two of
-  them at a phone's poses. Surface agreement has run on one set only. Not tried: several lenses
-  in one set, fisheye, RAW from a real camera, known lengths, two groups of three runs compared.
+- On the first baseline the figures of completeness and of surface agreement ranked best the
+  run whose cameras the repeat check called into doubt. Without a reference the ruler cannot
+  tell a model that is right from one that is complete.
+- The medians are steady because they are medians over hundreds of cameras and thousands of
+  points. What differs between runs shows in the tails: the largest camera difference, the
+  blocks, the detached area.
+- Tried on real data: a DSLR set of 31 photographs and five iPhone sets of 89 to 529, three of
+  them at a phone's poses, in three runs each at version 0.3. Version 0.4 has run on two sets.
+  Not tried: several lenses in one set, fisheye, RAW from a real camera, known lengths, two
+  groups of three runs compared, daylight, a drone, under water.

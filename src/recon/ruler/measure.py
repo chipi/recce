@@ -25,7 +25,7 @@ from recon.ruler.cost import cost
 from recon.ruler.definitions import DEFINITIONS
 from recon.ruler.gauges import gauges
 from recon.ruler.load import Camera, Reconstruction, Runs, cameras_of, load_mesh
-from recon.ruler.placement import placement
+from recon.ruler.placement import at_phone_poses, placement
 from recon.ruler.render import Scene
 from recon.ruler.repeat import repeatability
 from recon.ruler.summary import summary
@@ -119,7 +119,42 @@ def _camera_caveat(measured: Reconstruction, mesh: str) -> dict:
     return {"camera_caveat": said}
 
 
-def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
+def _look_images(measured: Reconstruction, mesh: str) -> dict:
+    """Whether the mesh's texture was painted from developed copies (the group's look), which are
+    not the copies the ruler compares against."""
+    working = (measured.sheet.get("provenance") or {}).get("working") or {}
+    used = working.get("look_images")
+    said = {"look_images": used or "none stated by datasheet.provenance.working"}
+    which = {"mesh_textured.glb": "texture", "mesh_dense.glb": "dense_and_splat"}.get(mesh)
+    if isinstance(used, dict) and used.get(which):
+        said["look_note"] = (
+            "the texture was painted from developed (look) copies; the ruler compares with the"
+            " matching copy, so colour differences are partly the look"
+        )
+    return said
+
+
+def _named(measured, scene, cameras, photographs, out, folder, taken, size, names) -> list[dict]:
+    found = []
+    for name, mine in views.asked(cameras, names):
+        if not mine:
+            found.append({"asked": name} | not_measured("no placed camera of that id"))
+        for camera in mine:
+            said = complete.shares(scene, camera)
+            found.append(
+                {"asked": name}
+                | said
+                | {
+                    "sparse_points_in_picture": agreement.in_view(
+                        scene, camera, measured.sparse_points, size
+                    ),
+                    "seen": views.named_view(scene, camera, photographs, out, folder, taken),
+                }
+            )
+    return found
+
+
+def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names) -> dict:
     """Surface agreement and parts 3, 4 and 8, for every mesh, one in memory at a time."""
     found = measured.meshes
     if not found:
@@ -136,6 +171,7 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
     seen, whole, panels, taken, surface, viewed = {}, {}, {}, {}, {}, {}
     photographs = photo.Photographs(runs, measured.sheet) if runs else None
     fixed = shots = None
+    size = at["scene_size"] if isinstance(at["scene_size"], float) else None
     for product in found:
         if product.same_file_as:
             meshes[product.name] = meshes[product.name] | {
@@ -145,7 +181,7 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
         scene = Scene(load_mesh(product.path))
         first = fixed is None
         own = views_fixed.frame(measured.sheet, scene.meshes, cameras)
-        whole[product.name] = complete.completeness(scene, cameras, why, own.diagonal)
+        whole[product.name] = complete.completeness(scene, cameras, why, own.diagonal, size)
         surface[product.name] = agreement.surface_agreement(
             scene, cameras, measured.sparse_points, at
         )
@@ -157,10 +193,19 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
             fixed = _Views(measured, cameras, frame_of, runs, scene, covered)
             shots = fixed.shots(cameras, photographs)
             drawn = [fixed.seen(v) for v in fixed.defined]
+        folder = f"views/{product.path.stem}"
         if cameras and photographs:
-            folder = f"views/{product.path.stem}"
             found_views = views.seen_views(scene, cameras, photographs, out, folder, taken)
-            seen[product.name] = found_views | _camera_caveat(measured, product.name)
+            seen[product.name] = (
+                found_views
+                | _camera_caveat(measured, product.name)
+                | _look_images(measured, product.name)
+            )
+        if names:
+            without = "no --runs-dir given" if runs is None else why
+            seen.setdefault(product.name, not_measured(without))["named"] = _named(
+                measured, scene, cameras, photographs, out, folder, taken, size, names
+            )
         blocks = [panel.mesh_block(scene, drawn, shots, fixed.up, product.path.stem)]
         cloud = panel.read_points(measured.points_file) if first else None
         if cloud:
@@ -192,6 +237,13 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
     }
 
 
+def _placed(measured: Reconstruction, cameras: list[Camera] | None) -> dict:
+    stated = placement(measured.sheet)
+    if cameras and not measured.cameras:  # the phone's own poses
+        return at_phone_poses(stated, measured, cameras)
+    return stated
+
+
 def measure(
     reconstruction: Path,
     out: Path,
@@ -202,6 +254,7 @@ def measure(
     usage: Path | None = None,
     job_id: str | None = None,
     lengths: Path | None = None,
+    named: Sequence[str] = (),
 ) -> dict:
     measured = Reconstruction(reconstruction)
     others = [Reconstruction(folder) for folder in repeat]
@@ -224,15 +277,16 @@ def measure(
             "long_side": views.LONG_SIDE,
             "supersample": views.SUPERSAMPLE,
             "max_views": views.MAX_VIEWS,
+            "views": list(named),
         },
         "definitions": DEFINITIONS,
         "cameras": {"source": source, "count": len(cameras)} if cameras else not_measured(source),
         "gauges": at,
-        "placement": placement(measured.sheet),
-        "repeatability": repeatability(measured, others),
+        "placement": _placed(measured, cameras),
+        "repeatability": repeatability(measured, others, runs),
         "scale": scale.scale(measured.sheet, lengths),
         "cost": cost(measured.sheet, usage, job_id),
-    } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at)
+    } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at, list(named))
     card = {"summary": summary(card)} | card
     text = json.dumps(card, indent=2, allow_nan=False)
     (out / "scorecard.json").write_text(text + "\n")
@@ -263,4 +317,37 @@ def table(card: dict) -> str:
         f"  {name:<{wide}}  {_say(figure)}  [{figure['unit']}]"
         for name, figure in card["summary"].items()
     ]
-    return "\n".join([head, *rows])
+    return "\n".join([head, *rows, *_block_lines(card), *_named_lines(card)])
+
+
+def _block_lines(card: dict) -> list[str]:
+    across = card["repeatability"].get("cameras_across_runs") or {}
+    found = across.get("blocks")
+    if not found:
+        return []
+    return ["cameras listed across the runs (relative rule), by block:"] + [
+        f"  {block['line']}" for block in found
+    ]
+
+
+def _named_lines(card: dict) -> list[str]:
+    lines = []
+    for mesh, seen in card["seen_views"].items():
+        for view in seen.get("named", []) if isinstance(seen, dict) else []:
+            if "covered_share" not in view:
+                lines.append(f"  {mesh} {view['asked']}: {_say(view)}")
+                continue
+            points = view["sparse_points_in_picture"]
+            near = (
+                _say(points)
+                if "not_measured" in points
+                else f"{points['points']} sparse points, median"
+                f" {points['median_distance_of_scene_size']:.3g} of scene size from the mesh"
+            )
+            seen_as = view["seen"]
+            ssim = _say(seen_as) if "not_measured" in seen_as else _say(seen_as["ssim_raw"])
+            lines.append(
+                f"  {mesh} {view['run_id']}/{view['photo_id']}: covered"
+                f" {view['covered_share']:.3f}; {near}; SSIM {ssim}"
+            )
+    return ["named cameras:", *lines] if lines else []

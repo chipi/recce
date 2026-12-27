@@ -16,6 +16,8 @@ from recon.ruler.render import BACKGROUND, HOLE, Scene
 LONG_SIDE = 480
 SUPERSAMPLE = 3
 MAX_VIEWS = 60
+# The long side a camera asked for by name has its pair written at.
+NAMED_LONG_SIDE = 960
 FIGURES = ("psnr_raw_db", "psnr_fitted_db", "ssim_raw", "ssim_fitted", "compared_share")
 
 
@@ -72,6 +74,51 @@ def _pair(scene: Scene, small: Camera, picture, render, covered) -> np.ndarray:
     opening = scene.holes(small, covered, outside=False)
     ground = np.where(opening[..., None], np.array(HOLE, np.uint8), np.array(BACKGROUND, np.uint8))
     return np.hstack([picture, np.where(covered[..., None], render, ground)])
+
+
+def asked(cameras: list[Camera] | None, names: list[str]) -> list[tuple[str, list[Camera]]]:
+    """For each name, `PHOTO_ID` or `RUN_ID/PHOTO_ID`, with or without the file's ending, the
+    placed cameras it names: none, or one for each run that holds that id."""
+    found = []
+    for name in names:
+        run, _, wanted = name.rpartition("/")
+        mine = [
+            c
+            for c in cameras or []
+            if (not run or c.run_id == run) and wanted in (c.photo_id, Path(c.photo_id).stem)
+        ]
+        found.append((name, mine))
+    return found
+
+
+def named_view(
+    scene: Scene,
+    camera: Camera,
+    photographs: photo.Photographs | None,
+    out: Path,
+    folder: str,
+    taken: dict,
+) -> dict:
+    """One camera asked for by name: figured as the sample's are, its pair written large."""
+    if photographs is None:
+        return not_measured("no --runs-dir given")
+    if not scene.coloured:
+        return not_measured("the mesh has no colours to compare")
+    small, large = camera.fitted(LONG_SIDE), camera.fitted(NAMED_LONG_SIDE)
+    try:
+        if camera.key not in taken:
+            taken[camera.key] = photographed(photographs, camera, small)
+        big, _ = photographed(photographs, camera, large)
+    except photo.PhotoError as exc:
+        return not_measured(str(exc))
+    picture, inside = taken[camera.key]
+    render, covered = rendered(scene, small)
+    file = f"{folder}/named_{camera.run_id}_{Path(camera.photo_id).stem}.png"
+    drawn, drawn_covered = rendered(scene, large)
+    (out / folder).mkdir(parents=True, exist_ok=True)
+    pair = _pair(scene, large, big, drawn, drawn_covered)
+    cv2.imwrite(str(out / file), cv2.cvtColor(pair, cv2.COLOR_RGB2BGR))
+    return {"file": file} | figures(picture, render, covered & inside)
 
 
 def seen_views(

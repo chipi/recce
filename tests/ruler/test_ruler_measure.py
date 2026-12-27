@@ -143,8 +143,8 @@ def test_a_reconstruction_against_itself_is_perfect(tmp_path):
         assert pair["common"] == 12
         assert pair["position"]["max"] < 1e-9
         assert pair["rotation_deg"]["max"] < 1e-5
-        assert pair["position"]["over_10x_median"] == []
-        assert pair["rotation_deg"]["over_10x_median"] == []
+        assert pair["position"]["relative_over_10x_median"] == []
+        assert pair["rotation_deg"]["relative_over_10x_median"] == []
     seen = card["seen_views"][MESH]
     assert seen["compared"] == 12 and seen["skipped"] == []
     assert seen["median"]["ssim_raw"] == pytest.approx(1.0, abs=1e-9)
@@ -153,7 +153,7 @@ def test_a_reconstruction_against_itself_is_perfect(tmp_path):
     assert mesh["boundary_loops"] == 0 and mesh["connected_components"] == 1
     assert card["placement"]["photographs_placed"]["value"] == 12
     assert "not_measured" in card["placement"]["guarded"]
-    assert card["ruler_version"] == "0.3"
+    assert card["ruler_version"] == "0.4"
     assert (tmp_path / "out" / "panel.png").is_file()
     assert (tmp_path / "out" / seen["views"][0]["file"]).is_file()
     assert json.loads((tmp_path / "out" / "scorecard.json").read_text()) == card
@@ -172,9 +172,9 @@ def test_a_group_moved_together_is_listed_and_no_one_else(tmp_path):
     other = _write(tmp_path / "rec-b", cameras=moved, turn=_turn())
     card = measure.measure(rec, tmp_path / "out", repeat=[other])
     (pair,) = card["repeatability"]["pairs"]
-    listed = [c["photo_id"] for c in pair["position"]["over_10x_median"]]
+    listed = [c["photo_id"] for c in pair["position"]["relative_over_10x_median"]]
     assert listed == ["000003.png", "000004.png", "000005.png"]
-    assert pair["rotation_deg"]["over_10x_median"] == []
+    assert pair["rotation_deg"]["relative_over_10x_median"] == []
     assert card["completeness"][MESH]["mesh"]["boundary_loops"] == 0
 
 

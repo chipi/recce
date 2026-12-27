@@ -156,13 +156,45 @@ class Reconstruction:
     def points_file(self) -> Path:
         return self.folder / "products" / "points.ply"
 
+    @property
+    def _made_by(self) -> dict:
+        return (self.sheet.get("provenance") or {}).get("made_by") or {}
+
+    @property
+    def stages_ran(self) -> list[str] | None:
+        """The stages the datasheet says ran, each once; None where it does not say."""
+        said = self._made_by.get("stages")
+        return sorted({s["stage"] for s in said}) if said else None
+
+    def stage_statements(self) -> list[str]:
+        """Which stages ran beside which versions were recorded: a stage that ran with no
+        recorded version is one a comparison cannot see change."""
+        ran, versions = self.stages_ran, self.versions or {}
+        if ran is None:
+            return ["the datasheet does not say which stages ran"]
+        said = [
+            f"{stage} ran; version {versions[stage]} recorded"
+            if stage in versions
+            else f"{stage} ran; its version is not recorded"
+            for stage in ran
+        ]
+        return said + [
+            f"{stage}: version {versions[stage]} recorded; the datasheet does not list it as run"
+            for stage in sorted(versions)
+            if stage not in ran
+        ]
+
     def identity(self) -> dict:
         return {
             "folder": self.name,
             "reconstruction": self.sheet.get("reconstruction"),
             "made_at": self.sheet.get("made_at"),
+            "from_scratch": True if self._made_by.get("from_scratch") is True else "not recorded",
             "stage_versions": self.versions
             or {"not_measured": "the folder holds no made_with.json"},
+            "stages_ran": self.stages_ran
+            or {"not_measured": "the datasheet does not state provenance.made_by.stages"},
+            "stages": self.stage_statements(),
         }
 
 
@@ -257,3 +289,18 @@ def cameras_of(rec: Reconstruction, runs: Runs | None) -> tuple[list[Camera] | N
     if not found:
         return None, "no cameras.json, and no posed photograph in the runs folder"
     return found, "the runs' images.json: the phone's own poses and intrinsics"
+
+
+def capture_order(keys: set, runs: Runs | None) -> tuple[list[tuple[str, str]], str]:
+    """Photographs in the order they were taken, and what says so. With the runs, every
+    photograph of the runs that hold `keys`, so that one no run placed still counts as a gap."""
+    if runs is None:
+        return sorted(keys), "by photograph id: no --runs-dir given"
+    of = {k[0] for k in keys}
+    every = keys | {k for k in runs._records if k[0] in of}
+
+    def order(key: tuple[str, str]) -> tuple:
+        record = runs.record(key) or {}
+        return (key[0], record.get("timestamp_ns") or 0, record.get("index") or 0, key[1])
+
+    return sorted(every, key=order), "the runs' images.json: time, then index, then id"

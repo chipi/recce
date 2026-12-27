@@ -6,9 +6,13 @@ from __future__ import annotations
 import numpy as np
 
 from recon.ruler import not_measured
+from recon.ruler.repeat import BANDS
+from recon.stages.mesh_textured import DEFAULT_TARGET_FACES
 
 # Repeat figures are made from pairs of runs: one figure of a set of runs, not one of each run.
 OF_PAIRS = "repeat_"
+# The stages whose seconds are `mesh_seconds`.
+MESH_STAGES = "mesh/"
 
 
 def _figure(value: object, unit: str) -> dict:
@@ -31,12 +35,51 @@ def _repeat(card: dict, gauge: str, which: str, unit: str) -> dict:
         return _figure(not_measured("no pair of runs could be compared"), unit)
     values = [p[gauge][which] for p in pairs]
     found = _figure(float(np.median(values) if which == "median" else max(values)), unit)
-    if apart := sorted({f"{p['a']}/{p['b']}" for p in pairs if not p["comparable"]}):
+    found["pairs"] = len(values)
+    return found | _not_repeats(pairs)
+
+
+def _not_repeats(pairs: list[dict]) -> dict:
+    apart = sorted({f"{p['a']}/{p['b']}" for p in pairs if not p["comparable"]})
+    if not apart:
+        return {}
+    return {
+        "note": "not repeats: the stage versions, the stages that ran or the photographs of"
+        f" these pairs are not known to be the same: {', '.join(apart)}"
+    }
+
+
+def _over(card: dict, band: str) -> dict:
+    """Cameras over an absolute band in at least one pair of the set."""
+    again = card["repeatability"]
+    if "not_measured" in again:
+        return _figure(again, "cameras")
+    over = again["cameras_over"]
+    if "not_measured" in over:
+        return _figure(over, "cameras")
+    found = _figure(over[band], "cameras") | {"pairs": over["pairs"]}
+    return found | _not_repeats([p for p in again["pairs"] if "cameras_over" in p])
+
+
+def _triangles(whole: dict) -> dict:
+    found = _per_mesh(whole, "mesh", "triangles", unit="triangles")
+    counts = set(found.get("per_mesh", {}).values())
+    if len(counts) > 1:
         found["note"] = (
-            "not repeats: the stage versions or the photographs of these pairs are not known to"
-            f" be the same: {', '.join(apart)}"
+            "the meshes differ in triangle count, so they are not the same geometry:"
+            f" mesh/textured decimates to {DEFAULT_TARGET_FACES} triangles before it textures"
         )
     return found
+
+
+def _mesh_seconds(cost: dict) -> dict:
+    """The stages that make a mesh and its texture."""
+    if "stages" not in cost:
+        return _figure(cost, "s")
+    rows = [r for r in cost["stages"] if str(r["stage"]).startswith(MESH_STAGES)]
+    if not rows:
+        return _figure(not_measured("no row of a mesh/ stage"), "s")
+    return _figure(float(sum(r["seconds"] or 0.0 for r in rows)), "s")
 
 
 def _per_mesh(part: dict, *path: str, unit: str) -> dict:
@@ -69,9 +112,10 @@ def summary(card: dict) -> dict:
     seen, whole, cost = card["seen_views"], card["completeness"], card["cost"]
     surface, viewed = card["surface_agreement"], card["views_per_surface"]
     scene, working = "share of scene size", "share of working distance"
-    pieces = "area_share_in_large_pieces"
     return {
         "placed_share": _figure(_placed(card, "share_placed"), "share"),
+        "posed_share": _figure(_placed(card, "posed_share"), "share"),
+        "confirmed_by_pictures": _figure(_placed(card, "confirmed_by_pictures"), "photographs"),
         "reprojection_px": _figure(_placed(card, "reprojection_px"), "px"),
         "sparse_points": _figure(_placed(card, "sparse_points"), "points"),
         "mean_track_length": _figure(_placed(card, "mean_track_length"), "photographs per point"),
@@ -83,11 +127,14 @@ def summary(card: dict) -> dict:
         "repeat_position_max_working": _repeat(
             card, "position_of_working_distance", "max", working
         ),
-        "surface_distance_median": _per_mesh(surface, "of_scene_size", "median", unit=scene),
+        **{f"repeat_cameras_{band}": _over(card, band) for band in BANDS},
         "surface_distance_p90": _per_mesh(surface, "of_scene_size", "p90", unit=scene),
-        "surface_points_within_1pct": _per_mesh(
-            surface, "within_of_scene_size", "0.01", unit="share of points"
-        ),
+        **{
+            f"surface_points_within_{level}pct": _per_mesh(
+                surface, "within_of_scene_size", f"0.0{level}", unit="share of points"
+            )
+            for level in (1, 2)
+        },
         "surface_hidden_points": _per_mesh(surface, "hidden", "share", unit="share of points"),
         "views_per_surface_median": _per_mesh(viewed, "median_views", unit="cameras"),
         **{
@@ -100,19 +147,25 @@ def summary(card: dict) -> dict:
         "surface_view_angle_under_10": _per_mesh(
             viewed, "largest_angle_deg", "share_under", "10", unit="share of surface seen twice"
         ),
+        "triangles": _triangles(whole),
         "covered_median": _per_mesh(whole, "covered", "median", unit="share"),
         "covered_p10": _per_mesh(whole, "covered", "p10", unit="share"),
-        "area_share_in_large_pieces": _per_mesh(whole, "mesh", pieces, unit="share of area"),
-        "pieces_for_90_percent_area": _per_mesh(
-            whole, "mesh", "pieces_for_90_percent_area", unit="pieces"
+        "area_share_in_large_pieces": _per_mesh(
+            whole, "mesh", "area_share_in_large_pieces", unit="share of area"
+        ),
+        "area_share_in_largest_piece": _per_mesh(
+            whole, "mesh", "area_share_in_largest_piece", unit="share of area"
+        ),
+        "detached_area_share": _per_mesh(
+            whole, "mesh", "detached", "area_share", unit="share of area"
         ),
         "boundary_length": _per_mesh(
             whole, "mesh", "boundary_length_of_diagonal", unit="diagonals"
         ),
         "seen_ssim_median": _per_mesh(seen, "median", "ssim_raw", unit="SSIM"),
         "seen_ssim_p10": _per_mesh(seen, "p10", "ssim_raw", unit="SSIM"),
-        "seen_compared_share": _per_mesh(seen, "median", "compared_share", unit="share"),
         "total_seconds": _figure(cost.get("total_seconds", cost), "s"),
+        "mesh_seconds": _mesh_seconds(cost),
         "stage_seconds": _stage_seconds(cost),
         "peak_memory": _figure(cost.get("peak_memory_gb", cost), "GB"),
     }
