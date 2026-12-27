@@ -18,7 +18,7 @@ from recon import decode, limits
 from recon.project import Project, ProjectStore, forgotten, layout, library
 from recon.project.moves import flush_to_drive
 from recon.project.store import flush
-from recon.service import importing, pending
+from recon.service import importing, pending, stray
 
 log = logging.getLogger("recon.service")
 
@@ -277,6 +277,8 @@ class Photographs:
     def __init__(self, read: Read, close_run: Callable[[Project, str], None]) -> None:
         self._read, self._close_run = read, close_run
         self._runs: dict[tuple[Path, str], Project] = {}
+        # Each run's newly taken-in photographs, looked over for strays at the end.
+        self._added: dict[tuple[Path, str], tuple[Project, set[str]]] = {}
         # Why a file was left in the old place, for the take-in's answer.
         self.why: dict[Path, str] = {}
 
@@ -350,6 +352,8 @@ class Photographs:
         if ours:
             self._runs[project.path, run_id] = project
         self._store(project, run_id, idx, fmt, data, sha, record, size)
+        _, added = self._added.setdefault((project.path, run_id), (project, set()))
+        added.add(f"{idx:06d}.{fmt}")
         return idx
 
     def _left(self, path: Path, why: str) -> bool:
@@ -378,7 +382,13 @@ class Photographs:
             raise
 
     def close(self) -> None:
-        """Ends each run once, from all its photographs."""
+        """Ends each run once, from all its photographs; the strays among those just taken in
+        are marked as an import's are."""
+        for (_, run_id), (project, added) in self._added.items():
+            try:
+                stray.mark(project, [run_id], added)
+            except Exception:  # unmarked, it goes into the pass as any other
+                log.exception("looking for stray pictures in %s failed", project.id)
         for (_, run_id), project in self._runs.items():
             try:
                 stored = len(project.photo_keys(run_id))

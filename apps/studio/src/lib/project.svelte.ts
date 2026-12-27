@@ -5,7 +5,7 @@ import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type Poi
 import type { Scale } from './measure.ts';
 import { fromEngine, fromGps, isMetric, median, stat } from './stats.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
-import { drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
+import { noPreview, drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
 import { results, sourceLabel, type Source } from './results.ts';
 
 export class ProjectStore {
@@ -20,6 +20,8 @@ export class ProjectStore {
   name = $state('');
   /** What the person chose to read the panel's numbers from; null takes the full pass when current. */
   chosenSource = $state<Source | null>(null);
+  /** A splat or a point cloud is in the view: what the floor grid switch starts from. */
+  overSplat = $state(false);
   private receivedAtPass = $state(0);
   connected = $state(false);
   loaded = $state(false);
@@ -42,7 +44,10 @@ export class ProjectStore {
   );
   // Held matters only for a photograph nothing placed: with device poses every one stands.
   readonly unplacedHeld = $derived(this.s.held.filter((h) => !this.s.cams[heldKey(h)]?.position));
-  readonly openGaps = $derived(this.s.gaps.filter((g) => g.status?.state !== 'closed'));
+  // A full pass stands and the preview placed nothing (`noPreview` in pass.ts).
+  readonly noPreview = $derived(this.loaded && noPreview(this.pass, this.placed.length, !!this.s.rebuilding));
+  // Without a preview its list speaks of nothing: no count, card or pin of it is shown.
+  readonly openGaps = $derived(this.noPreview ? [] : this.s.gaps.filter((g) => g.status?.state !== 'closed'));
   readonly closedGaps = $derived(this.s.gaps.filter((g) => g.status?.state === 'closed'));
   readonly latPlaced = $derived(stat(this.s.latPlaced) ?? fromEngine(this.s.engineLatency?.received_to_placed));
   readonly latGaps = $derived(stat(this.s.latGaps) ?? fromEngine(this.s.engineLatency?.received_to_gaps_updated));
@@ -85,6 +90,7 @@ export class ProjectStore {
 
   // What the Live view draws: the preview's, or a photo-only pass's in that pass's frame.
   readonly ownPass = $derived(ownPass(this.pass));
+  readonly floorKnown = $derived(!this.ownPass && typeof this.s.floorZ === 'number');
   readonly drawnCams = $derived(drawnCameras(this.pass, this.camList));
   readonly drawnByKey = $derived(new Map(this.drawnCams.map((c) => [camKey(c), c])));
   readonly drawnPlaced = $derived(this.drawnCams.filter((c) => c.position).length);

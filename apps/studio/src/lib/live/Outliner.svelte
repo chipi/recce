@@ -3,7 +3,7 @@
   import type { RunRow } from '../api.ts';
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
-  import { heldKey, runVar } from '../model.ts';
+  import { gridShown, heldKey, runVar } from '../model.ts';
   import { runsNote } from '../importing.ts';
   import type { Source } from '../results.ts';
   import Panel from '../ui/Panel.svelte';
@@ -50,6 +50,8 @@
     return c ? `; taken ${c.from.replace('T', ' ').slice(0, 16)} to ${c.to.replace('T', ' ').slice(0, 16)}` : '';
   }
   const ms = (x: number) => String(Math.round(x));
+  const gridOn = $derived(gridShown(layers.grid, store.floorKnown, store.overSplat));
+  const isOn = (key: keyof Layers) => (key === 'grid' ? gridOn : !!layers[key]);
   const rows = $derived.by(() => {
     // The points buffer is not reactive; its tick is.
     void store.pointsTick;
@@ -60,17 +62,18 @@
     ...(fullMesh || !store.cameraOnly ? [surface] : []),
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
     { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) },
-    { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() }
+    { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() },
+    { key: 'grid' as const, label: 'Floor grid', swatch: 'var(--grid-major)', count: '' }
     ];
   });
 </script>
 
 <Panel title="Layers" meta={store.pass ? (store.ownPass ? 'Full pass' : 'Preview') : ''}>
   {#each rows as r (r.key)}
-    <button class={['row', !layers[r.key] && 'off']} onclick={() => (layers = { ...layers, [r.key]: !layers[r.key] })} aria-pressed={layers[r.key]}>
+    <button class={['row', !isOn(r.key) && 'off']} onclick={() => (layers = { ...layers, [r.key]: !isOn(r.key) })} aria-pressed={isOn(r.key)}>
       <span class="sw" style:background={r.swatch}></span><span class="label">{r.label}</span>
       {#if r.count}<span class="sub end">{r.count}</span>{/if}
-      <span class={['eye', !r.count && 'push']}><Icon of={layers[r.key] ? Eye : EyeSlash} /></span>
+      <span class={['eye', !r.count && 'push']}><Icon of={isOn(r.key) ? Eye : EyeSlash} /></span>
     </button>
   {/each}
   {#if store.gapView.hidden}<p class="note">Gaps are shown in the preview only</p>{/if}
@@ -78,7 +81,10 @@
 
 {#if res.pass !== 'none'}
   <Panel title="Numbers from">
-    {#if res.pass === 'current'}
+    {#if store.noPreview && full}
+      <p class="note source">{store.sourceLabel}. This project has no live preview.</p>
+      {#if res.note}<p class="note">{res.note}</p>{/if}
+    {:else if res.pass === 'current'}
       <Segmented
         label="Numbers from"
         options={[{ id: 'pass', label: 'Full pass' }, { id: 'preview', label: 'Preview' }]}
@@ -125,6 +131,7 @@
   </dl>
 </Panel>
 
+{#if !store.noPreview}
 <Panel title="Per photograph" meta="median · p95">
   <dl class="kv">
     <dt>Received to placed</dt>
@@ -134,6 +141,7 @@
   </dl>
   {#if store.mockMode}<p class="note">Mock mode: VGA frames understate HEIC cost; these are not the engine's numbers.</p>{/if}
 </Panel>
+{/if}
 
 {#if res.unplaced.length}
   <Panel title="Not placed" meta={String(res.unplaced.length)}>

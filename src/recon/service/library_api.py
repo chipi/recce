@@ -58,6 +58,10 @@ class FlagBody(BaseModel):
     flag: Literal["rejected"] | None  # required: null takes the flag off
 
 
+class IncludeBody(BaseModel):
+    photos: list[PhotoRef] = Field(max_length=MOST_FLAGGED)
+
+
 class DeleteBody(BaseModel):
     model_config = {"extra": "forbid"}  # a misspelt `run` must not delete from every run
 
@@ -241,6 +245,18 @@ def add_routes(  # noqa: C901 - a route table in one closure
             done = "rejected" if body.flag else "took the rejection off"
             project.log(f"{done}: {changed} photographs")
         return {"changed": changed, "counts": counts}
+
+    @router.post("/projects/{project_id}/photos/include", dependencies=owner)
+    def photo_include(project_id: str, body: IncludeBody) -> dict:
+        """Takes the stray mark off (recon.service.stray)."""
+        project = project_of(project_id)
+        try:
+            changed = library.include(project, [(p.run_id, p.photo_id) for p in body.photos])
+        except library.UnknownPhotoError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if changed:
+            project.log(f"included: {changed} photographs left out as strays")
+        return {"changed": changed}
 
     @router.post("/projects/{project_id}/photos/delete-rejected", dependencies=owner)
     def delete_rejected(project_id: str, body: DeleteBody | None = None) -> dict:

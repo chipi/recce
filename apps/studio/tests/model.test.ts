@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fullMeshProduct, uprightTurn } from '../src/lib/model.ts';
+import { fullMeshProduct, gridShown, uprightTurn } from '../src/lib/model.ts';
 
 const mesh = { kind: 'mesh', file: 'products/mesh.glb', path: 'recce/r/products/mesh.glb' };
 const textured = { kind: 'mesh_textured', file: 'products/mesh_textured.glb', path: 'recce/r/products/mesh_textured.glb' };
@@ -49,4 +49,12 @@ test('the turn is the one the Studio computes for Library rows (the shared vecto
   const cases = JSON.parse(readFileSync(new URL('../../../tests/fixtures/upright_turn.json', import.meta.url), 'utf8'));
   assert.ok(cases.length >= 8);
   for (const c of cases) assert.equal(uprightTurn(c), c.turn, c.case);
+});
+
+test('the floor grid is drawn only where the floor is known and no splat is shown, unless asked for', () => {
+  assert.equal(gridShown(undefined, true, false), true);
+  assert.equal(gridShown(undefined, false, false), false);
+  assert.equal(gridShown(undefined, true, true), false);
+  assert.equal(gridShown(true, false, true), true);
+  assert.equal(gridShown(false, true, false), false);
 });

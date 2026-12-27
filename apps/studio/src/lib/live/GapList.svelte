@@ -26,7 +26,10 @@
   const leftOutTotal = $derived(Object.values(store.s.leftOut).reduce((a, b) => a + b, 0));
 </script>
 
-<Panel title="Gap list" meta="{store.openGaps.length} open">
+<Panel title="Gap list" meta={store.noPreview ? '' : `${store.openGaps.length} open`}>
+  {#if store.noPreview}
+    <p class="note">This project has no live preview. The gap list says which places need more photographs, and is worked out from the preview; the full pass makes none.</p>
+  {:else}
   {#if store.pass}<p class="note first">From the preview</p>{/if}
   {#if leftOutTotal}
     <p class="note first">
@@ -69,6 +72,7 @@
         </li>
       {/each}
     </ul>
+  {/if}
   {/if}
 </Panel>
 

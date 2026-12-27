@@ -626,6 +626,15 @@ class Project:
                 (reason, run_id, photo_id),
             )
 
+    def set_left_out(self, run_id: str, photo_id: str, value: str) -> None:
+        """Records whether a full pass leaves a photograph out (recon.project.library.LEFT_OUT)."""
+        with self.db(durable_commit=True) as conn:
+            conn.execute(
+                "update photos set record = json_set(record, '$.left_out', ?)"
+                " where run = ? and id = ?",
+                (value, run_id, photo_id),
+            )
+
     def run_dir(self, run_id: str) -> Path:
         return self.runs_dir / safe_name(run_id, what="run id")
 

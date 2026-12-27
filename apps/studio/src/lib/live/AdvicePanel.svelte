@@ -20,6 +20,8 @@
 
   const version = $derived(`${store.openGaps.length}:${store.s.held.length}:${store.camList.length}`);
   $effect(() => {
+    // Without a preview there is nothing to advise from.
+    if (store.noPreview) return;
     void version;
     const ctrl = new AbortController();
     api
@@ -35,7 +37,10 @@
   });
 </script>
 
-<Panel title="Next capture" meta={advice?.items.length ? `${advice.items.length} to change` : ''}>
+<Panel title="Next capture" meta={!store.noPreview && advice?.items.length ? `${advice.items.length} to change` : ''}>
+  {#if store.noPreview}
+    <p class="note">This project has no live preview. This panel would say what to change in the next capture, worked out from the preview. What the full pass found is in the quality report.</p>
+  {:else}
   {#if from}<p class="note">{from}</p>{/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
     {#each kinds as k (k.id)}
@@ -55,6 +60,7 @@
         </li>
       {/each}
     </ol>
+  {/if}
   {/if}
 </Panel>
 

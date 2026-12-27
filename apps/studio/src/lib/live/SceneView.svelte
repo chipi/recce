@@ -2,7 +2,7 @@
   // The scene and what sits on it (RC-05 section 6): caption, view buttons, legend, scale bar,
   // the empty and loading states. It owns the StudioScene and keeps it in step with the store.
   import { onMount, untrack, type Snippet } from 'svelte';
-  import { api } from '../api.ts';
+  import { type Camera, api } from '../api.ts';
   import { StudioScene, type Layers } from '../scene.ts';
   import { prefs, sceneTheme } from '../frame.svelte.ts';
   import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
@@ -33,6 +33,7 @@
     picked,
     selectedGap,
     cursor,
+    walk: walked,
     layers,
     stored = 0,
     onpick,
@@ -45,6 +46,8 @@
     picked: string | null;
     selectedGap: string | null;
     cursor: number | null;
+    /** The timeline's photographs: the cursor counts in these. */
+    walk: Camera[];
     layers: Layers;
     /** Photographs the project holds, placed or not: the catalog's count. */
     stored?: number;
@@ -147,10 +150,11 @@
   });
   $effect(() => {
     // The preview's floor is a height in the preview's frame.
-    if (!store.ownPass) scene?.setFloor(store.s.floorZ);
+    scene?.setFloor(store.floorKnown ? store.s.floorZ : null);
   });
   // The timeline's cursor: only the walk up to it. Live, nothing to compute.
-  const cursorKeys = $derived(cursor === null ? null : store.s.order.slice(0, cursor));
+  const walkKeys = $derived(walked.map(camKey));
+  const cursorKeys = $derived(cursor === null ? null : walkKeys.slice(0, cursor));
   $effect(() => {
     scene?.setCursor(cursorKeys);
   });
@@ -202,6 +206,9 @@
   let loading = $state.raw<{ product: Product; abort: AbortController; received: number; total: number | null; drawing: boolean } | null>(null);
   const step = $derived(productStep(products, chosenProduct, drawnPath));
   const shownProduct = $derived(step.drawn);
+  $effect(() => {
+    store.overSplat = shownProduct === 'splat' || shownProduct === 'points';
+  });
 
   // One load at a time. A download no longer wanted is dropped; a model being drawn is not.
   $effect(() => {
@@ -299,7 +306,7 @@
   // photograph the timeline is on, with the camera of the frame the splat was trained in.
   const shownPhoto = $derived.by(() => {
     if (shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return null;
-    const walk = cursorKeys ?? store.s.order;
+    const walk = cursorKeys ?? walkKeys;
     for (let i = walk.length - 1; i >= 0; i -= 1) if (store.drawnByKey.get(walk[i])?.position) return walk[i];
     // The preview placed none of them: the pass still did.
     const last = store.ownPass && store.drawnCams[store.drawnCams.length - 1];
@@ -356,10 +363,10 @@
   // The caption and the legend explain the coverage; with it off the view shows only the model.
   const coverage = $derived(layers.cameras || layers.gaps);
   const caption = $derived.by(() => {
-    if (!s.received) return null;
+    if (!s.received && !store.noPreview) return null;
     const res = store.results;
     const big =
-      cursor === null ? `${res.placed} of ${res.received} photographs placed` : `The walk at photograph ${cursor} of ${s.received}`;
+      cursor === null ? `${res.placed} of ${res.received} photographs placed` : `The walk at photograph ${cursor} of ${store.noPreview ? walkKeys.length : s.received}`;
     if (res.source === 'pass') {
       const px = store.passReprojection;
       const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean)`, meshShown ? 'the full pass mesh' : ''];
@@ -450,7 +457,9 @@
     {/if}
   </div>
 
-  {#if store.loaded && !s.received && !s.rebuilding && stored > 0 && !store.error && !meshShown}
+  {#if store.noPreview}
+    <!-- The full pass's model is on its way or shown: nothing is missing that a phone would bring. -->
+  {:else if store.loaded && !s.received && !s.rebuilding && stored > 0 && !store.error && !meshShown}
     <EmptyState overlay icon={Images} title="{stored} photographs, none placed">
       <p>The project holds photographs the preview cannot place: imported ones whose EXIF gives no focal length, so their lens is unknown. They are stored and listed on the Import page.</p>
       <p class="faint">A capture from the phone places each photograph as it arrives.</p>

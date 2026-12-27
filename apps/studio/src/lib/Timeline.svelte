@@ -12,6 +12,7 @@
 
   let {
     cams,
+    fromPass = false,
     unplaced,
     cursor = $bindable(null),
     picked,
@@ -20,6 +21,8 @@
     compact = false
   }: {
     cams: Camera[];
+    /** The photographs are a full pass's, for a project with no live preview. */
+    fromPass?: boolean;
     /** The photographs to mark as not placed; without it, those with no position. */
     unplaced?: Set<string>;
     cursor: number | null;
@@ -96,7 +99,7 @@
         <span class="faint">No photographs yet</span>
       {/if}
     </span>
-    {#if !compact}<span class="order faint">In the order they arrived</span>{/if}
+    {#if !compact}<span class="order faint">{fromPass ? "The full pass's photographs, by run" : 'In the order they arrived'}</span>{/if}
   </div>
   <div class="ruler">
     <div class="track"></div>

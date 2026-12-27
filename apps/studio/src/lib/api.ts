@@ -7,7 +7,7 @@ import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
 import { download } from './download.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
-import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type TrashBatch } from './library.ts';
+import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type PhotoKey, type Strays, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
 import { parseFrame, splitFrames } from './sse.ts';
 import { isVideo } from './uploading.ts';
@@ -660,6 +660,8 @@ export type PermissionState = 'allowed' | 'refused' | 'not_answered';
 
 export interface ProjectDetail extends ProjectRow {
   runs: RunRow[];
+  /** Only where there are any. */
+  strays?: Strays;
   /** Reconstructions that went with a forgotten folder. */
   lost?: { id: string; kind: string; created_at: string; was_on: string }[];
   history: { at: string; who: string | null; what: string }[];
@@ -1078,6 +1080,8 @@ export const api = {
   },
   photos: (id: string, filter: Filter, offset: number, limit: number, signal?: AbortSignal) =>
     request<PhotoList>(`/projects/${id}/photos?${photoQuery(filter, offset, limit)}`, { signal }),
+  includePhotos: (id: string, photos: PhotoKey[]) =>
+    request<{ changed: number }>(`/projects/${id}/photos/include`, json({ photos })),
   flagPhotos: (id: string, body: FlagBody) =>
     request<{ changed: number; counts: Counts }>(`/projects/${id}/photos`, { method: 'PATCH', body: JSON.stringify(body) }),
   photo: (id: string, runId: string, photoId: string, signal?: AbortSignal) =>

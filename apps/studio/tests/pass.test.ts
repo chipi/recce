@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, passStanding, fitPhoto, textureCorners, waitingFor, type PassView } from '../src/lib/pass.ts';
+import { drawnCameras, drawnGaps, drawnPoints, ownPass, passCamera, splatStands, standCamera, passStanding, fitPhoto, textureCorners, waitingFor, noPreview, passWalk, type PassView } from '../src/lib/pass.ts';
 import type { Camera, Gap, JobStage } from '../src/lib/api.ts';
 
 // Looking along +y from (1, 2, 3), the image's top to +z: camera-to-world, columns right, down, forward.
@@ -126,4 +126,16 @@ test('a job that waits for a node that does not exist says what it waits for', (
   ] as JobStage[];
   assert.deepEqual(waitingFor(stages), ['Waiting: the mesh needs 44 GB for 500 photographs; x3 allows 24 GB']);
   assert.deepEqual(waitingFor([stages[0]]), []);
+});
+
+test('without a preview the timeline walks the full pass, run by run, the unplaced among them', () => {
+  const cam = (run_id: string, photo_id: string) => ({ run_id, photo_id, position: [0, 0, 0] as [number, number, number], rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], width: 40, height: 30, fx: 1, fy: 1, cx: 20, cy: 15, model: 'PINHOLE', upright: true });
+  const view = { cameras: [cam('b', '2'), cam('a', '3'), cam('b', '1')], photographs: { unplaced: [{ run_id: 'a', photo_id: '1', name: 'x' }] } } as unknown as PassView;
+  assert.equal(noPreview(view, 0, false), true);
+  assert.equal(noPreview(view, 3, false), false);
+  assert.equal(noPreview(view, 0, true), false);
+  assert.equal(noPreview(null, 0, false), false);
+  const walk = passWalk(view, ['b', 'a']);
+  assert.deepEqual(walk.map((c) => `${c.run_id}/${c.photo_id}`), ['b/1', 'b/2', 'a/1', 'a/3']);
+  assert.deepEqual(walk.map((c) => !!c.position), [true, true, false, true]);
 });

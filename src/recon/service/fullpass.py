@@ -432,7 +432,7 @@ def job_inputs(
     stored = project.photos()
     if not stored:
         raise ServerError("the project has no photographs")
-    photos = [p for p in stored if p["flag"] != library.REJECTED]
+    photos = [p for p in stored if library.goes_in(p)]
     if not photos:
         raise ServerError("every photograph of the project is rejected")
     gone = _check_originals(project, photos, publish, job_id)
@@ -474,8 +474,9 @@ def job_inputs(
                 }
             )
     for p in stored:
-        if p["flag"] == library.REJECTED:
-            sent.leave_out(p, library.REJECTED_REASON)
+        if not library.goes_in(p):
+            rejected = p["flag"] == library.REJECTED
+            sent.leave_out(p, library.REJECTED_REASON if rejected else library.STRAY_REASON)
     _record_job(project, job_id, sent.rows)
     inputs: dict = {
         "intrinsics": put_blob(client, _json_bytes(intrinsics)),
@@ -501,7 +502,7 @@ def gps_positions(project: Project) -> tuple[dict, dict] | None:
     from, which stays here. None where the photographs have depth or poses (the phone's tracking
     places those) or no position with an altitude. A photograph imported before positions were
     kept is read from its own file."""
-    photos = [p for p in project.photos() if p["flag"] != library.REJECTED]
+    photos = [p for p in project.photos() if library.goes_in(p)]
     if any(p["depth_file"] or p["record"].get("pose") for p in photos):
         return None
     fixes = {}
@@ -534,9 +535,9 @@ def _send_positions(
 
 
 def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
-    # What the person rejected was not meant to go in: it is no failure of the pass.
+    # What was rejected or marked a stray was not meant to go in: no failure of the pass.
     listed = inputs.get("omitted") or []
-    if not (omitted := [o for o in listed if o["reason"] != library.REJECTED_REASON]):
+    if not (omitted := [o for o in listed if o["reason"] not in library.CHOSEN_REASONS]):
         return
     total = len(inputs["working_images"]) + len(omitted)
     said = f"{len(omitted)} of {total} photographs could not be prepared and are left out"
@@ -558,7 +559,7 @@ def job_products(wanted: list[str] | None, has_depth: bool) -> list[str]:
 
 def pass_size(project: Project, long_side: object = None) -> tuple[int, int, int]:
     """What the memory estimates take of a pass over this project (recon.service.products)."""
-    photos = [p for p in project.photos() if p["flag"] != library.REJECTED]
+    photos = [p for p in project.photos() if library.goes_in(p)]
     side = _working_size(long_side, any(p["depth_file"] for p in photos))
     return extras_mod.set_size(photos, side)
 
@@ -913,6 +914,20 @@ def _cameras(
         raise ServerError(f"the pass's cameras cannot be used: {exc}"[:500]) from exc
 
 
+def _say_strays(project: Project, job_id: str | None, datasheet: dict) -> bool:
+    """A limit counting the stray pictures the job left out; True when there were any."""
+    if job_id is None:
+        return False
+    with project.db() as conn:
+        rows = inventory.items(conn, ("job",), job_id)
+    if not (strays := sum(r.get("reason") == library.STRAY_REASON for r in rows)):
+        return False
+    many = "photograph was" if strays == 1 else "photographs were"
+    said = f"{strays} {many} left out: {library.STRAY_REASON}."
+    datasheet["limits"] = [*(datasheet.get("limits") or []), said]
+    return True
+
+
 def _describe(
     project: Project,
     client: httpx.Client,
@@ -961,6 +976,7 @@ def _describe(
         said = [f"{f['said']}: it failed: {f['error'].rstrip('.')}." for f in failed]
         datasheet["limits"] = [*(datasheet.get("limits") or []), *said]
         changed = True
+    changed |= _say_strays(project, job_id, datasheet)
     if skipped := asked.get("skipped"):
         datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
         changed = True

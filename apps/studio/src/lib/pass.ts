@@ -84,6 +84,20 @@ function move(t: Similarity, x: number, y: number, z: number): [number, number, 
   return t.rotation.map((r, i) => t.scale * (r[0] * x + r[1] * y + r[2] * z) + t.translation[i]) as [number, number, number];
 }
 
+/** A full pass stands and the preview placed none of the photographs: the pages say the pass's
+    facts, and no preview numbers as if they were the model's. */
+export const noPreview = (pass: PassView | null, previewPlaced: number, rebuilding: boolean) => !!pass?.cameras.length && !previewPlaced && !rebuilding;
+
+/** The timeline without a preview: the pass's photographs, run by run in the catalog's order, those
+    it did not place among them. */
+export function passWalk(pass: PassView, runs: string[]): Camera[] {
+  // No camera to draw: only the thumbnail and the name are read.
+  const bare = { registered: false, position: null, orientation: null, direction: 'camera_to_world', intrinsics: { fx: 0, fy: 0, cx: 0, cy: 0, width: 0, height: 0 }, upright: true } as const;
+  const unplaced = (pass.photographs?.unplaced ?? []).map((u): Camera => ({ ...bare, run_id: u.run_id, photo_id: u.photo_id }));
+  const at = (c: Camera) => `${String(runs.indexOf(c.run_id!) + 1).padStart(6, '0')}/${c.run_id}/${c.photo_id}`;
+  return [...pass.cameras.map(passCamera), ...unplaced].sort((a, b) => at(a).localeCompare(at(b)));
+}
+
 export function drawnCameras(pass: PassView | null, preview: Camera[]): Camera[] {
   return ownPass(pass)?.cameras.map(passCamera) ?? preview;
 }

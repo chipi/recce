@@ -9,7 +9,7 @@
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { camKey, heldKey } from '#lib/model.ts';
-  import { passStanding } from '#lib/pass.ts';
+  import { passWalk, passStanding } from '#lib/pass.ts';
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
@@ -96,6 +96,8 @@
   });
 
   const s = $derived(store.s);
+  // What the timeline walks: the photographs as they arrived, or without a preview the full pass's.
+  const walk = $derived(store.noPreview && store.pass ? passWalk(store.pass, (info.detail?.runs ?? []).map((r) => r.run_id)) : store.camList);
   // A photo-only pass places photographs the preview did not: theirs is the pass's camera.
   const fromPass = $derived(store.results.source === 'pass');
   const pickedCam = $derived.by(() => {
@@ -218,7 +220,7 @@
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />
@@ -252,7 +254,7 @@
   </aside>
 
   <div class="timeline">
-    <Timeline cams={store.camList} unplaced={unplacedInPass} bind:cursor {picked} {thumbs} onpick={pickPhoto} compact={phone} />
+    <Timeline cams={walk} fromPass={store.noPreview} unplaced={unplacedInPass} bind:cursor {picked} {thumbs} onpick={pickPhoto} compact={phone} />
   </div>
 
   <div class="statusbar"><StatusBar {store} /></div>

@@ -25,8 +25,9 @@
     position,
     total,
     onstep,
-    onflag
-  }: { project: string; row: PhotoRow; runs: LibraryRun[]; position: number; total: number; onstep: (by: number) => void; onflag: (rejected: boolean) => void } = $props();
+    onflag,
+    oninclude
+  }: { project: string; row: PhotoRow; runs: LibraryRun[]; position: number; total: number; onstep: (by: number) => void; onflag: (rejected: boolean) => void; oninclude: () => void } = $props();
 
   let detail = $state.raw<PhotoDetail | null>(null);
   let image = $state('');
@@ -85,6 +86,9 @@
   {#if row.placed === false}<p class="note warn">Not placed by the full pass{row.said ? `: ${row.said}` : ''}</p>{/if}
   {#if row.relaxed}<p class="note warn">Placed with relaxed thresholds; its position is less certain.</p>{/if}
   {#if error}<p class="note err">{error}</p>{/if}
+  {#if row.left_out && row.flag !== 'rejected'}
+    <button type="button" class="btn" onclick={oninclude} title="Takes it into the next full pass"><Icon of={Undo} />Include</button>
+  {/if}
   <button type="button" class="btn" onclick={() => onflag(row.flag !== 'rejected')}>
     <Icon of={row.flag === 'rejected' ? Undo : Prohibit} />{row.flag === 'rejected' ? 'Restore' : 'Reject'}
   </button>

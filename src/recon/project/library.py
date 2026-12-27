@@ -32,6 +32,14 @@ log = logging.getLogger("recon.project")
 REJECTED = "rejected"
 REJECTED_REASON = "rejected by the person"
 DELETED_REASON = "deleted by the person"
+# The key of a photograph's record that says a full pass leaves it out, and its two values: the
+# import's mark for a stray picture (recon.service.stray), and the person's word against it.
+LEFT_OUT = "left_out"
+NO_CAMERA_DATA = "no_camera_data"
+INCLUDED = "included"
+STRAY_REASON = "no camera data and not the size of the others"
+# Why a photograph was left out of a pass on purpose: no failure of the pass, nor a change since.
+CHOSEN_REASONS = (REJECTED_REASON, STRAY_REASON)
 CULL = "cull"
 SORTS = {
     "taken": "coalesce(p.taken, '') = '', p.taken, r.rowid, p.idx",
@@ -43,6 +51,7 @@ SORTS = {
 
 _RAW = tuple(sorted(s.removeprefix(".") for s in develop.RAW_SUFFIXES))
 _HELD = "coalesce(json_extract(p.record, '$.held'), h.reason)"
+_STRAY = f"coalesce(json_extract(p.record, '$.{LEFT_OUT}') = '{NO_CAMERA_DATA}', 0)"
 _MINE = "i.scope in ('run', 'import') and i.scope_id = p.run and i.item_id = p.id"
 _STATUS = f"(select i.status from inventory i where {_MINE} and i.role = 'image' limit 1)"  # noqa: S608
 # A phone's ledger records what it could not match under the phone's number for the photograph.
@@ -60,7 +69,7 @@ _BAD = (
     " and (i.status in ('mismatch', 'missing') or (i.status = 'rejected' and i.item_id = p.id))"
     " order by i.status = 'rejected', i.role != 'image', i.role desc limit 1)"
 )
-_ATTENTION = f"({_HELD} is not null or {_BAD} is not null)"
+_ATTENTION = f"({_HELD} is not null or {_STRAY} or {_BAD} is not null)"
 # The folder a photograph's file was on, when that folder was forgotten.
 _GONE = (
     f"(select substr(i.reason, 8) from inventory i where {_ITS}"  # noqa: S608
@@ -160,13 +169,23 @@ def _where(filters: dict) -> tuple[str, list]:
     return (" where " + " and ".join(clauses) if clauses else ""), args
 
 
-def _attention(bad: str | None, held: str | None, gone: str | None = None) -> str | None:
-    """Why a person should look at a photograph: a damaged file before a held one."""
+def goes_in(photo: dict) -> bool:
+    """Whether a full pass takes the photograph (a row of `Project.photos`)."""
+    return photo["flag"] != REJECTED and photo["record"].get(LEFT_OUT) != NO_CAMERA_DATA
+
+
+def _attention(
+    bad: str | None, held: str | None, gone: str | None = None, stray: bool = False
+) -> str | None:
+    """Why a person should look at a photograph: a damaged file, then one left out, then one
+    held."""
     if gone is not None:
         return f"missing: was on {gone}"
     if bad is not None:
         role, _, status = bad.partition(" ")
         return f"{_FILE.get(role, role)} {_WRONG[status]}"
+    if stray:
+        return f"left out: {STRAY_REASON}"
     return None if held is None else f"held: {held.replace('_', ' ')}"
 
 
@@ -185,15 +204,16 @@ def _row(r: sqlite3.Row) -> dict:
         "status": r["status"],
         "has_depth": r["depth_file"] is not None,
         "placed": None if r["placed"] is None else bool(r["placed"]),
-        "attention": _attention(r["bad"], r["held"], r["gone"]),
+        "attention": _attention(r["bad"], r["held"], r["gone"], bool(r["stray"])),
         **({"missing_from": r["gone"]} if r["gone"] else {}),
+        **({LEFT_OUT: NO_CAMERA_DATA} if r["stray"] else {}),
     }
 
 
 _SELECT = (
     "select p.run, p.id, p.name, p.taken, p.width, p.height, p.format, p.bytes, p.flag,"
     f" p.depth_file, pl.placed, {_HELD} as held, {_STATUS} as status, {_BAD} as bad,"
-    f" {_GONE} as gone"
+    f" {_GONE} as gone, {_STRAY} as stray"
 )
 
 
@@ -303,6 +323,30 @@ def one(project: Project, run_id: str, photo_id: str, held: dict) -> dict:
 
 
 # The flag
+
+
+def include(project: Project, photos: Iterable[tuple[str, str]]) -> int:
+    """Takes the stray mark off photographs, so the next full pass has them; returns how many had
+    it. All of `photos` exist, or nothing changes."""
+    named = dict.fromkeys(photos)
+    with _lock(project), project.db(durable_commit=True) as conn:
+        conn.execute("begin immediate")
+        changed = 0
+        for run, photo in named:
+            found = conn.execute(
+                "select record from photos where run = ? and id = ?", (run, photo)
+            ).fetchone()
+            if found is None:
+                raise UnknownPhotoError(f"no photograph {photo} in {run}")
+            record = json.loads(found["record"])
+            if record.get(LEFT_OUT) != NO_CAMERA_DATA:
+                continue
+            conn.execute(
+                "update photos set record = ? where run = ? and id = ?",
+                (json.dumps(record | {LEFT_OUT: INCLUDED}), run, photo),
+            )
+            changed += 1
+    return changed
 
 
 def set_flag(

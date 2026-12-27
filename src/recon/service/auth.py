@@ -128,6 +128,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/projects/{project_id}/thumbnail"): "owner",
     ("PATCH", "/api/v1/projects/{project_id}/photos"): "owner",
     ("POST", "/api/v1/projects/{project_id}/photos/delete-rejected"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/photos/include"): "owner",
     ("GET", "/api/v1/projects/{project_id}/trash"): "owner",
     ("POST", "/api/v1/projects/{project_id}/trash/{batch}/restore"): "owner",
     ("DELETE", "/api/v1/projects/{project_id}/trash/{batch}"): "owner",

@@ -8,7 +8,7 @@ import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Camera, Gap } from './api.ts';
 import type { PointBuffer } from './reducer.ts';
-import { camKey, isConfirmed } from './model.ts';
+import { camKey, gridShown, isConfirmed } from './model.ts';
 import { textureCorners } from './pass.ts';
 import { clipNear, isClick, pickSurface, type Pick, type Point2 } from './measure.ts';
 import { prepare } from './raycast.ts';
@@ -38,6 +38,8 @@ export interface Layers {
   points: boolean;
   /** Every photograph as a small camera with its picture, for exploring the model. */
   frusta?: boolean;
+  /** The floor grid; unset leaves it to the view (`gridShown` in model.ts). */
+  grid?: boolean;
 }
 
 const DEFAULT_THEME: SceneTheme = {
@@ -99,6 +101,7 @@ export class StudioScene {
   private frustumSig = '';
   private gapGroup = new THREE.Group();
   private grid: THREE.GridHelper;
+  private floorKnown = false;
   private surface: THREE.Object3D | null = null;
   private mesh: THREE.Object3D | null = null;
   // A Gaussian splat or the dense point cloud from the full pass, drawn in place of the mesh
@@ -157,6 +160,7 @@ export class StudioScene {
 
     this.grid = new THREE.GridHelper(20, 20, 0x2c3442, 0x1b2029);
     this.grid.rotation.x = Math.PI / 2; // GridHelper lies in xz; the grid lies in z = floor
+    this.grid.visible = false; // until a floor is set
     this.scene.add(this.grid);
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
     this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup);
@@ -394,6 +398,7 @@ export class StudioScene {
     this.photoGroup.visible = l.cameras;
     this.gapGroup.visible = l.gaps;
     this.frustumGroup.visible = !!l.frusta;
+    this.showGrid();
     if (l.frusta) this.redrawFrusta();
     this.applyCursor();
   }
@@ -688,7 +693,13 @@ export class StudioScene {
   }
 
   setFloor(z: number | null | undefined) {
+    this.floorKnown = typeof z === 'number';
     if (typeof z === 'number') this.grid.position.z = z;
+    this.showGrid();
+  }
+
+  private showGrid() {
+    this.grid.visible = gridShown(this.layers.grid, this.floorKnown, this.splat !== null);
   }
 
   /** Frames the model once there is something to see; later calls only refit when asked. */
@@ -988,6 +999,7 @@ export class StudioScene {
       this.splat = null;
     }
     if (this.mesh) this.mesh.visible = this.layers.surface;
+    this.showGrid();
     if (!buf) return;
     const GS = await import('@mkkellogg/gaussian-splats-3d');
     const url = URL.createObjectURL(new Blob([buf]));
@@ -1007,6 +1019,7 @@ export class StudioScene {
         void viewer.dispose();
       }
     };
+    this.showGrid();
   }
 
   /** Shows the dense point cloud (.ply bytes, z up) in place of the mesh. */
@@ -1026,6 +1039,7 @@ export class StudioScene {
         material.dispose();
       }
     };
+    this.showGrid();
   }
 
   /** Replaces the mesh shown (another product of the same pass). */

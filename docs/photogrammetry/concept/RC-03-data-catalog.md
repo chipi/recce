@@ -285,7 +285,7 @@ tables *(proposed)*. The code (`src/recon/project/store.py`, 2026-12-23) writes 
 | Table | One row per | Key fields |
 |---|---|---|
 | `runs` | Capture run | id, folder, kind (`camera`, `capture_set`, `video`), device, started_at, ended_at, notes; for a robot's set: `site`, `targets`, `run_id`, the robot's frame id |
-| `photos` | Original file, or a chosen video frame | id (file name in the run; for a video frame `<video file>#<pts>`), sha256, run, format, lossy, width, height, taken_at, sensor, duplicate_of; for a video frame the video's sha256 and the presentation time |
+| `photos` | Original file, or a chosen video frame | id (file name in the run; for a video frame `<video file>#<pts>`), sha256, run, format, lossy, width, height, taken_at, sensor, duplicate_of; for a video frame the video's sha256 and the presentation time; `left_out` in its record where an import took it for a stray picture (`no_camera_data`: a full pass leaves it out) or a person included it again (`included`) |
 | `metadata` | Photo | sha256, EXIF and XMP as JSON |
 | `sensors` | Camera body and lens | id, make, model, lens, serial, calibration source (`exif`, `given`, `estimated`) |
 | `develop_groups` | Group of photos sharing their light | id, run, sensor, settings, matched_to |

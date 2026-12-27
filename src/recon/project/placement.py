@@ -150,11 +150,11 @@ def standing(project: Project) -> dict | None:
         if isinstance(o, dict) and isinstance(o.get("id"), str)
     }
     photos = project.photos()
-    now = {(p["run"], p["id"]) for p in photos if p["flag"] != library.REJECTED}
+    now = {(p["run"], p["id"]) for p in photos if library.goes_in(p)}
     added = sum(
         1
         for run, pid in now - was.keys()
-        if left_out.get(f"{run}/{pid}", library.REJECTED_REASON) == library.REJECTED_REASON
+        if left_out.get(f"{run}/{pid}", library.REJECTED_REASON) in library.CHOSEN_REASONS
     )
     runs: dict[str, dict] = {}
     for (run, _), got in sorted(was.items()):

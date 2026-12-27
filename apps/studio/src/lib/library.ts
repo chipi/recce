@@ -26,6 +26,8 @@ export type PhotoRow = PhotoKey & {
   relaxed?: boolean;
   /** Why a person should look at it: a damaged file (of any of its files) before a held one. */
   attention: string | null;
+  /** Set while the import's mark keeps it out of full passes. */
+  left_out?: 'no_camera_data' | null;
   /** The forgotten folder its image was on: it is shown greyed. */
   missing_from?: string;
   thumb: string;
@@ -100,7 +102,7 @@ export const saidHeight = (cell: number) => (Math.ceil(LONGEST_SAID / Math.max(1
 export const filtered = (f: Filter) => !!f.run || f.flag !== 'all' || f.attention || f.unplaced || !!f.q.trim();
 
 /** Held by the preview rather than damaged on disk: the milder of the two badges. */
-export const heldOnly = (p: PhotoRow) => !!p.attention?.startsWith('held: ');
+export const heldOnly = (p: PhotoRow) => !!p.attention?.startsWith('held: ') || !!p.attention?.startsWith('left out: ');
 
 /** A cell's badges in words, for the ones who do not see it. */
 export function describe(p: PhotoRow): string {
@@ -202,4 +204,18 @@ export const count = (n: number) => n.toLocaleString('en-US');
 /** The camera's settings on one line; only what the file says. */
 export function exposureLine(i: FileInfo): string {
   return [i.focal_mm && `${i.focal_mm} mm`, i.aperture && `f/${i.aperture}`, i.shutter, i.iso && `ISO ${i.iso}`].filter(Boolean).join(' · ');
+}
+
+export type Stray = PhotoKey & { name: string; width: number; height: number; rest: [number, number] };
+/** Pictures with no camera data and not the size of the others: those a full pass leaves out, and
+    those a project already held, which it is only told about. */
+export type Strays = { left_out: Stray[]; suggested: Stray[] };
+
+export function strayLine(kind: keyof Strays, list: Stray[]) {
+  const n = list.length;
+  const own = [...new Set(list.map((s) => `${s.width} × ${s.height}`))].join(', ');
+  const why = `no camera data, ${own} against ${list[0].rest.join(' × ')} for the rest.`;
+  const pictures = `${n} ${n === 1 ? 'picture' : 'pictures'}`;
+  if (kind === 'left_out') return `${pictures} left out of full passes: ${why}`;
+  return `${pictures} ${n === 1 ? 'looks' : 'look'} stray: ${why} They still go into a full pass: reject them in the library to leave them out.`;
 }

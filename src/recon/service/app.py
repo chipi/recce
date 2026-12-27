@@ -102,6 +102,7 @@ from recon.service import (
     servers_api,
     setup_api,
     storage_api,
+    stray,
     taking,
     thumbnails,
     videos,
@@ -1651,6 +1652,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         # No runtime is made for a look at a project: without one the kept preview is read.
         live = rt.snapshot if rt is not None else None
         detail["scale"] = measure_api.Scales(project, live).answer()
+        if strays := stray.standing(project):
+            detail["strays"] = strays
         return _described(workflows, detail)
 
     # The catalog (owner, 2026-12-24): rename, tag, archive, delete, export and import.
@@ -2420,6 +2423,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
         return videos.take(project, run_id, job, rt.import_stop, store)
 
+    def _mark_strays(project: Project, run_ids: list[str]) -> None:
+        try:
+            stray.mark(project, run_ids)
+        except Exception:  # without the mark the photograph goes into the pass, as any other
+            log.exception("looking for stray pictures in %s failed", project.id)
+
     def _close_runs(project: Project, rt: ProjectRuntime, run_ids: list[str]) -> None:
         for run_id in run_ids:
             try:
@@ -2486,6 +2495,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                         _close_runs(project, rt, [run_id])
                 complete = True
         finally:
+            # Judged once, against every photograph of the project, before the last run ends.
+            _mark_strays(project, every)
             # In this order, so that a stop between any two leaves a true state: what each run
             # got is in its header already, the record then goes or says what is left, and a run
             # found open with its counts written is only ended.
@@ -2528,6 +2539,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             said |= {k: said.get(k, 0) for k in ("duplicates", "unreadable")}
             project.update_run_header(run_id, {"import": said})
             project.log(f"the import into {run_id} broke off after {stored} photographs; {why}")
+        _mark_strays(project, [run_id])
         finish_run(project, runtime(project), run)
 
     def hold_catalog(catalog: Path) -> None:

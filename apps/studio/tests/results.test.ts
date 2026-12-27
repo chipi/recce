@@ -94,3 +94,14 @@ test('the advice says it is the preview\'s, and why its counts differ beside the
   assert.equal(adviceNote(results(preview, pass, null, 3), pass), 'From the preview');
   assert.equal(adviceNote(results(preview, null, null, 0), null), '');
 });
+
+test('where the preview placed nothing, the counts are the full pass\'s, chosen or not and out of date or not', () => {
+  const none = { ...preview, received: 0, placed: 0, confirmed: 0, runs: [], unplaced: [] };
+  const got = results(none, pass, 'preview', 0);
+  assert.equal(got.source, 'pass');
+  assert.equal(got.placed, 139);
+  const stale = results(none, { ...pass, added: 2 }, null, 0);
+  assert.equal(stale.source, 'pass');
+  assert.equal(stale.pass, 'stale');
+  assert.match(stale.note, /2 photographs added/);
+});

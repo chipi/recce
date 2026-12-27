@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   NONE, NO_FILTER, cellAt, describe, exposureLine, heldOnly, filtered, formatBytes, fromKey, gridHeight, isSelected, keyOf, layout,
-  move, nextFilter, pagesFor, photoQuery, saidHeight, range, reflag, selectOf, selectOnly, selectedCount, toggle, visible, withKeys, type PhotoRow
+  move, nextFilter, pagesFor, photoQuery, saidHeight, range, reflag, selectOf, selectOnly, selectedCount, strayLine, toggle, visible, withKeys, type PhotoRow
 } from '../src/lib/library.ts';
 
 test('a filter becomes the list query and the select form', () => {
@@ -115,4 +115,14 @@ test('a cell says why it was not placed, and that a placement is less sure', () 
   const row = { name: 'a.jpg', placed: false, said: 'Blurred' } as PhotoRow;
   assert.equal(describe(row), 'a.jpg, not placed by the full pass, Blurred');
   assert.equal(describe({ name: 'b.jpg', placed: true, relaxed: true } as PhotoRow), 'b.jpg, placed with relaxed thresholds');
+});
+
+test('a stray picture is said with its size against the rest, and whether it still goes in', () => {
+  const one = { run_id: 'r', photo_id: '1.png', name: 'overview.png', width: 1053, height: 810, rest: [4896, 3672] as [number, number] };
+  assert.equal(strayLine('left_out', [one]), '1 picture left out of full passes: no camera data, 1053 × 810 against 4896 × 3672 for the rest.');
+  assert.equal(
+    strayLine('suggested', [one, { ...one, photo_id: '2.png' }]),
+    '2 pictures look stray: no camera data, 1053 × 810 against 4896 × 3672 for the rest. They still go into a full pass: reject them in the library to leave them out.'
+  );
+  assert.equal(heldOnly({ attention: 'left out: no camera data and not the size of the others' } as PhotoRow), true);
 });

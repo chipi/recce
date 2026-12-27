@@ -210,7 +210,7 @@ def left_out(f: Facts) -> list[dict]:
     omitted = [
         o
         for o in block(f.sheet, "inputs").get("omitted") or []
-        if o.get("reason") != library.REJECTED_REASON
+        if o.get("reason") not in library.CHOSEN_REASONS
     ]
     if not omitted:
         return []

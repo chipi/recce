@@ -239,9 +239,9 @@ def why_stale(project: Project, sheet: dict, folder: Path, params: dict) -> str 
         failed = {
             o.get("id")
             for o in listed.get("omitted") or []
-            if isinstance(o, dict) and o.get("reason") != library.REJECTED_REASON
+            if isinstance(o, dict) and o.get("reason") not in library.CHOSEN_REASONS
         }
-        now = {(p["run"], p["id"]) for p in project.photos() if p["flag"] != library.REJECTED}
+        now = {(p["run"], p["id"]) for p in project.photos() if library.goes_in(p)}
         if sent - now or any(f"{run}/{pid}" not in failed for run, pid in now - sent):
             return "photographs were added or removed"
     was = document(folder / MADE_WITH)

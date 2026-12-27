@@ -7,6 +7,7 @@
   import InventoryLine from '#lib/InventoryLine.svelte';
   import { runsNote, whyRun, readingVideo, sumImports } from '#lib/importing.ts';
   import VideoResult from '#lib/VideoResult.svelte';
+  import StrayNote from '#lib/StrayNote.svelte';
   import Icon from '#lib/Icon.svelte';
   import StopIcon from 'phosphor-svelte/lib/StopIcon';
   import ImportResult from '#lib/ImportResult.svelte';
@@ -175,6 +176,8 @@
       {#if runsNote(made)}<p class="note made">{runsNote(made)}</p>{/if}
     </Panel>
   {/if}
+
+  {#if !running}<StrayNote project={info.id} strays={info.detail?.strays} onchange={() => info.reload()} />{/if}
 
   <SetAside projectId={info.id} locked={!!info.detail?.protected} changed={`${running}:${runs.length}`} />
 

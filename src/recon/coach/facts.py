@@ -636,5 +636,5 @@ def read(
         }
     )
     omitted = block(sheet, "inputs").get("omitted") or []
-    facts.inputs["omitted"] = sum(o.get("reason") != library.REJECTED_REASON for o in omitted)
+    facts.inputs["omitted"] = sum(o.get("reason") not in library.CHOSEN_REASONS for o in omitted)
     return facts

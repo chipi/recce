@@ -53,21 +53,26 @@ export function passState(pass: PassPhotographs | null, arrived: number): PassSt
   return pass.added + arrived > 0 || pass.removed > 0 ? 'stale' : 'current';
 }
 
-function staleNote(added: number, removed: number) {
-  const since = [
+function changes(added: number, removed: number) {
+  return [
     added ? `${added} ${added === 1 ? 'photograph' : 'photographs'} added` : '',
     removed ? `${removed} deleted or rejected` : ''
-  ].filter(Boolean);
-  return `The full pass is out of date: ${since.join(', ')} since. These numbers are the preview's.`;
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
+
+const staleNote = (added: number, removed: number) => `The full pass is out of date: ${changes(added, removed)} since. These numbers are the preview's.`;
 
 export function results(preview: PreviewCounts, pass: PassPhotographs | null, choice: Source | null, arrived: number): Results {
   const state = passState(pass, arrived);
-  if (pass && pass.placed !== undefined && state === 'current' && choice !== 'preview') {
+  // A preview that placed nothing has no numbers to offer instead, even beside an older pass.
+  const only = preview.placed === 0 && !!pass?.placed;
+  if (pass && pass.placed !== undefined && (only || (state === 'current' && choice !== 'preview'))) {
     return {
       source: 'pass',
       pass: state,
-      note: '',
+      note: state === 'stale' ? `The full pass is out of date: ${changes(pass.added + arrived, pass.removed)} since. There is no live preview to count instead.` : '',
       received: Math.max(preview.received, pass.stored),
       placed: pass.placed,
       byDevice: 0,

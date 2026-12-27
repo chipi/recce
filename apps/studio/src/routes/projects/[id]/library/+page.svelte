@@ -17,6 +17,7 @@
   import { plain } from '#lib/errors.ts';
   import Grid from '#lib/library/Grid.svelte';
   import Detail from '#lib/library/Detail.svelte';
+  import StrayNote from '#lib/StrayNote.svelte';
   import Dialog from '#lib/library/Dialog.svelte';
   import Menu from '#lib/library/Menu.svelte';
   import RunsList from '#lib/library/RunsList.svelte';
@@ -158,6 +159,13 @@
     if (leaves && !keys) lib.selection = NONE;
     const change = await done;
     if (change?.keys.length) say(`${count(change.keys.length)} ${rejected ? 'rejected' : 'restored'}`, change);
+  }
+  async function changed() {
+    await Promise.all([info.reload(), lib.reload(true)]);
+  }
+  async function include(row: PhotoKey) {
+    await api.includePhotos(info.id, [{ run_id: row.run_id, photo_id: row.photo_id }]).catch((e) => (lib.error = plain(e)));
+    await changed();
   }
   function undo() {
     const c = notice?.undo;
@@ -374,6 +382,7 @@
 {/snippet}
 
 <div class="lib" bind:clientWidth={width}>
+  <StrayNote project={info.id} strays={info.detail?.strays} onchange={changed} />
   <div class="bar" role="toolbar" aria-label="Filter">
     {#if compact}
       <button type="button" class={['btn', 'tog', filtered(lib.filter) && 'on']} aria-label="Filters and view" title="Filters and view" onclick={() => ((sheet = true), void lib.loadInventories())}><Icon of={Funnel} on={filtered(lib.filter)} /></button>
@@ -497,7 +506,7 @@
     {#if detailOpen && shownRow && !narrow}
       <aside class="side scroll" aria-label="The photograph" data-keys="detail">
         <div class="sidehead"><button type="button" class="iconbtn" aria-label="Close the details" title="Close" onclick={() => (detailOpen = false)}><Icon of={X} /></button></div>
-        <Detail project={info.id} row={shownRow} runs={lib.runs} position={lib.focus} total={lib.total} onstep={stepDetail} onflag={(r) => mark(r, [shownRow!])} />
+        <Detail project={info.id} row={shownRow} runs={lib.runs} position={lib.focus} total={lib.total} onstep={stepDetail} onflag={(r) => mark(r, [shownRow!])} oninclude={() => include(shownRow!)} />
       </aside>
     {/if}
   </div>
@@ -507,7 +516,7 @@
   <Dialog title="Photograph" sheet onclose={() => (detailOpen = false)}>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div onkeydown={(e) => (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.preventDefault(), void stepDetail(e.key === 'ArrowLeft' ? -1 : 1))}>
-      <Detail project={info.id} row={shownRow} runs={lib.runs} position={lib.focus} total={lib.total} onstep={stepDetail} onflag={(r) => mark(r, [shownRow!])} />
+      <Detail project={info.id} row={shownRow} runs={lib.runs} position={lib.focus} total={lib.total} onstep={stepDetail} onflag={(r) => mark(r, [shownRow!])} oninclude={() => include(shownRow!)} />
     </div>
   </Dialog>
 {/if}

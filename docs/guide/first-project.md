@@ -43,6 +43,11 @@ What is accepted:
 
 A gap of half an hour between shots starts a new run.
 
+A map, a logo or an overview picture often lies among the photographs. A picture with no camera
+data and not the size of the others, where such pictures are few, is left out of full passes: the
+page lists it, and **Include** brings it back. A picture the project already held is only pointed
+out; reject it in the **Library** to leave it out.
+
 ## The live preview
 
 Open the **Live** tab. Photographs from the phone are placed as they arrive. Imported photographs
@@ -80,11 +85,17 @@ The buttons above the model:
 | **Coverage** (V) | What was seen and what is missing, with gap pins |
 | **Fit** (F), **Top**, **Front**, **Side** | The viewpoint |
 
+**Floor grid** in the layer list draws the ground where the phone's depth gives it. It is off for a
+model made from photographs alone, and over a splat or a point cloud, until you switch it on.
+
 ## Follow the gap list
 
 The **Gap list** says what to shoot, why and where, worst first. **Show in 3D** points at the
 place and **G** goes to the next gap. **Next capture** above it gives general changes for your
 kind of capture: **Phone**, **Drone**, **Diver** or **Camera**.
+
+A project whose photographs the preview never placed has no live preview: the timeline then shows
+the full pass's photographs, and **Next capture** and the **Gap list** say what they would hold.
 
 The gap list comes from the preview. Shoot what it asks, add the photographs to the same project,
 and run another full pass.
