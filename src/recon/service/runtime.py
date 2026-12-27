@@ -42,6 +42,15 @@ def split_event(event: dict) -> tuple[str, dict]:
 PREVIEW_ERROR = "preview_error"
 
 
+def _stands_in(mesh: Path, products: list[dict]) -> dict:
+    """`same_as` for the mesh of a pass without depth: the datasheet lists no fused mesh, and the
+    file is the dense one's (recon.service.fullpass), so a viewer loads the two once."""
+    dense = mesh.with_name("mesh_dense.glb")
+    listed = any(p.get("kind") == "mesh_dense" and p.get("path") for p in products)
+    same = listed and mesh.suffix == dense.suffix and mesh.stat().st_size == dense.stat().st_size
+    return {"same_as": "mesh_dense"} if same else {}
+
+
 class ProjectRuntime:
     def __init__(
         self,
@@ -584,7 +593,8 @@ class ProjectRuntime:
             if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
                 for mesh in sorted((rec / "products").glob("mesh.*")):
                     rel = self.project.layout.logical(mesh)
-                    products.append({"kind": "mesh", "file": f"products/{mesh.name}", "path": rel})
+                    product = {"kind": "mesh", "file": f"products/{mesh.name}", "path": rel}
+                    products.append(product | _stands_in(mesh, products))
                     break
             textured = rec / "products" / "mesh_textured.glb"
             if textured.is_file() and not any(p.get("kind") == "mesh_textured" for p in products):

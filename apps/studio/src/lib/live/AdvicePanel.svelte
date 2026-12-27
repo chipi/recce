@@ -2,6 +2,7 @@
   // What to change in the next capture, for the whole run (recon.advice); the gap list below says
   // where. Refreshed when the gaps or the held photographs change.
   import { api, type Advice, type CaptureKind } from '../api.ts';
+  import { adviceNote } from '../results.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
 
@@ -15,6 +16,7 @@
   let chosen = $state<CaptureKind | undefined>(undefined);
   let advice = $state<Advice | null>(null);
   let failed = $state('');
+  const from = $derived(adviceNote(store.results, store.pass));
 
   const version = $derived(`${store.openGaps.length}:${store.s.held.length}:${store.camList.length}`);
   $effect(() => {
@@ -34,7 +36,7 @@
 </script>
 
 <Panel title="Next capture" meta={advice?.items.length ? `${advice.items.length} to change` : ''}>
-  {#if store.pass}<p class="note">From the preview</p>{/if}
+  {#if from}<p class="note">{from}</p>{/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
     {#each kinds as k (k.id)}
       <button class="chip" role="radio" aria-checked={(chosen ?? advice?.kind) === k.id} onclick={() => (chosen = k.id)}>{k.label}</button>

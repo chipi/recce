@@ -995,6 +995,15 @@ def said_for_a_person(error: object) -> str | None:
     return _said(found[1]) or None if found else None
 
 
+def _keep(path: Path, data: bytes, mesh: bytes | None, result: dict) -> None:
+    """A product under its own name; the dense mesh that stands in for the fused one is one file
+    under both names."""
+    if data is mesh:
+        extras_mod.link_or_copy(path.parent / Path(result["mesh"]).name, path)
+    else:
+        path.write_bytes(data)
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
@@ -1037,7 +1046,7 @@ def _store_outputs(
         ("splat_ply", "splat.ply"),
     ):
         if outputs.get(key):
-            (products / name).write_bytes(got[key])
+            _keep(products / name, got[key], mesh, result)
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
     described = _describe(
         project,

@@ -5,7 +5,7 @@
   import { api, type ImportAnswer, type ImportRun, type WorkflowSummary } from '#lib/api.ts';
   import type { InventoryCounts } from '#lib/inventory.ts';
   import InventoryLine from '#lib/InventoryLine.svelte';
-  import { readingVideo, sumImports } from '#lib/importing.ts';
+  import { runsNote, whyRun, readingVideo, sumImports } from '#lib/importing.ts';
   import VideoResult from '#lib/VideoResult.svelte';
   import Icon from '#lib/Icon.svelte';
   import StopIcon from 'phosphor-svelte/lib/StopIcon';
@@ -46,6 +46,7 @@
   const made = $derived(
     (started?.runs ?? []).map((r) => ({ ...r, row: info.detail?.runs.find((x) => x.run_id === r.run_id) }))
   );
+  const why = $derived(made.map((r, i) => (r.video ? '' : whyRun(r, made[i - 1]))));
   const running = $derived(!!started && made.some((r) => !r.row?.ended_at));
   const stored = $derived(made.reduce((n, r) => n + (r.row?.photos ?? 0), 0));
   // A video's frames are counted only once they are taken: its run says how many.
@@ -161,15 +162,17 @@
       {/if}
       <div class="made"><ImportResult counts={result} message={started.message} /></div>
       <div class="runs made">
-        {#each made as r (r.run_id)}
+        {#each made as r, i (r.run_id)}
           <div class="run">
             <span class="mono">{r.run_id}</span>
             <span>{r.video ?? span(r)}</span>
             <span class="mono">{r.row?.photos ?? 0} <span class="unit">of {r.video ? r.row?.import?.found || (r.row?.ended_at ? 0 : '?') : r.found}</span></span>
             <span class="faint">{r.row?.ended_at ? 'done' : 'importing'}</span>
+            {#if why[i]}<p class="wide note">{why[i]}</p>{/if}
           </div>
         {/each}
       </div>
+      {#if runsNote(made)}<p class="note made">{runsNote(made)}</p>{/if}
     </Panel>
   {/if}
 
@@ -178,6 +181,7 @@
   {#if runs.length}
     <section>
       <h3 class="subhead">Runs in this project</h3>
+      {#if runsNote(runs)}<p class="note">{runsNote(runs)}</p>{/if}
       <div class="runs">
         {#each runs as r (r.run_id)}
           <div class="run">

@@ -4,6 +4,7 @@
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import { heldKey, runVar } from '../model.ts';
+  import { runsNote } from '../importing.ts';
   import type { Source } from '../results.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -43,6 +44,11 @@
     full ? res.runs.map((r) => ({ id: r.id, i: Math.max(0, store.s.runs.indexOf(r.id)), stored: r.of ?? 0, placed: r.placed, confirmed: 0, imported: false })) : runRows
   );
   const s = $derived(store.s);
+  const split = $derived(runsNote(catalogRuns));
+  function taken(id: string) {
+    const c = catalogRuns.find((r) => r.run_id === id)?.captured;
+    return c ? `; taken ${c.from.replace('T', ' ').slice(0, 16)} to ${c.to.replace('T', ' ').slice(0, 16)}` : '';
+  }
   const ms = (x: number) => String(Math.round(x));
   const rows = $derived.by(() => {
     // The points buffer is not reactive; its tick is.
@@ -89,7 +95,7 @@
 
 <Panel title="Runs" meta={String(shownRuns.length)}>
   {#each shownRuns as r (r.id)}
-    <div class="row static" title={full ? `${r.stored} given to the full pass, ${r.placed} placed` : `${r.stored} stored, ${r.placed} placed, ${r.confirmed} confirmed by the images${r.imported ? '; imported' : ''}`}>
+    <div class="row static" title={full ? `${r.stored} given to the full pass, ${r.placed} placed` : `${r.stored} stored, ${r.placed} placed, ${r.confirmed} confirmed by the images${r.imported ? '; imported' : ''}${taken(r.id)}`}>
       <span class="sw round" style:background={runVar(r.i)}></span>
       <span class="mono">{r.id}</span>
       <span class="sub end"><span>{r.placed} / {r.stored} placed</span>{#if r.confirmed}<span>&nbsp;· {r.confirmed} confirmed</span>{/if}</span>
@@ -97,6 +103,7 @@
   {:else}
     <p class="note">No run yet. A run starts when the phone sends its first photograph, or with an import.</p>
   {/each}
+  {#if split}<p class="note">{split}</p>{/if}
 </Panel>
 
 <Panel title="Photographs" meta={full ? 'Full pass' : 'Preview'}>

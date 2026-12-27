@@ -4,7 +4,13 @@
 export interface Product {
   kind: string;
   path: string;
+  /** The kind whose file this one repeats: a pass without depth names its dense mesh twice. */
+  same_as?: string;
 }
+
+/** The products with a file of their own: one that repeats another's is not offered or loaded. */
+export const distinct = <T extends { kind: string; same_as?: string }>(products: T[]) =>
+  products.filter((p) => !p.same_as || !products.some((q) => q.kind === p.same_as));
 
 /** `drawnPath` is the file on screen. The textured or plain mesh goes in first: a splat is
     measured on it, and it is something to look at while a large splat downloads. */

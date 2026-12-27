@@ -220,6 +220,8 @@ def test_a_folder_spanning_two_capture_sessions_becomes_two_runs(client, project
     assert names == [["z1.jpg", "y2.jpg"], ["a3.jpg", "b4.jpg", "c5.jpg"]]
     detail = client.get(f"{API}/projects/{project}").json()
     assert [r["import"]["stored"] for r in detail["runs"]] == [2, 3]
+    # The page that lists the runs has what split them.
+    assert [r["captured"]["from"][11:] for r in detail["runs"]] == ["09:00:00", "15:00:00"]
 
 
 def test_the_gap_decides_and_sub_seconds_order_a_burst(tmp_path):
@@ -252,6 +254,8 @@ def test_photographs_without_dates_follow_the_dated_ones_as_their_own_run(
     assert first["found"] == 1 and "captured" in first and "undated" not in first
     assert second["found"] == 2 and second["undated"] is True and "captured" not in second
     settle_all(client, project, [first["run_id"], second["run_id"]])
+    one, two = client.get(f"{API}/projects/{project}").json()["runs"]
+    assert "captured" in one and two["undated"] is True and "captured" not in two
     store = app.state.store.get(project)
     assert [p["record"]["source_name"] for p in store.photos(second["run_id"])] == [
         "a_undated.png",

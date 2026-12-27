@@ -333,7 +333,7 @@ def add_points(folder: Path, sheet: dict) -> None:
     sheet["products"] = [*(sheet.get("products") or []), product]
 
 
-def _link(src: Path, dst: Path) -> None:
+def link_or_copy(src: Path, dst: Path) -> None:
     try:
         os.link(src, dst)
     except OSError:
@@ -365,7 +365,7 @@ def carry_over(previous: Path, folder: Path, sheet: dict) -> dict[str, str]:
         if not all((previous / "products" / n).is_file() for n in names):
             continue
         for name in names:
-            _link(previous / "products" / name, folder / "products" / name)
+            link_or_copy(previous / "products" / name, folder / "products" / name)
         sheet["products"] = [*(sheet.get("products") or []), product]
         if kind == "points" and "points" in old:
             sheet["points"] = old["points"]

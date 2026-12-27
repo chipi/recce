@@ -63,7 +63,7 @@ def test_nothing_measured_is_never_called_covered():
     photos = {"cameras": _cams(9), "held": [{"photo_id": "000030.heic", "reason": "blur"}]}
     out = advice.advise(photos, {"gaps": []})
     assert out["summary"] == (
-        "Coverage was not measured for this capture. 9 of 10 photos are placed."
+        "Coverage was not measured for this capture. The preview placed 9 of 10 photos."
     )
 
 

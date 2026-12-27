@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passState, results, sourceLabel, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
+import { adviceNote, passState, results, sourceLabel, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
 
 const many = (n: number) => Array.from({ length: n }, (_, i) => ({ run_id: 'run-b', photo_id: `${i}.jpg`, name: `IMG_${i}.JPG`, reason: 'no_match' }));
 const preview: PreviewCounts = {
@@ -84,4 +84,13 @@ test("a pass that matched nothing leaves the preview's numbers, and says when it
   const stale = results(preview, { ...lidar, added: 12 }, null, 0);
   assert.equal(stale.pass, 'stale');
   assert.match(stale.note, /out of date: 12 photographs added since/);
+});
+
+test('the advice says it is the preview\'s, and why its counts differ beside the full pass', () => {
+  const beside = adviceNote(results(preview, pass, null, 0), pass);
+  assert.match(beside, /^From the preview, not the full pass/);
+  assert.match(beside, /The full pass placed 139 of 155 photographs\.$/);
+  assert.equal(adviceNote(results(preview, pass, 'preview', 0), pass), 'From the preview');
+  assert.equal(adviceNote(results(preview, pass, null, 3), pass), 'From the preview');
+  assert.equal(adviceNote(results(preview, null, null, 0), null), '');
 });

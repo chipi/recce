@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { productStep, progressText, readBytes, type Product } from '../src/lib/products.ts';
+import { distinct, productStep, progressText, readBytes, type Product } from '../src/lib/products.ts';
 
 const product = (kind: string) => ({ kind, path: `rec/${kind}` }) as Product;
 const splatAndMesh = [product('splat'), product('mesh')];
@@ -54,4 +54,15 @@ test('the dense points are a product like another: the mesh goes in first, then 
   assert.equal(productStep(held, 'points', null).load?.kind, 'mesh_textured');
   assert.equal(productStep(held, 'points', 'rec/mesh_textured').load?.kind, 'points');
   assert.equal(productStep(held, 'points', 'rec/points').drawn, 'points');
+});
+
+test('one file under two product names is offered and loaded once', () => {
+  const listed = [product('mesh_dense'), { ...product('mesh'), same_as: 'mesh_dense' }];
+  const shown = distinct(listed);
+  assert.deepEqual(shown.map((p) => p.kind), ['mesh_dense']);
+  const first = productStep(shown, null, null);
+  assert.equal(first.load?.kind, 'mesh_dense');
+  assert.equal(productStep(shown, null, 'rec/mesh_dense').load, null);
+  // Without the file it stands for, it is all there is.
+  assert.deepEqual(distinct([listed[1]]).map((p) => p.kind), ['mesh']);
 });

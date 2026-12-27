@@ -83,3 +83,24 @@ export const readingVideo = (runs: (ImportCounts | undefined)[]) => runs.some((c
 export function setAsideText(v: { count: number; bytes: number }) {
   return `Could not be read: ${v.count} ${v.count === 1 ? 'file' : 'files'}, ${formatBytes(v.bytes)}`;
 }
+
+type Taken = { captured?: { from: string; to: string }; undated?: boolean };
+
+/** Why one import's photographs went into a new run after the run `before`; empty for the first. */
+export function whyRun(run: Taken, before?: Taken) {
+  if (!before) return '';
+  if (run.undated) return 'No capture time, so a run of their own.';
+  if (!run.captured || !before.captured) return '';
+  // Camera clocks have no zone; only the difference is read.
+  const minutes = Math.round((Date.parse(`${run.captured.from}Z`) - Date.parse(`${before.captured.to}Z`)) / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60);
+  const span = days ? `${days} ${days === 1 ? 'day' : 'days'}` : hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+  return `Began ${span} after the run before ended.`;
+}
+
+export const RUN_RULE =
+  'Each import makes its own runs, split by capture time: a break of more than 30 minutes starts a new run, and photographs with no capture time make one of their own.';
+
+/** The rule, where a list holds more than one imported run; else nothing. */
+export const runsNote = (runs: Taken[]) => (runs.filter((r) => r.captured || r.undated).length > 1 ? RUN_RULE : '');

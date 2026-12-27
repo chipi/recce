@@ -566,6 +566,9 @@ export interface RunRow {
   photos: number;
   /** What an import found in its folder; only on a run an import made. */
   import?: ImportCounts;
+  /** The capture times an import split its runs by, or `undated`; only on a run an import made. */
+  captured?: { from: string; to: string };
+  undated?: boolean;
 }
 
 export interface ImportCounts {
@@ -714,7 +717,7 @@ export interface PairingStart {
 export interface Datasheet {
   kind?: string;
   scale?: { state?: string; statement?: string; reason?: string; gps?: { usable?: boolean } };
-  products?: { kind: string; file?: string; path?: string; view_path?: string }[];
+  products?: { kind: string; file?: string; path?: string; view_path?: string; same_as?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
   mesh?: { poses?: string | null };
   /** The extras the pass tried to make and lost. */

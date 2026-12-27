@@ -187,9 +187,13 @@ class CopyMismatchError(Exception):
 
 
 def _import_summary(header: str | None) -> dict:
-    """What an import recorded in its run's header; empty for any other run."""
-    found = json.loads(header or "{}").get("import")
-    return {"import": found} if isinstance(found, dict) else {}
+    """What an import recorded in its run's header, and the capture times that made its run;
+    empty for any other run."""
+    said = json.loads(header or "{}")
+    found = said.get("import")
+    if not isinstance(found, dict):
+        return {}
+    return {"import": found} | {k: said[k] for k in ("captured", "undated") if k in said}
 
 
 def _taken(record: dict) -> str | None:

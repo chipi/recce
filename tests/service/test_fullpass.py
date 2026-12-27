@@ -525,6 +525,37 @@ def test_a_photo_only_pass_keeps_its_dense_mesh_as_the_mesh(tmp_path):
         fp._store_outputs(project, client, {"outputs": {"datasheet": sha(sheet)}})
 
 
+def test_a_photo_only_passs_two_mesh_names_are_one_file_and_one_product(client, project, app):
+    """`mesh.glb` and `mesh_dense.glb` of a pass without depth are the same bytes: the Studio
+    downloaded 303 MB twice to open one (2026-12-27)."""
+    from recon.service import fullpass as fp
+
+    dense = b"glTF" + bytes(100_000)
+    listed = {"kind": "mesh_dense", "file": "products/mesh_dense.glb", "sha256": sha(dense)}
+    sheet = json.dumps(DATASHEET | {"products": [listed]}).encode()
+    blobs = {sha(dense): dense, sha(sheet): sheet}
+    served = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=blobs[r.url.path.split("/")[-1]])
+        ),
+        base_url="http://s/server/v1/",
+    )
+    kept = app.state.store.get(project)
+    got = fp._store_outputs(
+        kept, served, {"outputs": {"mesh_dense_glb": sha(dense), "datasheet": sha(sheet)}}
+    )
+
+    shown = client.get(f"{API}/projects/{project}/datasheet").json()
+    products = {p["kind"]: p for p in shown["products"]}
+    assert products["mesh"]["same_as"] == "mesh_dense"
+    assert "same_as" not in products["mesh_dense"]
+
+    plain, again = (kept.path / got[k] for k in ("mesh", "mesh_dense"))
+    assert plain.read_bytes() == again.read_bytes() == dense
+    # Both names, the bytes of one: what is saved is the whole second copy.
+    assert plain.stat().st_ino == again.stat().st_ino and plain.stat().st_nlink == 2
+
+
 def test_a_dropped_connection_is_retried_not_fatal(tmp_path, monkeypatch):
     """One connection reset failed a Studio job while its server job ran on (the ETH3D kicker
     pass, 2026-12-24). Polls and blob calls retry; a job is still posted once."""

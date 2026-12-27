@@ -8,7 +8,7 @@
   import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
   import { scaleBar } from '../stats.ts';
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
-  import { productStep, progressText, type Product } from '../products.ts';
+  import { distinct, productStep, progressText, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import type { NodesView } from '../api.ts';
   import { nodesOf } from '../servers.ts';
@@ -186,9 +186,11 @@
   const productLabels: Record<string, string> = { mesh_textured: 'Textured', mesh_dense: 'Dense', points: 'Dense points', splat: 'Splat', mesh: 'Plain' };
   const products = $derived(
     store.datasheet?.kind === 'full'
-      ? (['mesh_textured', 'mesh_dense', 'points', 'splat', 'mesh'] as const)
-          .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
-          .filter((p): p is { kind: string; path: string; view_path?: string } => !!p)
+      ? distinct(
+          (['mesh_textured', 'mesh_dense', 'points', 'splat', 'mesh'] as const)
+            .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
+            .filter((p): p is { kind: string; path: string; view_path?: string; same_as?: string } => !!p)
+        )
           // The browser draws the thinned copy of a large cloud; the file stays the product.
           .map((p) => ({ kind: p.kind, path: p.view_path ?? p.path }))
       : []

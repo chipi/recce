@@ -94,3 +94,11 @@ export function sourceLabel(source: Source, madeAt: string | null | undefined) {
   const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return `Full pass · ${day} ${time}`;
 }
+
+/** What the "Next capture" panel says of its source: the advice and the gap list are the preview's
+    alone, also where the page's numbers are the full pass's. Empty where there is no full pass. */
+export function adviceNote(shown: Results, pass: unknown) {
+  if (!pass) return '';
+  if (shown.source !== 'pass') return 'From the preview';
+  return `From the preview, not the full pass: the preview adds photographs one at a time, so what it could not place can differ, and only it lists the places that need photos. The full pass placed ${shown.placed} of ${shown.received} photographs.`;
+}

@@ -372,14 +372,15 @@ def _places(counts: dict[str, int]) -> str:
 
 
 def _placed(cams: list[dict], held: list[dict]) -> str:
-    """What the photographs alone say: how many of them are placed."""
+    """What the photographs alone say: how many of them the preview placed. It names the preview:
+    a full pass solves the cameras again, and its count is shown beside this one."""
 
     def name(p: dict) -> tuple:
         return p.get("run_id"), p["photo_id"]
 
     placed = {name(c) for c in cams if c.get("position") or c.get("registered")}
     every = placed | {name(c) for c in cams} | {name(h) for h in held}
-    return f"{len(placed)} of {len(every)} photos are placed." if every else ""
+    return f"The preview placed {len(placed)} of {len(every)} photos." if every else ""
 
 
 def _summary(

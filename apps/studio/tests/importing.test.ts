@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importError, setAsideText, listed, readingVideo, resultParts, sumImports, videoWords } from '../src/lib/importing.ts';
+import { importError, runsNote, setAsideText, whyRun, listed, readingVideo, resultParts, sumImports, videoWords } from '../src/lib/importing.ts';
 
 test('a result line appears once the outcome is written, and a zero raises no alarm', () => {
   assert.deepEqual(resultParts({ found: 4 }), []);
@@ -44,4 +44,23 @@ test('a video says the frames kept, how they were chosen and whether it can stil
 test('what could not be read is counted with its size', () => {
   assert.match(setAsideText({ count: 1, bytes: 10 }), /^Could not be read: 1 file, /);
   assert.match(setAsideText({ count: 3, bytes: 10 }), /3 files/);
+});
+
+test('each run after the first says what split it from the one before', () => {
+  const morning = { captured: { from: '2026-12-27T09:00:00', to: '2026-12-27T09:04:00' } };
+  const later = { captured: { from: '2026-12-27T11:14:00', to: '2026-12-27T11:30:00' } };
+  assert.equal(whyRun(morning), '');
+  assert.equal(whyRun(later, morning), 'Began 2 h 10 min after the run before ended.');
+  const soon = { captured: { from: '2026-12-27T09:49:00', to: '2026-12-27T09:50:00' } };
+  assert.equal(whyRun(soon, morning), 'Began 45 min after the run before ended.');
+  const days = { captured: { from: '2026-12-30T09:04:00', to: '2026-12-30T09:05:00' } };
+  assert.equal(whyRun(days, morning), 'Began 3 days after the run before ended.');
+  assert.equal(whyRun({ undated: true }, later), 'No capture time, so a run of their own.');
+});
+
+test('the rule is stated where imports left more than one run', () => {
+  const run = { captured: { from: '2026-12-27T09:00:00', to: '2026-12-27T09:04:00' } };
+  assert.equal(runsNote([run]), '');
+  assert.equal(runsNote([run, {}]), '');
+  assert.match(runsNote([run, { undated: true }]), /more than 30 minutes/);
 });
