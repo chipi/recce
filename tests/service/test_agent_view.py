@@ -302,6 +302,7 @@ def test_the_coachs_words_are_its_own_and_a_files_words_are_marked():
         "more": 0,
         "plan": ["smaller-steps"],
         "rests_on_guess": [],
+        "share": 0.5,
     }
     document = {
         "coach_version": COACH_VERSION,
@@ -312,6 +313,14 @@ def test_the_coachs_words_are_its_own_and_a_files_words_are_marked():
         "state": {"workflow": {"value": PLANTED, "source": "datasheet"}},
         "thresholds": {},
     }
+    answered = {"finding": "several-lenses", "share": 0.5, "severity": "note", "check": check}
+    action = {"id": "smaller-steps", "kind": "capture", "recce_can": True, "do": "Step.",
+              "why": "Views.", "cost": "Photographs.", "how": None, "harm": {"note": 0.5},
+              "answers": [answered]}  # fmt: skip
+    document["plan"] = [action]
     shown = agent_view.coach_view(document)
+    assert shown["plan"][0]["harm"] == {"note": 0.5}
+    assert shown["plan"][0]["answers"][0]["share"] == 0.5
+    assert shown["findings"][0]["share"] == 0.5
     assert shown["findings"][0]["title"] == finding["title"]
     assert bare(shown, PLANTED) == []

@@ -19,11 +19,12 @@ def harm(found: list[dict]) -> dict[str, float]:
     return {c: round(sum(x["share"] for x in found if x["severity"] == c), 4) for c in SEVERITIES}
 
 
-def plan(found: list[dict]) -> list[dict]:
-    """Each action once, the most harm first. A class of severity outweighs any share of the ones
-    under it (`blocks`, `weakens`, `limit`, `note`); within a class the larger sum of shares comes
-    first. At equal harm what the person shoots comes before what Recce computes, then the one
-    whose first finding comes first."""
+def plan(found: list[dict], causes: tuple[str, ...] = ()) -> list[dict]:
+    """Each action once. The actions of a capture-wide cause (`root`) come first, the causes in
+    the order of `causes`. Then the most harm first: a class of severity outweighs any share of
+    the ones under it (`blocks`, `weakens`, `limit`, `note`); within a class the larger sum of
+    shares comes first. At equal harm what the person shoots comes before what Recce computes,
+    then the one whose first finding comes first."""
     answering: dict[str, list[int]] = {}
     for i, x in enumerate(found):
         for action in x["plan"]:
@@ -38,14 +39,18 @@ def plan(found: list[dict]) -> list[dict]:
             action,
         )
 
+    leading: list[str] = []
+    for root in sorted((x for x in found if x.get("root")), key=lambda x: causes.index(x["id"])):
+        leading += [a for a in root["plan"] if a not in leading]
     out = []
-    for action in sorted(answering, key=rank):
+    for action in [*leading, *(a for a in sorted(answering, key=rank) if a not in leading)]:
         which = answering[action]
         said = [found[i]["said"][action] for i in which if action in found[i].get("said", {})]
         out.append(
             {"id": action}
             | ACTIONS[action]
             | ({"do": said[0]} if said else {})
+            | ({"root_cause": True} if action in leading else {})
             | {
                 "harm": {c: v for c, v in total[action].items() if v},
                 "answers": [

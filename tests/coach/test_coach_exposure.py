@@ -4,14 +4,16 @@ coach says of them."""
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from coach_rig import RUN, analyse, by_id, name, ring, values, write
+from coach_rig import RUN, analyse, by_id, name, outward, ring, values, write
 from PIL import ExifTags, Image, ImageFilter
 
-from recon.coach import exposure
+from recon.coach import exposure, findings
 from recon.coach import thresholds as limit
+from recon.coach.report import readable
 from recon.ruler import complete
 from recon.ruler.load import Camera
 
@@ -106,13 +108,26 @@ def test_whole_seconds_are_not_taken_for_a_time(tmp_path):
     assert "taken_s" not in exposure.photograph(path, None)
 
 
-def _set(tmp_path, *, seconds=1 / 30, iso=800, aperture=1.8, step=0.5, soft=True, iso_of=None):
+def _set(
+    tmp_path,
+    *,
+    seconds=1 / 30,
+    iso=800,
+    aperture=1.8,
+    step=0.5,
+    soft=True,
+    iso_of=None,
+    still=False,
+    phone=False,
+):
     """24 photographs as files with EXIF, round the rig's ring: the faster the ring turns at a
     photograph, the softer it is when `soft`."""
     images = tmp_path / "runs" / RUN / "images"
     images.mkdir(parents=True)
     blocks = np.random.default_rng(0).integers(20, 230, (60, 80, 1), np.uint8).repeat(3, axis=2)
-    cameras = ring()
+    # Turning from the middle of the room, so that the travel does not take the turn back: round a
+    # subject the two cancel at it. `still` hardly turns.
+    cameras = ring(arc=0.2, heights=(1.0, 1.0)) if still else outward(heights=(1.0, 1.0))
     records = []
     for i in range(24):
         picture = Image.fromarray(blocks).resize((640, 480), Image.Resampling.NEAREST)
@@ -137,6 +152,8 @@ def _set(tmp_path, *, seconds=1 / 30, iso=800, aperture=1.8, step=0.5, soft=True
         for i, p in enumerate(sheet["inputs"]["photos"]):
             p["photo_id"] = f"{i:06d}.jpg"
         sheet["sfm"].pop("measures")
+        if phone:
+            sheet["mesh"] = {"poses": "prior", "depth_maps": 24, "unit": "m"}
 
     for i, c in enumerate(cameras):
         c |= {"photo_id": f"{i:06d}.jpg", "fx": 500.0, "fy": 500.0}
@@ -147,24 +164,91 @@ def _set(tmp_path, *, seconds=1 / 30, iso=800, aperture=1.8, step=0.5, soft=True
 
 
 def test_a_slow_shutter_for_the_movement_is_said_with_its_estimate(tmp_path):
-    document = _set(tmp_path)
+    # Bright enough to be no dim light: ISO 100, f/8 at 1/30 s is exposure value 10.9.
+    document = _set(tmp_path, iso=100, aperture=8.0)
     f = by_id(document)["shutter-too-slow"]
     said = values(f)
     assert f["kind"] == "estimate" and f["severity"] == "weakens"
     assert said["rank correlation of expected smear with edge width (soft edges)"] >= 0.3
-    assert said["photographs over 1, 3 and 10 px"]
+    spread = [
+        said["photographs under 3 px of expected smear"],
+        said["photographs from 3 to 10 px"],
+        said["photographs over 10 px"],
+    ]
+    assert sum(spread) == 24 and spread[2] > 12
+    assert (
+        said["upper bound (turn and travel added), median"]
+        >= (said["expected smear at the working size, median"])
+    )
     assert said["shutter time, median"] == "1/30 s"
     assert all(e["estimate"] for e in f["evidence"] if "px" in e["unit"])
-    assert "upper figure" in f["because"]
+    assert f["check"]["now"] == f"1/30 s; {spread[2]} of 24"
+    assert [a["id"] for a in document["plan"][:2]] == ["faster-shutter", "more-light"]
     move = next(a for a in document["plan"] if a["id"] == "move-slower")
+    assert move["root_cause"]
     assert "turn no faster than about" in move["do"] and "estimate" in move["do"]
-    faster = next(a for a in document["plan"] if a["id"] == "faster-shutter")
-    assert "ISO 6700" in faster["do"]
+    assert move["answers"][0]["check"] == f["check"]
+    assert "light_line" not in document and "explains_note" in document
 
 
-def test_an_estimate_the_pictures_do_not_follow_is_only_a_note(tmp_path):
-    f = by_id(_set(tmp_path, soft=False))["shutter-too-slow"]
-    assert f["severity"] == "note" and "not as evidence" in f["because"]
+def test_in_dim_light_with_heavy_smear_the_light_and_the_movement_lead(tmp_path):
+    document = _set(tmp_path, iso=1600)
+    f = by_id(document)
+    assert f["shutter-too-slow"]["severity"] == "blocks" and f["shutter-too-slow"]["root"]
+    assert f["shot-in-dim-light"]["severity"] == "limit" and f["shot-in-dim-light"]["root"]
+    assert [a["id"] for a in document["plan"][:3]] == [
+        "more-light",
+        "faster-shutter",
+        "move-slower",
+    ]
+    assert "blurred-photographs" in f["shutter-too-slow"]["explains"]
+    assert "shot-in-dim-light" in f["blurred-photographs"]["likely_consequence_of"]
+    order = [x["id"] for x in document["findings"]]
+    assert order[:2] == ["shutter-too-slow", "shot-in-dim-light"]
+    said = readable(document)
+    assert "Likely consequences of" in said and "judgement written into the coach" in said
+
+
+def test_on_a_phone_the_plan_is_light_then_stopping_for_each_photograph(tmp_path):
+    document = _set(tmp_path, iso=1600, phone=True)
+    assert [a["id"] for a in document["plan"][:2]] == ["more-light", "move-slower"]
+    line = document["light_line"]
+    assert line["estimate"] and line["text"].startswith("At this light your camera used 1/30 s")
+    assert "estimate: At this light" in readable(document)
+
+
+def test_dim_light_that_did_not_smear_is_no_cause(tmp_path):
+    document = _set(tmp_path, iso=1600, still=True)
+    f = by_id(document)
+    assert "shutter-too-slow" not in f
+    assert "root" not in f["shot-in-dim-light"] and "light_line" not in document
+
+
+def test_dim_light_without_times_is_still_the_cause(tmp_path):
+    f = by_id(_set(tmp_path, seconds=1 / 10, iso=1600, step=0))
+    assert f["shot-in-dim-light"]["root"]
+
+
+@pytest.mark.parametrize(
+    ("iso", "share", "heavy", "tracks", "severity"),
+    [
+        (1600, 0.9, 0.6, False, "blocks"),  # dim, and most are heavily smeared
+        (1600, 0.9, 0.4, False, "weakens"),
+        (None, 0.9, 0.9, False, "weakens"),  # no light in the files: never blocks
+        (None, 0.4, 0.0, False, "weakens"),  # many: the blur measure does not demote it
+        (None, 0.2, 0.0, False, "note"),
+        (None, 0.2, 0.0, True, "weakens"),
+    ],
+)
+def test_the_severity_of_smear(iso, share, heavy, tracks, severity):
+    taken = {"a": {"seconds": 1 / 30, "aperture": 1.8, "iso": iso}}
+    f = SimpleNamespace(taken=taken)
+    assert findings._smear_severity(f, share, heavy, tracks) == severity
+
+
+def test_a_weak_correlation_does_not_demote_heavy_smear(tmp_path):
+    f = by_id(_set(tmp_path, soft=False, iso=100, aperture=8.0))["shutter-too-slow"]
+    assert f["severity"] == "weakens" and "does not lower it" in f["because"]
 
 
 def test_without_times_only_the_handheld_rule_speaks(tmp_path):

@@ -122,7 +122,19 @@ LAMP_PITCH_DEG = -10.0
 # The classes of severity, the worst first. The plan ranks by them before any share.
 SEVERITIES = ("blocks", "weakens", "limit", "note")
 
+# A first guess: smear over this many pixels of the working size is heavy.
+SMEAR_HEAVY_PX = 10.0
+# A first guess, set after seeing the desk set at 43 of 88: this share of the photographs over
+# SMEAR_PX by the lower estimate is a property of the capture, not a slip.
+SMEAR_MANY = 1 / 3
+# A first guess: in dim light, more than this share over SMEAR_HEAVY_PX by the lower estimate
+# leaves part of the subject out.
+SMEAR_BLOCKS_SHARE = 0.5
+# A first guess: dim light that concerns this share of the set is a cause of the whole capture.
+ROOT_SHARE = 0.5
+
 _GUESSED = (
+    "SMEAR_HEAVY_PX SMEAR_MANY SMEAR_BLOCKS_SHARE ROOT_SHARE "
     "SMEAR_PX SMEAR_SHARE RATE_GAP_S SMEAR_LEAST TRACKS_SOFTNESS HANDHELD_SLACK DIM_EV "
     "DIM_SHARE EXPOSURE_JUMP_EV SMUDGE_TURN_DEG FAST_SHUTTER_S PALE_WITHIN LAMP_CLIPPED "
     "LAMP_PITCH_DEG "

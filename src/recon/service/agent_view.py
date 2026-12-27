@@ -121,8 +121,15 @@ def coach_view(document: dict) -> dict:
             "id": safe(item["id"], "id"),
             "kind": safe(item["kind"], "kind"),
             "recce_can": item["recce_can"],
+            "root_cause": bool(item.get("root_cause")),
+            "harm": safe(item["harm"]),
             "answers": [
-                {"finding": safe(a["finding"], "id"), "check": check(a["check"])}
+                {
+                    "finding": safe(a["finding"], "id"),
+                    "share": safe(a["share"]),
+                    "severity": safe(a["severity"], "level"),
+                    "check": check(a["check"]),
+                }
                 for a in item["answers"]
             ],
         } | {k: _own(item[k]) for k in ("do", "why", "cost", "how")}
@@ -143,9 +150,22 @@ def coach_view(document: dict) -> dict:
             "more": x["more"],
             "plan": [safe(a, "id") for a in x["plan"]],
             "rests_on_guess": [safe(g, "id") for g in x["rests_on_guess"]],
+            "share": safe(x["share"]),
+            "root": bool(x.get("root")),
+            "explains": [safe(i, "id") for i in x.get("explains", [])],
+            "likely_consequence_of": [safe(i, "id") for i in x.get("likely_consequence_of", [])],
         } | ({"where": safe(x["where"])} if "where" in x else {})
 
-    return {
+    said = {}
+    if "explains_note" in document:
+        said["explains_note"] = _own(document["explains_note"])
+    if line := document.get("light_line"):
+        said["light_line"] = {
+            "text": _own(line["text"]),
+            "estimate": True,
+            "basis": _own(line["basis"]),
+        }
+    return said | {
         "coach_version": document["coach_version"],
         "made_at": safe(document.get("made_at"), "made_at"),
         "plan": [action(a) for a in document["plan"]],

@@ -39,6 +39,30 @@ SUPPRESSED_BY = {
     },
 }
 _LOST = ("photographs-not-placed", "photographs-not-confirmed")
+# What a capture-wide cause plausibly explains. A judgement written into the coach, not measured
+# on a pass: a re-shoot in better light, three runs against three, would test it. In the order
+# the causes' actions lead the plan.
+EXPLAINS = {
+    "shot-in-dim-light": (
+        "blurred-photographs",
+        "photographs-not-placed",
+        "photographs-not-confirmed",
+        "grey-dark-parts",
+        "thin-coverage",
+        "mesh-misses-points",
+    ),
+    "shutter-too-slow": (
+        "blurred-photographs",
+        "photographs-not-placed",
+        "photographs-not-confirmed",
+        "thin-coverage",
+        "mesh-misses-points",
+    ),
+}
+# Explained only on a set held by hand: elsewhere thin surface has other causes first.
+_HAND_HELD_ONLY = ("thin-coverage", "mesh-misses-points")
+# Words of a reason that a smeared or dim photograph gives.
+_SOFT_REASONS = ("match", "blur", "track")
 _STRETCH_SAID = "consecutive stretch"
 # The reason codes of the live preview (recon.preview), in words.
 _HELD = {
@@ -609,100 +633,144 @@ def slow_shutter(f: Facts) -> list[dict]:
             )
         ]
     working = {k: m["working"] for k, m in f.smear.items()}
-    over = _ordered(f, [k for k, v in working.items() if v > limit.SMEAR_PX])
-    share = len(over) / len(working)
+    lower = _lower_smear(f)
+    over = _ordered(f, [k for k, v in lower.items() if v > limit.SMEAR_PX])
+    share = len(over) / len(lower)
     if share < limit.SMEAR_SHARE:
         return []
-    values = list(working.values())
-    worst = max(working, key=lambda k: (working[k], k))
-    basis = "poses and capture times of the neighbouring photographs and the shutter time"
-    facts_of = [
-        estimate(
-            f"photographs with more than {limit.SMEAR_PX:g} px of expected smear",
-            len(over),
-            f"{basis}; a guessed limit",
-            "coach.exposure",
-            f"of {len(values)} with an estimate",
-        ),
-        estimate(
-            "photographs over 1, 3 and 10 px",
-            ", ".join(str(sum(v > n for v in values)) for n in (1, 3, 10)),
-            basis,
-            "coach.exposure",
-        ),
-        estimate("expected smear at the working size, median", float(np.median(values)), basis,
-                 "coach.exposure", "px"),
-        estimate("expected smear at the working size, worst", working[worst], basis,
-                 "coach.exposure", f"px ({worst[1]})"),
-        estimate("expected smear at full size, median",
-                 float(np.median([m["full"] for m in f.smear.values()])), basis,
-                 "coach.exposure", "px"),
-    ]  # fmt: skip
-    followed = [m["followed"] for m in f.smear.values() if m["followed"] is not None]
-    if followed:
-        facts_of.append(
-            estimate(
-                "median if the turn followed the subject (the two movements partly cancel)",
-                float(np.median(followed)),
-                basis,
-                "coach.exposure",
-                "px",
-            )
-        )
-    turn = float(np.median([m["turn_deg_s"] for m in f.smear.values()]))
-    facts_of.append(estimate("turning rate, median", turn, basis, "coach.exposure", "deg/s"))
-    facts_of += _camera_facts(f)
+    heavy = sum(v > limit.SMEAR_HEAVY_PX for v in lower.values())
+    rho, checks = _validation(f)
+    tracks = rho is not None and rho >= limit.TRACKS_SOFTNESS
+    severity = _smear_severity(f, share, heavy / len(lower), tracks)
+    facts_of = [*_distribution(f, working, lower), *_camera_facts(f)]
     if judged:
         facts_of.append(
             evidence(
                 "photographs over the handheld rule", len(slow), "coach.exposure", f"of {judged}"
             )
         )
-    rho, checks = _validation(f)
     facts_of += checks
     facts_of += [
         evidence("consecutive stretch over the limit", f"{s[0][1]} to {s[-1][1]}", "capture order")
         for s in sorted(stretches(f, over), key=lambda s: -len(s))[:5]
     ]
-    tracks = rho is not None and rho >= limit.TRACKS_SOFTNESS
     if not block(block(f.sheet, "provenance"), "working").get("long_side"):
         stated = "the pass states none: the full size is used"
         facts_of.append(evidence("working size", stated, "datasheet.provenance.working"))
-    because = (
-        "Expected smear is the focal length in pixels times the angle turned, plus the distance"
-        " travelled against the distance to the subject, while the shutter was open. It assumes a"
-        " steady movement between one photograph and the next, so a camera held still for the"
-        " shot smears less, and it adds turning and travel, which partly cancel when circling a"
-        " subject: read it as an upper figure."
-    )
-    if not tracks:
-        because += (
-            " On this set it follows the softness measured in the photographs only weakly, so"
-            " treat it as a lead and not as evidence."
-            if rho is not None
-            else " Nothing measured in the photographs was there to check it against."
-        )
+    seconds = float(np.median(_of(f, "seconds")))
     return [
         finding(
             "shutter-too-slow",
-            "weakens" if tracks else "note",
+            severity,
             "The shutter was too slow for how the camera was moving.",
-            because,
+            _smear_because(rho, tracks, severity),
             facts_of,
             _capture_actions(f),
             over,
             check=(
-                f"share of photographs with expected smear over {limit.SMEAR_PX:g} px",
-                share,
-                "fall",
+                f"median shutter time; photographs over {limit.SMEAR_HEAVY_PX:g} px of expected"
+                " smear (lower estimate)",
+                f"{_shutter(seconds)}; {heavy} of {len(lower)}",
+                "become shorter; fall",
                 "",
             ),
-            guesses=("SMEAR_PX", "SMEAR_SHARE", "RATE_GAP_S", "TRACKS_SOFTNESS"),
+            guesses=(
+                "SMEAR_PX",
+                "SMEAR_SHARE",
+                "SMEAR_HEAVY_PX",
+                "SMEAR_MANY",
+                "SMEAR_BLOCKS_SHARE",
+                "RATE_GAP_S",
+                "TRACKS_SOFTNESS",
+            ),
             kind="estimate",
             share=share,
             said=_said(f),
         )
     ]
+
+
+def _lower_smear(f: Facts) -> dict[Key, float]:
+    """The smaller of the two estimates of each photograph: every count that bears on severity
+    uses it. The sum of turning and travel is the bound."""
+    return {
+        k: m["working"] if m["followed"] is None else min(m["working"], m["followed"])
+        for k, m in f.smear.items()
+    }
+
+
+def _smear_severity(f: Facts, share: float, heavy: float, tracks: bool) -> str:
+    """The shutter times and poses are measured, so many photographs over the limit weaken the
+    result whether or not the product's blur measure follows: it misses much smear."""
+    light = _set_ev(f)
+    if light is not None and light < limit.DIM_EV and heavy > limit.SMEAR_BLOCKS_SHARE:
+        return "blocks"
+    return "weakens" if share > limit.SMEAR_MANY or tracks else "note"
+
+
+def _distribution(f: Facts, working: dict, lower: dict) -> list[dict]:
+    basis = "poses and capture times of the neighbouring photographs and the shutter time"
+    low = f"{basis}; the lower of the two figures"
+    px, heavy = limit.SMEAR_PX, limit.SMEAR_HEAVY_PX
+    of = f"of {len(lower)} with an estimate"
+    worst = max(lower, key=lambda k: (lower[k], k))
+    bound = max(working, key=lambda k: (working[k], k))
+    counts = (
+        (f"photographs under {px:g} px of expected smear", sum(v <= px for v in lower.values())),
+        (f"photographs from {px:g} to {heavy:g} px", sum(px < v <= heavy for v in lower.values())),
+        (f"photographs over {heavy:g} px", sum(v > heavy for v in lower.values())),
+    )
+    out = [estimate(what, n, low, "coach.exposure", of) for what, n in counts]
+    sizes = (
+        ("expected smear at the working size, median", np.median(list(lower.values())), low, ""),
+        ("expected smear at the working size, worst", lower[worst], low, f" ({worst[1]})"),
+        ("upper bound (turn and travel added), median", np.median(list(working.values())), basis,
+         ""),
+        ("upper bound, worst", working[bound], basis, f" ({bound[1]})"),
+        ("expected smear at full size, upper bound, median",
+         np.median([m["full"] for m in f.smear.values()]), basis, ""),
+    )  # fmt: skip
+    out += [
+        estimate(what, float(value), how, "coach.exposure", f"px{named}")
+        for what, value, how, named in sizes
+    ]
+    turn = float(np.median([m["turn_deg_s"] for m in f.smear.values()]))
+    return [*out, estimate("turning rate, median", turn, basis, "coach.exposure", "deg/s")]
+
+
+def _smear_because(rho: float | None, tracks: bool, severity: str) -> str:
+    because = (
+        "Expected smear is the focal length in pixels times the movement while the shutter was"
+        " open, taken as steady between one photograph and the next: a camera held still for the"
+        " shot smears less. Turning and travel partly cancel when circling a subject, so the"
+        " counts use the figure with the turn following the subject, and their sum is the bound."
+    )
+    if tracks:
+        return because
+    if rho is None:
+        return because + " Nothing measured in the photographs was there to check it against."
+    because += " On this set it follows the softness measured in the photographs only weakly"
+    if severity == "note":
+        return because + ", so treat it as a lead and not as evidence."
+    return because + ", which does not lower it: that measure misses much smear."
+
+
+def light_line(f: Facts) -> dict | None:
+    """For a set held by hand in dim light: the shutter it had and the one it needed."""
+    light, times = _set_ev(f), _of(f, "seconds")
+    if not (f.phone and f.smear and times and light is not None and light < limit.DIM_EV):
+        return None
+    median = float(np.median(list(_lower_smear(f).values())))
+    if median <= limit.SMEAR_PX:
+        return None
+    seconds = float(np.median(times))
+    return {
+        "text": f"At this light your camera used {_shutter(seconds)}; to keep the smear under"
+        f" {limit.SMEAR_PX:g} px at the way you moved, it needed"
+        f" {_shutter(seconds * limit.SMEAR_PX / median)}.",
+        "estimate": True,
+        "basis": "the median of the lower smear estimate, which grows with the shutter time",
+    }
 
 
 def dim_light(f: Facts) -> list[dict]:
@@ -1599,13 +1667,55 @@ def _unsuppressed(f: Facts, found: list[dict]) -> list[dict]:
     return kept
 
 
+def _is_root(f: Facts, x: dict, present: dict) -> bool:
+    """Whether a finding is a cause of the whole capture: it concerns much of the set and rests
+    on exposure read from the files."""
+    if x["id"] == "shutter-too-slow":
+        return x["severity"] in ("blocks", "weakens") and x["share"] > limit.SMEAR_MANY
+    if x["id"] != "shot-in-dim-light" or x["share"] < limit.ROOT_SHARE:
+        return False
+    # Dim light that did not smear (a tripod) explains nothing; without an estimate it stands.
+    smear = present.get("shutter-too-slow")
+    if len(f.smear) < limit.SMEAR_LEAST:
+        return True
+    return bool(smear and smear["severity"] in ("blocks", "weakens"))
+
+
+def _explained(f: Facts, x: dict) -> bool:
+    if x["id"] in _HAND_HELD_ONLY:
+        return f.phone
+    if x["id"] in _LOST:
+        soft = sum(
+            any(word in str(reason).lower() for word in _SOFT_REASONS)
+            for reason in f.missing.values()
+        )
+        return soft > len(f.missing) / 2
+    return True
+
+
+def _causes_first(f: Facts, found: list[dict]) -> list[dict]:
+    """The causes, then what they explain, then the rest, each group in the order it had."""
+    present = {x["id"]: x for x in found}
+    roots = [x for x in found if _is_root(f, x, present)]
+    for root in roots:
+        root["root"] = True
+        root["explains"] = [
+            x["id"] for x in found if x["id"] in EXPLAINS[root["id"]] and _explained(f, x)
+        ]
+        for fid in root["explains"]:
+            present[fid].setdefault("likely_consequence_of", []).append(root["id"])
+    return sorted(
+        found, key=lambda x: (not x.get("root"), "likely_consequence_of" not in x)
+    )  # the sort is stable
+
+
 def find(f: Facts) -> list[dict]:
     """Every finding, the worst first, then by how many photographs it concerns."""
     found = _unsuppressed(f, [x for rule in RULES for x in rule(f)])
     done = _possible(f)
     for x in found:
         x["plan"] = [a for a in x["plan"] if a not in done]
-    return sorted(
+    ordered = sorted(
         found,
         key=lambda x: (
             SEVERITIES.index(x["severity"]),
@@ -1613,3 +1723,4 @@ def find(f: Facts) -> list[dict]:
             x["id"],
         ),
     )
+    return _causes_first(f, ordered)
