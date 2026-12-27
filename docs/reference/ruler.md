@@ -1,7 +1,7 @@
 # The ruler: how a reconstruction is measured
 
-**Ruler version 0.2** (2026-12-27). Status: second build, after an independent review of the
-first; tried on five sets; not yet frozen.
+**Ruler version 0.3** (2026-12-27). Status: third build; 0.2 followed an independent review of
+the first, 0.3 adds how many cameras see the surface; tried on five sets; not yet frozen.
 
 The ruler is one fixed procedure that measures a finished reconstruction. Two sets, or one set
 before and after a change, are compared by the same stick. It gives figures and pictures, never a
@@ -58,6 +58,7 @@ one set. It refuses scorecards of another ruler version.
 | 3. Held-out views | Does the model predict photographs it never saw | Not built; "seen views" stands in |
 | 4. Completeness | How much of what was photographed is there | Built |
 | 4b. Surface agreement | Is the surface where the photographs put it | Built: against the sparse points; no figure yet from the pictures themselves |
+| 4c. Views per surface | How many photographs see each part of the surface, and from how far apart | Built |
 | 5. Scale | Is the size right | Built; needs known lengths |
 | 6. Honesty | Does the quality report say what is true | Not built |
 | 7. Cost | What it took | Built; needs the server's usage rows |
@@ -160,6 +161,25 @@ poses).
 
 The model box spans the 0.5th to 99.5th percentile of the mesh's vertices on each axis, so that
 stray fragments do not set its size.
+
+### 4c. Views per surface
+
+20,000 points are taken on each mesh in proportion to triangle area, with a fixed seed. A camera
+sees a point when the point projects inside its picture, the point's triangle faces the camera
+within a stated angle of head on, and nothing stands in front of it. Reported:
+
+- the median number of cameras per point, and the share of the surface seen by fewer than 2, 3
+  and 5 cameras;
+- for points seen by two cameras or more, the largest angle between two of their viewing rays:
+  the median, and the share under 5 and under 10 degrees. A surface seen only from nearly one
+  direction has no depth.
+
+On the 31-photograph room this gave a median of 6 cameras per point, with 19% of the surface
+seen by fewer than 3; with every second camera left out the median fell to 3.
+
+Limit: only surface that exists is sampled. Where the mesh has a hole nothing is counted, so a
+capture with too few photographs shows first in the open boundaries and the covered share, and
+this part is read beside them.
 
 ### 5. Scale
 

@@ -67,7 +67,7 @@ def _stage_seconds(cost: dict) -> dict:
 
 def summary(card: dict) -> dict:
     seen, whole, cost = card["seen_views"], card["completeness"], card["cost"]
-    surface = card["surface_agreement"]
+    surface, viewed = card["surface_agreement"], card["views_per_surface"]
     scene, working = "share of scene size", "share of working distance"
     pieces = "area_share_in_large_pieces"
     return {
@@ -89,6 +89,17 @@ def summary(card: dict) -> dict:
             surface, "within_of_scene_size", "0.01", unit="share of points"
         ),
         "surface_hidden_points": _per_mesh(surface, "hidden", "share", unit="share of points"),
+        "views_per_surface_median": _per_mesh(viewed, "median_views", unit="cameras"),
+        **{
+            f"surface_seen_by_under_{n}": _per_mesh(
+                viewed, "share_seen_by_fewer_than", n, unit="share of surface"
+            )
+            for n in ("2", "3", "5")
+        },
+        "view_angle_median": _per_mesh(viewed, "largest_angle_deg", "median", unit="degrees"),
+        "surface_view_angle_under_10": _per_mesh(
+            viewed, "largest_angle_deg", "share_under", "10", unit="share of surface seen twice"
+        ),
         "covered_median": _per_mesh(whole, "covered", "median", unit="share"),
         "covered_p10": _per_mesh(whole, "covered", "p10", unit="share"),
         "area_share_in_large_pieces": _per_mesh(whole, "mesh", pieces, unit="share of area"),

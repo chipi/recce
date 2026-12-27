@@ -17,6 +17,7 @@ from recon.ruler import (
     panel,
     photo,
     scale,
+    surface_views,
     views,
     views_fixed,
 )
@@ -126,12 +127,13 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
         return {
             "meshes": {},
             "surface_agreement": none,
+            "views_per_surface": none,
             "seen_views": none,
             "completeness": none,
             "panel": none,
         }
     meshes = {m.name: m.described for m in found}
-    seen, whole, panels, taken, surface = {}, {}, {}, {}, {}
+    seen, whole, panels, taken, surface, viewed = {}, {}, {}, {}, {}, {}
     photographs = photo.Photographs(runs, measured.sheet) if runs else None
     fixed = shots = None
     for product in found:
@@ -147,6 +149,9 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
         surface[product.name] = agreement.surface_agreement(
             scene, cameras, measured.sparse_points, at
         )
+        viewed[product.name] = surface_views.views_per_surface(scene, cameras, why, at)
+        if product.name == "mesh_dense.glb" and not measured.cameras and cameras:
+            viewed[product.name] |= _camera_caveat(measured, product.name)
         if first:  # the main mesh: the camera views are chosen on it
             covered = whole[product.name]["covered"]
             fixed = _Views(measured, cameras, frame_of, runs, scene, covered)
@@ -169,6 +174,7 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
         "meshes": meshes,
         "main_mesh": next(iter(whole)),
         "surface_agreement": surface,
+        "views_per_surface": viewed,
         "seen_views": seen,
         "completeness": whole,
         "panel": {

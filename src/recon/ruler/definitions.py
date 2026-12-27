@@ -10,6 +10,7 @@ from recon.ruler import (
     complete,
     panel,
     repeat,
+    surface_views,
     topology,
     views,
     views_fixed,
@@ -164,6 +165,29 @@ _SURFACE = {
     " hidden share. Not measured without sparse points (a phone-pose pass).",
 }
 
+_VIEWS = {
+    "what": f"{surface_views.SAMPLES} points on each mesh, in proportion to triangle area"
+    f" (seed {surface_views.SEED}), and the cameras that see each: the point projects inside the"
+    f" picture, its triangle faces the camera within {surface_views.MAX_INCIDENCE_DEG:g} degrees"
+    " of head on, and the ray from the camera meets no triangle more than"
+    f" {surface_views.TOLERANCE:.1%} of scene_size before it",
+    "median_views": _f("cameras", "median over the points"),
+    "share_seen_by_fewer_than": _f(
+        "share of surface",
+        "points seen by fewer than " + ", ".join(map(str, surface_views.FEWER_THAN)) + " cameras",
+    ),
+    "largest_angle_deg": _f(
+        "degrees",
+        "for the points seen by two cameras or more, the largest angle between two of their"
+        " viewing rays: median, and the share under "
+        + " and ".join(f"{d:g}" for d in surface_views.ANGLES_UNDER_DEG)
+        + " degrees. A surface seen only from nearly one direction has no depth.",
+    ),
+    "limits": "Only surface that exists is sampled: where the mesh has a hole nothing is counted,"
+    " so it is read beside covered_share. A surface in the wrong place gets the views of where it"
+    " is. 'Faces the camera' trusts the triangles' winding.",
+}
+
 _REPEAT = {
     "pairs": "every two of the runs, each pair by itself: `a` is the one with the lower"
     " reconstruction id, `b` is brought onto it by one alignment. A pair's figures are therefore"
@@ -309,6 +333,13 @@ _SUMMARY = {
     "surface_distance_p90": "surface_agreement of_scene_size p90, per mesh",
     "surface_points_within_1pct": "surface_agreement within 1% of scene_size, per mesh",
     "surface_hidden_points": "surface_agreement hidden share, per mesh",
+    "views_per_surface_median": "views_per_surface median_views, per mesh",
+    "surface_seen_by_under_2": "views_per_surface share seen by fewer than 2, per mesh",
+    "surface_seen_by_under_3": "views_per_surface share seen by fewer than 3, per mesh",
+    "surface_seen_by_under_5": "views_per_surface share seen by fewer than 5, per mesh",
+    "view_angle_median": "views_per_surface largest_angle_deg median, per mesh",
+    "surface_view_angle_under_10": "views_per_surface share of the surface seen twice or more"
+    " whose largest angle is under 10 degrees, per mesh",
     "covered_median": "completeness covered median, per mesh",
     "covered_p10": "completeness covered p10, per mesh",
     "area_share_in_large_pieces": "per mesh",
@@ -360,6 +391,7 @@ DEFINITIONS = {
     "placement": _PLACEMENT,
     "gauges": _GAUGES,
     "surface_agreement": _SURFACE,
+    "views_per_surface": _VIEWS,
     "repeatability": _REPEAT,
     "seen_views": _SEEN,
     "completeness": _COMPLETENESS,
