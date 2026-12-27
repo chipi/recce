@@ -86,7 +86,17 @@ def test_cancelling_terminates_the_stage_program(server, tmp_path, monkeypatch):
     job = _job(server)
 
     def stage(inputs, params, workdir):
-        assert server.post(f"{B}/jobs/{job}/cancel").status_code == 200
+        # Cancelled before the program has started, a loaded machine stops it before it writes
+        # its pid, and nothing is left to check.
+        def cancel_once_the_program_runs():
+            deadline = time.monotonic() + PROGRAM_S
+            while time.monotonic() < deadline:
+                if pid_file.exists() and pid_file.read_text():
+                    break
+                time.sleep(0.02)
+            server.post(f"{B}/jobs/{job}/cancel")
+
+        threading.Thread(target=cancel_once_the_program_runs).start()
         return splat_brush.run({"sfm_tar": tar}, {}, workdir)
 
     _stage(monkeypatch, stage)
