@@ -259,6 +259,7 @@ class Agent:
         self._held: set[str] = set()  # the running task's inputs
         self._running = False
         self._outcomes: list[dict] = []
+        self._kept_note = ""  # what the running task's failure says is kept of it
         self._saying = threading.Lock()
         self._measured_at = float("-inf")
 
@@ -354,6 +355,7 @@ class Agent:
         inputs of a member's task."""
         self._remove_members_files()
         self._remove_lease_flags()
+        self._prune_diagnosis()
         for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
             if folder.is_symlink() or not folder.is_dir():
                 continue
@@ -389,6 +391,36 @@ class Agent:
                 (self.kept / path.name).unlink(missing_ok=True)
                 total -= size
 
+    def _prune_diagnosis(self, room: int | None = None) -> None:
+        """`room` 0 removes all of it: the disk is wanted for a task."""
+        try:
+            housekeeping.prune_diagnosis(self.cache.parent, room, newest=room)
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("what failed tasks left could not be cleaned: %s", exc)
+
+    def _keep_diagnosis(self, task: dict, folder: Path) -> None:
+        """Keep what a failed task left to find out why. Never a member's: what their task
+        brought here is deleted with it."""
+        if not task.get("keep", True):
+            return
+        data = self.cache.parent
+        try:
+            task_id = safe_name(task["task_id"], what="a task id")
+            size = housekeeping.keep_diagnosis(data, folder / housekeeping.DIAGNOSIS_DIR, task_id)
+        except (OSError, ValueError, housekeeping.OutsideError) as exc:
+            log.warning("what the failed task left could not be kept: %s", exc)
+            return
+        if size is None:
+            return
+        self._kept_note = housekeeping.kept_note(task_id)
+        where = data / housekeeping.DIAGNOSIS_DIR / task_id
+        log.info("kept for diagnosis: %s (%d bytes)", where, size)
+        if size > housekeeping.DIAGNOSIS_MAX_BYTES:
+            log.warning(
+                "%s is over the %d bytes kept in all: it is kept alone (up to %d)",
+                where, housekeeping.DIAGNOSIS_MAX_BYTES, housekeeping.DIAGNOSIS_ONE_MAX_BYTES,
+            )  # fmt: skip
+
     def _make_room(self, wanted: dict[str, str], sizes: dict[str, int | None]) -> None:
         """Before anything is fetched: the cache gives way first, and a disk still too full
         refuses the task, which is then another node's (M2)."""
@@ -401,6 +433,7 @@ class Agent:
         # The results are taken to be about as large as the inputs.
         need = fetch + sum(n or 0 for n in sizes.values()) + ROOM_MARGIN
         if free_bytes(self.cache) < need:
+            self._prune_diagnosis(room=0)
             self._evict(set(wanted.values()), keep_bytes=0)
         if (free := free_bytes(self.cache)) < need:
             raise NotThisNodeError(
@@ -562,6 +595,7 @@ class Agent:
         )
         beat.start()
         self._peak = 0
+        self._kept_note = ""
         self._running = True
         try:
             self._check_version(task)
@@ -626,9 +660,10 @@ class Agent:
         elsewhere = refused or isinstance(exc, stage_child.StageMemoryError)
         # A StageError already reads "<Type>: <message>" of what the stage raised.
         as_said = refused or isinstance(exc, stage_child.StageError)
+        error = str(exc) if as_said else f"{type(exc).__name__}: {exc}"
         body = {
             "agent_id": self.agent_id,
-            "error": str(exc) if as_said else f"{type(exc).__name__}: {exc}",
+            "error": error + self._kept_note,
             # The stage's own exception is a real failure; the network and the node are not.
             "retryable": elsewhere or isinstance(exc, TransferError | httpx.HTTPError),
             "not_this_node": elsewhere,
@@ -693,7 +728,11 @@ class Agent:
             try:
                 self._evict(set(wanted.values()))
                 external.check()
-                produced = self._run_stage(stage, inputs, task["params"], folder, stop)
+                try:
+                    produced = self._run_stage(stage, inputs, task["params"], folder, stop)
+                except Exception:
+                    self._keep_diagnosis(task, folder)
+                    raise
                 external.check()
                 found = {name: _within(folder, name, path) for name, path in produced.items()}
                 return self._keep_result(task, found)
@@ -837,6 +876,8 @@ class Agent:
         if self.cache_max_days and not self._running:
             wanted = self._wanted_now()
             housekeeping.drop_unused(data, self.cache, wanted.__contains__, self.cache_max_days)
+        if not self._running:
+            self._prune_diagnosis()
         m = self.machine
         found = housekeeping.measure(
             data, self.cache, self.results, _RESULT_FILE, self._leftovers()
@@ -923,11 +964,15 @@ class Agent:
         return freed
 
     def _reset(self) -> tuple[int, str | None]:
-        """The cache, the task folders nothing runs in, and the results that can no longer be
-        handed in. A result the server may still take is offered first and, if not taken, kept."""
+        """The cache, the task folders nothing runs in, what failed tasks left, and the results
+        that can no longer be handed in. A result the server may still take is offered first and,
+        if not taken, kept."""
         data = self.cache.parent
         results = housekeeping.owned(data, self.results)
         freed = self._clear_cache()
+        left_to_diagnose = housekeeping.owned(data, data / housekeeping.DIAGNOSIS_DIR)
+        for path in housekeeping.entries(left_to_diagnose):
+            freed += housekeeping.remove(data, path)
         before = housekeeping.size_of(results)
         for path in housekeeping.entries(results):
             if path.is_symlink():

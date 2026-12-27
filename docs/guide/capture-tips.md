@@ -35,8 +35,10 @@ in the scene or note one distance to type later.
 
 ## With an action camera
 
-Use the **Action camera** or **Underwater action camera** workflow, which treats the lens as
-wide. Stills give more detail than video. If you film, move slowly: frames are read line by line,
+Use the **Action camera** or **Underwater action camera** workflow. Recce takes a GoPro, a DJI
+Osmo Action and an Insta360 for a fisheye by the maker's name. That is wrong for straightened
+pictures (a "Linear" mode), and no setting changes it yet. The workflow treats another camera's lens as wide only when
+its files state no focal length. Stills give more detail than video. If you film, move slowly: frames are read line by line,
 so fast movement bends fine detail. A video that does not name its camera is read as a normal
 lens.
 

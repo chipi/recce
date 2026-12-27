@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from recon import pass_outcome
 from recon.capture_set import YUP_TO_ZUP
 
 from . import memory, mesh_size
@@ -28,9 +29,6 @@ def _sha256(path: Path) -> str:
     with path.open("rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
-
-# Below this share of its photographs placed, a pass says so before anything else.
-LOW_SHARE = 0.8
 
 _SOURCE_LIMIT = {
     True: "Built from the photographs alone: the size is unknown until a known distance or a "
@@ -134,8 +132,22 @@ def _focal(sfm: dict, underwater: bool) -> dict:
     return focal
 
 
+def _guessed_fisheye(sfm: dict) -> list[str]:
+    cameras = sfm.get("cameras")
+    guessed = [
+        c.get("camera")
+        for c in (cameras if isinstance(cameras, list) else [])
+        if c.get("chosen_by") == "camera maker"
+    ]
+    return [
+        f"The lens is treated as a fisheye because the camera is a {name}: if its pictures are"
+        " straightened this is wrong, and no setting in the Studio changes it yet."
+        for name in dict.fromkeys(guessed)
+    ]
+
+
 def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
-    limits = []
+    limits = _guessed_fisheye(sfm)
     if focal.get("state") == "undetermined":
         why, add = (
             (
@@ -334,8 +346,8 @@ def _pieces(models: list) -> str | None:
 
 def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
     """The share of the photographs placed and the separate pieces: every photograph left out and
-    every other piece is a limit, and a low share leads them. Those placed with relaxed
-    thresholds are listed."""
+    every other piece is a limit, and a share short of complete leads them (after the outcome's
+    own sentence, for a poor one). Those placed with relaxed thresholds are listed."""
     if relaxed := sfm.get("relaxed"):
         registration["relaxed"] = relaxed
     photos, registered = registration["photos"], registration["registered"]
@@ -345,9 +357,11 @@ def _placement(sfm: dict, registration: dict, limits: list[str]) -> None:
     if models:
         registration |= {"share": round(registered / photos, 3), "pieces": len(models)}
     apart = _pieces(models)
-    if registered / photos < LOW_SHARE:
+    if registered / photos < pass_outcome.COMPLETE_FROM:
+        poor = registered < pass_outcome.POOR_BELOW * photos
+        opening = "Only" if poor else f"{pass_outcome.PARTIAL_LEAD}only"
         first = (
-            f"Only {registered} of {photos} photographs could be placed: the others did not"
+            f"{opening} {registered} of {photos} photographs could be placed: the others did not"
             f" connect to them. The model covers what those {registered} saw."
         )
         limits.insert(0, f"{first} {apart}" if apart else first)
@@ -404,6 +418,19 @@ def _mesh_block(mesh: mesh_size.Size, counts: dict, fusion: dict, unit: str) -> 
             "min_confidence": fusion.get("min_confidence"),
         }
     }
+
+
+def _outcome(sheet: dict, sfm: dict) -> None:
+    """`outcome`: the solve's, else from the registration block (the pass was built, so it is
+    not `failed`). A partial or poor one says so before anything else."""
+    photos, registered = (sheet["registration"][k] for k in ("photos", "registered"))
+    found = sfm.get("outcome") or (pass_outcome.judge(registered, photos) if photos else None)
+    if found is None:
+        return
+    sheet["outcome"] = found
+    led = sheet["limits"][0].startswith(pass_outcome.PARTIAL_LEAD)
+    if found["state"] == pass_outcome.PARTIAL and not led:
+        sheet["limits"].insert(0, pass_outcome.said(found))
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -510,6 +537,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         # A photo-only model names its cameras (make, lens); one at given poses only counts them.
         sheet["sfm"] = ({"cameras": sfm["images"]} if "images" in sfm else {}) | sfm
     sheet.update(_frame(snapshot, sfm))
+    _outcome(sheet, sfm)
     out = workdir / "datasheet.json"
     out.write_text(json.dumps(sheet, indent=2))
     return {"datasheet": out}

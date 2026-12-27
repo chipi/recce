@@ -133,6 +133,14 @@ under 80%, which opens the Library on those photographs. A stage's warning stand
 on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
 its latest pass placed under 80%.
 
+The engine judges a pass otherwise: it fails a solve from the photographs alone with no model or
+a handful of the photographs, and calls a pass partial under 95% placed, in more than one part or
+with a focal length it cannot check, marked poor under 65%
+([RC-TA](../adr/RC-TA.md#the-outcome-of-a-pass)). The datasheet of a partial pass says so first
+among its limits, and a failed pass is a failed job with its reason. The 80% of the line and the
+mark is the Studio's and the phone app's own constant, which is to follow the engine; neither
+shows the outcome as such.
+
 ## The phone app
 
 Two levels, projects first. A paired phone opens on **Projects**, or in the project the person was

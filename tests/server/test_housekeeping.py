@@ -432,3 +432,84 @@ def test_a_command_travels_from_the_owner_to_the_node_and_back(app, studio, tmp_
     (said,) = _listed(studio, node)["commands"]
     assert (said["state"], said["freed_bytes"]) == ("done", 3000)
     assert _listed(studio, node)["holds"]["cache_bytes"] == 0
+
+
+# what a failed task leaves to find out why
+
+
+def _left(folder: Path, size: int = 1000) -> Path:
+    source = folder / "work" / housekeeping.DIAGNOSIS_DIR
+    source.mkdir(parents=True)
+    (source / "diagnosis.json").write_text("{}")
+    (source / "database.db").write_bytes(b"d" * size)
+    return source.parent
+
+
+def _diagnoses(agent) -> list[str]:
+    return sorted(p.name for p in (agent.cache.parent / housekeeping.DIAGNOSIS_DIR).glob("*"))
+
+
+def test_a_failed_tasks_database_is_kept_and_said(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+
+    agent._keep_diagnosis({"task_id": "tsk-1"}, _left(agent.cache.parent))
+
+    assert _diagnoses(agent) == ["tsk-1"]
+    assert (agent.cache.parent / "diagnosis" / "tsk-1" / "database.db").is_file()
+    assert "diagnosis/tsk-1" in agent._kept_note and "72 h" in agent._kept_note
+    assert str(tmp_path) not in agent._kept_note  # the node's own path stays on the node
+
+
+def test_nothing_of_a_members_task_is_kept(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+
+    agent._keep_diagnosis({"task_id": "tsk-1", "keep": False}, _left(agent.cache.parent))
+
+    assert _diagnoses(agent) == [] and agent._kept_note == ""
+
+
+def test_what_is_kept_goes_with_age_room_and_a_reset(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+    monkeypatch.setattr(housekeeping, "DIAGNOSIS_MAX_BYTES", 3000)
+    for n in range(2):
+        agent._keep_diagnosis({"task_id": f"tsk-{n}"}, _left(agent.cache.parent / str(n)))
+    old = agent.cache.parent / "diagnosis" / "tsk-0"
+    os.utime(old, (time.time() - 60,) * 2)
+
+    agent._keep_diagnosis({"task_id": "tsk-2"}, _left(agent.cache.parent / "2"))
+    assert _diagnoses(agent) == ["tsk-1", "tsk-2"]  # the oldest gave way
+
+    past = time.time() - (housekeeping.DIAGNOSIS_KEPT_H * 3600 + 1)
+    os.utime(agent.cache.parent / "diagnosis" / "tsk-1", (past, past))
+    agent.holds()
+    assert _diagnoses(agent) == ["tsk-2"]
+
+    agent._obey([{"id": "r", "kind": "reset"}], idle=True)
+    assert _diagnoses(agent) == []
+
+
+def test_a_database_alone_over_the_room_is_kept_up_to_a_higher_bound(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+    monkeypatch.setattr(housekeeping, "DIAGNOSIS_MAX_BYTES", 500)
+    monkeypatch.setattr(housekeeping, "DIAGNOSIS_ONE_MAX_BYTES", 5000)
+    agent._keep_diagnosis({"task_id": "tsk-0"}, _left(agent.cache.parent / "0", 100))
+
+    agent._keep_diagnosis({"task_id": "tsk-1"}, _left(agent.cache.parent / "1", 1000))
+    agent.holds()
+
+    kept = agent.cache.parent / "diagnosis" / "tsk-1"
+    assert _diagnoses(agent) == ["tsk-1"]  # the older folder gave way
+    assert sorted(p.name for p in kept.iterdir()) == ["database.db", "diagnosis.json"]
+    agent._prune_diagnosis(room=0)  # a disk too full for a task takes it all
+    assert _diagnoses(agent) == []
+
+
+def test_a_database_over_the_higher_bound_is_left_and_the_counts_kept(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+    monkeypatch.setattr(housekeeping, "DIAGNOSIS_MAX_BYTES", 500)
+    monkeypatch.setattr(housekeeping, "DIAGNOSIS_ONE_MAX_BYTES", 900)
+
+    agent._keep_diagnosis({"task_id": "tsk-1"}, _left(agent.cache.parent))
+
+    kept = agent.cache.parent / "diagnosis" / "tsk-1"
+    assert [p.name for p in kept.iterdir()] == ["diagnosis.json"]

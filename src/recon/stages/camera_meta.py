@@ -21,15 +21,14 @@ _DIAGONAL_35MM = math.hypot(36, 24)
 # Millimetres per FocalPlaneResolutionUnit.
 _UNIT_MM = {2: 25.4, 3: 10.0, 4: 1.0, 5: 0.001}
 
-# Cameras whose lens is a fisheye: (make, part of the model; empty for every model).
+# Cameras taken for fisheyes by their maker's name: (make, part of the model; empty for every
+# model). A guess: some of their modes deliver straightened pictures. Said as such in the stats.
 FISHEYE_CAMERAS = (
     ("gopro", ""),
     ("dji", "osmoaction"),
     ("insta360", ""),
     ("arashivision", ""),
 )
-# Below this 35 mm-equivalent focal length a lens is treated as a fisheye.
-FISHEYE_UNDER_MM = 14
 # A set this small of a camera nothing is known about cannot constrain tangential terms.
 SMALL_SET = 30
 # In a set of several cameras, one of this few photographs cannot constrain them whatever is known
@@ -156,12 +155,20 @@ def to_exif(meta: dict) -> Image.Exif:
     return exif
 
 
-def is_fisheye(meta: dict) -> bool:
+def fisheye_rule(meta: dict) -> str | None:
+    """What makes this a fisheye: `lens name`, `camera maker` (a guess), or None for not one.
+    Never the focal length: a fisheye is how a lens maps the view, and rectilinear lenses are
+    made far shorter than any limit."""
+    if "fisheye" in (meta.get("lens") or "").lower():
+        return "lens name"
     make, model = ("".join((meta.get(k) or "").lower().split()) for k in ("make", "model"))
-    named = any(m in make and part in model for m, part in FISHEYE_CAMERAS)
-    named = named or "fisheye" in (meta.get("lens") or "").lower()
-    f35 = meta.get("f35")
-    return named or bool(f35 and f35 < FISHEYE_UNDER_MM)
+    if any(m in make and part in model for m, part in FISHEYE_CAMERAS):
+        return "camera maker"
+    return None
+
+
+def is_fisheye(meta: dict) -> bool:
+    return fisheye_rule(meta) is not None
 
 
 def colmap_model(meta: dict, photographs: int, split: bool = False) -> str:
@@ -181,4 +188,12 @@ def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:
     return 0.5 * max(size) if is_fisheye(meta) else None
 
 
-__all__ = ["FISHEYE_CAMERAS", "colmap_model", "focal_pixels", "is_fisheye", "read", "to_exif"]
+__all__ = [
+    "FISHEYE_CAMERAS",
+    "colmap_model",
+    "fisheye_rule",
+    "focal_pixels",
+    "is_fisheye",
+    "read",
+    "to_exif",
+]

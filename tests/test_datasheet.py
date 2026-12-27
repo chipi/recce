@@ -86,6 +86,9 @@ def test_a_pass_that_places_few_of_its_photographs_says_so_first(tmp_path):
     models = [{"images": 31}, {"images": 40}, {"images": 12}]
     sheet = _sheet_of(tmp_path, {"images": 31, "models": models}, 155)
     assert sheet["limits"][0] == (
+        "A poor result: 31 of 155 photographs placed (20%); 124 are not in the model."
+    )
+    assert sheet["limits"][1] == (
         "Only 31 of 155 photographs could be placed: the others did not connect to them. The "
         "model covers what those 31 saw. The photographs fell into 3 pieces that do not connect; "
         "the model is the largest (31 photographs); the others hold 40 and 12."
@@ -94,9 +97,9 @@ def test_a_pass_that_places_few_of_its_photographs_says_so_first(tmp_path):
 
 
 def test_a_pass_that_places_most_of_its_photographs_only_states_the_share(tmp_path):
-    sheet = _sheet_of(tmp_path, {"images": 140, "models": [{"images": 140}]}, 149)
+    sheet = _sheet_of(tmp_path, {"images": 143, "models": [{"images": 143}]}, 149)
     assert not any("could be placed" in line for line in sheet["limits"])
-    assert sheet["registration"]["share"] == 0.94 and sheet["registration"]["pieces"] == 1
+    assert sheet["registration"]["share"] == 0.96 and sheet["registration"]["pieces"] == 1
 
 
 def _textured_glb(path, pieces=2):
@@ -247,16 +250,16 @@ def test_a_refused_marker_scale_is_said_in_plain_words(tmp_path):
 
 def test_any_photograph_left_out_and_any_second_piece_is_said(tmp_path):
     """82 of 100 placed in two pieces held only the coverage and scale limits (review, M3)."""
-    models = [{"images": 82}, {"images": 15}]
-    sheet = _sheet_with(tmp_path, {"images": 82, "models": models}, {"counts": {"photos": 100}})
-    assert "18 of 100 photographs are not in the model." in sheet["limits"]
+    models = [{"images": 96}, {"images": 3}]
+    sheet = _sheet_with(tmp_path, {"images": 96, "models": models}, {"counts": {"photos": 100}})
+    assert "4 of 100 photographs are not in the model." in sheet["limits"]
     assert (
-        "The photographs fell into 2 pieces that do not connect; the model is the largest (82"
-        " photographs); the other holds 15." in sheet["limits"]
+        "The photographs fell into 2 pieces that do not connect; the model is the largest (96"
+        " photographs); the other holds 3." in sheet["limits"]
     )
-    nine = {"images": 9, "models": [{"images": 9}]}
-    one = _sheet_with(tmp_path, nine, {"counts": {"photos": 10}})
-    assert "1 of 10 photographs is not in the model." in one["limits"]
+    most = {"images": 19, "models": [{"images": 19}]}
+    one = _sheet_with(tmp_path, most, {"counts": {"photos": 20}})
+    assert "1 of 20 photographs is not in the model." in one["limits"]
 
 
 def test_an_undetermined_focal_length_is_a_limit_and_weakens_the_size(tmp_path):

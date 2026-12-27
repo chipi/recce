@@ -34,6 +34,11 @@ STAGE_MODULE = """
     def raises(inputs, params, workdir):
         raise ValueError("no surface: here")
 
+    def raises_with_something_to_keep(inputs, params, workdir):
+        (workdir / "diagnosis").mkdir()
+        (workdir / "diagnosis" / "diagnosis.json").write_text("{}")
+        raise ValueError("no model: here")
+
     def hungry(inputs, params, workdir):
         held = []
         while True:  # it ends only by being stopped
@@ -300,6 +305,17 @@ def test_the_agent_outlives_the_stage_and_reports_it(
     ((verb, body),) = server.said
     assert verb == "fail" and body["error"].startswith(error), body
     assert body["retryable"] is elsewhere and body["not_this_node"] is elsewhere
+
+
+def test_what_a_failed_stage_left_is_kept_and_named_in_its_failure(folder, tmp_path, monkeypatch):
+    server, agent = _agent(tmp_path, monkeypatch, "raises_with_something_to_keep")
+
+    assert agent.run_once()
+
+    ((_, body),) = server.said
+    assert body["error"].startswith("ValueError: no model: here Kept 72 h on the node")
+    assert (tmp_path / "agent" / "diagnosis" / "tsk-1" / "diagnosis.json").is_file()
+    assert body["retryable"] is False
 
 
 def test_the_limit_is_what_the_node_has_less_what_the_agent_holds(tmp_path, monkeypatch):

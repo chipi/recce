@@ -9,10 +9,12 @@ the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per
 `sift` (`standard`; `thorough` pools descriptors over sizes, on the processor). Output
 `match_minutes` (30) is the time exhaustive matching may take before the set is matched by order
 and retrieval instead. `sfm_stats` says which photographs are not in the model and, below
-`LOW_SHARE` of them placed, carries a `warning`; `relaxed` names those placed with relaxed
-thresholds, and `measures` holds what each photograph given shows (recon.photo_reason). Output
-`sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
-`sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar,
+`pass_outcome.COMPLETE_FROM` of them placed, carries a `warning`; `outcome` says `partial` or
+`complete`, and `poor` (a solve that places a handful fails instead); `relaxed` names those placed
+with relaxed thresholds, and `measures` holds what each photograph given shows
+(recon.photo_reason). Output `sfm_tar`: the undistorted images and the model (`images/`,
+`images_look/`, `sparse/`, `sparse_txt/`, `working.json` with the dense stages' sizes) as one
+uncompressed tar,
 `sfm_stats` (JSON; given the input `positions`, its `gps` says what they did), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
@@ -29,12 +31,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import limits, photo_reason, sfm, sfm_pairs
+from recon import limits, pass_outcome, photo_reason, sfm, sfm_diagnosis, sfm_pairs
+from recon.agent import housekeeping
 from recon.agent.capabilities import total_memory_gb
 from recon.preview import compute
 
 from . import CAMERA_MODELS, camera_meta, memory
-from .datasheet import LOW_SHARE
 from .mesh_tsdf import _by_photo, _load, _pose_and_intrinsics, world_to_cam
 
 log = logging.getLogger("recon.stages")
@@ -140,7 +142,8 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
     if gps_said := result.get("gps"):
         if "left_out" in gps_said:
             gps_said["left_out"] = [photo(n) for n in gps_said["left_out"]]
-    if (left := result.get("unregistered")) and result["registered"] < LOW_SHARE * result["photos"]:
+    share = pass_outcome.COMPLETE_FROM
+    if (left := result.get("unregistered")) and result["registered"] < share * result["photos"]:
         result["warning"] = f"{left} of {result['photos']} photographs were not placed"
 
 
@@ -189,6 +192,34 @@ def _fitting(images: list[Path]) -> dict:
             log.info("%d of %d threads: the most %.1f GB holds", fit, threads, allowed)
         threads = fit
     return {"threads": threads, "max_image_size": long_side or memory.SIFT_MAX_SIDE}
+
+
+def _from_images(images: list[Path], names: list[str], workdir: Path, **kw) -> dict:
+    """`sfm.build_from_images` into `workdir/model`; what a failed solve leaves to keep is moved
+    to where the agent looks for it, the placed cameras and points as `cameras.json`."""
+    try:
+        return sfm.build_from_images(images, workdir / "model", **kw)
+    except ValueError:
+        if (kept := workdir / "model" / sfm_diagnosis.FOLDER).is_dir():
+            if (sparse := kept / "sparse").is_dir():
+                document = _cameras_document(sparse, names)
+                (kept / "cameras.json").write_text(json.dumps(document))
+                shutil.rmtree(sparse)
+            kept.replace(workdir / housekeeping.DIAGNOSIS_DIR)
+        raise
+
+
+def _judge(result: dict, given: int) -> None:
+    """The pass's `outcome`, and a `warning` for a partial one that has none."""
+    registered = result.get("registered", result.get("images"))
+    photos = result.get("photos", given)
+    focal = (result.get("focal") or {}).get("state")
+    found = pass_outcome.judge(registered, photos, len(result.get("models", [])), focal)
+    result["outcome"] = found
+    if found["poor"]:
+        result["warning"] = pass_outcome.said(found)
+    elif found["reasons"]:
+        result.setdefault("warning", pass_outcome.said(found))
 
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
@@ -247,9 +278,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         names = _in_capture_order(inputs, names)
         images = [inputs[n] for n in names]
         looks = [inputs.get("look/" + n.removeprefix("image/")) for n in names]
-        result = sfm.build_from_images(
+        result = _from_images(
             images,
-            workdir / "model",
+            names,
+            workdir,
             features=features,
             camera_model=camera_model,
             looks=looks,
@@ -263,6 +295,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         _by_photo_id(result, names)
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
+    _judge(result, len(images))
     result["sift"] = sift
     result.setdefault("guarded", 0)
     if sift == "thorough" and compute.current().gpu:

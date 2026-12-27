@@ -358,7 +358,9 @@ def test_the_camera_stage_orders_by_capture_time_and_says_what_it_left_out(tmp_p
     stats = json.loads(out["sfm_stats"].read_text())
     assert stats["models"][0]["registered"] == ["r/c"]
     assert stats["unplaced"] == [{"photo": "r/a", "why": "too few matches", "best_inliers": 3}]
-    assert stats["warning"] == "2 of 3 photographs were not placed"
+    assert stats["warning"] == (
+        "A poor result: 1 of 3 photographs placed (33%); 2 are not in the model."
+    )
     # Every photograph given is measured, placed or not.
     assert set(stats["measures"]) == {"r/a", "r/b", "r/c"}
     assert stats["measures"]["r/a"]["clipped_dark"] == 1.0

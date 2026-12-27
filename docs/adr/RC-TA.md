@@ -146,7 +146,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /storage/staging/finish?catalog=` | `{"id"}` | `{"finishing"}`: takes up the import of a `pending` item from its staged copies; `404` when there is none, `503` while another import runs in the project; the Studio's own token only |
 | `GET /events` | | Server-sent events of the Studio: `catalog_opened {id, name}` |
 | `GET /projects` | | `[{"id", "name", "created_at", "photo_count", "rejected", "latest_photo": {"run_id", "photo_id"} or null, "thumbnail", "picture_pinned", "protected", "workflow": {"id", "version", "name", "latest_version"}, ...}]`; `name` and `latest_version` are null when the workflow no longer exists |
-| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`, and `captured` with the first and last capture time or `undated` when its photographs hold none), oldest first, `history` (`at`, `who`, `what`), newest first, and [`preview_stale`](#the-library) |
+| `GET /projects/{id}` | | The row above with `runs` (`run_id`, `kind`, `device`, `started_at`, `ended_at`, `photos`, `rejected`, and `captured` with the first and last capture time or `undated` when its photographs hold none), oldest first, `history` (`at`, `who`, `what`), newest first, [`preview_stale`](#the-library), and `strays` where there are any: `{"left_out", "suggested"}`, each `[{"run_id", "photo_id", "name", "width", "height", "rest": [w, h]}]` ([stray pictures](#the-library)) |
 | `POST /projects` | `{"name", "workflow"?: {"id"}}` | `{"id"}`; creates the project folder (RC-03 §3) in the open catalog's folder; the workflow defaults to `iphone`, an unknown one is `422`; a name is 1 to 30 characters (`limits.PROJECT_NAME_CHARS`), on create and on rename, and an older longer name is kept as it is |
 | `POST /projects/{id}/runs` | `{"kind": "capture_set", "device": "..."}` | `{"run_id", "catalog": {"id", "name"}}` |
 | `POST /projects/{id}/runs/{run_id}/photos` | multipart: `image` (HEIC, JPEG or PNG), `depth` (optional 16-bit PNG), `confidence` (optional 8-bit PNG), `meta` (JSON: one `images.json` record of RC-03 §2.2 with the version-2 fields of §2.3) | `202 {"photo_id", "sha256", "status", "files"}`; the preview runs after the answer ([transfers](#transfers-and-their-answers)) |
@@ -230,6 +230,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/photos/{run_id}/{photo_id}` | | The list's row with `info` (the file's facts), `inventory` (its items) and `preview` (`{"state", "reason"}` or null); `404` for an unknown photograph; phones may read |
 | `GET /projects/{id}/thumbs/{run_id}/{photo_id}?size=` | | A JPEG with a long side of 192 px (the default) or 512 px; `422` for another size; phones may read |
 | `PATCH /projects/{id}/photos` | `{"photos": [{"run_id", "photo_id"}]}` or `{"select": {"run"?, "flag"?, "status"?, "q"?}}`, and `"flag": "rejected"` or null | `{"changed", "counts"}`; `422` unless exactly one of `photos` and `select` is given, for an unknown key in `select`, and past 50,000 photographs; `404` for an unknown photograph, and then nothing changes; the Studio's own token only |
+| `POST /projects/{id}/photos/include` | `{"photos": [{"run_id", "photo_id"}]}` | `{"changed"}`: the [stray mark](#the-library) taken off those that had it; `404` for an unknown photograph, and then nothing changes; the Studio's own token only |
 | `POST /projects/{id}/photos/delete-rejected` | `{"run"?}` | `{"deleted", "bytes", "trash": ".trash/photos/<batch>" or null}`; `404` for an unknown run; `409` while an import or a full pass runs; the Studio's own token only |
 | `DELETE /projects/{id}/runs/{run_id}` | | The Studio's own token: the whole run to the trash, answered as the row above; `409` while the run is open, or an import or a full pass runs. A run with nothing in it (no photograph, none in the trash, no record of a file that did not arrive, no import waiting for it) is removed with no trash batch, open or not. A paired phone may remove only such a run that its own pairing started; `409` with the reason otherwise |
 | `GET /projects/{id}/trash` | | `{"batches": [{"id", "at", "photos", "bytes"}]}`, newest first; the Studio's own token only |
@@ -473,7 +474,7 @@ where they start with `/projects` or a name under it.
 | The Studio's running work | | | `GET /activity` |
 | Web UI, API description, node installer | `GET /{path}`, `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/install/agent.sh`, `/install/agent/{name}`, `/install/server.sh`, `/install/server/{name}` | | |
 | Projects | | Read the list and one project; `POST /projects` | Rename, tag, archive, delete; set or remove the picture; export; import an archive |
-| Library | | The photograph list, one photograph, thumbnails | Reject and restore; delete rejected; delete a run; list, restore and purge the trash |
+| Library | | The photograph list, one photograph, thumbnails | Reject and restore; include a stray; delete rejected; delete a run; list, restore and purge the trash |
 | Capture | | Start a run, send photographs, end it; the run's inventory | |
 | Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
 | Setup after the first start | | | `GET /setup`, `POST /setup/{step}`, `POST /setup/reset`, `GET /setup/server-line` |
@@ -818,13 +819,26 @@ and `q` the latest finished full pass did not place, or null when nothing says. 
 | `flag` | `rejected` or null |
 | `placed` | Whether the latest finished full pass placed it; null for one it was not given |
 | `held` | Why the preview holds it, or null |
+| `left_out` | `no_camera_data`, there only while the stray mark keeps it out of full passes |
 | `status` | The image's inventory status, or null |
-| `attention` | Why a person looks at it: a damaged, missing or refused file before a held photograph; or null |
+| `attention` | Why a person looks at it: a damaged, missing or refused file, then `left out: no camera data and not the size of the others`, then a held photograph; or null |
 | `thumb`, `thumb_large` | The addresses of the two thumbnails |
 | `turn` | Clockwise degrees the thumbnail is turned to stand up: a phone capture's, from its pose; else 0 |
 
 The capture time and size of a photograph stored before the catalog held them are read from its file
 on a thread of their own, started by the first list.
+
+**Stray pictures** (`service/stray.py`): a map or an overview lying among the photographs would be
+placed as one more camera. A photograph is a stray when it is no video frame, its file states no
+focal length, make or model, its pixel size differs, in either orientation, from every photograph
+that does, and such pictures number at most one for every ten with camera data (a first guess,
+`ONE_FOR_EVERY`). An import, and a move's take-in, mark those among the photographs they bring,
+judged against all the project's: the record's `left_out` is `no_camera_data`. A full pass leaves a
+marked photograph out, recorded as a rejected one is, with the reason `no camera data and not the
+size of the others`, and the datasheet's `limits` say how many. "Include" sets `left_out` to
+`included`. A photograph the project held before is never marked: `strays.suggested` names it. The
+catalog's schema does not change; a Studio older than this takes a marked photograph into its
+passes.
 
 **Rejecting** marks a photograph and moves nothing. A full pass leaves a rejected photograph out:
 it is recorded in the job's inventory and `inputs.omitted` as `omitted` with the reason `rejected by
@@ -1638,7 +1652,9 @@ count as `standing`, or the holding reason as `reason` with an empty `can_run`.
 The lease answer carries `keep`: true for the owner's tasks, false for a member's. With false the
 agent deletes what it fetched for the task once the result is in or given up, unless a task of the
 owner's used the same blob (the agent marks those in `kept/` beside its cache). The task folder,
-with what the stage wrote there, goes at the end of every task. What is to be deleted is listed in
+with what the stage wrote there, goes at the end of every task; of an owner's failed solve, its
+[diagnosis part](#a-solve-that-fails) is first moved to `diagnosis/`. A member's is never kept. What
+is to be deleted is listed in
 `drop/` before the first fetch, so an agent killed in a task deletes it at its next start. The
 first start of an agent with this rule empties the cache once, since a member's files may be in it.
 An agent says it has the rule with `machine.drops_members_files` at registration; while a server
@@ -1810,7 +1826,8 @@ poll. At most 5 commands wait per node; the last 5 outcomes are kept; one not fe
 ended as not run. Only a build that registers `machine.housekeeping` is sent any.
 
 - `clear_cache` removes every cached input no running task holds.
-- `reset` also removes task folders no agent is in, and results the server will never take. A
+- `reset` also removes task folders no agent is in, what [failed solves](#a-solve-that-fails)
+  left in `diagnosis/`, and results the server will never take. A
   result it can still take is offered first and kept when it cannot be handed in. It waits for the
   running task, unless sent with `stop_task`, which cancels that task's job first.
 - `set_limits` writes `keep_results_h` (1 to 336), `cache_max_gb` (0 to the room on the node's
@@ -1819,7 +1836,8 @@ ended as not run. Only a build that registers `machine.housekeeping` is sent any
   caps them too.
 
 A node deletes only inside its data folder, never follows a symbolic link, and refuses a command
-when its `blobs/`, `results/` or `kept/` leads outside that folder.
+when its `blobs/`, `results/` or `kept/` leads outside that folder. A `diagnosis/` that leads
+outside it is left alone, and `reset` then reports a failure.
 
 #### What a server holds and how it is removed
 
@@ -1984,10 +2002,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 13 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 15 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 18 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 19 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -1995,6 +2013,8 @@ and the agent (execution).
 **What the datasheet states of a model from photographs**
 ([ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md)):
 
+- `outcome`: `state` (`partial` or `complete`), `poor` and `reasons`
+  ([the outcome of a pass](#the-outcome-of-a-pass)).
 - `focal`: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels` of the
   camera with most photographs, `relative_uncertainty` (null where the covariance is singular),
   `error_rise`, `parallel_views`, and `port` under water. Under an underwater workflow with no
@@ -2006,7 +2026,8 @@ and the agent (execution).
   names them.
 - `limits` say: photographs not in the model and pieces that do not connect; photographs taken from
   one spot; an undetermined or file-given focal length; refraction under water; what straightening a
-  wide lens cost; video's rolling shutter and a video that names no camera; that up is estimated
+  wide lens cost; a fisheye model chosen by the camera maker's name, which may be wrong; video's
+  rolling shutter and a video that names no camera; that up is estimated
   from how the camera was held; a near-straight phone path; guided matching left out.
 - With usable GPS ([ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md)):
   `scale.state` `metric-from-priors`, a statement that names the GPS in the photographs' files and
@@ -2026,7 +2047,15 @@ orientations; `sfm_stats.frame_from` says which.
 
 **Under water.** `port` says the camera was in a housing. The file's in-air focal length starts at
 1.33 times for `flat`, unchanged for `dome`, and 1.15 times for `unknown`, which COLMAP is told is
-no prior. Refraction itself is not modelled (RFC-0009).
+no prior for a lens that is not a fisheye. A fisheye model keeps its prior behind any port:
+COLMAP marks every pair of a fisheye without a focal length degenerate. An unsure focal length is
+not among those the focal test may hold. Refraction itself is not modelled (RFC-0009).
+
+**Which camera model.** A job's `camera_model` decides where one is named. Else a lens whose name
+says fisheye is one, and a GoPro, a DJI Osmo Action or an Insta360 is taken for one by its maker's
+name, a guess the stats and the datasheet state. A short focal length does not make a lens a
+fisheye. With the param `lens` `wide`, a camera whose file states no focal length is a fisheye too.
+No setting in the Studio overrules the maker's name ([RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md)).
 
 **Which photographs are matched** (`recon.sfm_pairs`, a set without poses). Every pair while the
 estimate, at 8 threads on every node, (0.15 thread-seconds a pair at 8,000 features, each added thread worth half) fits
@@ -2039,8 +2068,54 @@ the datasheet's `limits`. With the param `guided` `required` the task's need cov
 thread and a node that cannot hold it gives the task back. Capture time comes from the working copies,
 which carry EXIF's `DateTimeOriginal`. After mapping, a second round continues the largest model
 with [relaxed registration](#why-a-photograph-is-not-placed). `sfm_stats` lists the pieces (`models`), the photographs outside the
-largest with why (`unplaced`), what each photograph shows (`measures`), and below 80% placed a `warning`; the datasheet then says so first
-in `limits` and `registration` carries `share` and `pieces`. A job may set `match_minutes`.
+largest with why (`unplaced`), what each photograph shows (`measures`) and the pass's
+[`outcome`](#the-outcome-of-a-pass). Each of its `cameras` carries `chosen_by`, what chose the
+camera model: `camera maker`, `lens name`, `lens setting`, `camera model setting`, or null. A job
+may set `match_minutes`.
+
+#### The outcome of a pass
+
+`recon.pass_outcome` judges a pass by what its stats already hold: the share of its photographs in
+the model it delivers, how many models they fell into, and the focal state.
+
+| State | When | What follows |
+|---|---|---|
+| `failed` | A solve from the photographs alone with no model, or with a handful of them (under 10% placed, or at most 5 and under half) | The stage raises; the job fails and nothing downstream is built. No `outcome` is recorded |
+| `partial` | Under 95% placed, or the photographs fell into more than one model, or the focal state is `undetermined` or `from-prior` | The pass goes on and builds its products, with a `warning` |
+| `complete` | 95% or more, in one model, with a `determined` focal length or none stated | The pass goes on |
+
+A `partial` pass under 65% placed is `poor: true`, for a Studio to mark without reading prose. The
+bands are first guesses, taken from those of
+[Pix4D's quality report](https://support.pix4d.com/hc/en-us/articles/202558679-Quality-report-specifications)
+for the share of calibrated images (above 95%, 65% to 95%, under 65%), which flags and still
+delivers. A share under 65% does not fail a pass: a failure hides a result a person can inspect; a
+set that falls into two halves would fail; an archive of mixed photographs is expected far under
+65%; and every doubtful photograph the engine rightly refuses would push a pass toward failure.
+
+A solve at the phone's poses (a capture with depth, or one where at least half the photographs
+carry them) is never `failed` by the handful rule. `partial` and `complete` are recorded as
+`outcome` (`{"state", "poor", "reasons"}`) in `sfm_stats` and at the top of the datasheet, which
+judges from `registration` where the pass has no `outcome` of the solve. The datasheet of a
+partial pass leads `limits` with "A partial result: ...", that of a poor one with "A poor
+result: ...", and `registration` carries `share` and `pieces` where the solve lists its models.
+
+#### A solve that fails
+
+A solve from the photographs alone that fails says which of three cases it is
+(`recon.sfm_diagnosis`): no pair of photographs verified; too few did, so that under half the
+photographs have a partner; or the photographs match each other and the cameras could not be
+placed. In the last case the sentence names the starting lens as the likely cause when most
+verified pairs fit only without the lens data. The sentence opens "no model", or "only N of M
+photographs were placed" (a handful). As many counts follow as leave the sentence, the counts and
+the node's note within the 500 characters the Studio shows; the node's log has all of them.
+
+For the owner's own tasks the node keeps `diagnosis/<task_id>/` in its data folder: the matching
+database, `diagnosis.json` (the counts) and, where some photographs were placed, `cameras.json`.
+The error says where it is. It is kept 72 hours. The folders take up to 2 GB in all, the oldest
+going first; the newest is kept with its database past that, up to 8 GB, and the node's log says
+so. A database over 8 GB is not kept. The node removes what is over these limits when it starts
+and when it measures itself, and removes all of it on `reset` and before it refuses a task for
+lack of disk. `clear_cache` leaves it.
 
 **Memory.** A task goes only to a node whose cap covers the stage's need (GB are 10^9 bytes); a
 node that registers no cap is given any. The server computes the need with `Stage.memory_gb` from the
@@ -2070,7 +2145,8 @@ measured, and the other stages' coefficients are rough and measured at one size 
 **The agent.** A node checks a task's parameters against the declarations, the shape of every hash
 before it names a file, and that input names and outputs stay in the task's folder. It keeps
 downloaded blobs up to `--cache-max-gb` (20 by default), dropping the least recently used and never
-the current task's. When it starts to work it removes the task folders and half downloads that an
+the current task's. What failed solves left in [`diagnosis/`](#a-solve-that-fails) has its own
+2 GB, outside `--cache-max-gb`, and is not in the counts a node reports. When it starts to work it removes the task folders and half downloads that an
 earlier run of its own left (a folder that names no process only after 7 days), and reports the
 task in such a folder. The OpenMVS container runs with `--network none`, `--cap-drop ALL`,
 `--security-opt no-new-privileges`, as the agent's user, with the model read-only and one working
@@ -2157,6 +2233,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
 | [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | ADR (pending) | A recorded session of a real agent on a real project |
 | [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | ADR (pending) | Owner captures |
+| [RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | ADR (pending) | Both underwater sets and two sets in air through a full pass |
 
 ### ADRs
 
@@ -2327,3 +2404,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-27.** GPS in the photographs' files gives a model of photographs its size, up and
   place (ADR-0013): the `positions` job document and server feature, `scale.gps` and
   `frame.georeference` (`sfm/colmap` 13, `datasheet/full` 18).
+- **2026-12-27.** Stray pictures: the photograph record's `left_out`, `POST
+  /projects/{id}/photos/include` and `strays` in `GET /projects/{id}`.
+- **2026-12-27.** A pass has an outcome (`failed`, `partial`, `complete`, and `poor`); a failed solve says
+  which way it failed and the node keeps what diagnoses it; a fisheye keeps its focal-length prior
+  and a short focal length no longer makes one (`sfm/colmap` 15, `datasheet/full` 19).

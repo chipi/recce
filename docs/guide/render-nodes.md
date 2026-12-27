@@ -84,8 +84,14 @@ On a node's card:
 | **Pause**, **Resume** | Stops and restarts giving it work |
 | **Clean up…** → **Clear cache** | Removes its cached inputs |
 | **Clean up…** → **Limits…** | How long it keeps a result it could not hand in (1 to 336 hours), its cache size, and after how many days unused inputs go |
-| **Clean up…** → **Reset node…** | Cleans the node; it stays paired and keeps its limits |
+| **Clean up…** → **Reset node…** | Cleans the node, including what failed passes left to find out why; it stays paired and keeps its limits |
 | **Unpair** | Removes it from the server |
+
+When a pass from your own photographs fails to place them, the node keeps the matching data in the
+`diagnosis` folder of its data folder for 72 hours, up to 2 GB in all (the newest is kept whole up
+to 8 GB), on top of the cache size.
+**Clear cache** leaves it. A node short of disk removes it before it refuses work. A member's pass
+leaves nothing.
 
 Memory and threads are set when the node is installed. A node with an old build does not take
 these commands until you update it.

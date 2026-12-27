@@ -1,7 +1,9 @@
 """What a node holds on its disk, and how it is removed.
 
 Everything is inside the node's data folder (its `cache` setting): downloaded inputs in `blobs/`,
-results not yet handed in under `results/`, a folder for each task. Removal never follows a
+results not yet handed in under `results/`, a folder for each task, and under `diagnosis/` what a
+failed task left to find out why (the owner's own tasks only), for `DIAGNOSIS_KEPT_H` hours and up
+to `DIAGNOSIS_MAX_BYTES` in all. Removal never follows a
 symbolic link: a link is removed as a link, and a `blobs/` or `results/` that is itself a link
 out of the data folder is left alone, with what it leads to.
 """
@@ -15,6 +17,18 @@ import stat
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+
+DIAGNOSIS_DIR = "diagnosis"
+_DATABASE = "database.db"
+DIAGNOSIS_KEPT_H = 72
+DIAGNOSIS_MAX_BYTES = 2 * 10**9
+# The newest folder is kept past that, with its matching database, up to this.
+DIAGNOSIS_ONE_MAX_BYTES = 8 * 10**9
+
+
+def kept_note(task_id: str) -> str:
+    """What a failure says is kept of it; short, as it shares the Studio's 500 characters."""
+    return f" Kept {DIAGNOSIS_KEPT_H} h on the node: {DIAGNOSIS_DIR}/{task_id}."
 
 
 class OutsideError(Exception):
@@ -84,6 +98,50 @@ def drop_unused(data: Path, blobs: Path, keep: Callable[[str], bool], days: floa
         if old and not keep(path.name):
             freed += remove(data, path)
     return freed
+
+
+def prune_diagnosis(data: Path, room: int | None = None, newest: int | None = None) -> None:
+    """Remove what failed tasks left that is past its time, then the oldest folders until the rest
+    is within `room` bytes; the newest folder alone may take `newest`."""
+    room = DIAGNOSIS_MAX_BYTES if room is None else room
+    newest = DIAGNOSIS_ONE_MAX_BYTES if newest is None else newest
+    edge = time.time() - DIAGNOSIS_KEPT_H * 3600
+    found = []
+    for path in entries(owned(data, data / DIAGNOSIS_DIR)):
+        try:
+            found.append((path.lstat().st_mtime, path.name, path))
+        except OSError:
+            continue
+    total = 0
+    for n, (made, _, path) in enumerate(sorted(found, reverse=True)):  # the newest first
+        total += size_of(path)
+        if made < edge or total > (room if n else max(room, newest)):
+            remove(data, path)
+
+
+def keep_diagnosis(data: Path, source: Path, task_id: str) -> int | None:
+    """Move `source`, what a failed task left, to `diagnosis/<task_id>`; its bytes, or None when
+    there is nothing to keep. The matching database is the thing wanted, so it is the last to be
+    left behind: only when it alone passes DIAGNOSIS_ONE_MAX_BYTES."""
+    if source.is_symlink() or not source.is_dir():
+        return None
+    files = sorted(source.iterdir(), key=lambda p: (p.name != _DATABASE, size_of(p)))
+    total = 0
+    for path in files:
+        size = size_of(path)
+        if total + size > DIAGNOSIS_ONE_MAX_BYTES:
+            remove(data, path)
+        else:
+            total += size
+    root = owned(data, data / DIAGNOSIS_DIR)
+    root.mkdir(exist_ok=True)
+    target = root / task_id
+    remove(data, target)
+    older = DIAGNOSIS_MAX_BYTES - total
+    prune_diagnosis(data, older, newest=older)
+    os.replace(source, target)
+    os.utime(target)  # its time starts now
+    return total
 
 
 def measure(

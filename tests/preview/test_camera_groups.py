@@ -77,7 +77,7 @@ def test_two_focal_lengths_of_one_body_get_their_own_intrinsics(tmp_path, monkey
         ({"make": "GoPro", "model": "HERO12 Black"}, "OPENCV_FISHEYE"),
         ({"make": "DJI", "model": "Osmo Action 4"}, "OPENCV_FISHEYE"),
         ({"make": "Arashi Vision", "model": "Insta360 X3"}, "OPENCV_FISHEYE"),
-        ({"make": "SONY", "model": "ILCE-7M4", "f35": 12}, "OPENCV_FISHEYE"),
+        ({"make": "SONY", "model": "ILCE-7M4", "f35": 12}, "OPENCV"),  # short, not a fisheye
         ({"make": "SONY", "model": "ILCE-7M4", "f35": 35}, "OPENCV"),
         ({"make": "DJI", "model": "FC3582", "f35": 24}, "OPENCV"),
         ({}, "SIMPLE_RADIAL"),

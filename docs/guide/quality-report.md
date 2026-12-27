@@ -22,6 +22,38 @@ Read this box before any number. It can say, for example:
 - which way is up is estimated, or not determined;
 - no reference or check points were given, so accuracy is not checked.
 
+## A partial result, and a failed pass
+
+A full pass from photographs alone ends in one of three ways:
+
+| What happened | What you get |
+| --- | --- |
+| 95% or more of the photographs in the model, in one piece, and the focal length determined | A complete result |
+| Fewer than 95%, several pieces, or a focal length that the photographs do not determine or that is taken from the camera's file | A partial result: the report's first line under **What it does not know** starts "A partial result:" |
+| Fewer than 65% | A partial result marked as poor: the line starts "A poor result:" |
+| No model, or a handful of photographs (under 10%, or at most 5 and under half) | The pass fails and builds nothing |
+
+The lines at 95% and 65% are first guesses. They follow the bands
+[Pix4D's quality report](https://support.pix4d.com/hc/en-us/articles/202558679-Quality-report-specifications)
+uses for the share of calibrated images. A poor result is delivered, so that you can look at what
+came out: a set in two halves, or an archive of mixed photographs, can place well under 65% and
+still hold a usable model.
+
+A partial result is usable for what it covers. The photographs left out, and what only they saw,
+are not in it. Add photographs that overlap both the placed and the unplaced parts, then run the
+pass again.
+
+A pass that used the phone's positions or depth is not failed by these rules.
+
+A failed pass shows on the **Jobs** tab. Its message starts with how many photographs were placed, or with
+"no model", then says which of these happened:
+
+| The message says | In plain words | What to do |
+| --- | --- | --- |
+| "the photographs did not match each other" | No two photographs were found to show the same thing | Check that neighbouring photographs overlap, and that they are sharp and light enough. Open water and plain surfaces give nothing to match |
+| "too few photographs matched each other" | Some pairs match, but most photographs have no partner | Add photographs between the ones you have, with more overlap |
+| "the photographs match each other ... but the cameras could not be placed" | The pictures fit together, but Recce could not work out where they were taken from. Often the lens it started from is wrong | See [Troubleshooting](troubleshooting.md#the-photographs-match-but-the-cameras-are-not-placed) |
+
 ## What it holds, and what to shoot next
 
 **What it holds** counts the photographs joined, the separate pieces, the mesh triangles and the

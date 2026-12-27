@@ -122,8 +122,11 @@ model); a scale-entry tool; ProRAW through the develop stage.
 **Differs from A1:**
 - **Lens.** GoPro photos in Wide/HyperView are strongly distorted; HERO13 photos offer Wide (16–34 mm) and Linear (19–39 mm) only, and RAW (.gpr) requires Wide (verified 2026-11-24); Linear
   mode is dewarped in-camera to a near-pinhole image at some cost in field of view. The recipe
-  differs: a fisheye camera model for Wide, pinhole for Linear. The engine reads the lens mode from
-  metadata where it can (the GPMF spec defines field-of-view and projection tags; whether HERO13 photos write them is tested on a real file).
+  differs: a fisheye camera model for Wide, pinhole for Linear. The engine does not read the lens mode: it
+  takes every GoPro for a fisheye by the maker's name, Linear photographs included, and the
+  datasheet says so. Reading the mode from metadata (the GPMF spec defines field-of-view and
+  projection tags; whether HERO13 photos write them is tested on a real file) and letting a person
+  set the lens type are proposed in [RFC-0026](../../rfc/RFC-0026-lens-port-and-the-trial.md).
 - **Close focus and resolution.** The GoPro has fixed focus (minimum distance unpublished; measured on the camera); the Macro Lens Mod focuses at 11–75 cm and, like every lens mod, is calibrated as its own camera; a
   small Lego model fills little of the wide frame, so effective resolution on the object is low.
   Shoes and the book are better targets than Lego.

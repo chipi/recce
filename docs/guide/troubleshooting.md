@@ -41,11 +41,29 @@ Messages are grouped by where you meet them.
 | **This Studio answers only on this computer** | Restart it with `--host` set to an address the other machine reaches |
 | A job **failed** | The **Jobs** tab names the stage and the error. Fix it and start again; photographs stay |
 
+## The photographs match, but the cameras are not placed
+
+The message reads "the photographs match each other ... but the cameras could not be placed". Taking
+more photographs does not help if the lens is the cause.
+
+- **The message says the camera is treated as a fisheye.** Recce takes a GoPro, a DJI Osmo Action
+  and an Insta360 for a fisheye by the maker's name. If your pictures are straightened ones (a
+  "Linear" mode), that is wrong, and no setting changes it yet.
+- **Under water.** Set **Housing port** in your workflow to the port you used (flat or dome). The
+  **Lens** setting only applies to files that state no focal length.
+- **An under-water action camera.** Use the **Underwater action camera** workflow and set the port.
+  Refraction at the port is not modelled, so some sets still do not solve.
+
+The node that ran the pass keeps what is needed to find the cause in the `diagnosis` folder of its
+data folder, for 72 hours, up to 2 GB in all; the newest is kept whole up to 8 GB. It does so for
+the server owner's passes only.
+
 ## The model and the report
 
 | Message | What to do |
 | --- | --- |
-| **Only … of … photographs could be placed** | Add photographs that overlap both the placed and the unplaced parts |
+| **A partial result: …** or **A poor result: …** | Add photographs that overlap both the placed and the unplaced parts ([what partial means](quality-report.md#a-partial-result-and-a-failed-pass)) |
+| **only … of … photographs were placed**, **no model** | The pass failed. [What the message says](quality-report.md#a-partial-result-and-a-failed-pass) |
 | **The photographs fell into … pieces that do not connect** | Shoot the stretch between them |
 | **… the focal length and with it depths and heights are not determined** | Add photographs tilted 20 to 30 degrees, or from other angles |
 | **The printed markers were not used for the size, because they do not agree** | Print at 100%, lay each sheet flat, do not move it |
