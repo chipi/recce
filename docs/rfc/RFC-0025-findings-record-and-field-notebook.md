@@ -1,6 +1,7 @@
 # RFC-0025: The project's findings record, and the field notebook on the phone
 
-> Status · Draft v0.1 · 2026-12-27
+> Status · Draft v0.2 · 2026-12-27 · the owner approved the design as amended by an independent
+> review (accepted in principle); it closes into an ADR when its closing evidence exists
 > TA anchor · [RC-TA §components/studio-engine](../adr/RC-TA.md#components) · §components/studio-ui · §components/capture-app · §contracts/engine-api · §constraints/C4 · §constraints/C8
 > Related · [RFC-0024](RFC-0024-ai-pathways.md) · [gap-list interface](../reference/gap-list-interface.md) · [the ruler](../reference/ruler.md) · [RFC-0019](RFC-0019-robot-link.md) · [RFC-0007](RFC-0007-one-project-on-two-computers.md) · [RC-03 §3](../photogrammetry/concept/RC-03-data-catalog.md) · [v2 plan](../wip/v2-plan-2026-12-26.md)
 > Closes into · ADR (pending)
@@ -18,6 +19,11 @@ Recce combines them with what it found into one checklist and a plan; both trave
 where the plan is read and notes are written. [RFC-0024](RFC-0024-ai-pathways.md) leaves this out
 (its use case U2) because it has to work with no model and reaches the phone.
 
+The record is also the coach's own validation data: it says whether, after the action a person
+ticked, the finding it answers is closed. That is evidence, one pass against one pass, for the guard
+[RFC-0024](RFC-0024-ai-pathways.md) sets on a coach made of rules in its closing evidence: a finding
+that does not track the figure it claims to explain is removed.
+
 ## What exists (2026-12-27)
 
 ### The rules and the level each works at
@@ -29,7 +35,7 @@ where the plan is read and notes are written. [RFC-0024](RFC-0024-ai-pathways.md
 | Why a photograph was not placed | `src/recon/photo_reason.py` | One photograph of a full pass | Measures and reasons in the datasheet's `sfm` block |
 | Limits | `stages/datasheet.py` | A full pass | `limits` in `datasheet.json`: sentences without codes |
 | Readiness stamps ("fit for") | `apps/studio/src/lib/readiness.ts` | A datasheet, in the browser | Not kept; no stamp is computed in `src/recon` |
-| Coach | `src/recon/coach/`, not committed on this date | A full pass, a preview beside it, a scorecard if given | A JSON file the caller names (`recon coach analyse --out`) |
+| Coach | `src/recon/coach/` (commit `0fca586`) | A full pass, a preview beside it, a scorecard if given | A JSON file the caller names (`recon coach analyse --out`) |
 | Scorecard | `src/recon/ruler/` | A reconstruction | A folder the caller names |
 
 - The gap list's lifecycle in the [interface note](../reference/gap-list-interface.md) (claims,
@@ -93,7 +99,7 @@ against).
 | N1 | Shot a room yesterday, goes back today: reads the plan on the way, ticks items while shooting, notes a locked door | Phone | Plan, ticks (2), a note on an item (2) | No marker in the room for yesterday's places; the person expects one | 1 (read), 2 (write) |
 | N2 | Diver planning the next dive on the boat, offline, with last dive's findings | Phone | The kept notebook; reorders, skips | The phone does not hold it because nobody opened the project ashore | 1 (read), 2 (write) |
 | N3 | Camera or GoPro set with no live preview, such as halls of a museum visit shot for pictures, with limited time next visit | Studio, Phone | Coach findings, hand-added items, own order | No gap list exists, so the plan names photographs, not places; a picture set is judged as a coverage set | 1 |
-| N4 | Hands the plan to another person who will shoot | Studio | A printable page of items with pictures | Pictures of a private place leave; pairing a friend's phone gives it every phone right | 2 (page) |
+| N4 | Hands the plan to another person who will shoot | Studio | A printable page of items with pictures | Pictures of a private place leave; pairing a friend's phone gives it every phone right | 3 (page) |
 | N5 | Three passes: what did each change buy | Studio | History of passes and findings | A difference within run-to-run variation read as progress | 1 (counts) |
 | N6 | An agent asked where the project stands (RFC-0024 U6) | Machine | Findings, states, plan, notes | A note read as an instruction | 2 |
 | N7 | A robot's planner takes gaps as goals (U23) and claims them (U24) | Machine | Places; a claim | A claim read as done; a viewpoint inside a wall | L |
@@ -103,7 +109,7 @@ against).
 | N11 | A round ends: which items did it answer | Phone | The preview's evaluation | "Done" said of what only a full pass can judge | 2 |
 | N12 | Notes edited on the phone and in the Studio while apart | Both | Sync | One text overwrites the other | 2 |
 | N13 | Looks at the model at a desk and pins a note to a spot | Studio | A note on a place | The place moves in the next pass's frame | 2 |
-| N14 | Takes a picture as a note: the door's sign, the tide table | Phone | A note picture | It enters the reconstruction or a share | 2 |
+| N14 | Takes a picture as a note: the door's sign, the tide table | Phone | A note picture | It enters the reconstruction or a share | 3 |
 
 | Recommended against or left out | Why |
 |---|---|
@@ -129,16 +135,19 @@ against).
 
 ### A. The finding
 
+**The coach is the single producer** of the record. It already consumes the gap list and the advice
+(`coach/facts.py`, `coach/findings.py`), so no second component maps their outputs into findings.
+
 The coach's shape, plus four fields:
 
 | Field | Holds |
 |---|---|
 | `rule` | The rule's id (`photographs-not-placed`, `gaps-not-seen`) and the rule set's version |
-| `source` | `coach`, `gaps`, or later `limit` and `stamp` |
+| `source` | What the coach took it from: its own measures, `gaps`, or later `limit` and `stamp` |
 | `subject` | What it is about: the project, a set of photographs, or a place |
 | `place` | A record-made id, the frame and reconstruction it is given in, position, radius, the photographs that saw it, the nearest photograph |
 
-Rules stay where they are. The record is filled from their outputs:
+Rules stay where they are. The coach fills the record from their outputs:
 
 - One subject has one finding. A photograph's reason (`photo_reason`) is evidence inside
   "not placed", not a finding each; the gap list's one gap per unjoined photograph folds into the
@@ -154,6 +163,18 @@ Rules stay where they are. The record is filled from their outputs:
 | Gives | One state and one dismissal per problem | No mapping code; each rule set unchanged |
 | Costs | A mapping per source, maintained | The same wall listed by gap list, coach and advice, dismissed three times |
 
+**The first slice matches without place identity.** Photographs alone are the main case, and
+nothing closes a place for them until a full pass produces places. In slice 1 a finding is matched
+by `(rule id, subject)`, where the subject is a set of photographs or the project; its states are
+`new`, `open`, `gone` and `not_checked`, beside the person's `dismissed`, and a dismissal is by
+`(rule, subject)`. `gone` stands where the table below says `closed`, with the same proof; whether a
+finding that comes back is `new` or `returned` in slice 1 is not settled. Matching places by the
+similarity alignment comes when a full pass produces places. The coach gives some already, without a
+new gap stage (`coach/facts.py`): `thin_places`, up to five centres where most of the surface seen
+by fewer than three cameras lies, and `far_places`, up to five centres where most of the sparse
+points far from the mesh lie (no `far_places` without sparse points). They are positions in the
+model's frame, with no id, radius or nearest photograph, shown with their finding and not matched.
+
 **Identity.** What is stable: the rule's id, a photograph's `(run_id, photo_id)`, the capture
 order. What is not: gap ids across preview sessions, the frame across passes (a photographs-only
 pass has its own origin, scale and orientation, `service/pass_cameras.py`; phone runs of different
@@ -163,7 +184,12 @@ app sessions start in different ARKit worlds).
 |---|---|---|
 | Project (size unknown, model in pieces) | Same rule | None |
 | Photographs | Same rule | State, not identity: the change is "11 no longer listed, 3 new" |
-| Place | Same kind, and the two centres lie within their radii after the frames are aligned | Kept with the place |
+| Place (after slice 1) | Same kind, and the two centres lie within their radii after the frames are aligned | Kept with the place |
+
+Two rules hold for every subject. An ambiguous match, one to many after a split or a merge, is
+`not_checked`, with the reason. A change of a rule's version does not restart identity:
+`(rule id, subject)` stays and the finding is marked "rule changed", so that notes and ticks are not
+orphaned.
 
 Frames are aligned by the similarity over shared camera centres that the Studio and the ruler
 already use (`pass_cameras.similarity`). It needs enough shared cameras and a fit that holds; when
@@ -191,8 +217,8 @@ a full pass, which has no tracker.
 - A place: the newer surface exists inside its region, the gap's own `close_when` is met for the
   photographs that see it (the nearest one among them), and the newer list has no gap of that
   kind there.
-- A rule whose version changed closes nothing; its findings start again, and the record says the
-  rule changed.
+- A rule whose version changed closes nothing in the first evaluation under the new version; its
+  findings keep their identity and are marked "rule changed".
 
 In the first version a full pass has no gap list, so only a preview closes places.
 
@@ -211,28 +237,47 @@ gap-list note's rule stays: an agent's token cannot dismiss.
 
 ### B. Where the record lives
 
-In the project's catalog, as tables: evaluations, findings, finding photographs, person states,
-notes, plan items.
+In two places, by what made it:
 
-| | Tables in the catalog (proposed) | JSON files in the project |
-|---|---|---|
-| Writes | One transaction; phone, Studio and a pass can write at once | A lock and a merge to write |
-| Export and copy | Travels with the catalog, with or without results | Travels if kept outside the reconstructions |
-| Cost | A schema raise; an older Studio refuses the project and its archive | An older Studio ignores the files, and a person can read them |
+- **Computed evaluations**, the findings of a pass, are JSON files beside the reconstruction they
+  judge, as `gaps.json` already is beside a preview (`service/runtime.py`).
+- **A person's acts**, notes, dismissals, ticks and the plan's order, are tables in the project's
+  catalog, matched to findings by `(rule id, subject)`.
 
-- **Written** at the end of a preview run, at the end of a full pass, and when the coach is run.
-  The coach renders and measures photographs, so it runs off the request thread; a failed
-  evaluation leaves the last record and says so.
+| | Hybrid (accepted) | Everything in the catalog | Everything as JSON files |
+|---|---|---|---|
+| Writes | One transaction for a person's acts; an evaluation is a file of its own | One transaction; phone, Studio and a pass can write at once | A lock and a merge to write |
+| Export and copy | A person's acts travel with the catalog; evaluations travel with the results | Travels with the catalog, with or without results | Travels if kept outside the reconstructions |
+| Cost | Computed findings leave with their reconstruction; the schema cost below, for the person's part only | Large recomputable rows in the catalog; the schema cost for all of it | An older Studio ignores the files, and a person can read them |
+
+**The cost of the person's part.** The catalog's schema number is `PROJECT_SCHEMA` in
+`project/store.py`. A newer Studio raises it in `recce/project.json` when it first opens and
+migrates a project (`_migrate`, `_repair`, `_raise_schema`), and an older Studio then refuses the
+project: "it was made by a newer Recce: update the Studio" (`Project.__init__`). So, unless the
+raise is made to wait for a person's first act, it applies to every project a newer Studio opens,
+with or without a note. An older Studio also refuses to import an archive whose catalog holds a
+table it does not know, so the new tables join `_TABLES` in `project/archive.py`. The evaluation
+files raise nothing: an older Studio ignores them.
+
+- **Written** when the coach is run. Wiring it to the end of every preview run and full pass waits
+  for a measurement of what it costs, a condition of slice 1: the coach renders up to 300 cameras
+  and measures up to 600 photographs (`MAX_RENDERED`, `MAX_MEASURED` in `coach/facts.py`). It runs
+  off the request thread; a failed evaluation leaves the last record and says so.
 - **Recomputed**: the current findings, from the newest evaluation's inputs. **History**: what
-  each evaluation listed, and everything a person did. History cannot be recomputed once a
-  reconstruction is deleted.
+  each evaluation listed, kept as long as its reconstruction, and everything a person did, kept in
+  the catalog. An evaluation cannot be recomputed once its reconstruction is deleted.
 - **Size for 10,000 photographs** (arithmetic, not measured): tens of findings per evaluation; a
-  finding that lists all 10,000 photographs takes under 1 MB of rows; five such findings over ten
+  finding that lists all 10,000 photographs takes under 1 MB; five such findings over ten
   evaluations take about 50 MB at most. The record keeps every photograph, so the coach's cap of 50
   is a cap of what is shown, not of what is stored.
-- **Export** carries it all, notes included. The export dialog offers "without notes" (2).
+- **Export** carries a person's acts, notes included, and the evaluations with the reconstructions
+  unless those are left out. The export dialog offers "without notes" (2).
 
 ### C. What the rules and the pass have to start producing
+
+R4 and R5 come first: the nearest photograph as a field, and public wording from the advice. The gap
+list already has the field (`place.from`, `gaps/__init__.py`), and the coach is being changed to
+read it.
 
 | # | Requirement | Produced by | Cost | Needed |
 |---|---|---|---|---|
@@ -269,8 +314,11 @@ and coverage figures, and no places from a gap list.
   restored. Edits keep the earlier text.
 - Nothing deletes an old note. It shows its date and "written before the pass of 3 January"
   (the dates come from the record).
-- **A note picture** (2) is kept under `recce/notes/`, apart from the runs. It is never a capture
-  photograph, enters no pass and no share, and does not count as a photograph of the project. The
+- **A note picture** (3) is the current capture frame flagged as a note, or is taken only outside a
+  run. The capture owns the camera: after an interruption ARKit looks for the room for 15 s and then
+  a new run starts (`apps/ios/README.md`, "What the phone guards"), so a note picture taken on
+  another screen during a run can end it. It is kept under `recce/notes/`, apart from the runs. It
+  is never a capture photograph, enters no pass and no share, and does not count as a photograph of the project. The
   alternative, a flag on an ordinary photograph, costs less and puts a tide table into the
   reconstruction the first time a filter is missed.
 - **Untrusted text.** A note an agent or a model reads is data: in named fields, length limited,
@@ -283,15 +331,17 @@ Plain code builds it from open findings that have `capture` or `reference` actio
 Run button where Recce can; the phone shows their number.
 
 - **An item**: the action's words, the finding it answers, a picture and a place where known, and
-  a state: `to do`, `done`, or `skipped` with a reason.
+  a state: `to do`, `done`, or `skipped` with a reason. Without a marker in the room it shows its
+  nearest photograph at 512 px by default.
 - **Order**: the person's own order, once set. Before that: severity, then capture order of the
   nearest photograph, so neighbours in the walk sit together.
 - **A tick is not proof.** "Done" is the person's; "confirmed" appears only when an evaluation
   closes the finding. An item ticked whose finding stays open says "you marked this done; still
   seen".
 - A regenerated plan keeps each item's state and order by the finding's identity.
-- **A model** may reword items under RFC-0024's honesty rule (section F), one text per item id. It
-  adds, removes and reorders nothing. With no model the plan is complete.
+- **A model** may reword items under RFC-0024's honesty rule (section F): the plan item id is the
+  anchor, one text per item. It adds, removes and reorders nothing. With no model the plan is
+  complete.
 
 The alternative, a free checklist that findings are copied into once, is simpler and goes stale
 at the next pass: nothing connects an item to whether it was answered.
@@ -308,14 +358,15 @@ which fetches everything and says when it is complete and from what date. Not at
 project is chosen then. The alternative, every project synced in the background, needs no
 foresight and costs space, time and a background job for projects nobody returns to.
 
-**Offline**: read (1); tick, skip with a reason, write and edit notes, take a note picture, reorder
-(2). The notebook does not make capture work offline: a run is still made at the Studio (out of
+**Offline**: read (1); tick, skip with a reason, write and edit notes, reorder (2); take a note
+picture (3). The tick is designed for one thumb, because the camera is in the other hand. The
+notebook does not make capture work offline: a run is still made at the Studio (out of
 scope).
 
 **During capture** (2): the NEXT line keeps the live gap first; with none, the first open plan
 item. An item whose place lies in the current ARKit world gets the marker a gap has. An item from
-an earlier app session gets its photograph ("start where this was taken"), not a marker: the
-phone cannot know where it is. Saving ARKit's world map would change that and is later work.
+an earlier app session gets its photograph ("start where this was taken", at 512 px), not a marker:
+the phone cannot know where it is. Saving ARKit's world map would change that and is later work.
 
 **End of a run** (2): "This round: 3 items no longer listed by the live preview", from the
 preview's evaluation, with "a full pass confirms". Items the preview cannot judge stay as ticked.
@@ -328,7 +379,7 @@ list is held, as a run is (`UploadQueue.swift`). The rule that loses nothing:
 |---|---|
 | The same note edited in both places | Both texts kept, as two notes, the phone's marked "also edited" |
 | Deleted in one place, edited in the other | The edit wins; the note is back |
-| Item states from both | All kept in a log; the latest by the device's time shows, and a disagreement is marked |
+| Item states from both | Both kept and shown with the device named, as notes are; no device's time chooses one |
 | The finding was closed by a pass meanwhile | The tick or note attaches to the closed finding and is shown in its history |
 
 This is the log-and-merge that [RFC-0007](RFC-0007-one-project-on-two-computers.md) proposes,
@@ -339,7 +390,10 @@ page of code less and discards a note written on a boat.
 
 | Today | Adds |
 |---|---|
-| Read projects and analysis, capture, send, delete a run | Read the notebook (1); add, edit and delete notes, tick and skip items, send a note picture (2) |
+| Read projects and analysis, capture, send, delete a run | Read the notebook (1); add, edit and delete notes, tick and skip items (2); send a note picture (3) |
+
+A friend's paired phone has every phone right, the writes included: the Studio does not tell one
+paired phone from another in what it may do (`service/auth.py`, `ROUTES`).
 
 Dismissing a finding stays in the Studio: skip is the field's answer, and dismissal changes what
 every later evaluation reports. The notebook routes send note text as written, outside the path
@@ -355,13 +409,13 @@ demo closes. An older Studio answers 404 and the app shows no notebook.
 - **Plan** (new page, `/projects/{id}/plan`, a tab between Report and Jobs). Top: "Since the last
   pass": closed, new, returned, not checked, with what was added or changed. Then the plan: rows
   with a drag handle, a thumbnail, the item, its state, a note button; "Add item". Then "In the
-  Studio": processing actions with Run. Then notes, newest first. Buttons: Print (2).
+  Studio": processing actions with Run. Then notes, newest first. A counts line gives the findings
+  open, closed and new after each evaluation. Buttons: Print (3).
 - **Findings** (on the same page, a second view): filters by state and severity; a card with
   title, why, evidence, photographs (opening the Library filtered to them), "Show in the model",
   actions, Dismiss with a reason, Add note. Dismissed findings are listed under their own filter.
   This is the Studio's page for the coach, which has none today.
-- **Passes** (third view): one row per evaluation with date, photographs given and placed, pieces,
-  findings open, closed and new, median covered share where computed. A row opens what changed.
+- A **Passes** view, one row per evaluation, is cut: the counts line suffices.
 - **Live view**: each gap card gains its state (new, seen before, dismissed) and "Add note".
   Dismissed gaps are hidden behind "Show dismissed".
 - **Next capture** (the live view's panel): the advice as today, then "From your plan: 3 items".
@@ -386,9 +440,12 @@ navigation and leaves notes and history without a home.
   that place the lost ones; a frame turned and scaled; no shared cameras (not checked); a place
   ranked out of the list (not checked); a rule version raised.
 - A test that no evaluation changes a note, a tick or a dismissal.
+- Matching in slice 1: an ambiguous match is not checked; a rule version raised keeps notes and
+  ticks on their finding.
 - Sync, on a fixture: each row of the conflict table; a change sent twice; a change for a project
   in another catalog.
-- An export and import round trip with notes and a note picture; a share holds neither.
+- An export and import round trip with notes, and with a note picture from slice 3; a share holds
+  neither.
 - The route table test covers the new routes for phone and agent tokens.
 - On a phone: the notebook read in flight mode.
 
@@ -402,9 +459,11 @@ project between two computers (RFC-0007).
 
 | Slice | Holds |
 |---|---|
-| 1 | The record from the coach and the preview's gap list; states across passes; dismissal; R1 to R5; text notes and the plan in the Studio; the phone reads the plan and notes, kept for offline |
-| 2 | The phone writes: ticks, skips, notes, the sync rules; "answered this round"; note pictures; Print; agent read tools |
-| 3 | Limits and stamps as findings (R7, R8); the full-pass gap list (R6); scorecards with a project; robot claims; model rewording |
+| 1 | The record from the coach, which reads the preview's gap list; matching by `(rule id, subject)`; dismissal; R4 and R5 first, then R1 to R3; text notes and the plan in the Studio; the phone reads the plan and notes, kept for offline. Condition: the coach's run time is measured before it runs by itself |
+| 2 | The phone writes: ticks, skips, notes, the sync rules; "answered this round"; agent read tools |
+| 3 | Limits and stamps as findings (R7, R8); the full-pass gap list (R6); scorecards with a project; robot claims; model rewording; note pictures; printing the plan |
+
+Place matching comes when a full pass produces places (section A).
 
 Slice 1 serves a photographs-only project (N3) through the coach, which needs no gap list. Slice 1
 without the phone is smaller by the notebook route and an iOS screen and answers only half of the
@@ -426,19 +485,20 @@ Each section states its own. Over the whole:
 
 ## Trade-offs
 
+- Computed findings are deleted with their reconstruction; only a person's acts outlive it.
 - A record is one more thing that can disagree with the newest pass; each entry names its
   evaluation.
 - Matching places is inexact; the design prefers "not checked" to a false "closed", so progress is
   under-reported.
-- A schema raise keeps an older Studio from opening the project.
+- A schema raise, for the person's acts, keeps an older Studio from opening the project.
 - The phone holds pictures and remarks about a place; a lost phone holds them too.
 
 ## Open questions
 
 | Question | Recommendation |
 |---|---|
-| The time the coach takes on 10,000 photographs, at each pass | Measure before it runs by itself; its samples are capped (`coach/facts.py`) |
-| How far two centres may lie apart and be one place | The gap tracker's rule (radii), checked on a phone set shot twice |
+| The time the coach takes on 10,000 photographs, at each pass | Measure before it runs by itself, a condition of slice 1; its samples are capped (`coach/facts.py`) |
+| How far two centres may lie apart and be one place (after slice 1) | The gap tracker's rule (radii), checked on a phone set shot twice |
 | Whether a scale that changes between passes (a typed distance) breaks matching | No: the similarity absorbs scale; verify on a fixture |
 
 ## Closing evidence
@@ -453,6 +513,9 @@ Each section states its own. Over the whole:
 
 Closing gate: owner captures.
 
+**Independent review.** By the owner's standing instruction (2026-12-27), the first outcomes of each
+stage go to an independent review before conclusions are presented as settled.
+
 ## How this closes
 
 An ADR for the finding, its identity and states and where the record lives; an ADR for the
@@ -460,10 +523,23 @@ notebook, the phone's rights and the sync rule.
 
 ## Decisions for the owner
 
+**Decided (owner, 2026-12-27): all twelve as recommended, with the amendments of an independent
+review** of this draft and RFC-0024: "RFC is good, consider it approved". The amendments are marked
+below; the sections above read as amended. The review ran no code and did not look at the
+photographs.
+
+Further amendments: the coach is the single producer (section A); an ambiguous match is not checked
+and a rule's new version keeps identity (A); the run cost is measured before the coach runs by
+itself (B); the field notebook's note picture, two-device states, a friend's phone, the 512 px
+photograph and the one-thumb tick (D, E, F); the Passes view is cut, and printing and note pictures
+move to slice 3.
+
 1. Is there one record with one finding per subject, fed by the existing rules, which stay where
    they are? (Recommended: yes.)
 2. Does the record live in the project's catalog, accepting that an older Studio cannot open the
-   project afterwards? (Recommended: yes.)
+   project afterwards? (Recommended: yes.) *Amended: a hybrid. Computed evaluations are JSON files
+   beside their reconstruction; a person's acts are in the catalog, and the cost applies to them
+   (section B).*
 3. May Recce say "not checked" rather than "closed" whenever it cannot prove a finding answered,
    and "after", never "because of", for progress between passes? (Recommended: yes.)
 4. Does a dismissed finding return once when it grows or worsens? (Recommended: yes.)
@@ -479,5 +555,7 @@ notebook, the phone's rights and the sync rule.
     yes.)
 11. Does a full pass's own gap list (R6) wait for slice 3, so that photographs-only projects have
     no places until then? (Recommended: yes; the alternative moves a new stage with unmeasured
-    thresholds ahead of the notebook.)
+    thresholds ahead of the notebook.) *Amended: slice 1 has no place identity at all; findings are
+    matched by `(rule id, subject)`. The coach's `thin_places` and `far_places` are shown, not
+    matched.*
 12. Do the plan and notes work with no model, a model only rewording items? (Recommended: yes.)

@@ -2130,8 +2130,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 | [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
-| [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.3 | ADR (pending) | A recorded session of a real agent on a real project |
-| [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.1 | ADR (pending) | Owner captures |
+| [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | ADR (pending) | A recorded session of a real agent on a real project |
+| [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | ADR (pending) | Owner captures |
 
 ### ADRs
 

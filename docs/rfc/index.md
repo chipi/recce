@@ -35,8 +35,8 @@ Step 0), a module's own build, or the desktop app's first signed build.
 | [RFC-0021](RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | Two Studios joined by invitation to one server |
 | [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | A capture with corrupted transfers; a crafted archive refused |
 | [RFC-0023](RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | A signed, notarised build installed on a Mac without the repository |
-| [RFC-0024](RFC-0024-ai-pathways.md) | AI pathways | Draft v0.3 | A recorded session of a real agent on a real project |
-| [RFC-0025](RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.1 | Owner captures |
+| [RFC-0024](RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | A recorded session of a real agent on a real project |
+| [RFC-0025](RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | Owner captures |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on
