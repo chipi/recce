@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from recon import __version__, capture_set, components
+from recon.coach import cli as coach_cli
 from recon.ruler import cli as ruler_cli
 
 
@@ -92,6 +93,7 @@ PROCESSES = {
     "server": ("recon.server.__main__", "a Recce server: coordinator and store"),
     "agent": ("recon.agent.__main__", "a render agent that pulls tasks from a server"),
     "share": ("recon.share.__main__", "the share gateway"),
+    "mcp": ("recon.mcp_server", "an MCP server on stdio for a person's own agent"),
 }
 
 
@@ -137,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, help="also write the report here as JSON")
     p.set_defaults(func=_components)
     ruler_cli.configure(sub.add_parser("ruler", help=ruler_cli.HELP))
+    coach_cli.configure(sub.add_parser("coach", help=coach_cli.HELP))
     args = parser.parse_args(argv)
     try:
         return args.func(args)

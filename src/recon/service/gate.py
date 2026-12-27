@@ -1,7 +1,8 @@
 """In front of every route, before a body is read: who is asking, and how much they may send
 (RFC-0022 sections 7 and 9). A plain ASGI layer: nothing is buffered.
 
-Who may call what is `recon.service.auth.ROUTES`; a route not listed there is the owner's.
+Who may call what is `recon.service.auth.ROUTES`; a route not listed there is the owner's. An
+agent login is judged by `AGENT_ROUTES` alone, and a route not listed there refuses it.
 """
 
 import shutil
@@ -17,7 +18,7 @@ from starlette.routing import compile_path
 from recon import limits
 from recon.project import layout
 from recon.service import redact
-from recon.service.auth import ROUTES, Auth
+from recon.service.auth import AGENT_ROUTES, ROUTES, Auth
 from recon.service.moving import Quiet
 
 # What the phone and the Studio agree on. PHONE_API goes up when an answer a phone reads changes
@@ -28,6 +29,11 @@ _APP_API = b"x-recce-app-api"
 _API = "/api/"
 _PROJECTS = "/api/v1/projects"
 _PROJECT = _PROJECTS + "/{project_id}"
+# Where an agent reads a project: a move waits for these as for the other routes of a project.
+_AGENT_PROJECT = "/api/v1/agent-view/projects/{project_id}"
+# Set on a request the gate admits as an agent's: what a handler that serves agents looks for. No
+# client can set it.
+AGENT = "recce.agent"
 # What would take files from under a move that is not over, or add to what it takes. A phone's
 # routes answer 503, which it tries again; it drops what a 4xx refuses.
 _HELD: dict[tuple[str, str], int] = {
@@ -124,11 +130,25 @@ class Gate:
                 return route.path
         return None
 
-    def _refusal(self, method: str, path: str, template: str | None, token: str | None):
+    def _refusal(
+        self,
+        method: str,
+        path: str,
+        template: str | None,
+        token: str | None,
+        agent: dict | None,
+    ):
         caller = None if template is None else ROUTES.get((method, template), "owner")
         if (method, template) in self.also_public:
             caller = "public"
         if caller == "public" or (caller is None and not path.startswith(_API)):
+            return None
+        if agent is not None:
+            needs = AGENT_ROUTES.get((method, template))
+            if needs is None:
+                return 403, "an agent login may not do this", {}
+            if needs != "read" and agent["scope"] != "act":
+                return 403, "this agent login may only read", {}
             return None
         if not self.auth.known(token):
             return 401, "bearer token required", {"WWW-Authenticate": "Bearer"}
@@ -136,6 +156,18 @@ class Gate:
             what = "changes catalogs" if "/catalogs" in template else "may do this"
             return 403, f"only the Studio itself {what}", {}
         return None
+
+    def _agent(self, token: str | None) -> dict | None:
+        """The agent login the token is of; the Studio's own and a phone's are of none."""
+        if token is None or self.auth.known(token):
+            return None
+        return self.auth.agents.find(token)
+
+    def _admit(self, scope, agent: dict | None, route: tuple) -> None:
+        """Tells the handler of a listed route that an agent asks."""
+        if agent is not None and route in AGENT_ROUTES:
+            scope[AGENT] = agent
+            self.auth.agents.used(agent["id"])
 
     def _cap(self, template: str | None) -> int:
         if template in _PHOTOGRAPHS:
@@ -184,7 +216,8 @@ class Gate:
             cap = self._cap(template)
         except layout.LocationError as exc:
             cap, unavailable = limits.JSON_BODY_BYTES, (503, str(exc), {})
-        refusal = self._refusal(method, path, template, token) or unavailable
+        agent = self._agent(token)
+        refusal = self._refusal(method, path, template, token, agent) or unavailable
         phone = token is not None and not self.auth.is_launch(token)
         refusal = refusal or _too_old((method, template), headers.get(_APP_API, b"").strip())
         declared = headers.get(b"content-length", b"")
@@ -196,6 +229,7 @@ class Gate:
             return await answer(scope, receive, send)
         if phone:
             send = _without_paths(send)
+        self._admit(scope, agent, (method, template))
         read = 0
 
         async def counted():
@@ -209,7 +243,7 @@ class Gate:
 
         # A move waits for the requests in its catalog and refuses new ones; an event stream
         # reads no file and never ends, so it is not waited for.
-        if template is None or not template.startswith(_PROJECTS):
+        if template is None or not template.startswith((_PROJECTS, _AGENT_PROJECT)):
             return await self.app(scope, counted, send)
         await self._in_catalog(template, path, scope, counted, send)
 

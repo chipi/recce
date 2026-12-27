@@ -34,9 +34,9 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
+| §components/mcp-server | MCP server | `recon mcp`, on stdio, for a person's own agent: a client of the Studio's HTTP API with an [agent login](#agent-logins), holding no logic of its own | `src/recon/mcp_server.py` | Partial: the read tools of [RFC-0024](../rfc/RFC-0024-ai-pathways.md) are built; no acting tool |
 
-Components RC-04 names that no code holds yet: the MCP server (`mcp` is a dependency, nothing
-imports it), the recipe loader, the
+Components RC-04 names that no code holds yet: the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
 
 **Deployments** (RC-04 §3.1). The laptop alone runs the Studio engine, a Recce server and an
@@ -49,7 +49,7 @@ Every contract below is live: the code answers it. Three Recce processes expose 
 
 | Anchor | Process | Base | Authentication |
 |---|---|---|---|
-| §contracts/engine-api | Studio engine | `/api/v1` | Bearer token from pairing, or the launch token |
+| §contracts/engine-api | Studio engine | `/api/v1` | Bearer token from pairing, the launch token, or an [agent login](#agent-logins)'s |
 | §contracts/server-api | Recce server | `/server/v1` | Bearer token per client, from its own pairing or invitation |
 | §contracts/share-gateway | Share gateway | `/s/{share_id}/` | None: the link is the capability |
 
@@ -460,8 +460,8 @@ import marks those rows missing in the inventory, never present. An import refus
 which a photograph, depth or confidence file is missing without being recorded so, or is not what
 was recorded (`422`).
 
-**Who may call what.** There are two kinds of token: the Studio's own (the launch token) and a
-paired phone's. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
+**Who may call what.** There are three kinds of token: the Studio's own (the launch token), a
+paired phone's and an [agent login](#agent-logins)'s. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
 (no token), `phone` (either token) or `owner` (the Studio's own only). A route that the table does
 not list is the owner's, and a test walks the application's routes against it. `401` is a token
 that is unknown or removed; `403` is a phone at an owner's route. Paths below leave out `/api/v1`
@@ -483,6 +483,40 @@ where they start with `/projects` or a name under it.
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; clear or finish staging |
 | Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read |
+| Agents | | | `GET`, `POST /agent-logins`, `DELETE /agent-logins/{id}`; every `/agent-view` route (and an agent login, below) |
+
+#### Agent logins
+
+[RFC-0024](../rfc/RFC-0024-ai-pathways.md) section D. A person makes one for their own agent, with a name and the scope `read` or `act` (read and act),
+through `POST /agent-logins` or `recon studio --agent-login NAME --scope read`; the token is shown
+once. `AGENT_ROUTES` in `service/auth.py` is the single table of what such a token may call and
+with which scope. A route that is not in it answers an agent `403`, whatever `ROUTES` says of it,
+and a test walks the application's routes with an agent token. It lists the `/agent-view` reads
+and no acting route. A handler admits an agent only when it is written to: the gate marks the
+request, and `Auth.valid` never takes an agent's token. Paths on this machine are left out of what
+an agent is answered, as for a phone. At most 32 logins; removing one ends it at the next request.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /agent-logins` | | `{"logins": [{"id", "name", "scope", "made_at", "last_used_at"}]}`; times are epoch seconds; `last_used_at` is written at most once a minute |
+| `POST /agent-logins` | `{"name", "scope": "read" or "act"}` | `{"login", "token"}`; `422` for an empty or too long name (60), another scope, or a 33rd login |
+| `DELETE /agent-logins/{id}` | | `{"removed": id}`; `404` for an unknown one |
+| `GET /agent-view/projects?cursor=&limit=` | | `{"projects", "total", "cursor", "next_cursor"}`; pages of 50, at most 100 |
+| `GET /agent-view/projects/{id}` | | `{"about", "project", "runs" (the last 20), "runs_total", "latest_full_pass", "latest_preview", "running_job", "jobs" (the last 10), "jobs_total"}`; not the log |
+| `GET /agent-view/projects/{id}/quality` | | `{"about", "report", "scale_statement", "statements", "statements_total"}`: the datasheet without its provenance (server and nodes), inputs, per-photograph records and georeference |
+| `GET /agent-view/projects/{id}/gaps?kind=&cursor=&limit=` | | `{"about", "frame", "viewpoints_are", "gaps", "total", "cursor", "next_cursor"}`, the preview's list; pages of 20, at most 50; a gap's photographs are cut to 20 |
+| `GET /agent-view/projects/{id}/advice` | | `{"about", "advice"}` |
+| `GET /agent-view/projects/{id}/photos?status=&run=&cursor=&limit=` | | `{"about", "placement_known", "not_placed", "photographs", "total", "cursor", "next_cursor"}`; `status` is `unplaced`, `held` or `attention`; pages of 50, at most 100 |
+| `GET /agent-view/projects/{id}/photos/{run_id}/{photo_id}` | | `{"about", "photograph"}`: the row, camera and exposure, the preview's state, what the inventory says of its files; no picture |
+| `GET /agent-view/projects/{id}/jobs/{job_id}` | | `{"about", "job"}`: state, stages, why it waits, warnings, photographs left out (first 100), the error |
+| `GET /agent-view/nodes` | | `{"servers": [{"label", "default", "reachable", "error", "offered_stages", "nodes", "queue"}]}`; no address |
+
+In every `/agent-view` answer a string that may hold words from a file, a person or another
+machine is `{"untrusted_text": "..."}`, cut to 200 characters (500 for sentences, 255 for a
+photograph's id) with `"truncated": true`, without control characters. `about` names the project
+and the reconstruction and gives `scale`: `{"state", "metres_per_model_unit", "uncertainty_rel",
+"lengths"}`. A project's log names a login that reads it, once a day per login and project (the
+project list is not noted).
 
 **The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is
 read: it finds the route that answers, checks the token against `ROUTES` and caps the body. An
@@ -1230,7 +1264,9 @@ switch, and the files and the finish of an upload started before it. A restart o
 this.
 
 **Where a Studio keeps things.** The Studio's home (`--home`, `$RECCE_STUDIO_HOME`, default
-`~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `servers.json` (with
+`~/.local/share/recce/studio`) holds `tls/`, `tokens.json`, `agent-logins/` (a file of mode 600
+for each [agent login](#agent-logins), named by its token's SHA-256, and one for its use),
+`servers.json` (with
 `server.json`, its copy of the default link), `workflows/`,
 `develop-presets/`, `notices.jsonl`, `marker-sheets`, `catalogs.json`, `decode/` (the
 [decoder's](#decoding) scratch) and `phone-staging/` (the [light copies](#a-phones-results-page)
@@ -2054,7 +2090,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. The server (2026-12-25): the same, pinned by nodes, Studios and the installer. Mutual TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
-| §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Planned |
+| §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Partial (2026-12-27): `recon mcp` with the read tools and agent logins; no acting tool |
 | §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check, and `node --test` for the Studio UI and the desktop app), strict mkdocs build, `scripts/check_docs.sh`. Every test runs without `TMPDIR`, `TEMP` and `TMP` (`tests/conftest.py`), and `tests/test_system_temp.py` fails engine code that uses the system's temporary folder | AGENTS.md | Built |
 
 ## Map
@@ -2067,7 +2103,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 Each row gives its RFC's version. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
-test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app. RFC-0024 opened 2026-12-27 from the owner's request for AI pathways.
+test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app. RFC-0024 opened 2026-12-27 from the owner's request for AI pathways. RFC-0025 opened 2026-12-27 from the owner's asks for a project-level findings record and a field notebook on the phone.
 
 | RFC | Title | Status | Closes into | Closing gate |
 |---|---|---|---|---|
@@ -2094,7 +2130,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0021](../rfc/RFC-0021-shared-render-capacity.md) | Shared render capacity: members, invitations, a rendering service | Draft v0.4 | ADR (pending) | Two Studios joined by invitation to one server |
 | [RFC-0022](../rfc/RFC-0022-integrity-and-hostile-payloads.md) | An inventory at every hop and limits at every boundary | Draft v0.1 | ADR (pending) | A capture with corrupted transfers; a crafted archive refused |
 | [RFC-0023](../rfc/RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | ADR (pending) | A signed, notarised build installed on a Mac without the repository |
-| [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.1 | ADR (pending) | A recorded session of a real agent on a real project |
+| [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.3 | ADR (pending) | A recorded session of a real agent on a real project |
+| [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.1 | ADR (pending) | Owner captures |
 
 ### ADRs
 
@@ -2259,3 +2296,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-26.** The owner manages nodes and the server's data from the Studio (ADR-0011).
 - **2026-12-26.** A project's name is sent only to a server the Studio owns (ADR-0012); the
   holdings list carries each job's photograph count.
+- **2026-12-27.** `recon mcp`, the read tools and agent logins (RFC-0024): the `/agent-logins` and
+  `/agent-view` routes, the agent route table, and `mcp` among the package's dependencies.

@@ -1,6 +1,6 @@
 # RFC-0024: AI pathways
 
-> Status · Draft v0.1 · 2026-12-27
+> Status · Draft v0.3 · 2026-12-27 · the owner decided the ten points the same day
 > TA anchor · [RC-TA §stack/mcp](../adr/RC-TA.md#stack) · §components/studio-engine · §contracts/engine-api · §constraints/C4 · §constraints/C8
 > Related · [brief](../photogrammetry/concept/RC-brief.md) · [RC-05 §7.6](../photogrammetry/concept/RC-05-design-system.md) · [ADR-0011](../adr/ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) · [ADR-0012](../adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md) · [gap-list interface](../reference/gap-list-interface.md) · [the ruler](../reference/ruler.md)
 > Closes into · ADR (pending)
@@ -191,6 +191,11 @@ lock. It refuses plain HTTP to any address but loopback.
 
 Tools only, no MCP resources in the first version. Each answer is JSON.
 
+As built (2026-12-27), the tools read routes of their own under `/api/v1/agent-view`, not the
+routes of the "From" column: what an agent is never given is then left out by the Studio, not by
+the MCP process, and a route changed for the Studio's pages changes nothing for an agent
+([RC-TA](../adr/RC-TA.md#agent-logins)).
+
 | Tool | Gives | From | Cases |
 |---|---|---|---|
 | `list_projects` | Id, name, tags, photograph count, placed share, whether a full pass exists | `GET /projects` | U6, U20 |
@@ -265,7 +270,8 @@ is kept. It is listed beside the phones with its last use.
 - Agent tokens are kept in a file of their own. An older Studio takes each entry of `tokens.json`
   for a phone, with a phone's rights.
 - Each acting call goes into the project's history with `who = agent` and the login's name as
-  `client`. Reads do not: they fill the 50 entries the project page shows.
+  `client`. A read of a project is noted the same way, once a day per login and project: more often
+  fills the 50 entries the project page shows.
 - Removing a login ends it at the next request, and its pending requests.
 
 | Option | For | Against |
@@ -355,7 +361,7 @@ start a pass or an export) and one for the endpoint that needs no new engine cap
 | F1 | The read tools: "where does this stand, what do I shoot next, why is my job waiting" | U5, U6, U9, U18, U23, U25 | An MCP client drives each tool against a fixture project |
 | F2 | "Start a pass and wait for it", and export | U13, U14 | The same client; approval over the API; a fake server; the file lands in the export folder only |
 | F3 | A written summary of the quality report | U7 | A fake endpoint: a good answer, an unknown key, a stray digit, a timeout, nonsense |
-| F4 (next) | The coach: why it is weak, a plan from an action menu | U8 | A fake endpoint and the menu |
+| F4 | The coach: an analysis of a pass and how to make the next one better (moved into the first set by the owner, 2026-12-27) | U8 | The analysis is plain code and is tested as such; a fake endpoint and the action menu for its wording |
 | F5 (next) | Unattended passes; measurements | U20, U12 | The MCP client |
 
 **Left for later:** tags and descriptions, captions and listing text (U10, U16, U27) wait for
@@ -381,7 +387,8 @@ under the honesty rule.
 - The Studio cannot tell which model an agent runs on. The panel where a login is made says that
   what the agent reads goes to its model.
 - A full pass's datasheet names the server and nodes; `quality_report` leaves those names out.
-  Whether limit sentences carry file names is not checked; the build checks it.
+  Limit sentences carry file names (the preview's name a photograph that did not join), and a
+  failed step's sentence carries a node's error text; both are sent, marked as untrusted.
 - RC-03 §8 counts photograph file names as content and lets the datasheet leave the laptop. Every
   project is written with `stays_home: true`, and no code that reads it is found. This RFC takes the
   person's making of a login or naming of an endpoint as the consent, per Studio, not per project.
@@ -444,12 +451,50 @@ The options of each point stand in its table above. Over the whole:
 5. A recorded run of the summary against one local and one hosted model, with how many statements
    the check flags for each and which wrong statements it passes.
 
+Provided so far (2026-12-27, the first increment: agent logins, `recon mcp` and the read tools):
+
+- Item 1, for the read tools: `tests/service/test_mcp_server.py`,
+  `test_every_tool_answers_with_units_scale_and_marked_words` and `test_the_command_serves_stdio`.
+  No acting tool exists.
+- Item 2: `tests/service/test_agent_gate.py`,
+  `test_every_route_refuses_an_agent_unless_the_table_lists_it`,
+  `test_a_route_added_later_is_closed_to_agents` and `test_a_read_login_is_refused_an_acting_route`
+  (no acting route exists, so the last marks a read route as acting).
+- Items 3 to 5: none.
+
 ## How this closes
 
 An ADR for the agent login, the agent route table and what is never exposed; an ADR for the model
 endpoint and the honesty rule.
 
 ## Decisions for the owner
+
+**Decided (owner, 2026-12-27): yes to all ten, with one change.** The coach (U8) moves from
+"next" into the first features. The owner's words: an agent "helping with pass analysis and
+additional analysis on how to make the next pass better", "really acting as some sort of coach".
+
+What that asks beyond the list below: the analysis of a pass is the engine's, in plain code, so
+that it is the same with or without a model: findings, each with its evidence from the datasheet,
+the cameras, the gap list and the ruler's scorecard, the photographs it concerns, and the actions
+that answer it, taken from a menu of what a person can shoot differently and what Recce can run
+differently. An agent reads the analysis through a tool and a model words it; neither adds a
+figure. The menu is new and is built first.
+
+Two points the owner added the same day:
+
+- **Decision 4, confirmed with its cost known: stdio to start, "with all constraints it brings".**
+  The owner uses MCP in Claude, Gemini and ChatGPT. A program on stdio serves Claude Code, the
+  Claude desktop app and the Gemini CLI. It does not serve ChatGPT, whose developer mode connects
+  to remote servers over HTTP with OAuth or no sign-in, or the Gemini app, which adds a custom
+  connected app by its URL (looked up 2026-12-27 in OpenAI's and Google's documentation; no
+  source states outright that ChatGPT refuses a local program). Reaching those two takes a
+  transport the Studio serves over HTTPS at a public address, with OAuth: a later step with its
+  own design, off by default, on a Studio that has a public name and a certificate of its own.
+- **The endpoint is one OpenAI-compatible address and key, nothing more.** The owner's own
+  endpoint is a gateway (LiteLLM) in front of several models; choosing the model happens there.
+  Recce does not expect that of other people and builds nothing for it.
+
+The ten, as asked:
 
 1. Are the first features the read tools (U5, U6, U9, U18, U23, U25), "start a pass, wait, export"
    (U13, U14) and the report's summary (U7), with the coach (U8), measurements (U12) and unattended

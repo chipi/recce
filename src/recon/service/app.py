@@ -78,6 +78,7 @@ from recon.server import addresses
 from recon.service import (
     activity,
     adding,
+    agent_view,
     browse,
     catalogs_api,
     client_json,
@@ -4763,6 +4764,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         verifying=verifying,
         passes=running,
         open_root=lambda: store.root,
+    )
+
+    agent_view.add_routes(
+        api,
+        auth=auth,
+        owner=owner,
+        bearer=bearer,
+        store=store,
+        project_of=project_of,
+        runtime=runtime,
+        runtimes=runtimes,
+        workflows=workflows,
+        links=links,
     )
 
     api.include_router(protected)

@@ -15,7 +15,7 @@ from pathlib import Path
 import uvicorn
 
 from recon.preview import compute
-from recon.service import login
+from recon.service import agent_logins, login
 from recon.service.app import create_app
 from recon.service.home import CatalogError, Catalogs, lock_home, studio_home
 from recon.service.network import is_loopback_host, plan_addresses
@@ -77,6 +77,18 @@ def _parser() -> argparse.ArgumentParser:
         "--login-link",
         action="store_true",
         help="print a link that signs a browser in to the Studio already running with --home",
+    )
+    ap.add_argument(
+        "--agent-login",
+        metavar="NAME",
+        help="make a login for your own agent and print its token, once; for the Studio with "
+        "--home, running or not",
+    )
+    ap.add_argument(
+        "--scope",
+        choices=agent_logins.SCOPES,
+        default="read",
+        help="what --agent-login may do: read (default), or act (read and act)",
     )
     ap.add_argument("--pair", action="store_true", help="print a pairing code at startup")
     ap.add_argument(
@@ -141,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     home = (args.home or studio_home()).expanduser().absolute()
     if args.login_link:
         return _login_link(home)
+    if args.agent_login is not None:
+        return _agent_login(home, args.agent_login, args.scope)
     try:
         # Before anything reads the home.
         lock = lock_home(home, args.port)
@@ -200,6 +214,23 @@ def _login_link(home: Path) -> int:
         )
         return 2
     print(login.link(home, where[0], where[1]))
+    return 0
+
+
+def _agent_login(home: Path, name: str, scope: str) -> int:
+    """Written into the home, where a running Studio reads it at the agent's next request."""
+    if not home.is_dir():
+        print(f"recon studio: there is no Studio's folder at {home}", file=sys.stderr)
+        return 2
+    try:
+        login, token = agent_logins.AgentLogins(home / agent_logins.FOLDER).make(name, scope)
+    except (ValueError, OSError) as exc:
+        print(f"recon studio: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Agent login {login['name']} ({login['scope']}). Its token, shown once:", file=sys.stderr
+    )
+    print(token)
     return 0
 
 

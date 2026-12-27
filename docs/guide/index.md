@@ -41,7 +41,7 @@ never to the server or a node.
 
 Then, as you need them: [workflows](workflows.md), [the iPhone app](phone.md),
 [the desktop app](desktop-app.md), [sharing and export](share-and-export.md),
-[storage](storage.md) and [troubleshooting](troubleshooting.md).
+[storage](storage.md), [your own agent](agents.md) and [troubleshooting](troubleshooting.md).
 
 ## Words this guide uses
 

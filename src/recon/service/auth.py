@@ -3,13 +3,15 @@
 A code is six digits, single use, valid 300 s. A paired client gets a random bearer token; only
 its SHA-256 is kept on disk, so a copied tokens file cannot be replayed.
 
-Two kinds of token. The launch token is the Studio's own; a paired token is a phone's. Every
-route declares its caller in `ROUTES` below: `public` (no token), `phone` (either token) or
-`owner` (the Studio's own only). `recon.service.gate` enforces the list before a body is read,
-and a route missing from it is the owner's. 401 is a token that is unknown or removed, 403 a
-phone at an owner's route. A route is the owner's when it reads this machine's disk, changes
-where photographs go, admits or removes devices, or destroys. A full pass or a share that names
-its own server is also checked in the handler.
+`ROUTES` knows two kinds of token. The launch token is the Studio's own; a paired token is a
+phone's. Every route declares its caller in `ROUTES` below: `public` (no token), `phone` (either
+token) or `owner` (the Studio's own only). `recon.service.gate` enforces the list before a body
+is read, and a route missing from it is the owner's. 401 is a token that is unknown or removed,
+403 a phone at an owner's route.
+
+A third kind is an agent's (`recon.service.agent_logins`). It is not a phone's and `ROUTES` gives
+it nothing: it reaches only what `AGENT_ROUTES` lists, at the scope listed there, and `valid` and
+`known` below never take it, so a handler admits it only when written to.
 """
 
 import hashlib
@@ -23,6 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from recon.project.store import atomic_write
+from recon.service import agent_logins
 
 log = logging.getLogger("recon.service")
 
@@ -101,6 +104,18 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/server"): "phone",
     ("GET", "/api/v1/nodes"): "phone",
     ("GET", "/api/v1/notifications"): "phone",
+    ("GET", "/api/v1/agent-logins"): "owner",
+    ("POST", "/api/v1/agent-logins"): "owner",
+    ("DELETE", "/api/v1/agent-logins/{login_id}"): "owner",
+    ("GET", "/api/v1/agent-view/projects"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/quality"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/gaps"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/advice"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/photos"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/photos/{run_id}/{photo_id}"): "owner",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/jobs/{job_id}"): "owner",
+    ("GET", "/api/v1/agent-view/nodes"): "owner",
     ("POST", "/api/v1/pairing/start"): "owner",
     ("GET", "/api/v1/activity"): "owner",
     ("GET", "/api/v1/pairing/qr"): "owner",
@@ -219,6 +234,23 @@ ROUTES: dict[tuple[str, str], str] = {
 }
 
 
+# What an agent login may call, and with which scope. A route that is not here refuses an agent,
+# whatever `ROUTES` says of it. Nothing that deletes, rejects, shares, pairs, manages members or
+# nodes, changes settings or reads a secret belongs here (RFC-0024 section C); an acting route
+# ("act") has none yet and, when it has, admits an agent in its handler too.
+AGENT_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/agent-view/projects"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/quality"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/gaps"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/advice"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/photos"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/photos/{run_id}/{photo_id}"): "read",
+    ("GET", "/api/v1/agent-view/projects/{project_id}/jobs/{job_id}"): "read",
+    ("GET", "/api/v1/agent-view/nodes"): "read",
+}
+
+
 # Public, and registered, only where the Studio is started with login links (`--login-links`):
 # adding a public route to the table above is the owner's decision.
 LOGIN_ROUTE = ("POST", "/api/v1/login")
@@ -248,6 +280,8 @@ class Auth:
         self.launch_token = launch_token
         self._tokens: dict[str, dict] = {}
         self._used_saved: dict[str, float] = {}
+        # Apart from the pairings: an older Studio takes every entry of those for a phone.
+        self.agents = agent_logins.AgentLogins(tokens_file.parent / agent_logins.FOLDER, clock)
         if tokens_file.is_file():
             self._tokens = self._read(tokens_file)
         # A pairing kept before they were listed has no id and no dates.

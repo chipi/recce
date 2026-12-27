@@ -99,7 +99,7 @@ Q16 stays open)*.
 |---|---|---|
 | Engine service | FastAPI on Uvicorn; JSON over HTTP; server-sent events for progress and the preview's growth | *(proposed; the sketch named FastAPI or Litestar)*: the MCP SDK and the prototypes already sit on Starlette |
 | HTTP API | Versioned under `/api/v1`; an OpenAPI schema generated from the code | *(proposed)* |
-| MCP server | The official MCP Python SDK, stdio, as a client of the HTTP API with a token | Agreed with robotics-lab ([gap-list interface](../../reference/gap-list-interface.md), answer d, 2026-11-24). **Not built:** `mcp` is a dependency, but no module in `src/recon` imports it; RC-P3's prototype holds the working server |
+| MCP server | The official MCP Python SDK, stdio, as a client of the HTTP API with a token | Agreed with robotics-lab ([gap-list interface](../../reference/gap-list-interface.md), answer d, 2026-11-24). **Built (2026-12-27):** `recon mcp` (`src/recon/mcp_server.py`) with read tools and an agent login of its own; no acting tool yet ([RFC-0024](../../rfc/RFC-0024-ai-pathways.md)) |
 | CLI `recon` | argparse; `recon inspect`, `colmap-model` and `components` call the engine in-process, no server needed; `recon studio`, `server`, `agent` and `share` start the four processes | Built (`src/recon/cli.py`) |
 | Web UI | SvelteKit 3 with Svelte 5 and Vite 8 (as locked in `apps/studio/package-lock.json`), static build served by the engine (`recon studio --ui`) | *(owner, 2026-12-22)*; built |
 | 3D scene | three.js with Spark for splats, one scene for cameras, points, meshes and splats | RC-P6. Built with three.js; Spark is not yet a dependency of `apps/studio/` |
@@ -486,7 +486,7 @@ src/recon/              # the engine package
   develop/              # planned: RAW to linear, white balance, presets (its own module)
   recipes/              # planned: workflow and recipe loading, selection, fallbacks
   export/               # planned: PLY, GLB, USDZ, splat formats, Rerun
-  (MCP server)          # planned: no module yet
+  mcp_server.py         # built: `recon mcp`, the read tools
 apps/studio/            # built: the web UI; the Electron shell is planned
 apps/ios/               # built: the capture app
 agents/                 # planned: container files per backend
@@ -495,8 +495,8 @@ tests/                  # built: unit and integration; the slow tier is planned
 prototypes/  mockups/  docs/  scripts/
 ```
 
-The coordinator is `src/recon/server/coordinator.py`; there is no `coord/` package, and no module
-holds the MCP server yet. `agents/` and `infra/` are created when their first file
+The coordinator is `src/recon/server/coordinator.py`; there is no `coord/` package, and the MCP
+server is the module `src/recon/mcp_server.py`. `agents/` and `infra/` are created when their first file
 lands, and AGENTS.md's layout table gains them then.
 
 ## 8. Libraries
@@ -510,10 +510,10 @@ the external programs per machine or inside the Studio. Playwright is not added:
 `node --test` and `svelte-check`, run by `make ui` (section 10).
 
 *Used in code, 2026-12-23.* `src/recon` imports numpy, scipy, Pillow, pi-heif, pycolmap, open3d,
-trimesh, fastapi, uvicorn, httpx and pydantic. It does not import mcp, rerun-sdk, pyarrow,
+trimesh, fastapi, uvicorn, httpx and pydantic. It does not import rerun-sdk, pyarrow,
 jsonschema, rawpy, tifffile or opencv-python-headless: they are declared, and each arrives with
 the module that needs it. `apps/studio/package.json` holds svelte, SvelteKit, Vite, three.js, the
-IBM Plex fonts and Phosphor; Electron and Spark are not there yet.
+IBM Plex fonts and Phosphor; Electron and Spark are not there yet. Since 2026-12-27 `recon mcp` imports mcp.
 
 | Group | Library | Licence | Used for | Prototype |
 |---|---|---|---|---|
