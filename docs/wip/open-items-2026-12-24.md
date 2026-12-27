@@ -345,7 +345,7 @@ during the shoot reaches only the phone app. Kitchen2 (155 phone photographs, no
 
 | Item | Status |
 |---|---|
-| An MCP server in the Studio: a person's own agent reads projects, runs, datasheets, the not-placed and gap lists and the nodes, and may start a pass or an export, each tool with a declared caller like every route | open: an RFC first (what an agent may read and do, how it signs in) |
+| An MCP server in the Studio: a person's own agent reads projects, runs, datasheets, the not-placed and gap lists and the nodes, and may start a pass or an export, each tool with a declared caller like every route | open: [RFC-0024](../rfc/RFC-0024-ai-pathways.md) drafted (2026-12-27), use cases first, with decisions for the owner; nothing built |
 | The reverse: the Studio calls an OpenAI-compatible endpoint the person names (a local model or a hosted one) for features such as advice on a weak reconstruction, a written summary of a datasheet, tags and a description for a project | open: in the same RFC; nothing leaves the machine unless the person names an endpoint |
 | A first few built-in features on those two paths, chosen once the RFC is settled | open |
 
