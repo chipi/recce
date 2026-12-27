@@ -13,11 +13,18 @@ from recon.ruler.load import Camera
 CELL = (800, 600)  # width, height of one picture of the panel
 FILL = 0.85  # how much of its cell the model's box fills
 FOV_Y_DEG = 40.0
-ELEVATION_DEG = 30.0
+ELEVATION_DEG = 35.0
 PERCENTILES = (0.5, 99.5)
 # Spread along the two ground axes closer than this: the cameras stand round a ring and have no
 # main direction of their own.
 NO_MAIN_AXIS = 1.1
+# Cameras whose viewing directions are this close to their mean, nine in ten, look one way.
+ONE_WAY_DEG = 35.0
+# Camera centres lie in a plane when the spread across it is this share of the next spread at
+# most, and not on a line when that one is this share of the largest at least (as variances).
+_FLAT, _NOT_A_LINE = 0.1, 0.05
+# Less of a direction than this decides no sign.
+_LEANS = 0.15
 
 
 @dataclass
@@ -28,6 +35,7 @@ class Frame:
     up_from: str
     azimuth_from: str
     axis_ratio: float | None
+    inside: bool = False  # most cameras stand inside the box: the model is a room
 
     @property
     def centre(self) -> np.ndarray:
@@ -49,6 +57,50 @@ def up_axis(sheet: dict) -> tuple[np.ndarray, str]:
         up["xyz".index(said[1])] = 1.0 if said[0] == "+" else -1.0
         return up, f"datasheet.frame.up {said}"
     return np.array([0.0, 0.0, 1.0]), "+z assumed: the datasheet states no up axis"
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return vector / np.linalg.norm(vector)
+
+
+def up_from_cameras(cameras: list[Camera] | None) -> tuple[np.ndarray, str] | None:
+    """Which way is up as the cameras tell it, so that they are above what they see; None where
+    they do not tell. Cameras that look one way (a drone straight down, a wall walked along) are
+    looking down at it. Else, cameras standing in a plane give its normal, signed so that they
+    look down on the whole, or as they were held. Else the way they were held."""
+    if not cameras:
+        return None
+    looking = np.array([c.rotation[:, 2] for c in cameras])
+    held = -np.array([c.rotation[:, 1] for c in cameras]).mean(axis=0)
+    ahead = looking.mean(axis=0)
+    if np.linalg.norm(ahead) > 1e-9:
+        off = np.degrees(np.arccos(np.clip(looking @ _unit(ahead), -1, 1)))
+        if np.percentile(off, 90) < ONE_WAY_DEG:
+            return -_unit(ahead), "against the cameras' mean viewing direction: they look one way"
+    if len(cameras) >= 3:
+        centres = np.array([c.position for c in cameras])
+        spread, axes = np.linalg.eigh(np.cov((centres - centres.mean(axis=0)).T))
+        if spread[0] <= _FLAT * spread[1] and spread[1] >= _NOT_A_LINE * spread[2]:
+            normal = axes[:, 0]
+            said = "the normal of the plane the cameras stand in, "
+            if abs(ahead @ normal) > _LEANS:
+                return -np.sign(ahead @ normal) * normal, said + "so that they look down"
+            if abs(held @ normal) > _LEANS:
+                return np.sign(held @ normal) * normal, said + "as they were held"
+    if np.linalg.norm(held) > 2 * _LEANS:
+        return _unit(held), "as the cameras were held: the mean of their pictures' up"
+    return None
+
+
+def view_up(sheet: dict, cameras: list[Camera] | None) -> tuple[np.ndarray, str]:
+    """The up of the fixed views: what the datasheet states, else what the cameras tell."""
+    stated, said = up_axis(sheet)
+    if (sheet.get("frame") or {}).get("up"):
+        return stated, said
+    found = up_from_cameras(cameras)
+    if found:
+        return found[0], f"the datasheet states no up axis; {found[1]}"
+    return stated, said
 
 
 def _level(vector: np.ndarray, up: np.ndarray) -> np.ndarray:
@@ -82,13 +134,26 @@ def azimuth_zero(up: np.ndarray, cameras: list[Camera] | None) -> tuple[np.ndarr
     return towards / np.linalg.norm(towards), "a model axis: the cameras give no direction", None
 
 
-def frame(sheet: dict, meshes: list, cameras: list[Camera] | None) -> Frame:
-    up, up_from = up_axis(sheet)
+def _framed(up: np.ndarray, up_from: str, meshes: list, cameras: list[Camera] | None) -> Frame:
     zero, azimuth_from, ratio = azimuth_zero(up, cameras)
     basis = np.array([zero, np.cross(up, zero), up])
     local = np.concatenate([np.asarray(m.vertices) for m in meshes]) @ basis.T
     low, high = np.percentile(local, PERCENTILES, axis=0)
-    return Frame(basis, low, high, up_from, azimuth_from, ratio)
+    inside = False
+    if cameras:
+        stand = np.array([c.position for c in cameras]) @ basis.T
+        inside = bool(np.mean(np.all((stand >= low) & (stand <= high), axis=1)) > 0.5)
+    return Frame(basis, low, high, up_from, azimuth_from, ratio, inside)
+
+
+def frame(sheet: dict, meshes: list, cameras: list[Camera] | None) -> Frame:
+    """The box that boundary lengths are measured against: up as the datasheet states it."""
+    return _framed(*up_axis(sheet), meshes, cameras)
+
+
+def view_frame(sheet: dict, meshes: list, cameras: list[Camera] | None) -> Frame:
+    """The box the fixed views are taken of, for a person to look at: no figure is made of it."""
+    return _framed(*view_up(sheet, cameras), meshes, cameras)
 
 
 def _look(name: str, away: np.ndarray, up: np.ndarray, at: Frame) -> Camera:

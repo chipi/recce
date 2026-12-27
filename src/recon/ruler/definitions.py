@@ -67,7 +67,15 @@ _PHOTOGRAPHS = (
 )
 
 _FRAME = {
-    "up": "datasheet.frame.up; +z where it states none",
+    "up": "of the box that boundary lengths are measured against: datasheet.frame.up; +z where"
+    " it states none",
+    "view_up": "of the fixed views, which no figure is made from: datasheet.frame.up; where it"
+    " states none, from the cameras so that they are above what they see. Nine in ten within"
+    f" {views_fixed.ONE_WAY_DEG:g} degrees of the mean viewing direction: against that"
+    " direction. Else camera centres in a plane: its normal, so that the cameras look down on"
+    " the whole, or as they were held. Else the mean of the pictures' up. Else +z."
+    " panel.up says which; panel.up_against_cameras is the angle from what the cameras tell."
+    " azimuth_zero and box of the views follow this up.",
     "azimuth_zero": "the main axis (first principal direction) of the camera centres on the"
     " ground plane, signed towards the side their spread is skewed to (sign of the sum of cubed"
     " projections; within 1e-6 of even, towards the first camera in order that is off centre)."
@@ -92,9 +100,11 @@ _FRAME = {
 }
 
 _PICTURES = {
-    "panel": "surfaces seen from behind are left out (up to 6 layers are passed through);"
+    "panel": "in the fixed views both faces of the mesh and all points are drawn, except where"
+    " most cameras stand inside the box (a room): there, and in camera views, surfaces seen from"
+    " behind are left out (up to 6 layers are passed through) and so are points facing away;"
     f" mesh sampled {panel.SUPERSAMPLE} x {panel.SUPERSAMPLE} and averaged; points drawn one"
-    " pixel each, nearest on top, those whose normal faces away left out. panel.png holds the"
+    " pixel each, nearest on top. panel.png holds the"
     " main mesh and the points, panel_<mesh>.png each other mesh.",
     "hole": "painted magenta: no surface drawn, and the ray meets a fan spanning a boundary loop"
     " (from the mean of its edges' midpoints to each edge). In the fixed outside views only where"

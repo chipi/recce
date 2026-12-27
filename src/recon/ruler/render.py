@@ -62,9 +62,12 @@ class Scene:
             found &= ~np.isin(label, np.unique(edge[edge > 0]))
         return found
 
-    def shown(self, camera: Camera, outside: bool = True) -> np.ndarray:
-        """The picture for a person: surfaces seen from behind left out, holes marked."""
-        cast = self.facing_only(camera, self.cast(camera))
+    def shown(self, camera: Camera, outside: bool = True, both: bool = False) -> np.ndarray:
+        """The picture for a person, holes marked: surfaces seen from behind left out, or with
+        `both` drawn like the others."""
+        cast = self.cast(camera)
+        if not both:
+            cast = self.facing_only(camera, cast)
         image = self.colour(cast)
         image[~cast["hit"]] = BACKGROUND
         image[self.holes(camera, cast["hit"], outside)] = HOLE

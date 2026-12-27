@@ -47,6 +47,8 @@ def turns(view: Camera, up: np.ndarray) -> int:
     """Quarter turns, anticlockwise, that stand a camera's picture upright (a phone held
     portrait stores its pictures lying)."""
     x, y, _ = view.rotation.T @ up
+    if np.hypot(x, y) < 0.5:  # looking nearly along the up axis: no quarter turn is upright
+        return 0
     if abs(x) > abs(y):
         return 1 if x > 0 else 3
     return 2 if y > 0 else 0
@@ -78,11 +80,16 @@ def _rows(cells: list[np.ndarray]) -> np.ndarray:
 
 
 def mesh_block(
-    scene: Scene, views: list[Camera], shots: list[Shot], up: np.ndarray, title: str
+    scene: Scene,
+    views: list[Camera],
+    shots: list[Shot],
+    up: np.ndarray,
+    title: str,
+    both: bool,
 ) -> np.ndarray:
     """Three cells to a row: the fixed views, then for each camera its render with its
     photograph (or why there is none) beside it, on a row of their own."""
-    cells = [_cell(scene.shown(_fine(v)), f"{title}: {v.photo_id}") for v in views]
+    cells = [_cell(scene.shown(_fine(v), both=both), f"{title}: {v.photo_id}") for v in views]
     key = _cell(None, "magenta: a hole in the model")
     cv2.rectangle(key, (12, 60), (92, 100), HOLE, -1)
     cells.append(key)
@@ -101,12 +108,14 @@ def mesh_block(
     return _rows(cells)
 
 
-def points_block(cloud: tuple, views: list[Camera], shots: list[Shot]) -> np.ndarray:
-    named = [(v.photo_id, v) for v in views]
-    named += [(f"{s.role}, {s.camera.photo_id}", s.camera) for s in shots]
+def points_block(cloud: tuple, views: list[Camera], shots: list[Shot], both: bool) -> np.ndarray:
+    """`both`: in the fixed views, points that face away are drawn too."""
+    every = (cloud[0], cloud[1], None) if both else cloud
+    named = [(v.photo_id, v, every) for v in views]
+    named += [(f"{s.role}, {s.camera.photo_id}", s.camera, cloud) for s in shots]
     cells = []
-    for name, view in named:
-        drawn = points(view, *cloud)
+    for name, view, drawn_from in named:
+        drawn = points(view, *drawn_from)
         drawn[~drawn.any(axis=2)] = BACKGROUND
         cells.append(_cell(drawn, f"points: {name}"))
     return _rows(cells)

@@ -280,9 +280,16 @@ steps that make geometry and texture apart from the total.
 
 Seven views of each mesh and of the dense points, on a dark neutral ground:
 
-- five fixed views: four from around at 30 degrees above the ground, 90 degrees apart, and one
+- five fixed views: four from around at 35 degrees above the ground, 90 degrees apart, and one
   from straight above. They are a function of the model box, the up axis and the cameras alone,
-  and the model fills 85% of each picture;
+  and the model fills 85% of each picture. "Up" is the one the pass states; where it states
+  none, it comes from the cameras: the reverse of their common viewing direction where nine in
+  ten look the same way (a flight looking down), else the normal of the plane their centres
+  stand in, else the mean of the pictures' up. The scorecard records which rule applied and the
+  angle between the up it used and the cameras' own. Where the cameras stand outside the model,
+  both faces of the surface are drawn; inside a room, the faces turned away stay out, so that
+  the ceiling does not hide the room. Without this, a flight shot straight down showed five
+  empty views: the model was seen from underneath;
 - two camera views, each beside its photograph: **best covered** (the camera whose picture the
   mesh covers most) and **typical** (the camera whose covered share is the median).
 

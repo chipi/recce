@@ -60,6 +60,14 @@ def _moved_back(view: Camera, fit: tuple) -> Camera:
     )
 
 
+def _up_against_cameras(up: np.ndarray, cameras: list[Camera] | None) -> dict:
+    """How far the up used is from the one the cameras tell: a large angle is worth a look."""
+    found = views_fixed.up_from_cameras(cameras)
+    if not found:
+        return not_measured("the cameras do not tell which way is up")
+    return {"degrees": float(np.degrees(np.arccos(np.clip(up @ found[0], -1, 1))))}
+
+
 class _Views:
     """The fixed views and the two camera views: as defined, and as seen from the measured
     model's frame."""
@@ -74,7 +82,7 @@ class _Views:
             of = self.reference
             theirs = Scene(load_mesh(of.meshes[0].path))
             meshes, covered = theirs.meshes, complete.covered(theirs, seen_from)
-        self.frame = views_fixed.frame(of.sheet, meshes, seen_from)
+        self.frame = views_fixed.view_frame(of.sheet, meshes, seen_from)
         self.defined = views_fixed.views(self.frame)
         roles = views_fixed.camera_views(seen_from, covered["per_camera"]) if seen_from else {}
         self.roles = {
@@ -82,7 +90,9 @@ class _Views:
             for role, (camera, share) in roles.items()
         }
         self.fit = _to_reference(cameras, seen_from) if self.reference else None
-        self.up = views_fixed.up_axis(of.sheet)[0]
+        self.up = self.frame.basis[2]
+        self.against_cameras = _up_against_cameras(self.up, seen_from)
+        self.both_faces = not self.frame.inside
         if self.fit:
             self.up = self.fit[1].T @ self.up
 
@@ -208,10 +218,12 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names, trut
             seen.setdefault(product.name, not_measured(without))["named"] = _named(
                 measured, scene, cameras, photographs, out, folder, taken, size, names
             )
-        blocks = [panel.mesh_block(scene, drawn, shots, fixed.up, product.path.stem)]
+        blocks = [
+            panel.mesh_block(scene, drawn, shots, fixed.up, product.path.stem, fixed.both_faces)
+        ]
         cloud = panel.read_points(measured.points_file) if first else None
         if cloud:
-            blocks.append(panel.points_block(cloud, drawn, shots))
+            blocks.append(panel.points_block(cloud, drawn, shots, fixed.both_faces))
         file = "panel.png" if first else f"panel_{product.path.stem}.png"
         panel.write(out / file, blocks)
         panels[product.name] = {"file": file, "points": bool(cloud)}
@@ -233,6 +245,10 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names, trut
             ],
             "frame_of": fixed.reference.name if fixed.reference else None,
             "up": fixed.frame.up_from,
+            "up_against_cameras": fixed.against_cameras,
+            "fixed_views_draw": "both faces: the cameras stand outside the model"
+            if fixed.both_faces
+            else "only faces turned to the view: the cameras stand inside the model",
             "azimuth_zero_from": fixed.frame.azimuth_from,
             "axis_ratio": fixed.frame.axis_ratio,
         },
