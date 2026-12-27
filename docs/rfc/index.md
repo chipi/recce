@@ -37,6 +37,7 @@ Step 0), a module's own build, or the desktop app's first signed build.
 | [RFC-0023](RFC-0023-studio-desktop-app.md) | The Studio as a desktop app | Draft v0.4 | A signed, notarised build installed on a Mac without the repository |
 | [RFC-0024](RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | A recorded session of a real agent on a real project |
 | [RFC-0025](RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | Owner captures |
+| [RFC-0026](RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | Both underwater sets and two sets in air through a full pass |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on
@@ -44,4 +45,5 @@ the owner's captures (2026-12-24). RFC-0021 opened the same day from the owner's
 render hardware. RFC-0022 opened the same day from the integrity audit. RFC-0023 opened from the owner's decision to ship
 the Studio as a desktop app (2026-12-25). RFC-0024 opened from the owner's request for AI pathways
 (2026-12-25). RFC-0025 opened from the owner's asks for one project-level record of findings and a
-field notebook on the phone (2026-12-27).
+field notebook on the phone (2026-12-27). RFC-0026 opened from the owner's asks on lenses, ports and a
+fast trial on a part of a set (2026-12-27).
