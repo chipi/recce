@@ -58,8 +58,12 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
         # A model built at the device's poses (no scale of its own) is in the device's metres.
         state = snapshot.get("scale_state", "arbitrary")
     by_markers = sfm.get("markers") if state == "scaled-by-markers" else None
+    by_gps = state == "metric-from-priors" and bool(sfm.get("gps"))
     source = _SOURCE_LIMIT[from_photos]
-    if from_photos and state.startswith("metric"):
+    if by_gps:
+        source = "Built from the photographs alone, sized by the GPS in their files; surfaces "
+        source += "without texture are missing."
+    elif from_photos and state.startswith("metric"):
         source = "Built from the photographs at the device's poses; surfaces without texture "
         source += "are missing."
     if by_markers:
@@ -77,6 +81,35 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
     if not by_markers and state != "arbitrary":
         limits.append("No accuracy check: no reference or check points were given.")
     return state, limits
+
+
+def _gps_limits(sfm: dict, state: str) -> list[str]:
+    """What the GPS in the photographs' files did and did not do (recon.gps)."""
+    gps = sfm.get("gps")
+    if not gps:
+        return []
+    if not gps["usable"]:
+        return [gps["statement"]]
+    limits = []
+    if left := len(gps.get("left_out") or []):
+        limits.append(
+            f"{_count(left)} had a GPS position that does not fit where the pictures put"
+            f" {'it' if left == 1 else 'them'}; left out of the fit."
+        )
+    if not gps.get("up_applied"):
+        limits.append(
+            "The photographs were taken along a nearly straight line: GPS does not say which way"
+            " is up or north."
+        )
+    if state == "scaled-by-markers":
+        over = gps["over_markers"]
+        what = "GPS gives up and north, and " if gps.get("up_applied") else ""
+        limits.append(
+            f"{what}the markers give the size. The size GPS alone would give is"
+            f" {abs(over) * 100:.1f}% {'larger' if over > 0 else 'smaller'}, where GPS is good to"
+            f" about {gps['uncertainty_rel'] * 100:.1f}%."
+        )
+    return limits
 
 
 def _weakened(statement: str, state: str, focal: dict) -> str:
@@ -160,6 +193,8 @@ def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
 def _statement(state: str, sfm: dict) -> str:
     """The scale in one sentence. A size from markers carries what it assumes: a sheet printed at
     95% shrinks bar and sides together, and nothing in the photographs can tell."""
+    if state == "metric-from-priors" and (sfm.get("gps") or {}).get("usable"):
+        return sfm["gps"]["statement"]
     markers = sfm.get("markers") if state == "scaled-by-markers" else None
     if not markers or markers.get("check") is None:
         return STATEMENTS.get(state, "Size unknown.")
@@ -398,7 +433,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         "kind": "full",
         "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "scale": {"state": state, "statement": _weakened(_statement(state, sfm), state, focal)}
-        | ({"markers": sfm["markers"]} if sfm.get("markers") else {}),
+        | ({"markers": sfm["markers"]} if sfm.get("markers") else {})
+        | ({"gps": sfm["gps"]} if sfm.get("gps") else {}),
         "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},
         "products": []
         if from_photos
@@ -416,7 +452,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     }
     sheet |= _mesh_block(mesh, counts, fusion, fused["unit"])
     sheet["limits"] += _lens_limits(sfm, focal, underwater)
-    sheet["limits"] += _sfm_limits(sfm) + _guarded_limits(sfm)
+    sheet["limits"] += _sfm_limits(sfm) + _guarded_limits(sfm) + _gps_limits(sfm, state)
     sheet |= {"focal": focal} if focal else {}
     sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:

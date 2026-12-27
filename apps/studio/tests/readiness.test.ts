@@ -63,3 +63,13 @@ test('a preview with device poses says how many were confirmed, flagged and not 
   const placed: Datasheet = { ...sheet, registration: { ...sheet.registration, placed_by_images: 4 } };
   assert.match(stamps(placed).find((s) => s.id === 'localise')?.because ?? '', /210 of 300 photographs confirmed or placed \(70%\)/);
 });
+
+test('the measuring stamp names GPS for a GPS-sized model and the phone otherwise', () => {
+  const because = (sheet: Datasheet, sized: Parameters<typeof stamps>[1] = null) => stamps(sheet, sized).find((s) => s.id === 'measure')!.because;
+  const flown: Datasheet = { ...full, scale: { state: 'metric-from-priors', gps: { usable: true } } };
+  assert.match(because(flown), /GPS in the photographs' files/);
+  assert.match(because(full), /phone's own positions/);
+  const sized = { state: 'metric-from-priors', checked: false, statement: '', gps: true };
+  assert.match(because(full, sized), /GPS/);
+  assert.match(because(flown, { ...sized, gps: false }), /phone/);
+});

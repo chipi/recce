@@ -713,7 +713,7 @@ export interface PairingStart {
 
 export interface Datasheet {
   kind?: string;
-  scale?: { state?: string; statement?: string; reason?: string };
+  scale?: { state?: string; statement?: string; reason?: string; gps?: { usable?: boolean } };
   products?: { kind: string; file?: string; path?: string; view_path?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
   mesh?: { poses?: string | null };

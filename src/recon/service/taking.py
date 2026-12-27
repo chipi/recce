@@ -243,6 +243,7 @@ def _record(path: Path, fmt: str, size: tuple[int, int]) -> dict:
         "format": fmt,
         "width": size[0],
         "height": size[1],
+        **importing.gps_entry(path),
     }
     said = importing.describe(path)
     if said and said["intrinsics"] is not None:

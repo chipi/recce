@@ -65,8 +65,8 @@ _PLAIN = frozenset(
     " priority role offered_stages".split()
 )
 _PHRASES = frozenset({"waiting for a node", "lost contact", "model units"})
-# Never sent, wherever they stand.
-_DROPPED = frozenset({"file", "path", "view_file", "view_path", "sha256", "server", "url"})
+# Never sent, wherever they stand. `georeference` and `gps` are places on a map.
+_DROPPED = frozenset("file path view_file view_path sha256 server url georeference gps".split())
 
 
 def marked(value: object, chars: int = TEXT_CHARS) -> dict | None:

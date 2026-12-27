@@ -1,6 +1,7 @@
 // The phone's results page, without its drawing: which products a pass offers, what it says of the
 // pass in a line, the photographs it did not place, and where a cloud or a splat lies.
 import type { PassCamera } from '../pass.ts';
+import { fromGps } from '../stats.ts';
 
 export type ProductId = 'mesh' | 'points' | 'splat';
 
@@ -100,12 +101,12 @@ export function limitsOf(sheet: object | null): string[] {
 
 export const limitsWords = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'} this model does not know`;
 
-export function sizeWords(state: string | undefined, checked = false) {
+export function sizeWords(state: string | undefined, checked = false, gps = false) {
   // Markers are trusted to have been printed at 100% and to lie flat: nothing checked that.
   if (state === 'scaled-by-markers') return 'sized from markers';
   if (checked || state === 'metric-checked') return 'size checked';
   if (state === 'from-reference') return 'size from a given distance';
-  if (state === 'metric-from-priors') return "size from the phone's positions";
+  if (state === 'metric-from-priors') return gps ? "size from the photographs' GPS" : "size from the phone's positions";
   return 'size unknown';
 }
 
@@ -120,20 +121,20 @@ export function placedWords(
 }
 
 interface Sheet {
-  scale?: { state?: string };
+  scale?: { state?: string; gps?: { usable?: boolean } };
   registration?: unknown;
 }
 
 export function summaryLine(
   sheet: Sheet | null,
-  sized: { state: string; checked: boolean } | null,
+  sized: { state: string; checked: boolean; gps?: boolean } | null,
   photographs: Photographs | null | undefined,
   said?: string | null
 ) {
   if (said) return said;
   if (!sheet) return '';
   const registration = sheet.registration as { photos?: number; registered?: number } | undefined;
-  const size = sizeWords(sized?.state ?? sheet.scale?.state, sized?.checked);
+  const size = sizeWords(sized?.state ?? sheet.scale?.state, sized?.checked, fromGps(sized, sheet));
   return [placedWords(photographs, registration), size].filter(Boolean).join(' · ');
 }
 

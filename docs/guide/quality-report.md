@@ -36,8 +36,41 @@ Photographs alone do not give a size. The report states which of these applies:
 | --- | --- |
 | Size unknown | Nothing. Lengths in the model are not metres |
 | Size from the phone's positions | The phone's own position estimates; not checked against a reference |
+| Size from the photographs' GPS | [The positions in the photographs' files](#size-from-a-drones-gps); not checked against a reference |
 | Sized from markers | Printed markers found in the photographs |
 | From your distance | A distance you typed between two points |
+
+### Size from a drone's GPS
+
+Most drones write into each photograph where it was taken. A full pass uses those positions to
+give the model its true size, to set which way is up, and to note where on the map it is. You do
+nothing extra. The live preview does not use them: the size appears after a full pass.
+
+The report then reads **Size from the photographs' GPS**, with a figure such as "good to about
+0.8%". It also says if some photographs were left out because their position did not fit.
+Ordinary GPS is only good to metres, so the figure depends on how far apart you flew. On a flight
+of a few hundred metres, expect about 1% or better. A smaller flight is less exact. Trust the
+figure in your report over this rule of thumb. To check it, measure something of known length or
+use [printed markers](#set-the-size-with-printed-markers). With markers, they give the size, GPS
+gives up and the map position, and the report says how far the two sizes differ.
+
+GPS does not give a size when:
+
+- fewer than 10 placed photographs have a position with a height;
+- the photographs were all taken close together, such as from one spot;
+- the positions do not fit where the photographs show they were taken;
+- the files hold no GPS, or the photographs are frames from a video;
+- the project also has photographs taken with the Recce iPhone app, which carry its own
+  positions.
+
+If you flew a nearly straight line, you get the size but not up, north or the map position.
+
+The map position stays on your computer. Share links, a paired phone and a connected agent do not
+get it, and the server is sent only where the photographs were taken relative to one another, in metres. If you export the whole
+project, it goes with it, as it is also inside your original files.
+
+Update your Recce server and your [render nodes](render-nodes.md) first. With an older server,
+the report says it could not use the positions.
 
 ### Set the size with printed markers
 
@@ -70,5 +103,5 @@ Each stamp is a fixed rule over the datasheet, shown with what it needs. It read
 | Placing a robot in it | At least 90% of the photographs joined, in one piece, with a real size |
 | Printing in 3D | A closed mesh. Recce does not check this yet, so a mesh reads **Not known** |
 
-A size from the phone's positions alone, or from one typed distance that nothing checks, reads
+A size from the phone's positions or the photographs' GPS alone, or from one typed distance that nothing checks, reads
 **Not known** for measuring.

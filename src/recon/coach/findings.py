@@ -1552,12 +1552,20 @@ def size(f: Facts) -> list[dict]:
             )
         ]
     if state == "metric-from-priors":
+        title = "The size comes from the phone's own tracking and nothing has checked it."
+        because = "Tracking can drift, and no known distance is in the model to show by how much."
+        if said.get("gps"):
+            title = "The size comes from the GPS in the files and nothing has checked it."
+            because = (
+                "GPS is good to metres, and no known distance is in the model to show how far off"
+                " the size is."
+            )
         return [
             finding(
                 "size-not-checked",
                 "limit",
-                "The size comes from the phone's own tracking and nothing has checked it.",
-                "Tracking can drift, and no known distance is in the model to show by how much.",
+                title,
+                because,
                 facts_of,
                 ["set-distance"],
                 check=check,

@@ -38,11 +38,11 @@ import httpx
 import pi_heif
 from PIL import Image, ImageOps
 
-from recon import develop, limits, pointcloud
+from recon import develop, gps, limits, pointcloud
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
-from recon.service import pass_cameras, phone_copies, renditions
+from recon.service import importing, pass_cameras, phone_copies, renditions
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.servers_api import SHORT
@@ -67,6 +67,10 @@ RECIPE = "e2e-1"
 # (231,877 against 174,486 triangles within 2.2 m), with flying pixels and depth beyond 3 m dropped
 # (overnight plan, phase 1).
 FUSION_PARAMS = {"min_confidence": 1}
+NO_POSITIONS = (
+    "The photographs' files hold GPS positions, and this server cannot use them, so they gave no"
+    " size: update the server and its render nodes."
+)
 # The largest share of a project's photographs a pass leaves out and still runs; one photograph
 # is always allowed, or a single bad file would stop every small set.
 OMITTED_SHARE = 0.02
@@ -492,6 +496,43 @@ def job_inputs(
     return inputs | {"items": sent.items, "omitted": sent.omitted}
 
 
+def gps_positions(project: Project) -> tuple[dict, dict] | None:
+    """The `positions` document of a capture of photographs alone, and the origin its metres are
+    from, which stays here. None where the photographs have depth or poses (the phone's tracking
+    places those) or no position with an altitude. A photograph imported before positions were
+    kept is read from its own file."""
+    photos = [p for p in project.photos() if p["flag"] != library.REJECTED]
+    if any(p["depth_file"] or p["record"].get("pose") for p in photos):
+        return None
+    fixes = {}
+    for p in photos:
+        fix = p["record"].get("gps")
+        if fix is None and (original := project.stored(p["run"], p["record"]["file"])):
+            fix = importing.gps_entry(original).get("gps")
+        if fix:
+            fixes[p["run"], p["id"]] = fix
+    if not (found := gps.offsets(fixes)):
+        return None
+    said, origin = found
+    listed = [{"run_id": run, "photo_id": pid, **at} for (run, pid), at in said.items()]
+    return {"photos": listed}, origin
+
+
+def _send_positions(
+    project: Project | None, client: httpx.Client, inputs: dict, job_id: str | None
+) -> None:
+    if project is None or inputs["depth"] or not (found := gps_positions(project)):
+        return
+    document, origin = found
+    if takes(client, "positions"):
+        inputs["positions"] = put_blob(client, _json_bytes(document))
+        said = {"origin": origin}
+    else:
+        said = {"unsupported": True}
+    if job_id is not None:
+        extras_mod.remember(project, job_id, gps=said)
+
+
 def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
     # What the person rejected was not meant to go in: it is no failure of the pass.
     listed = inputs.get("omitted") or []
@@ -597,6 +638,7 @@ def run_full_pass(
     kept = {} if job_id is None else {"job_id": job_id}
     inputs = job_inputs(project, client, snapshot, publish, **kept)
     _check_omitted(inputs, on_omitted)
+    _send_positions(project, client, inputs, job_id)
     wanted = job_products(products, bool(inputs["depth"]))
     if leave_out and (view := nodes_view(client)) is not None:
         size = pass_size(project, chosen.get("long_side"))
@@ -922,7 +964,28 @@ def _describe(
     if skipped := asked.get("skipped"):
         datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
         changed = True
+    if _place_on_map(datasheet, asked.get("gps") or {}):
+        changed = True
     return changed
+
+
+def _place_on_map(datasheet: dict, said: dict) -> bool:
+    """Where the model's zero is, written by the Studio: the node knows only metres."""
+    if said.get("unsupported"):
+        datasheet["limits"] = [*(datasheet.get("limits") or []), NO_POSITIONS]
+        return True
+    sfm = datasheet.get("sfm")
+    found = sfm.get("gps") if isinstance(sfm, dict) else None
+    offset = found.get("offset_m") if isinstance(found, dict) else None
+    if not said.get("origin") or not isinstance(offset, list) or len(offset) != 3:
+        return False
+    if not all(type(v) in (int, float) and abs(v) < 1e6 for v in offset):
+        return False
+    frame = datasheet.get("frame")
+    datasheet["frame"] = (frame if isinstance(frame, dict) else {}) | {
+        "georeference": gps.georeference(said["origin"], offset)
+    }
+    return True
 
 
 def said_for_a_person(error: object) -> str | None:

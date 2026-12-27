@@ -171,7 +171,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale) |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
@@ -503,7 +503,7 @@ an agent is answered, as for a phone. At most 32 logins; removing one ends it at
 | `DELETE /agent-logins/{id}` | | `{"removed": id}`; `404` for an unknown one |
 | `GET /agent-view/projects?cursor=&limit=` | | `{"projects", "total", "cursor", "next_cursor"}`; pages of 50, at most 100 |
 | `GET /agent-view/projects/{id}` | | `{"about", "project", "runs" (the last 20), "runs_total", "latest_full_pass", "latest_preview", "running_job", "jobs" (the last 10), "jobs_total"}`; not the log |
-| `GET /agent-view/projects/{id}/quality` | | `{"about", "report", "scale_statement", "statements", "statements_total"}`: the datasheet without its provenance (server and nodes), inputs, per-photograph records and georeference |
+| `GET /agent-view/projects/{id}/quality` | | `{"about", "report", "scale_statement", "statements", "statements_total"}`: the datasheet without its provenance (server and nodes), inputs, per-photograph records, `frame.georeference` and every `gps` block (`scale.gps` and `sfm.gps` included) |
 | `GET /agent-view/projects/{id}/gaps?kind=&cursor=&limit=` | | `{"about", "frame", "viewpoints_are", "gaps", "total", "cursor", "next_cursor"}`, the preview's list; pages of 20, at most 50; a gap's photographs are cut to 20 |
 | `GET /agent-view/projects/{id}/advice` | | `{"about", "advice"}` |
 | `GET /agent-view/projects/{id}/photos?status=&run=&cursor=&limit=` | | `{"about", "placement_known", "not_placed", "photographs", "total", "cursor", "next_cursor"}`; `status` is `unplaced`, `held` or `attention`; pages of 50, at most 100 |
@@ -893,7 +893,19 @@ intrinsics and poses are COLMAP's to find). `sfm_stats` gives `without_poses`, h
 one, and `without_poses_placed`, how many of those are in the model; the datasheet's `limits` say
 both. With depth and fewer than 3 posed photographs the stage fails and says so: no second frame is
 made. Without depth the dense mesh is the mesh, and the photographs are solved at the poses when at
-least half carry one, else on their own, with a scale of their own.
+least half carry one, else on their own, with a scale of their own unless printed markers or the GPS in
+their files give one.
+
+**GPS in the photographs' files** ([ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md)).
+The Studio reads a position at intake into the photograph's record (`gps`: `latitude`,
+`longitude`, `source` `device`, and `altitude_m`, `dop`, `h_error_m` where the file has them). A
+phone's upload does not; a full pass reads the stored file of a photograph whose record has none.
+Where no photograph the person kept has depth or a pose, a full pass sends the `positions`
+document, `{"photos": [{"run_id", "photo_id", "east", "north", "up", "h_error_m"?, "dop"?}]}`:
+metres from the mean of the positions that have an altitude. The origin stays in the Studio's job
+record. `sfm/colmap` fits the camera centres onto the metres and applies the similarity to the
+model (`recon.gps`). To a server without the `positions` feature nothing is sent, and the Studio
+adds that to the datasheet's `limits`.
 
 **What the datasheet states.** Every product entry carries `scale`, `unit` (`m` or `model units`)
 and `frame` (`the device's` or `the model's own`), from the frame that product was built in: the
@@ -1047,9 +1059,11 @@ two null while the size is unknown.
 
 The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
 model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",
-"trust", "model_state", "checked", "statement", "current", "earlier"}`. A model already in metres
+"trust", "model_state", "gps", "checked", "statement", "current", "earlier"}`. A model already in metres
 keeps its own scale and the distances check it, unless the person trusts them; a model without a
-size takes theirs, with the state `from-reference`.
+size takes theirs, with the state `from-reference`. A model sized by the files' GPS is one already
+in metres: `factor` 1, state `metric-from-priors`, `gps` true, and `uncertainty` the datasheet's
+`scale.gps.uncertainty_rel`.
 
 Where the Studio serves a datasheet, `scale` is the file's block with `source` (`reference` or
 `model`), `factor`, `uncertainty` and `model` (the file's own block); a distance given replaces the
@@ -1419,14 +1433,14 @@ Studio's `GET /servers` warns. Update in this order: the server, then the nodes 
 line), then the Studios. The database records a schema number (11), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
-`from_scratch`.
+`from_scratch`, `positions`.
 
 | Method and path | Body | Answer |
 |---|---|---|
 | `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task, or when the task was taken away during the upload; `507` on a full disk or at a member's stored limit. From a Studio the upload [grants](#members-and-isolation) the blob to its member. A second upload by a holder replaces a stored copy that no longer hashes to its name; any other upload replaces the copy without reading it |
 | `HEAD /blobs/{sha256}` | | `200` when the caller's member holds a grant on the blob or it is an input of a task this token holds, else `404`, so a Studio uploads what it does not hold; a node asking for what is not an input of its task gets `403` |
 | `GET /blobs/{sha256}` | | raw bytes, by the rule of `HEAD`; the owner's Studio also reads the blobs of a member who [allows it](#members-and-isolation) |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, "from_scratch"?, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "positions"?: "<sha256 of positions JSON>", "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, "from_scratch"?, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
 | `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
 | `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
@@ -1970,10 +1984,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 12 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's |
+| `sfm/colmap` | 13 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 17 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 18 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -1994,6 +2008,16 @@ and the agent (execution).
   one spot; an undetermined or file-given focal length; refraction under water; what straightening a
   wide lens cost; video's rolling shutter and a video that names no camera; that up is estimated
   from how the camera was held; a near-straight phone path; guided matching left out.
+- With usable GPS ([ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md)):
+  `scale.state` `metric-from-priors`, a statement that names the GPS in the photographs' files and
+  its uncertainty, and `scale.gps` (repeated as `sfm.gps`): `usable`, `placed`, `with_gps`,
+  `used`, `left_out`, `extent_m`, `residual_m` (`horizontal` and `vertical`, each `median` and
+  `max`), `uncertainty_rel`, `up_applied`, `statement`, `offset_m` where up is applied, and
+  `over_markers` where printed markers gave the size (the state stays `scaled-by-markers`). The
+  Studio writes `frame.georeference` (`datum` `WGS84`, `axes` `east-north-up`, `origin` with
+  `latitude`, `longitude` and `altitude_m`, `note`) from `offset_m` and the origin it kept. A
+  nearly straight flight has a size and no georeference. Unusable GPS leaves the model as it was:
+  `scale.gps` has `usable` false, and its `statement` is in `limits`.
 - `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
 
 A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
@@ -2150,6 +2174,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine |
 | [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built; its sending of names superseded by ADR-0012 |
 | [ADR-0012](ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md) | A project's name is sent only to a server the Studio owns | Accepted; built |
+| [ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md) | GPS in the photographs' files gives a model its size, up and place | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2299,3 +2324,6 @@ ADR (no RFC) once the first build confirms it:
   holdings list carries each job's photograph count.
 - **2026-12-27.** `recon mcp`, the read tools and agent logins (RFC-0024): the `/agent-logins` and
   `/agent-view` routes, the agent route table, and `mcp` among the package's dependencies.
+- **2026-12-27.** GPS in the photographs' files gives a model of photographs its size, up and
+  place (ADR-0013): the `positions` job document and server feature, `scale.gps` and
+  `frame.georeference` (`sfm/colmap` 13, `datasheet/full` 18).

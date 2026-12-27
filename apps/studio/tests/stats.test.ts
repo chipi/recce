@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flat, fromEngine, median, scaleBar, scaleShort, standFor, stat, when } from '../src/lib/stats.ts';
+import { flat, fromEngine, fromGps, median, scaleBar, scaleShort, standFor, stat, when } from '../src/lib/stats.ts';
 import type { Camera, Gap } from '../src/lib/api.ts';
 
 test('stat gives the nearest-rank median, p95 and maximum', () => {
@@ -31,6 +31,8 @@ test('the scale bar takes the longest round length under the limit', () => {
 
 test('every scale state has a short form, never a fake metre', () => {
   assert.equal(scaleShort('metric-from-priors'), "Size from the phone's positions");
+  assert.equal(scaleShort('metric-from-priors', true), "Size from the photographs' GPS");
+  assert.equal(scaleShort('scaled-by-markers', true), 'Sized from markers');
   assert.equal(scaleShort('scaled-by-markers'), 'Sized from markers');
   assert.equal(scaleShort('from-markers'), 'Sized from markers');
   assert.equal(scaleShort('metric'), 'In metres');
@@ -68,4 +70,13 @@ test('times are told by calendar day, not by 24 hours', () => {
   assert.match(when(new Date(2026, 11, 23, 0, 5).toISOString(), now), /^today/);
   assert.equal(when(new Date(2026, 11, 22, 23, 23).toISOString(), now), 'yesterday');
   assert.equal(when(new Date(2026, 11, 20, 12, 0).toISOString(), now), '3 days ago');
+});
+
+test('a size is GPS only where the scale answer says so, or without one the datasheet', () => {
+  const sheet = { scale: { gps: { usable: true } } };
+  assert.equal(fromGps({ gps: true }), true);
+  assert.equal(fromGps({ gps: false }, sheet), false);
+  assert.equal(fromGps(null, sheet), true);
+  assert.equal(fromGps(null, { scale: { gps: { usable: false } } }), false);
+  assert.equal(fromGps(null, null), false);
 });

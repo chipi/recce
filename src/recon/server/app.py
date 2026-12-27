@@ -306,7 +306,8 @@ _PER_PHOTO = {
     # A second set of copies, developed for colour: texture and splat read them.
     "look_images": "look",
 }
-_DOCUMENTS = ("intrinsics", "poses", "preview")
+# `positions`: metres between the places the photographs were taken, never a place on a map.
+_DOCUMENTS = ("intrinsics", "poses", "preview", "positions")
 # The role of each input, by the start of its name (RFC-0022 section 1).
 _ROLES = {"depth": "depth", "confidence": "confidence", "image": "working", "look": "look"}
 
@@ -782,6 +783,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "housekeeping",
                 "holdings",
                 "from_scratch",
+                "positions",
             ],
             "scheme": scheme,
             "fingerprint": pin,

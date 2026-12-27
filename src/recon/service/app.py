@@ -136,6 +136,7 @@ from recon.service.importing import (
     TooManyFilesError,
     capture_time,
     default_source_roots,
+    gps_entry,
     group_runs,
     iso,
     sniff_format,
@@ -2181,6 +2182,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if sha in refused:
             return "deleted", None, sha
         record: dict = {"source_name": source_name, "taken": iso(capture_time(path)) or ""}
+        record |= gps_entry(path)
         if source is not None:
             record["video"] = {"sha256": source[0], "frame": source[1]}
         k = _intrinsics(path)
@@ -3789,7 +3791,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return runtime(project_of(project_id)).advice(kind)
 
     @protected.get("/projects/{project_id}/datasheet")
-    def datasheet(project_id: str) -> dict:
+    def datasheet(request: Request, project_id: str) -> dict:
         rt = runtime(project_of(project_id))
         sheet = rt.full_datasheet()
         kind = "full" if sheet else "preview"
@@ -3798,7 +3800,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(404, "no datasheet yet")
         scales = measure_api.Scales(rt.project, rt.snapshot)
         rec = scales.current()[kind] or measure.PREVIEW
-        return measure_api.presented(sheet, scales.effective(rec))
+        shown = measure_api.presented(sheet, scales.effective(rec))
+        frame = shown.get("frame")
+        if phone_of(request) is not None and isinstance(frame, dict):
+            # Where the capture was, on a map: not for a paired phone.
+            shown["frame"] = {k: v for k, v in frame.items() if k != "georeference"}
+        return shown
 
     @protected.get("/projects/{project_id}/full-pass/cameras")
     def full_pass_cameras(project_id: str) -> dict:

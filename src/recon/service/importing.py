@@ -6,6 +6,7 @@ import calendar
 import contextlib
 import getpass
 import io
+import math
 import os
 import re
 import sys
@@ -80,12 +81,14 @@ def read_header(path: str) -> dict | None:
             except Exception:  # an unreadable image is reported by the caller
                 return None
     found = {"format": fmt, "size": size, "pixels": pixels, "taken": None, "intrinsics": None}
+    found["gps"] = None
     if pixels is not None and pixels > limits.IMAGE_PIXELS:
         return found
     preview = embedded_preview(source) if raw else None
     found["taken"] = _exif_time(source)
     if found["taken"] is None and preview:
         found["taken"] = _exif_time(io.BytesIO(preview))
+    found["gps"] = _exif_gps(source) or (preview and _exif_gps(io.BytesIO(preview))) or None
     shape = size
     if raw and shape is None:  # LibRaw has no sizes: the picture's own, for its EXIF's sake
         with contextlib.suppress(Exception), Image.open(source) as im:
@@ -158,6 +161,67 @@ def capture_time(path: Path) -> float | None:
         return None
     # The file's time on this machine's clock, read as wall-clock like EXIF.
     return float(calendar.timegm(time.localtime(modified)))
+
+
+def gps_entry(path: Path) -> dict:
+    """The record's `gps`: where the file says it was taken, as a `device` prior (RC-03, "Pose
+    source"); empty for a file that does not say. A position on a map: it stays in the project's
+    own records."""
+    try:
+        said = describe(path)
+    except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
+        return {}
+    return {"gps": said["gps"]} if said and said["gps"] else {}
+
+
+def _degrees(value: object, ref: object, negative: str, most: float) -> float | None:
+    try:
+        d, m, s = (float(v) for v in value)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    found = d + m / 60 + s / 3600
+    ref = ref.strip("\x00 ").upper() if isinstance(ref, str) else ""
+    if not (0 <= found <= most) or ref not in ("N", "S", "E", "W"):
+        return None
+    return -found if ref == negative else found
+
+
+def _number(value: object) -> float | None:
+    try:
+        found = float(value)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return found if math.isfinite(found) else None
+
+
+def _exif_gps(source: Path | io.BytesIO) -> dict | None:
+    held = source.getvalue() if isinstance(source, io.BytesIO) else source
+    if limits.png_without_exif(held):
+        return None
+    try:
+        limits.check_pixels(held)
+        with Image.open(source) as im:
+            tags = dict(im.getexif().get_ifd(ExifTags.IFD.GPSInfo))
+    except Exception:  # any decoder error means there is no EXIF to read
+        return None
+    tag = ExifTags.GPS
+    if tags.get(tag.GPSStatus) == "V":  # the receiver's own word that this is no fix
+        return None
+    lat = _degrees(tags.get(tag.GPSLatitude), tags.get(tag.GPSLatitudeRef), "S", 90.0)
+    lon = _degrees(tags.get(tag.GPSLongitude), tags.get(tag.GPSLongitudeRef), "W", 180.0)
+    # 0, 0 is what a camera without a fix writes.
+    if lat is None or lon is None or (lat == 0 and lon == 0):
+        return None
+    out = {"latitude": lat, "longitude": lon, "source": "device"}
+    altitude = _number(tags.get(tag.GPSAltitude))
+    if altitude is not None and -1000 < altitude < 100_000:
+        below = tags.get(tag.GPSAltitudeRef) in (1, b"\x01")
+        out["altitude_m"] = -altitude if below else altitude
+    for key, name in ((tag.GPSDOP, "dop"), (tag.GPSHPositioningError, "h_error_m")):
+        said = _number(tags.get(key))
+        if said is not None and 0 <= said < 10_000:
+            out[name] = said
+    return out
 
 
 def _exif_time(source: Path | io.BytesIO) -> float | None:

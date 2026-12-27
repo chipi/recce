@@ -8,7 +8,6 @@ A camera is `position` and a 3x3 camera-to-world `rotation`, OpenCV camera axes
 
 from __future__ import annotations
 
-import itertools
 import json
 import math
 
@@ -16,11 +15,12 @@ import numpy as np
 
 from recon import limits
 from recon.safe import safe_name
+from recon.similarity import errors as _errors
+from recon.similarity import robust_similarity
+from recon.similarity import spread as _spread
 from recon.stages import CAMERA_MODELS
 from recon.stages.sfm_colmap import MAX_CAMERA_POINTS
 
-# Triples tried for the transform; every one of a set this small, a sample of a larger one.
-MAX_TRIPLES = 500
 # A fit whose error is this share of the cameras' spread says the two sets are not one scene.
 MAX_RMS_SHARE = 0.2
 
@@ -73,56 +73,16 @@ def parse(data: bytes) -> dict:
     }
 
 
-def _umeyama(source: np.ndarray, target: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
-    """`s, R, t` with `target = s R source + t`, least squares."""
-    mu_s, mu_t = source.mean(axis=0), target.mean(axis=0)
-    a, b = source - mu_s, target - mu_t
-    u, d, vt = np.linalg.svd(b.T @ a / len(source))
-    sign = np.diag([1.0, 1.0, np.sign(np.linalg.det(u @ vt))])
-    rotation = u @ sign @ vt
-    scale = float(np.trace(np.diag(d) @ sign) / np.mean(np.sum(a**2, axis=1)))
-    return scale, rotation, mu_t - scale * rotation @ mu_s
-
-
-def _spans_a_plane(points: np.ndarray) -> bool:
-    s = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
-    return bool(s[0] > 0 and s[1] > 1e-3 * s[0])
-
-
-def _errors(fit: tuple, source: np.ndarray, target: np.ndarray) -> np.ndarray:
-    scale, rotation, shift = fit
-    return np.linalg.norm(scale * source @ rotation.T + shift - target, axis=1)
-
-
 def similarity(source: np.ndarray, target: np.ndarray) -> dict | None:
-    """The similarity from `source` points onto the matching `target` ones, by least median of
-    squares over triples and a refit on the inliers, so that misplaced cameras do not bend it.
-    None when fewer than three span a plane, or the two do not fit one another."""
-    n = len(source)
-    if n < 3 or not (_spans_a_plane(source) and _spans_a_plane(target)):
+    """The similarity from `source` points onto the matching `target` ones. None when fewer than
+    three span a plane, or the two do not fit one another."""
+    found = robust_similarity(source, target)
+    if found is None:
         return None
-    if math.comb(n, 3) <= MAX_TRIPLES:
-        triples = list(itertools.combinations(range(n), 3))
-    else:
-        rng = np.random.default_rng(0)
-        triples = [rng.choice(n, 3, replace=False) for _ in range(MAX_TRIPLES)]
-    fits = [
-        _umeyama(source[list(t)], target[list(t)])
-        for t in triples
-        if _spans_a_plane(source[list(t)])
-    ]
-    if not fits:
-        return None
-    best = min(fits, key=lambda f: float(np.median(_errors(f, source, target))))
-    errors = _errors(best, source, target)
-    spread = float(np.median(np.linalg.norm(target - np.median(target, axis=0), axis=1)))
-    inliers = errors <= max(3 * float(np.median(errors)), 0.01 * spread)
-    if inliers.sum() < 3 or not _spans_a_plane(source[inliers]):
-        return None
-    scale, rotation, shift = _umeyama(source[inliers], target[inliers])
+    (scale, rotation, shift), inliers = found
     residual = _errors((scale, rotation, shift), source[inliers], target[inliers])
     rms = float(np.sqrt(np.mean(residual**2)))
-    if not scale > 0 or rms > MAX_RMS_SHARE * spread:
+    if not scale > 0 or rms > MAX_RMS_SHARE * _spread(target):
         return None
     return {
         "scale": scale,

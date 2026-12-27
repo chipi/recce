@@ -25,10 +25,28 @@ export interface Scale {
   disagreement: number | null;
   trust: 'model' | 'reference' | null;
   model_state: string;
+  /** The model's own metres come from the GPS in the photographs' files, not a phone's tracking. */
+  gps?: boolean;
   checked: boolean;
   statement: string;
   current: { full: string | null; preview: string | null };
   earlier: { distance_m: number; typed: string | null; note: string | null } | null;
+}
+
+const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+/** Whose the model's own scale is, before the word "scale". */
+export function ownScale(scale: { model_state: string; gps?: boolean } | null | undefined): string {
+  if (scale?.model_state === 'metric-from-priors') return scale.gps ? 'GPS' : "Phone's";
+  return scale?.model_state === 'from-markers' ? "Markers'" : "Model's";
+}
+
+/** How sure the size in force is, beside "Size". */
+export function sizeMeta(scale: { state: string; factor: number | null; uncertainty: number | null; gps?: boolean }): string {
+  if (scale.factor === null) return 'unknown';
+  if (scale.uncertainty === null) return '';
+  if (scale.gps && scale.state === 'metric-from-priors') return `good to about ${percent(scale.uncertainty)}`;
+  return `± ${percent(scale.uncertainty)}`;
 }
 
 export interface Measurement {

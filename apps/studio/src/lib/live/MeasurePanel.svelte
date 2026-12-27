@@ -1,6 +1,6 @@
 <script lang="ts">
   // The measurements of the project and where the model's size comes from (beside the layers).
-  import { formatMetres, lengthText, type Measurement } from '../measure.ts';
+  import { formatMetres, lengthText, ownScale, sizeMeta, type Measurement } from '../measure.ts';
   import type { Measurer } from '../measurer.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -12,7 +12,7 @@
 
   let { measurer, onframe }: { measurer: Measurer; onframe: (m: Measurement) => void } = $props();
   const scale = $derived(measurer.store.scale);
-  const own = $derived(scale?.model_state === 'metric-from-priors' ? "Phone's" : scale?.model_state === 'from-markers' ? "Markers'" : "Model's");
+  const own = $derived(ownScale(scale));
   const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
   let doomed = $state('');
 </script>
@@ -55,7 +55,7 @@
 </Panel>
 
 {#if scale}
-  <Panel title="Size" meta={scale.factor === null ? 'unknown' : scale.uncertainty === null ? '' : `± ${percent(scale.uncertainty)}`}>
+  <Panel title="Size" meta={sizeMeta(scale)}>
     <p class="note">{scale.statement}</p>
     {#if scale.trust}
       <div class="trust">

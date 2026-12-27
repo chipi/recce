@@ -317,7 +317,7 @@ AI is optional; when the person connects their own model, the coach appears besi
 
 | Chip | Shows |
 |---|---|
-| Scale | The datasheet's `scale.statement` (RC-03 §5.2), short form, for all four states: "True size (exact)", "Size from the phone's positions, ±2%", "True size from a scale bar, ±0.3%", "Size unknown" *(proposed wording)* |
+| Scale | The datasheet's `scale.statement` (RC-03 §5.2), short form, for all four states: "True size (exact)", "Size from the phone's positions, ±2%" or "Size from the photographs' GPS, ±1%", "True size from a scale bar, ±0.3%", "Size unknown" *(proposed wording)* |
 | Frame | The frame's name and, when placed, its residual |
 | Source | `truth`, `belief`, `device` beside any prior pose |
 | Registration | Registered of offered photographs; reprojection mean |

@@ -3,7 +3,7 @@
 import { api, ApiError, subscribe, type Camera, type Datasheet, type Sequenced } from './api.ts';
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
 import type { Scale } from './measure.ts';
-import { fromEngine, isMetric, median, stat } from './stats.ts';
+import { fromEngine, fromGps, isMetric, median, stat } from './stats.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 import { drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
 import { results, sourceLabel, type Source } from './results.ts';
@@ -49,6 +49,7 @@ export class ProjectStore {
   /** The one answer to the size of the model shown (GET /scale): every surface reads this. */
   scale = $state.raw<Scale | null>(null);
   readonly scaleState = $derived(this.scale?.state ?? this.s.scaleState);
+  readonly gps = $derived(fromGps(this.scale, this.datasheet));
   /** Metres per model unit, null while unknown. */
   readonly factor = $derived(this.scale ? this.scale.factor : isMetric(this.s.scaleState) ? 1 : null);
   readonly metric = $derived(this.factor !== null);

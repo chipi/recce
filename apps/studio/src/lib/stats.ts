@@ -31,9 +31,14 @@ export function isMetric(scaleState: string) {
   return scaleState.startsWith('metric') || ['scaled-by-markers', 'from-markers', 'from-reference'].includes(scaleState);
 }
 
+/** Whether a `metric-from-priors` size is the files' GPS: the scale answer says, else the datasheet. */
+export function fromGps(sized: { gps?: boolean } | null | undefined, sheet?: { scale?: { gps?: { usable?: boolean } } } | null) {
+  return sized ? !!sized.gps : !!sheet?.scale?.gps?.usable;
+}
+
 /** RC-05 section 7.7, the scale chip's short form. */
-export function scaleShort(scaleState: string) {
-  if (scaleState === 'metric-from-priors') return "Size from the phone's positions";
+export function scaleShort(scaleState: string, gps = false) {
+  if (scaleState === 'metric-from-priors') return gps ? "Size from the photographs' GPS" : "Size from the phone's positions";
   if (scaleState === 'scaled-by-markers' || scaleState === 'from-markers') return 'Sized from markers';
   if (scaleState === 'from-reference') return 'From your distance';
   if (scaleState.startsWith('metric')) return 'In metres';

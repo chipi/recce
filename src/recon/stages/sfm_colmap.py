@@ -13,9 +13,9 @@ and retrieval instead. `sfm_stats` says which photographs are not in the model a
 thresholds, and `measures` holds what each photograph given shows (recon.photo_reason). Output
 `sfm_tar`: the undistorted images and the model (`images/`, `images_look/`, `sparse/`,
 `sparse_txt/`, `working.json` with the dense stages' sizes) as one uncompressed tar,
-`sfm_stats` (JSON), and `sfm_cameras` (JSON): the model's cameras by run and photograph and at
-most 20,000 of its points, in the frame the dense products are made in (recon.sfm.model_cameras
-states the axes).
+`sfm_stats` (JSON; given the input `positions`, its `gps` says what they did), and
+`sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
+points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
 """
 
 from __future__ import annotations
@@ -46,6 +46,9 @@ MAX_TAR_MEMBERS = 4 * limits.PHOTOGRAPHS
 
 # The most sparse points the Studio is sent to draw.
 MAX_CAMERA_POINTS = 20_000
+
+# A capture is not wider than this; a number past it is no position.
+MAX_OFFSET_M = 1e6
 
 # OpenMVS's sizes for a capture with depth, whose working size is the preview's.
 _DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}}
@@ -98,6 +101,28 @@ def _in_capture_order(inputs: dict[str, Path], names: list[str]) -> list[str]:
     return [names[i] for i in sfm_pairs.capture_order(times)]
 
 
+def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
+    """The job's `positions` document by the model's file names: each photograph's east, north and
+    up metres from the capture's mean. It comes from outside, so what is no number is passed
+    over."""
+    said = _load(inputs, "positions")
+    listed = said.get("photos") if isinstance(said, dict) else None
+    found = {}
+    for entry in listed if isinstance(listed, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        xyz = [entry.get(k) for k in ("east", "north", "up")]
+        if all(type(v) in (int, float) and abs(v) <= MAX_OFFSET_M for v in xyz):
+            found[f"{entry.get('run_id')}/{entry.get('photo_id')}"] = dict(
+                zip(("east", "north", "up"), xyz, strict=True)
+            )
+    return {
+        f"{i:06d}.jpg": found[uid]
+        for i, name in enumerate(names)
+        if (uid := name.removeprefix("image/")) in found
+    }
+
+
 def _by_photo_id(result: dict, names: list[str]) -> None:
     """The model's file names in `result` as the photographs' `<run>/<id>`, and the plain
     sentence about those that are not in the model."""
@@ -112,6 +137,9 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
     for key in ("relaxed", "one_spot"):
         if key in result:
             result[key] = [photo(n) for n in result[key]]
+    if gps_said := result.get("gps"):
+        if "left_out" in gps_said:
+            gps_said["left_out"] = [photo(n) for n in gps_said["left_out"]]
     if (left := result.get("unregistered")) and result["registered"] < LOW_SHARE * result["photos"]:
         result["warning"] = f"{left} of {result['photos']} photographs were not placed"
 
@@ -228,6 +256,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             match_minutes=match_minutes,
             allowed_gb=_allowed_gb() or None,
             guided=guided,
+            positions=_positions(inputs, names),
             **underwater,
             **fitting,
         )

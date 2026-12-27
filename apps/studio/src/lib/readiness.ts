@@ -3,6 +3,7 @@
 // never passes on what Recce did not measure.
 import type { Datasheet } from './api.ts';
 import type { Scale } from './measure.ts';
+import { fromGps } from './stats.ts';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 
@@ -30,7 +31,7 @@ interface Registration {
   placed_by_images?: number;
 }
 
-export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'checked' | 'statement'> | null = null): Stamp[] {
+export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'checked' | 'statement' | 'gps'> | null = null): Stamp[] {
   const reg = (sheet?.registration ?? {}) as Registration;
   // The Studio's answer counts the distances a person gave; the datasheet does not hold them.
   const scale = sized?.state ?? sheet?.scale?.state ?? 'unknown';
@@ -52,7 +53,8 @@ export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'ch
   } else if (scale === 'from-reference') {
     measure = { ...base, verdict: 'unknown', because: statement ?? 'Sized from a distance nothing checked.' };
   } else if (scale === 'metric-from-priors') {
-    measure = { ...base, verdict: 'unknown', because: "Sizes come from the phone's own positions; nothing checked them against a reference." };
+    const whose = fromGps(sized, sheet) ? "the GPS in the photographs' files" : "the phone's own positions";
+    measure = { ...base, verdict: 'unknown', because: `Sizes come from ${whose}; nothing checked them against a reference.` };
   } else if (scale === 'unknown') {
     measure = { ...base, verdict: 'unknown', because: 'The scale has not been read yet.' };
   } else {

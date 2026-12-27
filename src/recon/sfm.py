@@ -21,7 +21,7 @@ import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
-from recon import markers, sfm_checks, sfm_pairs
+from recon import gps, markers, sfm_checks, sfm_pairs
 from recon.preview import compute
 from recon.stages import camera_meta, memory
 
@@ -649,6 +649,52 @@ def _make_upright(rec: pycolmap.Reconstruction) -> dict:
     return info
 
 
+def _place_by_gps(
+    rec: pycolmap.Reconstruction, positions: dict[str, dict] | None, upright: dict
+) -> tuple[dict | None, dict]:
+    """The model brought to GPS metres and east-north-up where the positions of its photographs,
+    by file name, allow it (recon.gps): size and up together about the model's zero, the size
+    alone for a nearly straight flight. Returns what was found (None when no placed photograph
+    has a position) and what is now known of which way is up."""
+    cameras = [
+        {"photo_id": img.name, "position": img.projection_center()}
+        for img in (rec.image(i) for i in rec.reg_image_ids())
+    ]
+    found = gps.evaluate(cameras, positions) if positions else None
+    if found is None or not found["usable"]:
+        return found, upright
+    found["up_applied"] = found.pop("up") is not None
+    turn = np.eye(3)
+    if found["up_applied"]:
+        turn = np.array(found["rotation"])
+        upright = {"determined": True, "method": "gps positions"}
+    scale = found["metres_per_model_unit"]
+    rec.transform(pycolmap.Sim3d(scale, pycolmap.Rotation3d(turn), np.zeros(3)))
+    return found | {"turn": turn}, upright
+
+
+def _settle_gps(found: dict | None, scale: dict) -> dict:
+    """The stats' `scale` with what GPS did. Printed markers are the more exact: where they sized
+    the model, GPS keeps up and the place, and its size is a check on theirs."""
+    if found is None:
+        return scale
+    markers_factor = (scale.get("markers") or {}).get("metres_per_unit")
+    by_markers = scale["scale"] == "scaled-by-markers"
+    turn = found.pop("turn", None)
+    source, target = (np.array(found.pop(k, [0, 0, 0])) for k in ("source_mean", "target_mean"))
+    found.pop("rotation", None)
+    size = found.pop("metres_per_model_unit", None)
+    if found["usable"]:
+        factor = markers_factor if by_markers else 1.0
+        if found["up_applied"]:
+            found["offset_m"] = (target - factor * size * turn @ source).tolist()
+        if by_markers:
+            found["over_markers"] = 1 / factor - 1
+        else:
+            scale = {**scale, "scale": "metric-from-priors"}
+    return scale | {"gps": found}
+
+
 def _scale_by_markers(out: Path) -> dict | None:
     """Printed markers in the undistorted photographs give the model metres (recon.markers): the
     model in `out` (sparse/0 and undistorted/) is scaled in place. None when no marker is seen;
@@ -1236,6 +1282,7 @@ def build_from_images(
     guided: str | None = None,
     port: str | None = None,
     wide_lens: bool = False,
+    positions: dict[str, dict] | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -1308,6 +1355,7 @@ def build_from_images(
         for p in (rec, *others)
     ]  # fmt: skip
     upright = _make_upright(rec)
+    found_gps, upright = _place_by_gps(rec, positions, upright)
     sparse = out / "sparse" / "0"
     shutil.rmtree(out / "sparse", ignore_errors=True)
     sparse.mkdir(parents=True)
@@ -1333,6 +1381,7 @@ def build_from_images(
     elif by_markers:
         rec = pycolmap.Reconstruction(out / "sparse" / "0")
         scale = {"scale": "scaled-by-markers", "markers": by_markers}
+    scale = _settle_gps(found_gps, scale)
     return {
         **stats(rec),
         "photos": len(images),

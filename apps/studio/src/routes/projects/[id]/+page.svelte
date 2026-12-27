@@ -115,7 +115,7 @@
     frame.chips = [
       {
         label: 'Scale',
-        value: scaleShort(store.scaleState),
+        value: scaleShort(store.scaleState, store.gps),
         text: true,
         tone: store.metric ? undefined : 'warn',
         title: store.scale?.statement ?? store.datasheet?.scale?.statement ?? s.scaleState

@@ -161,3 +161,11 @@ test('the limits of a pass are listed as the datasheet says them', () => {
   assert.equal(limitsWords(1), '1 thing this model does not know');
   assert.equal(limitsWords(3), '3 things this model does not know');
 });
+
+test('a GPS-sized model is said to be sized from GPS on the phone', () => {
+  assert.equal(sizeWords('metric-from-priors', false, true), "size from the photographs' GPS");
+  assert.equal(sizeWords('scaled-by-markers', false, true), 'sized from markers');
+  const sheet = { scale: { state: 'metric-from-priors', gps: { usable: true } } };
+  assert.equal(summaryLine(sheet, null, null), "size from the photographs' GPS");
+  assert.equal(summaryLine(sheet, { state: 'metric-from-priors', checked: false, gps: false }, null), "size from the phone's positions");
+});

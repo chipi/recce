@@ -1103,7 +1103,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         named = {
             k: v
             for k, v in source.items()
-            if k.startswith("image/") or k in ("poses", "intrinsics", "preview")
+            if k.startswith("image/") or k in ("poses", "intrinsics", "preview", "positions")
         }
         return named | spec.get("looks", {})
 

@@ -14,7 +14,9 @@ import {
   reconstructionOf,
   tool,
   type Pick,
-  type Tool
+  type Tool,
+  ownScale,
+  sizeMeta
 } from '../src/lib/measure.ts';
 import { isMetric, scaleShort } from '../src/lib/stats.ts';
 import { stamps } from '../src/lib/readiness.ts';
@@ -141,4 +143,18 @@ test('a distance given is a size, checked only when the Studio says so', () => {
   assert.equal(measure('from-reference', true).verdict, 'pass');
   assert.equal(measure('metric-from-priors', true).verdict, 'pass');
   assert.equal(measure('arbitrary', false).verdict, 'fail');
+});
+
+test("the panel names whose the model's scale is, and says GPS's uncertainty in words", () => {
+  const gps = { state: 'metric-from-priors', model_state: 'metric-from-priors', factor: 1, uncertainty: 0.006, gps: true };
+  assert.equal(ownScale(gps), 'GPS');
+  assert.equal(sizeMeta(gps), 'good to about 0.6%');
+  assert.equal(ownScale({ ...gps, gps: false }), "Phone's");
+  assert.equal(sizeMeta({ ...gps, gps: false }), '± 0.6%');
+  assert.equal(ownScale({ model_state: 'from-markers' }), "Markers'");
+  assert.equal(ownScale({ model_state: 'metric' }), "Model's");
+  // A distance the person trusts is the size in force: its uncertainty is not GPS's.
+  assert.equal(sizeMeta({ ...gps, state: 'from-reference', uncertainty: 0.02 }), '± 2.0%');
+  assert.equal(sizeMeta({ ...gps, factor: null, uncertainty: null }), 'unknown');
+  assert.equal(sizeMeta({ ...gps, uncertainty: null }), '');
 });

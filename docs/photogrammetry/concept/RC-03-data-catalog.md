@@ -75,7 +75,7 @@ gap-list design, agreed with robotics-lab). Nothing leaves Recce without it.
 | `metric` | Lengths are metres in the frame of the given poses, exactly | Priors with `source: truth` (a simulator), or an exact external frame |
 | `metric-from-priors` | Metres from priors that carry an uncertainty | Priors with `source: belief` or `device`: a robot's map (cuVSLAM), ARKit, GPS or RTK |
 | `scaled-by-markers` | Metres from references in the scene | Markers, a scale bar, control points, a typed known dimension (section 2.4) |
-| `arbitrary` | No size is known; the datasheet says "size unknown" | Photographs alone |
+| `arbitrary` | No size is known; the datasheet says "size unknown" | Photographs alone, with no usable GPS in their files and no reference |
 
 A learned first pass never sets scale: its metric scale was up to 41% off in RC-P8 (measured).
 RC-01 v0.13 names a toolbox of references, not only markers, so `scaled-by-markers` now covers all
@@ -108,12 +108,28 @@ app and `scripts/simulate_phone.py --as-arkit` both write `source: "belief"`.
 | Any camera | JPEG, PNG, TIFF (8 or 16 bit) | A lossy source is marked lossy in the catalog |
 | Video (GoPro, phone, drone) | MP4, MOV | Frame selection picks sharp, well-spaced frames (section 2.5) |
 | GoPro telemetry | GPMF in the MP4 | GPS and IMU as `device` priors |
-| Drone | JPEG or DNG with EXIF GPS and XMP gimbal tags (ExifTool's `XMP-drone-dji` group: `GimbalYawDegree`, `RtkFlag`, `AbsoluteAltitude`) | Positions as priors; `RtkFlag` raises their weight |
+| Drone | JPEG or DNG with EXIF GPS and XMP gimbal tags (ExifTool's `XMP-drone-dji` group: `GimbalYawDegree`, `RtkFlag`, `AbsoluteAltitude`) | Positions as priors; `RtkFlag` raises their weight. Built: EXIF GPS only (below); the XMP tags are not read |
 | Every file | EXIF, XMP, maker notes | Camera body, lens, focal length, exposure, time, GPS |
 
 Every file is hashed on arrival and indexed by its hash; a second copy of the same bytes is left
 out as a duplicate. The original is never changed, moved or renamed. RC-04 §8 lists the libraries
 that read each format.
+
+**A GPS position in a file** ([ADR-0013](../../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md))
+is read from EXIF at intake and kept in the photograph's record as `gps`, with `source: "device"`.
+It is not a pose, so it is not a row of the `priors` table (section 3.2): a full pass of a capture
+with no depth and no poses builds the `positions` job document from the records, as metres from
+the capture's mean position, and `sfm/colmap` uses it to give the model its size, up and place.
+The datasheet states `metric-from-priors`, `scale.gps` and, where up is taken,
+`frame.georeference`:
+
+```json
+{ "datum": "WGS84", "axes": "east-north-up",
+  "origin": { "latitude": 0.0, "longitude": 0.0, "altitude_m": 0.0 },
+  "note": "Altitude is as the files give it (above sea level by EXIF's convention, not checked)." }
+```
+
+The origin is where the model's zero lies; the numbers above are placeholders.
 
 ### 2.2 The capture set
 
@@ -255,7 +271,8 @@ task's scratch is deleted when it ends. Where the cache lives is RC-04 §2.5.
 
 *(proposed)*. `purpose` is one of the gap list's four purposes: `measurement`, `web_viewing`,
 `robot_localisation`, `game_asset`. `stays_home` keeps the project's working set off rented
-machines; interior and robot projects default to `true` (sketch §4).
+machines; interior and robot projects default to `true` (sketch §4). A georeference found from the
+photographs' GPS belongs to one reconstruction and is in its datasheet (section 2.1), not here.
 
 ### 3.2 The catalog
 
@@ -536,6 +553,12 @@ The numbers the faces draw, the datasheet reports and an agent reads. Each has o
 | A share bundle: products reduced for the web, the camera path, the About card's fields | To the share gateway, when the person publishes (RC-04 §3.2) | Only if the gateway is there | Built from an allow-list; photographs only if added, EXIF stripped; a `stays_home` project asks first |
 | Telemetry | Only to the person's own observability stack | No | Section 5.6 |
 
+A position on a map stays with the Studio. A job carries metres from the capture's mean position
+and no latitude or longitude. `frame.georeference` is not in an agent's answer, a paired phone's
+datasheet or a share; it is in `datasheet.json` and travels with a project export, as the
+originals' EXIF does
+([ADR-0013](../../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md)).
+
 Deleting a project removes its originals, products and records, purges matching cache entries on
 every render agent that holds them, revokes its shares, and produces a receipt that lists them (sketch §8;
 RC-04 §3.2).
@@ -566,8 +589,9 @@ document can say.
    design when the first preview finds them, not added here.
 5. **Photo identity in outgoing documents.** File name plus sha256 (this draft), or an opaque
    `img-` id so no file name ever leaves the project; the second changes the gap-list design.
-6. **Geographic frames.** How a georeferenced project names its frame (an EPSG code and a local
-   origin), with the first drone project.
+6. **Geographic frames:** closed (2026-12-27) by
+   [ADR-0013](../../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md): WGS84,
+   east-north-up axes and the latitude, longitude and altitude of the model's zero.
 7. **The structured model's format** (section 4.2).
 8. **The capture app's still resolution** while ARKit tracks, on the owner's iPhone.
 9. **The pose source of an ARKit pose:** decided, `belief` (owner, 2026-12-23); the capture app

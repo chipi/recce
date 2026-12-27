@@ -8,7 +8,7 @@
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { stamps } from '#lib/readiness.ts';
   import type { Scale } from '#lib/measure.ts';
-  import { flat, isMetric, scaleShort, when } from '#lib/stats.ts';
+  import { flat, fromGps, isMetric, scaleShort, when } from '#lib/stats.ts';
   import { gapLabel, gapVar } from '#lib/model.ts';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -92,7 +92,7 @@
     <div class="cols">
       <article class="doc">
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
-        <h2>{scaleShort(scaleState)}</h2>
+        <h2>{scaleShort(scaleState, fromGps(sized, sheet))}</h2>
         {#if statement}<p class="lead">{statement}</p>{/if}
         <PlacementLine project={info.id} registration={reg} />
 

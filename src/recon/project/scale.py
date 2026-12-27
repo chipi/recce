@@ -119,6 +119,10 @@ _OWN_STATEMENT = {
 }
 
 
+_GPS = "the GPS in the photographs' files"
+_GPS_STATEMENT = "Metres from the GPS in the photographs' files; not checked against a reference."
+
+
 def _percent(fraction: float) -> str:
     return f"{abs(fraction) * 100:.1f}%"
 
@@ -128,12 +132,16 @@ def effective(
     base_relative: float | None,
     references: list[Estimate],
     trust: str = "model",
+    gps: bool = False,
 ) -> dict:
     """The one scale every surface shows: the model's own, or the person's distances.
 
     A model already in metres keeps its own scale, and the references are a check of it, unless
     the person chose to trust them."""
     own = _METRIC.get(base_state)
+    # `metric-from-priors` is the phone's tracking or the files' GPS; the words say which.
+    gps = gps and own == "metric-from-priors"
+    named = _GPS if gps else _OWN.get(own or "", "")
     found = combine(references) if references else None
     n = len(references)
     out: dict = {
@@ -145,8 +153,10 @@ def effective(
         "disagreement": found.factor - 1.0 if own and found else None,
         "trust": trust if own and found else None,
         "model_state": own or "arbitrary",
+        # Whether the model's own metres are the files' GPS, as the datasheet's `scale.gps` says.
+        "gps": gps,
         "checked": own == "from-markers",
-        "statement": _OWN_STATEMENT.get(own or "", "Size unknown."),
+        "statement": _GPS_STATEMENT if gps else _OWN_STATEMENT.get(own or "", "Size unknown."),
     }
     if found is None:
         return out
@@ -166,14 +176,14 @@ def effective(
             "statement": together,
         }
         if own is not None:
-            out["statement"] += f" It differs from {_OWN[own]} by {_percent(found.factor - 1)}."
+            out["statement"] += f" It differs from {named} by {_percent(found.factor - 1)}."
         return out
     difference = found.factor - 1.0
     way = "longer" if difference > 0 else "shorter"
     which = "your distance says" if n == 1 else "your distances say"
     matches = found.agree and abs(difference) <= max(2 * found.relative, _SPREAD_AGREES)
     out["checked"] = out["checked"] or matches
-    says = f"{which} {_percent(difference)} {way} than {_OWN[own]}"
+    says = f"{which} {_percent(difference)} {way} than {named}"
     # With a check to report, the model's own statement must not go on to say there is none.
     out["statement"] = out["statement"].replace("; not checked against a reference", "")
     out["statement"] += (

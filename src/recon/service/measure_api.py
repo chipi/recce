@@ -89,6 +89,9 @@ def _sheet_scale(sheet: dict) -> tuple[str, float | None]:
     found = sheet.get("scale") if isinstance(sheet.get("scale"), dict) else {}
     markers = found.get("markers") if isinstance(found.get("markers"), dict) else {}
     check = markers.get("check")
+    gps = found.get("gps") if isinstance(found.get("gps"), dict) else {}
+    if not markers and found.get("state") == "metric-from-priors":
+        check = gps.get("uncertainty_rel")
     usable = isinstance(check, int | float) and 0 <= check < 1
     return str(found.get("state") or "arbitrary"), float(check) if usable else None
 
@@ -132,6 +135,7 @@ class Scales:
         self._take = snapshot or self._kept
         self._snapshot: dict | None = None
         self._base: dict[str, tuple[str, float | None, str | None]] = {}
+        self._gps: set[str] = set()  # those of `_base` whose own size is the files' GPS
 
     def _preview(self) -> dict:
         if self._snapshot is None:
@@ -181,6 +185,13 @@ class Scales:
             return "arbitrary", None, None
         sheet = _json(folder / "datasheet.json")
         state, relative = _sheet_scale(sheet)
+        said = sheet.get("scale")
+        if (
+            isinstance(said, dict)
+            and isinstance(said.get("gps"), dict)
+            and said["gps"].get("usable")
+        ):
+            self._gps.add(rec)
         frame = sheet.get("frame")
         if not isinstance(sheet.get("scale"), dict):
             snap = _json(folder / "preview.json")
@@ -204,7 +215,8 @@ class Scales:
     def effective(self, rec: str) -> dict:
         state, relative, _ = self.base(rec)
         found = self.estimates(measure.references(self.project, rec))
-        answer = scale.effective(state, relative, found, measure.trust(self.project, rec))
+        trust = measure.trust(self.project, rec)
+        answer = scale.effective(state, relative, found, trust, gps=rec in self._gps)
         return {"reconstruction": rec, **answer}
 
     def answer(self, rec: str | None = None) -> dict:
