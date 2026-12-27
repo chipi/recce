@@ -290,7 +290,8 @@ def test_scattered_losses_do_not_suppress_it(tmp_path):
 
 
 def test_the_suppression_table_names_findings_that_exist():
-    assert set(findings.SUPPRESSED_BY) == {"blank-or-glossy-surfaces"}
+    assert set(findings.SUPPRESSED_BY) == {"blank-or-glossy-surfaces", "grey-dark-parts"}
+    assert set(findings.SUPPRESSED_BY["grey-dark-parts"]) == {"shot-in-dim-light"}
     assert set(findings.SUPPRESSED_BY["blank-or-glossy-surfaces"]) == {
         "too-few-photographs",
         "large-steps",
@@ -471,9 +472,9 @@ def _runs(tmp_path, change, block=16) -> Path:
     return tmp_path / "runs"
 
 
-def _looked(tmp_path, change, block=16) -> dict:
+def _looked(tmp_path, change, block=16, cameras=None) -> dict:
     runs = _runs(tmp_path, change, block)
-    rec = write(tmp_path / "rec-a", change=lambda s: s["sfm"].pop("measures"))
+    rec = write(tmp_path / "rec-a", cameras=cameras, change=lambda s: s["sfm"].pop("measures"))
     return by_id(analyse(rec, runs_dir=runs))
 
 
@@ -499,15 +500,33 @@ def test_two_frames_or_scattered_ones_are_not(tmp_path):
     assert "lens-partly-covered" not in f
 
 
-def test_a_veil_over_a_stretch(tmp_path):
-    def veil(i, picture):
-        return Image.blend(picture, Image.new("RGB", picture.size, (215, 215, 215)), 0.4)
+def _veil(picture: Image.Image) -> Image.Image:
+    return Image.blend(picture, Image.new("RGB", picture.size, (215, 215, 215)), 0.4)
 
-    f = _looked(tmp_path, lambda i, p: veil(i, p) if 10 <= i < 15 else p)
-    said = f["veiled-photographs"]
+
+def test_lifted_dark_parts_are_said_as_measured_and_the_cause_as_a_hypothesis(tmp_path):
+    f = _looked(
+        tmp_path,
+        lambda i, p: _veil(p) if 10 <= i < 15 else p,
+        cameras=ring(arc=20, heights=(1.0, 1.0)),
+    )
+    said = f["grey-dark-parts"]
+    assert said["kind"] == "hypothesis"
+    assert said["title"] == "The dark parts of these photographs are grey."
     assert ids(said["photographs"]) == [name(i) for i in range(10, 15)]
-    assert said["plan"] == ["wipe-lens"] and "cannot tell" in said["because"]
+    causes = {k: v for k, v in values(said).items() if k.startswith("cause:")}
+    assert len(causes) == 5
+    assert causes["cause: dim light and a high ISO"].startswith("cannot be tested")
+    assert causes["cause: a smudged lens"].startswith("not favoured")
+    # The camera hardly turned, so nothing tells the lens from the scene: no "wipe the lens".
+    assert "wipe-lens" not in said["plan"]
     assert "blurred-photographs" not in f and "lens-partly-covered" not in f
+
+
+def test_a_veil_that_stays_while_the_camera_turns_favours_a_smudge(tmp_path):
+    said = _looked(tmp_path, lambda i, p: _veil(p) if 10 <= i < 15 else p)["grey-dark-parts"]
+    assert values(said)["cause: a smudged lens"].startswith("favoured")
+    assert "wipe-lens" in said["plan"]
 
 
 def test_a_smeared_photograph_is_said_to_have_moved(tmp_path):

@@ -14,11 +14,11 @@ import open3d as o3d
 from scipy.spatial import ConvexHull, QhullError
 
 from recon import decode, develop, limits, photo_reason, video
-from recon.coach import lens
+from recon.coach import exposure, lens
 from recon.coach import thresholds as limit
 from recon.project import library
 from recon.ruler import RULER_VERSION, agreement, complete, photo, surface_views, views_fixed
-from recon.ruler.gauges import gauges
+from recon.ruler.gauges import gauges, in_picture
 from recon.ruler.load import Camera, Reconstruction, Runs, cameras_of, load_mesh, read_json
 from recon.ruler.render import Scene
 from recon.ruler.topology import topology
@@ -73,6 +73,16 @@ class Facts:
     # Gap id -> whether the finished mesh has surface there, for those that could be checked.
     filled: dict[str, bool] = field(default_factory=dict)
     inputs: dict = field(default_factory=dict)
+    # How each photograph was taken, and its expected smear where neighbours give a rate.
+    taken: dict[Key, dict] = field(default_factory=dict)
+    distance: dict[Key, float] = field(default_factory=dict)
+    smear: dict[Key, dict] = field(default_factory=dict)
+    # Photographs whose dark end is lifted, and the mesh's own dark end seen from each.
+    lifted: set = field(default_factory=set)
+    # (the photograph's, the mesh's) on the same pixels.
+    rendered_dark: dict[Key, tuple[float, float]] = field(default_factory=dict)
+    # Photograph ids that moved between runs, from a scorecard.
+    moved_between_runs: list[str] = field(default_factory=list)
     not_assessed: list[dict] = field(default_factory=list)
 
     def cannot(self, what: str, why: str) -> None:
@@ -258,6 +268,80 @@ def _lens(facts: Facts, runs: Runs | None) -> None:
     facts.inputs["lens_measures"] = {"measured": len(facts.lens), "of": len(facts.given)}
     if unread:
         facts.cannot(what, f"{unread} photographs could not be read")
+
+
+def _taken(facts: Facts, runs: Runs | None) -> None:
+    if runs is None:
+        facts.cannot("how the photographs were taken", "no --runs-dir: the files are needed")
+        return
+    for key in _windows(facts.given, MAX_MEASURED):
+        record = runs.record(key)
+        facts.taken[key] = exposure.photograph(runs.original(key), record)
+    sources = sorted({f"{k}: {v}" for t in facts.taken.values() for k, v in t["sources"].items()})
+    facts.inputs["exposure"] = {"photographs": len(facts.taken), "sources": sources}
+
+
+def _distances(facts: Facts, scene: Scene | None) -> None:
+    """Each camera's distance to what it looks at: the sparse points in its picture, else the
+    mesh along its central ray, else the preview's median depth."""
+    for camera in facts.cameras:
+        if facts.points is not None:
+            seen = facts.points[in_picture(camera, facts.points)]
+            if len(seen):
+                away = np.linalg.norm(seen - camera.position, axis=1)
+                facts.distance[camera.key] = float(np.median(away))
+                continue
+        if scene is not None:
+            ray = np.array([[*camera.position, *camera.rotation[:, 2]]], np.float32)
+            met = float(scene.scene.cast_rays(o3d.core.Tensor(ray))["t_hit"].numpy()[0])
+            if np.isfinite(met):
+                facts.distance[camera.key] = met
+                continue
+        if facts.depth_m:
+            facts.distance[camera.key] = facts.depth_m
+
+
+def _smear(facts: Facts) -> None:
+    working = block(block(facts.sheet, "provenance"), "working").get("long_side")
+    cameras = {c.key: c for c in facts.cameras}
+    facts.smear = exposure.smear(facts.given, cameras, facts.taken, facts.distance, working)
+    if not facts.smear and facts.taken:
+        timed = sum("taken_s" in t for t in facts.taken.values())
+        why = (
+            "the files state no capture time with a fraction of a second"
+            if not timed
+            else "no two neighbouring photographs with a pose are close enough in time"
+        )
+        facts.cannot("the expected smear of each photograph", f"{why}: only the handheld rule")
+
+
+def _grey_darks(facts: Facts, scene: Scene | None) -> None:
+    """The photographs whose dark end is lifted far over the set's own, and what the mesh's own
+    colours give from the same place."""
+    if not facts.lens:
+        return
+    usual = float(np.median([m["dark_end"] for m in facts.lens.values()]))
+    over = max(limit.VEIL_RATIO * usual, usual + limit.VEIL_LEVELS)
+    facts.lifted = {k for k, m in facts.lens.items() if m["dark_end"] > over}
+    if scene is None or not scene.coloured:
+        return
+    for camera in facts.cameras:
+        if camera.key not in facts.lifted:
+            continue
+        cast = scene.cast(camera.fitted(SUBJECT_LONG_SIDE))
+        on = cast["hit"] & cast["facing"]
+        small = facts.lens[camera.key]["small"]
+        tall, wide = small.shape
+        if on.mean() < 0.3 or (camera.width >= camera.height) != (wide >= tall):
+            continue
+        grey = cv2.cvtColor(scene.colour(cast), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        grey = cv2.resize(grey, (wide, tall), interpolation=cv2.INTER_AREA)
+        shown = cv2.resize(on.astype(np.float32), (wide, tall), interpolation=cv2.INTER_AREA) > 0.9
+        if shown.sum() >= 50:
+            facts.rendered_dark[camera.key] = (
+                float(np.percentile(small[shown], 5)),
+                float(np.percentile(grey[shown], 5)),
+            )
 
 
 def _views(facts: Facts, scene: Scene | None, card: dict | None, mesh: str) -> None:
@@ -461,6 +545,8 @@ def _shape(facts: Facts, rec: Reconstruction, card: dict | None) -> None:
                 _agree(facts, scene, meshes[0].name)
             _far(facts, scene)
         _filled(facts, scene)
+    _distances(facts, scene)
+    _grey_darks(facts, scene)
     _views(facts, scene, card, meshes[0].name if meshes else "")
     facts.covered = {(s["run_id"], s["photo_id"]): s["covered_share"] for s in per}
     if not per:
@@ -532,6 +618,7 @@ def read(
     _placement(facts, rec)
     _measures(facts, runs)
     _lens(facts, runs)
+    _taken(facts, runs)
     card = _scorecard(facts, scorecard, rec) if scorecard else None
     facts.cost = (card or {}).get("cost")
     if card and card.get("repeatability"):
@@ -539,6 +626,15 @@ def read(
     else:
         facts.cannot("repeatability", "needs other runs of the same photographs")
     _shape(facts, rec, card)
+    _smear(facts)
+    pairs = ((card or {}).get("repeatability") or {}).get("pairs") or []
+    facts.moved_between_runs = sorted(
+        {
+            str(c.get("photo_id"))
+            for pair in pairs
+            for c in (pair.get("position") or {}).get("over_10x_median") or []
+        }
+    )
     omitted = block(sheet, "inputs").get("omitted") or []
     facts.inputs["omitted"] = sum(o.get("reason") != library.REJECTED_REASON for o in omitted)
     return facts

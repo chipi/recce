@@ -40,6 +40,16 @@ def _gradient(grey: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return gx, gy, np.hypot(gx, gy)
 
 
+def edge_sharpness(grey: np.ndarray) -> float | None:
+    """The median step per pixel of the strong edges against the grey range around them: how
+    narrow the edges are, whatever the contrast."""
+    grey = grey.astype(np.float32)
+    _, _, mag = _gradient(grey)
+    around = cv2.dilate(grey, np.ones((9, 9))) - cv2.erode(grey, np.ones((9, 9)))
+    strong = (mag > np.percentile(mag, 95)) & (around > 30)
+    return float(np.median(mag[strong] / around[strong])) if strong.sum() > 50 else None
+
+
 def edge_directions(grey: np.ndarray) -> float | None:
     """How sharp the softest of four edge directions is against the sharpest: an edge's sharpness
     is its step per pixel against the grey range around it, which does not depend on contrast."""
@@ -90,7 +100,16 @@ def corner_patch(picture: np.ndarray) -> str | None:
 def measure(path: Path) -> dict:
     picture = _read(path)
     grey = cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY)
+    height, width = grey.shape
+    cells = [
+        float(np.percentile(grey[row * height // 3 : (row + 1) * height // 3,
+                                 col * width // 3 : (col + 1) * width // 3], 5))
+        for row in range(3)
+        for col in range(3)
+    ]  # fmt: skip
     return {
+        "cells": cells,
+        "edge_sharpness": edge_sharpness(grey),
         "dark_end": float(np.percentile(grey, 5)),
         "edge_directions": edge_directions(grey),
         "corner": corner_patch(picture),

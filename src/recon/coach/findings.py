@@ -14,26 +14,29 @@ import itertools
 import math
 
 import numpy as np
+from scipy.stats import spearmanr
 
 from recon import advice, photo_reason
-from recon.coach import lens
+from recon.coach import exposure, lens
 from recon.coach import thresholds as limit
 from recon.coach.facts import Facts, Key, block
 from recon.project import library
 from recon.ruler.gauges import in_picture
 
 MAX_LISTED = 50
-SEVERITIES = ("blocks", "weakens", "limit", "note")
+SEVERITIES = limit.SEVERITIES
 # A hypothesis is not raised beside a measured cause of the same evidence; the words say which.
 # For the two of a lost stretch, only where the lost photographs form one.
 SUPPRESSED_BY = {
+    # Dim light lifts dark areas of itself; only a smudge's own evidence stands beside it.
+    "grey-dark-parts": {"shot-in-dim-light": "dim light"},
     "blank-or-glossy-surfaces": {
         "too-few-photographs": "too few views of the surface",
         "large-steps": "large steps between photographs",
         "cameras-at-one-height": "cameras at one height",
         "photographs-not-placed": "a lost stretch",
         "photographs-not-confirmed": "a lost stretch",
-    }
+    },
 }
 _LOST = ("photographs-not-placed", "photographs-not-confirmed")
 _STRETCH_SAID = "consecutive stretch"
@@ -70,10 +73,13 @@ def finding(
     check: tuple[str, object, str, str],
     guesses: tuple[str, ...] = (),
     kind: str = "measured",
+    share: float,
+    said: dict[str, str] | None = None,
 ) -> dict:
     """`check` is (what, its value now, "fall", "rise" or "become ...", unit): the number that
     should change if the actions work. `guesses` names the guessed thresholds the finding rests
-    on."""
+    on. `share` is the part of the photographs, or of the surface, it concerns, for the plan's
+    order; `said` words an action with this set's numbers."""
     listed = [{"run_id": r, "photo_id": p} for r, p in photographs]
     what, now, should, unit = check
     if isinstance(now, float):
@@ -90,7 +96,8 @@ def finding(
         "because": because,
         "plan": actions,
         "rests_on_guess": sorted(g.lower() for g in guesses),
-    }
+        "share": round(min(max(float(share), 0.0), 1.0), 4),
+    } | ({"said": said} if said else {})
     return found | ({"where": where} if where else {})
 
 
@@ -156,6 +163,7 @@ def missing_photographs(f: Facts) -> list[dict]:
                 ["retake-stretch"] if runs else ["smaller-steps"],
                 keys,
                 check=("photographs not confirmed", n, "fall", "photographs"),
+                share=share,
             )
         ]
     return [
@@ -168,6 +176,7 @@ def missing_photographs(f: Facts) -> list[dict]:
             actions,
             keys,
             check=("photographs not placed", n, "fall", "photographs"),
+            share=share,
             guesses=("NOT_PLACED_BLOCKS",),
         )
     ]
@@ -196,6 +205,7 @@ def left_out(f: Facts) -> list[dict]:
             ["from-scratch"],
             keys,
             check=("photographs left out", len(omitted), "fall", "photographs"),
+            share=len(omitted) / max(f.given_count, 1),
         )
     ]
 
@@ -213,6 +223,7 @@ def pieces(f: Facts) -> list[dict]:
             [evidence("pieces", n, "datasheet.registration.pieces")],
             ["retake-stretch", "thorough-features"],
             check=("pieces", n, "fall", "pieces"),
+            share=1.0,
         )
     ]
 
@@ -231,6 +242,7 @@ def guarded(f: Facts) -> list[dict]:
             [evidence("taken out", n, "datasheet.registration.guarded", "photographs")],
             ["smaller-steps", "add-texture"],
             check=("photographs the agreement check took out", n, "fall", "photographs"),
+            share=n / max(f.given_count, 1),
         )
     ]
 
@@ -267,6 +279,7 @@ def weak_matching(f: Facts) -> list[dict]:
             facts_of,
             ["smaller-steps", "add-texture", "thorough-features", "more-features"],
             check=("mean track length", track, "rise", "photographs"),
+            share=1.0,
             guesses=("TRACK_LENGTH_MIN", "POINTS_PER_PHOTO_MIN", "REPROJECTION_MAX_PX"),
         )
     ]
@@ -276,56 +289,136 @@ _BAD = {
     "blurred": (
         "blurred-photographs",
         "look soft or blurred",
-        ["hold-still", "wipe-lens", "leave-out-bad"],
+        ["move-slower", "leave-out-bad"],
     ),
     "dark": ("dark-photographs", "are mostly black", ["even-light", "leave-out-bad"]),
     "bright": ("blown-photographs", "are mostly blown out", ["even-light", "leave-out-bad"]),
 }
 
 
-def veiled(f: Facts) -> set[Key]:
-    """Photographs whose dark end is lifted far over the set's own."""
-    if not f.lens:
-        return set()
-    usual = float(np.median([m["dark_end"] for m in f.lens.values()]))
-    return {
-        k
-        for k, m in f.lens.items()
-        if m["dark_end"] > max(limit.VEIL_RATIO * usual, usual + limit.VEIL_LEVELS)
-    }
-
-
 def soft_causes(f: Facts, keys: list[Key]) -> list[dict]:
-    """Which of movement, a veil or focus each soft photograph most likely is."""
-    veil = veiled(f)
+    """What each soft photograph most likely is, as far as the figures tell."""
     said: dict[str, list[str]] = collections.defaultdict(list)
     for key in keys:
         ratio = (f.lens.get(key) or {}).get("edge_directions")
+        blurred = f.smear.get(key)
         if ratio is not None and ratio < limit.MOTION_RATIO:
             why = "movement: edges are smeared in one direction"
-        elif key in veil:
-            why = "a veil on the lens: the dark parts are lifted"
+        elif blurred and blurred["working"] > limit.SMEAR_PX:
+            why = "movement: the poses and the shutter time give a smear (an estimate)"
+        elif key in f.lifted:
+            why = "lifted dark parts: dim light, glare, a smudge or a pale scene"
         else:
             why = "cannot tell focus, slight movement or a smudge apart"
         said[why].append(key[1])
     return [
-        evidence(f"most likely {why}", ", ".join(names[:10]), "coach.lens")
+        evidence(f"most likely {why}", ", ".join(names[:10]), "coach.lens and coach.exposure")
         for why, names in said.items()
     ]
 
 
-def veiled_photographs(f: Facts) -> list[dict]:
-    runs = stretches(f, veiled(f))
+def _smudged(f: Facts, runs: list[list[Key]]) -> list[str]:
+    """Stretches in which the same part of the frame is lifted in every photograph while the
+    camera turns to look at something else: what stays with the frame is the lens's."""
+    usual = np.median([m["cells"] for m in f.lens.values()], axis=0)
+    cameras = {c.key: c for c in f.cameras}
+    found = []
+    for s in runs:
+        lifted = np.array([np.array(f.lens[k]["cells"]) - usual > limit.VEIL_LEVELS for k in s])
+        views = [cameras[k].rotation[:, 2] for k in s if k in cameras]
+        if len(views) < 2 or not lifted.all(axis=0).any():
+            continue
+        turned = np.degrees(np.arccos(np.clip(np.min(np.array(views) @ np.array(views).T), -1, 1)))
+        if turned > limit.SMUDGE_TURN_DEG:
+            found.append(f"{s[0][1]} to {s[-1][1]}")
+    return found
+
+
+def _lamp(f: Facts, keys: list[Key]) -> list[str]:
+    cameras = {c.key: c for c in f.cameras}
+    found = []
+    for k in keys:
+        clipped = (f.measures.get(k) or {}).get("clipped_bright") or 0
+        camera = cameras.get(k)
+        if clipped < limit.LAMP_CLIPPED:
+            continue
+        if camera is not None and _upright(f):
+            pitch = np.degrees(np.arcsin(np.clip(camera.rotation[2, 2], -1, 1)))
+            if pitch < limit.LAMP_PITCH_DEG:
+                continue
+        found.append(k[1])
+    return found
+
+
+def _candidate(name: str, favoured: bool | None, why: str, source: str) -> dict:
+    said = "cannot be tested" if favoured is None else "favoured" if favoured else "not favoured"
+    return evidence(f"cause: {name}", f"{said}: {why}", source)
+
+
+def _causes(f: Facts, keys: list[Key], runs: list[list[Key]]) -> tuple[list[dict], bool, bool]:
+    """Each possible cause with what favours it; whether a smudge and a lamp are favoured."""
+    seen = [k for k in keys if k in f.rendered_dark]
+    pale = sum(
+        photograph - mesh <= limit.PALE_WITHIN
+        for photograph, mesh in (f.rendered_dark[k] for k in seen)
+    )
+    testable = len(seen) >= len(keys) / 2
+    light = _set_ev(f)
+    lamp = _lamp(f, keys)
+    # A surface that is itself light would look so from every direction.
+    smudged = [] if testable and pale > len(seen) / 2 else _smudged(f, runs)
+    facts_of = [
+        _candidate(
+            "a pale scene with nothing dark in it",
+            pale > len(seen) / 2 if testable else None,
+            f"on the same pixels the mesh's own colours are as light from {pale} of {len(seen)}"
+            " of these places"
+            if testable
+            else f"the mesh shows enough surface from only {len(seen)} of these places",
+            "coach: mesh colours against the photograph",
+        ),
+        _candidate(
+            "dim light and a high ISO",
+            None if light is None else light < limit.DIM_EV,
+            "no ISO or aperture in the files"
+            if light is None
+            else f"exposure value {light:.1f} at ISO 100",
+            "coach.exposure",
+        ),
+        _candidate(
+            "a lamp or window in or near the frame",
+            bool(lamp),
+            f"{len(lamp)} of them hold a clipped bright part, looking level or up",
+            "datasheet.sfm.measures and camera pitch",
+        ),
+        _candidate(
+            "a smudged lens",
+            bool(smudged),
+            "the same part of the frame stays lifted while the camera turns elsewhere: "
+            + (", ".join(smudged) if smudged else "not seen"),
+            "coach.lens",
+        ),
+        _candidate(
+            "haze in the air or the water between camera and subject",
+            None,
+            "nothing kept here tells it from the others",
+            "not measured",
+        ),
+    ]
+    return facts_of, bool(smudged), bool(lamp)
+
+
+def grey_dark_parts(f: Facts) -> list[dict]:
+    """A measured lift of the dark end; what causes it is a hypothesis."""
+    runs = stretches(f, f.lifted)
     if not runs:
         return []
     keys = [k for s in runs for k in s]
-    share = len(keys) / len(f.lens)
-    both = sum(k in f.missing for k in keys)
     usual = float(np.median([m["dark_end"] for m in f.lens.values()]))
     there = float(np.median([f.lens[k]["dark_end"] for k in keys]))
     facts_of = [
         estimate(
-            "photographs under a veil, in stretches",
+            "photographs with lifted dark parts, in stretches",
             len(keys),
             "guessed limits of a lifted dark end",
             "coach.lens",
@@ -334,19 +427,358 @@ def veiled_photographs(f: Facts) -> list[dict]:
         evidence("darkest twentieth, the whole set (median)", usual, "coach.lens", "grey of 255"),
     ]
     facts_of += [evidence("stretch", f"{s[0][1]} to {s[-1][1]}", "capture order") for s in runs[:5]]
+    causes, smudged, lamp = _causes(f, keys, runs)
+    share = len(keys) / max(f.given_count, 1)
     return [
         finding(
-            "veiled-photographs",
-            "weakens" if both or share >= limit.BAD_PHOTOS_SHARE else "note",
-            "A haze lies over a stretch of photographs: wipe the lens and mind the lamps.",
-            "The darkest parts of these pictures are grey, several in a row. A smudged or fogged"
-            " lens does that, and so does a bright lamp in or near the frame; the figure cannot"
-            " tell which. A veil over only part of the frame is not found.",
-            facts_of,
-            ["wipe-lens"],
+            "grey-dark-parts",
+            "note",
+            "The dark parts of these photographs are grey.",
+            "A hypothesis about the cause: several things lift the dark end of a picture, and"
+            " each is weighed below. A veil over only part of the frame is not found.",
+            facts_of + causes,
+            (["wipe-lens"] if smudged else []) + (["even-light"] if lamp else []),
             keys,
-            check=("photographs under a veil", len(keys), "fall", "photographs"),
-            guesses=("VEIL_RATIO", "VEIL_LEVELS", "BAD_PHOTOS_SHARE"),
+            check=("photographs with lifted dark parts", len(keys), "fall", "photographs"),
+            guesses=(
+                "VEIL_RATIO",
+                "VEIL_LEVELS",
+                "SMUDGE_TURN_DEG",
+                "PALE_WITHIN",
+                "LAMP_CLIPPED",
+                "LAMP_PITCH_DEG",
+            ),
+            kind="hypothesis",
+            share=share,
+        )
+    ]
+
+
+def _set_ev(f: Facts) -> float | None:
+    values = [v for t in f.taken.values() if (v := exposure.ev100(t)) is not None]
+    return float(np.median(values)) if values else None
+
+
+def _of(f: Facts, name: str) -> list[float]:
+    return [t[name] for t in f.taken.values() if t.get(name)]
+
+
+def _shutter(seconds: float) -> str:
+    return f"{seconds:g} s" if seconds >= 1 else f"1/{round(1 / seconds)} s"
+
+
+def _camera_facts(f: Facts) -> list[dict]:
+    out = []
+    if times := _of(f, "seconds"):
+        source = "images.json or EXIF"
+        out.append(evidence("shutter time, median", _shutter(float(np.median(times))), source))
+        out.append(
+            evidence(
+                "shutter time, range", f"{_shutter(min(times))} to {_shutter(max(times))}", source
+            )
+        )
+    if isos := _of(f, "iso"):
+        out.append(evidence("ISO, median", float(np.median(isos)), "EXIF"))
+        out.append(evidence("ISO, range", f"{min(isos):g} to {max(isos):g}", "EXIF"))
+    return out
+
+
+def _handheld(f: Facts) -> tuple[list[Key], int]:
+    """Photographs open longer than 1 / (35 mm focal length), and how many could be judged."""
+    judged = {k: t for k, t in f.taken.items() if t.get("seconds") and t.get("f35")}
+    slow = [k for k, t in judged.items() if t["seconds"] * t["f35"] > limit.HANDHELD_SLACK]
+    return _ordered(f, slow), len(judged)
+
+
+def _rank_correlation(a: list[float], b: list[float]) -> float | None:
+    if len(a) < limit.SMEAR_LEAST or len(set(a)) < 2 or len(set(b)) < 2:
+        return None
+    return round(float(spearmanr(a, b).statistic), 3)
+
+
+def _validation(f: Facts) -> tuple[float | None, list[dict]]:
+    """Does the estimate follow what is measured in the photographs? The rank correlation with
+    softness, and who is in the tenth with the largest smear."""
+    facts_of = []
+    main = None
+    for name, source, of in (
+        ("edge width (soft edges)", "coach.lens.edge_sharpness", "edge_sharpness"),
+        ("sharpness of the whole picture", f.measures_source, "sharpness"),
+        ("one direction of edges softer", "coach.lens.edge_directions", "edge_directions"),
+    ):
+        values = f.measures if of == "sharpness" else f.lens
+        keys = [k for k in f.smear if (values.get(k) or {}).get(of) is not None]
+        rho = _rank_correlation(
+            [f.smear[k]["working"] for k in keys], [-values[k][of] for k in keys]
+        )
+        if rho is None:
+            continue
+        main = rho if of == "edge_sharpness" else main
+        facts_of.append(evidence(f"rank correlation of expected smear with {name}", rho, source))
+    ordered = sorted(f.smear, key=lambda k: (-f.smear[k]["working"], k))
+    top = ordered[: max(1, round(len(ordered) / 10))]
+    median = photo_reason.medians(f.measures.values()) if f.measures else {}
+    soft = [
+        k
+        for k in f.measures
+        if (told := photo_reason.reason(f.measures[k], median, None, None)) and told[0] == "blurred"
+    ]
+    facts_of.append(
+        evidence(
+            "photographs called blurred, among the tenth with the largest smear",
+            f"{sum(k in top for k in soft)} of {len(soft)}",
+            "recon.photo_reason",
+        )
+    )
+    facts_of.append(
+        evidence(
+            f"photographs {'not confirmed' if f.phone else 'not placed'}, among that tenth",
+            f"{sum(k in top for k in f.missing)} of {f.missing_count}"
+            + ("" if f.phone else " (one with no pose has no estimate)"),
+            "datasheet.registration",
+        )
+    )
+    if f.moved_between_runs:
+        facts_of.append(
+            evidence(
+                "photographs that moved between runs, among that tenth",
+                f"{sum(k[1] in f.moved_between_runs for k in top)} of {len(f.moved_between_runs)}",
+                "scorecard.repeatability",
+            )
+        )
+    return main, facts_of
+
+
+def _capture_actions(f: Facts) -> list[str]:
+    if f.phone:
+        return ["move-slower", "more-light"]
+    return ["faster-shutter", "more-light", "move-slower", "wider-lens"]
+
+
+def _said(f: Facts) -> dict[str, str]:
+    """The actions in this set's numbers."""
+    out = {}
+    times, isos = _of(f, "seconds"), _of(f, "iso")
+    if not times:
+        return out
+    seconds = float(np.median(times))
+    if f.smear:
+        focal = float(np.median([m["focal_working_px"] for m in f.smear.values()]))
+        degrees = np.degrees(limit.SMEAR_PX / (focal * seconds))
+        out["move-slower"] = (
+            f"Stop for each photograph; or at {_shutter(seconds)} turn no faster than about"
+            f" {degrees:.0f} degrees per second (estimate, for under {limit.SMEAR_PX:g} px of"
+            " smear)."
+        )
+    if isos and seconds > limit.FAST_SHUTTER_S:
+        needed = float(np.median(isos)) * seconds / limit.FAST_SHUTTER_S
+        out["faster-shutter"] = (
+            "Where the camera allows it, use shutter priority at"
+            f" {_shutter(limit.FAST_SHUTTER_S)} or faster; in this light that needs about ISO"
+            f" {round(needed, -2):.0f} (estimate)."
+        )
+    return out
+
+
+def slow_shutter(f: Facts) -> list[dict]:
+    """The expected smear where poses and times give one; else the handheld rule alone."""
+    slow, judged = _handheld(f)
+    if len(f.smear) < limit.SMEAR_LEAST:
+        if not judged or len(slow) / judged < limit.SMEAR_SHARE:
+            return []
+        return [
+            finding(
+                "slower-than-handheld",
+                "note",
+                "The shutter was slower than the handheld rule for this lens.",
+                "A camera held by hand is rarely still enough for longer than one over its 35 mm"
+                " focal length. A tripod or stabilisation makes the rule too strict, and nothing"
+                " here says whether either was used.",
+                [
+                    evidence(
+                        "photographs over the rule", len(slow), "coach.exposure", f"of {judged}"
+                    ),
+                    *_camera_facts(f),
+                ],
+                _capture_actions(f),
+                slow,
+                check=("photographs over the handheld rule", len(slow), "fall", "photographs"),
+                guesses=("HANDHELD_SLACK", "SMEAR_SHARE", "SMEAR_LEAST"),
+                share=len(slow) / max(f.given_count, 1),
+                said=_said(f),
+            )
+        ]
+    working = {k: m["working"] for k, m in f.smear.items()}
+    over = _ordered(f, [k for k, v in working.items() if v > limit.SMEAR_PX])
+    share = len(over) / len(working)
+    if share < limit.SMEAR_SHARE:
+        return []
+    values = list(working.values())
+    worst = max(working, key=lambda k: (working[k], k))
+    basis = "poses and capture times of the neighbouring photographs and the shutter time"
+    facts_of = [
+        estimate(
+            f"photographs with more than {limit.SMEAR_PX:g} px of expected smear",
+            len(over),
+            f"{basis}; a guessed limit",
+            "coach.exposure",
+            f"of {len(values)} with an estimate",
+        ),
+        estimate(
+            "photographs over 1, 3 and 10 px",
+            ", ".join(str(sum(v > n for v in values)) for n in (1, 3, 10)),
+            basis,
+            "coach.exposure",
+        ),
+        estimate("expected smear at the working size, median", float(np.median(values)), basis,
+                 "coach.exposure", "px"),
+        estimate("expected smear at the working size, worst", working[worst], basis,
+                 "coach.exposure", f"px ({worst[1]})"),
+        estimate("expected smear at full size, median",
+                 float(np.median([m["full"] for m in f.smear.values()])), basis,
+                 "coach.exposure", "px"),
+    ]  # fmt: skip
+    followed = [m["followed"] for m in f.smear.values() if m["followed"] is not None]
+    if followed:
+        facts_of.append(
+            estimate(
+                "median if the turn followed the subject (the two movements partly cancel)",
+                float(np.median(followed)),
+                basis,
+                "coach.exposure",
+                "px",
+            )
+        )
+    turn = float(np.median([m["turn_deg_s"] for m in f.smear.values()]))
+    facts_of.append(estimate("turning rate, median", turn, basis, "coach.exposure", "deg/s"))
+    facts_of += _camera_facts(f)
+    if judged:
+        facts_of.append(
+            evidence(
+                "photographs over the handheld rule", len(slow), "coach.exposure", f"of {judged}"
+            )
+        )
+    rho, checks = _validation(f)
+    facts_of += checks
+    facts_of += [
+        evidence("consecutive stretch over the limit", f"{s[0][1]} to {s[-1][1]}", "capture order")
+        for s in sorted(stretches(f, over), key=lambda s: -len(s))[:5]
+    ]
+    tracks = rho is not None and rho >= limit.TRACKS_SOFTNESS
+    if not block(block(f.sheet, "provenance"), "working").get("long_side"):
+        stated = "the pass states none: the full size is used"
+        facts_of.append(evidence("working size", stated, "datasheet.provenance.working"))
+    because = (
+        "Expected smear is the focal length in pixels times the angle turned, plus the distance"
+        " travelled against the distance to the subject, while the shutter was open. It assumes a"
+        " steady movement between one photograph and the next, so a camera held still for the"
+        " shot smears less, and it adds turning and travel, which partly cancel when circling a"
+        " subject: read it as an upper figure."
+    )
+    if not tracks:
+        because += (
+            " On this set it follows the softness measured in the photographs only weakly, so"
+            " treat it as a lead and not as evidence."
+            if rho is not None
+            else " Nothing measured in the photographs was there to check it against."
+        )
+    return [
+        finding(
+            "shutter-too-slow",
+            "weakens" if tracks else "note",
+            "The shutter was too slow for how the camera was moving.",
+            because,
+            facts_of,
+            _capture_actions(f),
+            over,
+            check=(
+                f"share of photographs with expected smear over {limit.SMEAR_PX:g} px",
+                share,
+                "fall",
+                "",
+            ),
+            guesses=("SMEAR_PX", "SMEAR_SHARE", "RATE_GAP_S", "TRACKS_SOFTNESS"),
+            kind="estimate",
+            share=share,
+            said=_said(f),
+        )
+    ]
+
+
+def dim_light(f: Facts) -> list[dict]:
+    values = {k: v for k, t in f.taken.items() if (v := exposure.ev100(t)) is not None}
+    if not values:
+        if f.taken:
+            f.cannot("how much light there was", "no ISO or aperture in the files")
+        return []
+    median = float(np.median(list(values.values())))
+    if median >= limit.DIM_EV:
+        return []
+    dim = _ordered(f, [k for k, v in values.items() if v < limit.DIM_EV])
+    share = len(dim) / len(values)
+    facts_of = [
+        evidence("exposure value at ISO 100, median", median, "EXIF: aperture, shutter, ISO", "EV"),
+        evidence(
+            "exposure value, range",
+            f"{min(values.values()):.1f} to {max(values.values()):.1f}",
+            "EXIF",
+            "EV",
+        ),
+        *_camera_facts(f),
+    ]
+    return [
+        finding(
+            "shot-in-dim-light",
+            "limit" if share >= limit.DIM_SHARE else "note",
+            "Shot in dim light.",
+            "The camera answers little light with a slow shutter and a high ISO: movement smears,"
+            " and noise smoothing softens detail and lifts dark areas.",
+            facts_of,
+            ["more-light"] if f.phone else ["more-light", "faster-shutter"],
+            dim,
+            check=("median exposure value at ISO 100", median, "rise", "EV"),
+            guesses=("DIM_EV", "DIM_SHARE"),
+            share=share,
+            said=_said(f),
+        )
+    ]
+
+
+def exposure_jumps(f: Facts) -> list[dict]:
+    order = [(k, exposure.ev100(f.taken.get(k) or {})) for k in f.given]
+    pairs = [
+        (a, b, abs(x - y))
+        for (a, x), (b, y) in itertools.pairwise(order)
+        if x is not None and y is not None and a[0] == b[0]
+    ]
+    jumps = [(a, b, d) for a, b, d in pairs if d > limit.EXPOSURE_JUMP_EV]
+    if not jumps:
+        return []
+    keys = _ordered(f, {k for a, b, _ in jumps for k in (a, b)})
+    facts_of = [
+        estimate(
+            "neighbouring pairs whose exposure differs by more than a guessed limit",
+            len(jumps),
+            f"a guessed limit of {limit.EXPOSURE_JUMP_EV:g} stop",
+            "EXIF: aperture, shutter, ISO",
+            f"of {len(pairs)}",
+        ),
+        evidence("largest difference", max(d for *_, d in jumps), "EXIF", "stops"),
+    ]
+    return [
+        finding(
+            "exposure-changes",
+            "note",
+            "Exposure changes between neighbouring photographs.",
+            "The same surface comes out lighter in one than in the next, which can hurt matching"
+            " and shows as patches in the texture. White balance is not compared: the files state"
+            " no value for it.",
+            facts_of,
+            ["lock-exposure"],
+            keys,
+            check=("neighbouring pairs with a jump in exposure", len(jumps), "fall", "pairs"),
+            guesses=("EXPOSURE_JUMP_EV",),
+            share=len(keys) / max(f.given_count, 1),
         )
     ]
 
@@ -397,6 +829,7 @@ def covered_lens(f: Facts) -> list[dict]:
             ["clear-lens", "leave-out-bad"],
             keys,
             check=("photographs with a covered corner", len(keys), "fall", "photographs"),
+            share=len(keys) / max(f.given_count, 1),
             guesses=("PATCH_SHARE", "PATCH_SMOOTH", "PATCH_EDGE", "SCENE_MOVED"),
         )
     ]
@@ -449,7 +882,8 @@ def bad_photographs(f: Facts) -> list[dict]:
                 keys,
                 check=(f"photographs that {words}", len(keys), "fall", "photographs"),
                 guesses=("BAD_PHOTOS_SHARE",)
-                + (("MOTION_RATIO", "VEIL_RATIO") if cause == "blurred" else ()),
+                + (("MOTION_RATIO", "SMEAR_PX") if cause == "blurred" else ()),
+                share=len(keys) / max(f.given_count, 1),
             )
         )
     return out
@@ -521,6 +955,7 @@ def one_height(f: Facts) -> list[dict]:
             [c.key for c in f.cameras],
             check=check,
             guesses=guessed,
+            share=1.0,
         )
     ]
 
@@ -603,6 +1038,7 @@ def viewpoint_jumps(f: Facts) -> list[dict]:
             ["smaller-steps"],
             _ordered(f, {k for pair in jumps for k in pair}),
             check=("large steps between neighbours", len(jumps), "fall", "pairs"),
+            share=len({k for pair in jumps for k in pair}) / max(f.given_count, 1),
             guesses=guessed,
         )
     ]
@@ -635,6 +1071,7 @@ def open_ring(f: Facts) -> list[dict]:
             ],
             ["close-loop"],
             check=("largest arc without a camera", round(gap), "fall", "degrees"),
+            share=gap / 360,
             guesses=("INWARD_SHARE", "INWARD_ANGLE_DEG", "RING_GAP_DEG"),
         )
     ]
@@ -669,6 +1106,7 @@ def forward_walk(f: Facts) -> list[dict]:
             ["step-sideways"],
             [c.key for c in f.cameras],
             check=("cosine of step against view, median", float(np.median(along)), "fall", ""),
+            share=1.0,
             guesses=("FORWARD_COSINE", "FORWARD_TURN_DEG"),
         )
     ]
@@ -692,6 +1130,7 @@ def parallel_views(f: Facts) -> list[dict]:
             ],
             ["tilt-round"],
             check=("focal state", focal["state"], "become determined", ""),
+            share=1.0,
         )
     ]
 
@@ -716,6 +1155,7 @@ def focal_lengths(f: Facts) -> list[dict]:
                     ],
                     ["tilt-round"],
                     check=("solved focal length against the stated, difference", off, "fall", ""),
+                    share=1.0,
                     guesses=("FOCAL_OFF_PRIOR",),
                 )
             )
@@ -738,6 +1178,8 @@ def focal_lengths(f: Facts) -> list[dict]:
                     for c in cameras
                 ],
                 ["smaller-steps"],
+                share=min((c.get("images") or 0 for c in cameras), default=0)
+                / max(f.given_count, 1),
                 check=(
                     "photographs of the least used lens",
                     min((c.get("images") or 0 for c in cameras), default=0),
@@ -828,6 +1270,7 @@ def too_few_photographs(f: Facts) -> list[dict]:
             f.given,
             {"frame": "model", "positions": f.thin_places} if f.thin_places else None,
             check=(f"share of the surface seen by fewer than {limit.FEW_VIEWS}", share, "fall", ""),
+            share=1 - covered,
             guesses=("FEW_VIEWS_SHARE", "COVERED_FAIR"),
         )
     ]
@@ -888,6 +1331,7 @@ def coverage(f: Facts) -> list[dict]:
             actions,
             thin,
             check=("share with surface, median", median, "rise", ""),
+            share=1 - median,
             guesses=guesses,
         )
     ]
@@ -931,6 +1375,7 @@ def blank_surfaces(f: Facts) -> list[dict]:
             ],
             ["add-texture", "even-light"],
             check=("share with surface, median", found[0], "rise", ""),
+            share=1 - found[0],
             guesses=("COVERED_FAIR", "BAD_PHOTOS_SHARE", "FAR_SHARE_MAX"),
             kind="hypothesis",
         )
@@ -1009,6 +1454,7 @@ def surface_disagreement(f: Facts) -> list[dict]:
                 else ("share of sparse points the mesh hides", hidden, "fall", "")
             ),
             guesses=("FAR_SHARE_MAX", "HIDDEN_SHARE_MAX"),
+            share=max(far, hidden or 0),
         )
     ]
 
@@ -1034,6 +1480,7 @@ def size(f: Facts) -> list[dict]:
                 facts_of,
                 ["set-distance", "print-markers"],
                 check=check,
+                share=1.0,
             )
         ]
     if state == "metric-from-priors":
@@ -1046,6 +1493,7 @@ def size(f: Facts) -> list[dict]:
                 facts_of,
                 ["set-distance"],
                 check=check,
+                share=1.0,
             )
         ]
     return []
@@ -1075,6 +1523,7 @@ def cost(f: Facts) -> list[dict]:
             ],
             ["fewer-products"],
             check=("seconds of the longest step", longest["seconds"], "fall", "s"),
+            share=share,
             guesses=("DOMINANT_STEP",),
         )
     ]
@@ -1087,7 +1536,10 @@ RULES = (
     guarded,
     weak_matching,
     covered_lens,
-    veiled_photographs,
+    slow_shutter,
+    dim_light,
+    exposure_jumps,
+    grey_dark_parts,
     bad_photographs,
     too_few_photographs,
     one_height,
@@ -1130,12 +1582,16 @@ def _unsuppressed(f: Facts, found: list[dict]) -> list[dict]:
     kept = []
     for x in found:
         table = SUPPRESSED_BY.get(x["id"], {}) if x["kind"] == "hypothesis" else {}
+        if "wipe-lens" in x["plan"]:  # the smudge has evidence of its own
+            table = {}
         causes = [
             said for cause, said in table.items() if cause in present and _explains(present[cause])
         ]
         if causes:
             f.cannot(
-                "blank or glossy surfaces as a cause of holes",
+                "why the dark parts of some photographs are grey"
+                if x["id"] == "grey-dark-parts"
+                else "blank or glossy surfaces as a cause of holes",
                 f"not separable from {' and '.join(causes)} on this pass",
             )
         else:

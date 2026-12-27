@@ -66,12 +66,40 @@ ACTIONS: dict[str, dict] = {
         "one further round",
         _CAPTURE,
     ),
-    "hold-still": _action(
+    "move-slower": _action(
         "capture",
-        "Hold still for each shot, or use a faster shutter.",
-        "Sharper photographs hold more features to match.",
+        "Stop for each photograph, or move and turn more slowly.",
+        "The scene crosses less of the sensor while the shutter is open.",
+        "a slower walk; the listed photographs again",
+        _CAPTURE,
+    ),
+    "faster-shutter": _action(
+        "capture",
+        "Where the camera allows it, use shutter priority at 1/250 s or faster.",
+        "A shorter exposure smears less; the camera raises the ISO, and with it the noise.",
         "no further photographs beyond the retakes",
         _CAPTURE,
+    ),
+    "more-light": _action(
+        "capture",
+        "Add light or shoot in daylight; for close work, a flash or a lamp on the camera.",
+        "The camera can use a shorter exposure and a lower ISO.",
+        "setting up light, then the retakes",
+        _CAPTURE,
+    ),
+    "wider-lens": _action(
+        "capture",
+        "Use a wider lens, or the wide end of the zoom.",
+        "The same movement crosses fewer pixels; each pixel then covers more of the subject.",
+        "a new capture",
+        _CAPTURE,
+    ),
+    "lock-exposure": _action(
+        "capture",
+        "Lock exposure and white balance for the whole set, where the camera allows it.",
+        "Neighbouring photographs agree in brightness and colour.",
+        "none",
+        None,
     ),
     "clear-lens": _action(
         "capture",

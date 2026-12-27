@@ -97,10 +97,15 @@ def _now(check: dict) -> str:
 
 
 def readable(document: dict) -> str:
-    lines = [f"coach {document['coach_version']}: {document['reconstruction']}", "", "Plan"]
+    lines = [f"coach {document['coach_version']}: {document['reconstruction']}", ""]
+    lines.append(
+        "Plan (most harm first: the worst severity answered, then the share of photographs or"
+        " surface concerned)"
+    )
     for n, action in enumerate(document["plan"][:LEADING], start=1):
         can = "" if action["recce_can"] else " [Recce cannot do this today]"
-        lines.append(f"  {n}. {action['do']}{can}")
+        harm = ", ".join(f"{c} {v:.2f}" for c, v in action["harm"].items())
+        lines.append(f"  {n}. {action['do']}{can} [{harm}]")
         lines.append(f"     check: {_now(action['answers'][0]['check'])}")
     if not document["plan"]:
         lines.append(
@@ -128,7 +133,7 @@ def readable(document: dict) -> str:
             total = len(x["photographs"]) + x["more"]
             more = f" and {total - 8} more" if total > 8 else ""
             lines.append(f"  photographs: {named}{more}")
-        lines.append(f"  plan: {', '.join(x['plan'])}")
+        lines.append(f"  plan: {', '.join(x['plan']) or 'nothing to do on this evidence'}")
     lines.append("\nNot assessed:")
     lines += [f"  - {n['what']}: {n['why']}" for n in document["not_assessed"]]
     return "\n".join(lines)

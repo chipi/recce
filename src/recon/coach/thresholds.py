@@ -89,7 +89,43 @@ SUBJECT_HITS_KEPT = 80
 # The matching strategies under which the order of the photographs matters (recon.sfm_pairs).
 ORDERED_MATCHING = ("sequential", "retrieval")
 
+# A first guess: expected smear over this many pixels of the working size blurs what the dense
+# step sees.
+SMEAR_PX = 3.0
+# A first guess: this share of the photographs with an estimate, over it, is a habit of the capture.
+SMEAR_SHARE = 0.1
+# A first guess: photographs no farther apart in time than this give a rate of movement.
+RATE_GAP_S = 3.0
+# A first guess: fewer photographs with an estimate than this say nothing of a set.
+SMEAR_LEAST = 8
+# A first guess: under this rank correlation the estimate does not follow the measured softness.
+TRACKS_SOFTNESS = 0.3
+# A first guess for the handheld rule: longer than this many times 1 / (35 mm focal length).
+HANDHELD_SLACK = 1.05
+# Exposure value at ISO 100: an office is 7 to 9, a home at night 3 to 6, outdoor daylight 12 to
+# 15 (the usual photographic tables). Where dim begins is a first guess.
+DIM_EV = 6.0
+# A first guess: this share of a set in dim light makes it a property of the whole capture.
+DIM_SHARE = 0.8
+# A first guess: a change of exposure between neighbours, in stops, that shows in the texture.
+EXPOSURE_JUMP_EV = 1.0
+# A first guess: the faster shutter the menu names, as the fraction 1/250.
+FAST_SHUTTER_S = 1 / 250
+# First guesses for why the dark parts of a photograph are grey: the mesh's own colours there are
+# within this many grey levels (a pale scene); this much of the picture is clipped bright and the
+# camera looks no further down than this (a lamp).
+PALE_WITHIN = 20.0
+# A first guess: the camera has turned this far within a stretch, so it looks at something else.
+SMUDGE_TURN_DEG = 45.0
+LAMP_CLIPPED = 0.02
+LAMP_PITCH_DEG = -10.0
+# The classes of severity, the worst first. The plan ranks by them before any share.
+SEVERITIES = ("blocks", "weakens", "limit", "note")
+
 _GUESSED = (
+    "SMEAR_PX SMEAR_SHARE RATE_GAP_S SMEAR_LEAST TRACKS_SOFTNESS HANDHELD_SLACK DIM_EV "
+    "DIM_SHARE EXPOSURE_JUMP_EV SMUDGE_TURN_DEG FAST_SHUTTER_S PALE_WITHIN LAMP_CLIPPED "
+    "LAMP_PITCH_DEG "
     "SUBJECT_HITS_KEPT "
     "FEW_VIEWS FEW_VIEWS_SHARE TARGET_VIEWS PATCH_SHARE PATCH_SMOOTH PATCH_EDGE SCENE_MOVED "
     "VEIL_RATIO VEIL_LEVELS MOTION_RATIO GAP_FILLED "
