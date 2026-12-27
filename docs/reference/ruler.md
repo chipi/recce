@@ -14,7 +14,9 @@ code's own constants.
   changes and earlier sets are measured again.
 - **No thresholds before there is data.** The first measurement of a set is its baseline.
 - **Ranges, not single numbers.** A set is run three times. A change counts only when it lies
-  outside the range of the three runs.
+  outside the range of the three runs. Each run is started from scratch
+  (`POST /api/v1/projects/{id}/full-pass` with `{"from_scratch": true}`), so that none takes
+  another's camera positions or meshes.
 - **A figure that cannot be measured says so**, with the reason. No default takes its place.
 - **The eye is kept apart.** Scores a person gives the pictures are recorded beside the measured
   figures, never mixed into them.

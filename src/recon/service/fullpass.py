@@ -522,13 +522,14 @@ def pass_size(project: Project, long_side: object = None) -> tuple[int, int, int
     return extras_mod.set_size(photos, side)
 
 
-def _takes_extras(client: httpx.Client) -> bool:
+def takes(client: httpx.Client, feature: str) -> bool:
+    """Whether the server's health lists `feature`; no when it does not answer."""
     try:
         resp = client.get("health")
         said = resp.json() if resp.status_code == 200 else {}
     except (httpx.HTTPError, ValueError):
         return False
-    return "extras" in (said.get("features") or [])
+    return feature in (said.get("features") or [])
 
 
 def _owns(client: httpx.Client) -> bool:
@@ -563,6 +564,7 @@ def run_full_pass(
     on_omitted: Callable[[str], None] | None = None,
     leave_out: bool = False,
     on_silent: Callable[[str | None], None] | None = None,
+    from_scratch: bool = False,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
@@ -574,6 +576,9 @@ def run_full_pass(
     posted that photographs are left out.
 
     `params` may name a `working_size` (long side in px) and a `camera_model` for COLMAP.
+
+    With `from_scratch` the server takes no result of an earlier job; the caller has seen that it
+    can (`takes`).
 
     With `leave_out`, an extra product no render node offers now is not asked for, and the job
     says so."""
@@ -599,8 +604,9 @@ def run_full_pass(
         if said and job_id is not None:
             extras_mod.remember(project, job_id, skipped=said)
             _record_warnings(project, job_id, said)
-    if (extra := extras_mod.extras(wanted)) and _takes_extras(client):
+    if (extra := extras_mod.extras(wanted)) and takes(client, "extras"):
         params = {**params, "extras": extra}
+    params |= {"from_scratch": True} if from_scratch else {}
     body = {
         "kind": "full_pass",
         "inputs": inputs,

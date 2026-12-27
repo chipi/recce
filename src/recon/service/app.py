@@ -125,6 +125,7 @@ from recon.service.fullpass import (
     pass_size,
     put_blob,
     run_full_pass,
+    takes,
 )
 from recon.service.gate import Gate
 from recon.service.home import CatalogError, Catalogs, is_project, same_folder, studio_home
@@ -666,6 +667,8 @@ class FullPassBody(BaseModel):
     # Catalogue steps (fused, dense, splat) switched on for this one job: what a person adds to a
     # project that has a pass.
     add: list[str] | None = None
+    # Every stage is computed again: nothing is taken from an earlier pass. Not with `add`.
+    from_scratch: bool = False
 
 
 class ImportBody(BaseModel):
@@ -683,6 +686,23 @@ class ShareBody(BaseModel):
     kind: str = "anonymous"
     password: str | None = None
     expires_in_s: int | None = None
+
+
+def _added(body: FullPassBody) -> list[str]:
+    """The steps a request adds to the last pass; 422 for what cannot be added."""
+    add = list(dict.fromkeys(body.add or []))
+    if unknown := [s for s in add if s not in products_mod.ADDABLE]:
+        raise HTTPException(422, f"add: {unknown} is not an optional product step")
+    if add and body.from_scratch:
+        why = "adding a product keeps that pass's cameras, so it cannot be from scratch"
+        raise HTTPException(422, why)
+    return add
+
+
+def _record_from_scratch(project: Project, job_id: str, body: FullPassBody) -> None:
+    if body.from_scratch:
+        products_mod.remember(project, job_id, from_scratch=True)
+        project.log(f"full pass {job_id}: computed from scratch")
 
 
 def _refused(reasons: dict[str, str]) -> dict:
@@ -3877,6 +3897,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         params: dict | None = None,
         leave_out: bool = False,
         snapshot: dict | None = None,
+        from_scratch: bool = False,
     ):
         """Run a full pass, or with `resume` (the server's job id) follow one already started."""
         project, rt, job_id = control.project, control.rt, control.job_id
@@ -3937,6 +3958,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     job_id=job_id,
                     on_omitted=partial(tell_omitted, project, job_id),
                     on_silent=lambda said: publish("running", reached, error=said),
+                    from_scratch=from_scratch,
                 )
             if used := project.job_workflow(job_id).get("develop"):
                 renditions.record_provenance(project, result["reconstruction"], used)
@@ -4042,6 +4064,18 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 502, f"the server {link['label']} does not answer, so nothing was started: {why}"
             )
 
+    def check_computes_from_scratch(body: FullPassBody, link: dict) -> None:
+        if not body.from_scratch:
+            return
+        with client_factory(link["server"], link["token"]) as client:
+            if takes(client, "from_scratch"):
+                return
+        raise HTTPException(
+            409,
+            f"the server {link['label']} is older than this option and would reuse an earlier"
+            " result, so nothing was started: update the server",
+        )
+
     def server_of(ref: dict) -> tuple[dict, str | None]:
         """The server the project's workflow runs on, and what to tell when it is gone."""
         named = workflows.get(ref["id"], ref["version"]).get("server")
@@ -4067,12 +4101,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.layout.require("results", write=True)
         _refuse_forgotten(project)
         ref = dict(project.workflow)
-        add = list(dict.fromkeys(body.add or []))
-        if unknown := [s for s in add if s not in products_mod.ADDABLE]:
-            raise HTTPException(422, f"add: {unknown} is not an optional product step")
+        add = _added(body)
         products, params, _ = _from_workflow(workflows, ref)
         link, gone = server_of(ref)
         check_answers(link)
+        check_computes_from_scratch(body, link)
         adding = _adding(project, ref, add, link) if add else {}
         if add:
             products, params, _ = _from_workflow(workflows, ref, adding["steps"])
@@ -4082,6 +4115,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         job_id = project.create_job(
             "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
+        _record_from_scratch(project, job_id, body)
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
         if notes := [*([gone] if gone else []), *adding.get("dropped", [])]:
@@ -4098,6 +4132,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             params=params,
             leave_out=body.products is None,
             snapshot=adding.get("snapshot"),
+            from_scratch=body.from_scratch,
         )
         # An earlier pass that lapsed is cancelled on its server, not on this request's time.
         moves.beside(follow_late, "late-results")

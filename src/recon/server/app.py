@@ -602,6 +602,12 @@ def _job_settings(params: dict) -> dict:
     if "targets" in params:
         _check_targets(params["targets"])
         found["targets"] = params.pop("targets")
+    if "from_scratch" in params:
+        wanted = params.pop("from_scratch")
+        if not isinstance(wanted, bool):
+            raise ParamError("params.from_scratch must be true or false")
+        if wanted:
+            found["from_scratch"] = True
     if "workflow" in params:
         ref = params.pop("workflow")
         if not (
@@ -775,6 +781,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "scores",
                 "housekeeping",
                 "holdings",
+                "from_scratch",
             ],
             "scheme": scheme,
             "fingerprint": pin,

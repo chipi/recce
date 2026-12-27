@@ -1109,7 +1109,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     def _add_task(self, job_id: str, seq: int, stage: str, inputs: dict, params: dict) -> None:
         """Queue a task, or take its outputs from an earlier task of the same member with the same
-        cache key: a hit on another's would say what they had processed."""
+        cache key: a hit on another's would say what they had processed. A job from scratch
+        takes none; its results are stored under the same keys, so that a later job (a product
+        added to that pass) takes the latest, its own."""
         job = self._db.execute(
             "SELECT member_id, spec FROM jobs WHERE job_id=?", (job_id,)
         ).fetchone()
@@ -1127,7 +1129,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             " AND member_id=? ORDER BY created_at DESC",
             (key, member_id),
         )
-        hit = next((row for row in stored if self._whole(STAGES[stage], row)), None)
+        hit = None
+        if not spec.get("from_scratch"):
+            hit = next((row for row in stored if self._whole(STAGES[stage], row)), None)
         self._db.execute(
             "INSERT INTO tasks (task_id, job_id, seq, stage, inputs, params, state, outputs,"
             " sizes, created_at, cache_key, produced_by, member_id, need_gb, targets, photos,"
@@ -1810,10 +1814,14 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             (sheet["job_id"],),
         ).fetchall()
         stages = [{"stage": r["stage"], "node": json.loads(r["produced_by"])["node"]} for r in rows]
-        return {
+        made = {
             "server": self.identity,
             "stages": [*stages, {"stage": sheet["stage"], "node": node}],
         }
+        # Inside `made_by`: a node of any version copies it, and refuses a parameter it lacks.
+        if self._spec(sheet["job_id"]).get("from_scratch"):
+            made["from_scratch"] = True
+        return made
 
     # what a node token may reach
 
