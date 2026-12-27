@@ -166,9 +166,12 @@ Rules stay where they are. The coach fills the record from their outputs:
 **The first slice matches without place identity.** Photographs alone are the main case, and
 nothing closes a place for them until a full pass produces places. In slice 1 a finding is matched
 by `(rule id, subject)`, where the subject is a set of photographs or the project; its states are
-`new`, `open`, `gone` and `not_checked`, beside the person's `dismissed`, and a dismissal is by
-`(rule, subject)`. `gone` stands where the table below says `closed`, with the same proof; whether a
-finding that comes back is `new` or `returned` in slice 1 is not settled. Matching places by the
+`new`, `open`, `gone`, `returned` and `not_checked`, beside the person's `dismissed`, and a
+dismissal is by `(rule, subject)`. `gone` stands where the table below says `closed`, with the same
+proof. A finding that comes back is `returned`, not `new` (owner, 2026-12-27): its notes, ticks and
+history stay with it, and the record counts how many times it has returned. A finding that keeps
+returning says that what was tried does not answer it, which is the coach's own evidence against
+the action it proposed. Matching places by the
 similarity alignment comes when a full pass produces places. The coach gives some already, without a
 new gap stage (`coach/facts.py`): `thin_places`, up to five centres where most of the surface seen
 by fewer than three cameras lies, and `far_places`, up to five centres where most of the sparse
@@ -206,7 +209,7 @@ a full pass, which has no tracker.
 | `new` | First evaluation that has it | Record |
 | `open` | Still there | Record |
 | `closed` | The rule ran again with its inputs and no longer fires (proof below) | Record |
-| `returned` | Was closed, fires again | Record |
+| `returned` | Was closed, fires again; the record keeps the number of returns | Record |
 | `not_checked` | The newer evaluation could not judge it: no gap list, frames not aligned, inputs missing, the place ranked out of a list whose `left_out` counts that kind | Record |
 | `dismissed` | The person waived it, with a reason | Person |
 
