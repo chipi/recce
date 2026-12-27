@@ -18,6 +18,7 @@ start, change or delete anything.
 | `photo` | One photograph's details: camera, exposure and why it is not placed |
 | `job` | One job's state, why it waits, its warnings and its error |
 | `list_nodes` | Your servers and render nodes, and what is queued |
+| `coach_analysis` | The coach's analysis of the latest full pass: a plan of what to shoot or run differently, each step with the number that should change, and the findings behind it. It is computed on request and may answer "being computed" first |
 
 The gap list is the live preview's, not one computed from a full pass. A gap's viewpoints are
 candidates: Recce does not know where a person or a robot can stand. When the size of a model is

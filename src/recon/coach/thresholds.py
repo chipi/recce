@@ -83,7 +83,14 @@ MOTION_RATIO = 0.6
 # A first guess: this share of the rays at a place of the preview's gap meets the mesh there.
 GAP_FILLED = 0.8
 
+# A first guess, set after seeing the desk set: of the places the central rays meet, this
+# percentage nearest the looked-at spot bounds the subject.
+SUBJECT_HITS_KEPT = 80
+# The matching strategies under which the order of the photographs matters (recon.sfm_pairs).
+ORDERED_MATCHING = ("sequential", "retrieval")
+
 _GUESSED = (
+    "SUBJECT_HITS_KEPT "
     "FEW_VIEWS FEW_VIEWS_SHARE TARGET_VIEWS PATCH_SHARE PATCH_SMOOTH PATCH_EDGE SCENE_MOVED "
     "VEIL_RATIO VEIL_LEVELS MOTION_RATIO GAP_FILLED "
     "TRACK_LENGTH_MIN POINTS_PER_PHOTO_MIN REPROJECTION_MAX_PX BAD_PHOTOS_SHARE "

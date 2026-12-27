@@ -5,25 +5,29 @@ completeness, surface agreement), that definition is used."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 import open3d as o3d
+from scipy.spatial import ConvexHull, QhullError
 
-from recon import develop, limits, photo_reason
+from recon import decode, develop, limits, photo_reason, video
 from recon.coach import lens
 from recon.coach import thresholds as limit
 from recon.project import library
-from recon.ruler import RULER_VERSION, agreement, complete, photo, surface_views
+from recon.ruler import RULER_VERSION, agreement, complete, photo, surface_views, views_fixed
 from recon.ruler.gauges import gauges
 from recon.ruler.load import Camera, Reconstruction, Runs, cameras_of, load_mesh, read_json
 from recon.ruler.render import Scene
+from recon.ruler.topology import topology
 
 # Caps of work for large sets; what was sampled is stated in `inputs`.
 MAX_MEASURED = 600
 MAX_RENDERED = 300
+# The long side the subject's coverage is rendered at.
+SUBJECT_LONG_SIDE = 240
 
 Key = tuple[str, str]
 
@@ -59,6 +63,13 @@ class Facts:
     views: dict | None = None
     views_source: str = ""
     thin_places: list[list[float]] = field(default_factory=list)
+    # Where the mesh is open and in how many pieces (recon.ruler.topology).
+    openness: dict | None = None
+    openness_source: str = ""
+    # The spot the camera axes pass closest to and the share of cameras that look at it.
+    looked: tuple[np.ndarray, float] | None = None
+    # The median covered share inside the looked-at subject; None where it cannot be told apart.
+    subject_covered: float | None = None
     # Gap id -> whether the finished mesh has surface there, for those that could be checked.
     filled: dict[str, bool] = field(default_factory=dict)
     inputs: dict = field(default_factory=dict)
@@ -189,9 +200,10 @@ def _measure_file(path: Path) -> dict:
     if develop.is_raw(path):
         raise photo.PhotoError("a RAW photograph")
     if not limits.is_heif(path):
-        return photo_reason.measure(path)
-    import cv2
-
+        # Opened as the product opens an untrusted JPEG or PNG, reduced as recon.photo_reason does.
+        with decode.open_still(path) as im:
+            im.draft("L", (video.SHARPNESS_SIDE, video.SHARPNESS_SIDE))
+            return photo_reason.measure_grey(np.asarray(im.convert("L")))
     return photo_reason.measure_grey(cv2.cvtColor(photo.read(path, False), cv2.COLOR_RGB2GRAY))
 
 
@@ -272,16 +284,16 @@ def _filled(facts: Facts, scene: Scene) -> None:
     cameras = {c.key: c for c in facts.cameras}
     for gap in gaps.get("gaps") or []:
         region = gap.get("region") or {}
-        said = re.search(r"from where (\S+) was taken", (gap.get("text") or {}).get("where") or "")
-        found = [
-            cameras[run, said[1]]
-            for run in (gap.get("evidence") or {}).get("runs") or []
-            if said and (run, said[1]) in cameras
-        ]
-        if not found or not region.get("centre") or not region.get("radius"):
+        centre = region.get("centre")
+        near = (gap.get("place") or {}).get("from") or {}
+        found = cameras.get((near.get("run_id"), near.get("photo_id")))
+        if found is None and centre:
+            # A list from before `place` was kept: the same rule, the nearest photograph.
+            found = min(facts.cameras, key=lambda c: float(np.linalg.norm(c.position - centre)))
+        if found is None or not centre or not region.get("radius"):
             continue
-        centre, radius = np.array(region["centre"], float), float(region["radius"])
-        ahead = centre - found[0].position
+        centre, radius = np.array(centre, float), float(region["radius"])
+        ahead = centre - found.position
         distance = float(np.linalg.norm(ahead))
         if distance <= radius:
             continue
@@ -293,10 +305,10 @@ def _filled(facts: Facts, scene: Scene) -> None:
         at = np.array(
             [centre + x * side + y * up for x in steps for y in steps if x**2 + y**2 <= radius**2]
         )
-        towards = at - found[0].position
+        towards = at - found.position
         length = np.linalg.norm(towards, axis=1)
         rays = np.concatenate(
-            [np.broadcast_to(found[0].position, at.shape), towards / length[:, None]], axis=1
+            [np.broadcast_to(found.position, at.shape), towards / length[:, None]], axis=1
         ).astype(np.float32)
         met = scene.scene.cast_rays(o3d.core.Tensor(rays))["t_hit"].numpy()
         facts.filled[gap["id"]] = bool((np.abs(met - length) <= radius).mean() >= limit.GAP_FILLED)
@@ -315,6 +327,69 @@ def _scorecard(facts: Facts, path: Path, rec: Reconstruction) -> dict | None:
         return None
     facts.inputs["scorecard"] = {"ruler_version": card["ruler_version"]}
     return card
+
+
+def looked_at(cameras: list[Camera]) -> tuple[np.ndarray, float] | None:
+    """The spot the camera axes pass closest to, and the share of cameras that look at it."""
+    if len(cameras) < 8:
+        return None
+    forward = np.array([c.rotation[:, 2] for c in cameras])
+    at = np.array([c.position for c in cameras])
+    across = np.eye(3) - forward[:, :, None] * forward[:, None, :]
+    system = across.sum(axis=0)
+    if np.linalg.cond(system) > 1e6:
+        return None
+    spot = np.linalg.solve(system, np.einsum("nij,nj->i", across, at))
+    towards = spot - at
+    towards /= np.linalg.norm(towards, axis=1, keepdims=True) + 1e-12
+    cosine = np.cos(np.radians(limit.INWARD_ANGLE_DEG))
+    return spot, float(((towards * forward).sum(axis=1) > cosine).mean())
+
+
+def _hull(scene: Scene, cameras: list[Camera], spot: np.ndarray) -> ConvexHull | None:
+    """The convex hull of where the cameras' central rays meet the mesh, without the farthest:
+    what was circled, as far as it has a surface."""
+    rays = np.array([[*c.position, *c.rotation[:, 2]] for c in cameras], np.float32)
+    met = scene.scene.cast_rays(o3d.core.Tensor(rays))["t_hit"].numpy()
+    hits = np.array([c.position + t * c.rotation[:, 2] for c, t in zip(cameras, met, strict=True)])
+    hits = hits[np.isfinite(met)]
+    if len(hits) < 8:
+        return None
+    away = np.linalg.norm(hits - spot, axis=1)
+    try:
+        return ConvexHull(hits[away <= np.percentile(away, limit.SUBJECT_HITS_KEPT)])
+    except QhullError:
+        return None
+
+
+def subject_covered(scene: Scene, cameras: list[Camera], spot: np.ndarray) -> float | None:
+    """Of each picture's rays that cross the subject's hull, the share that meet a surface facing
+    the camera before they leave it; the median over cameras. A background that rightly misses is
+    not asked about."""
+    chosen = evenly(cameras, MAX_RENDERED)
+    hull = _hull(scene, chosen, spot)
+    if hull is None:
+        return None
+    normal, offset = hull.equations[:, :3], hull.equations[:, 3]
+    margin = 0.01 * float(np.median([np.linalg.norm(c.position - spot) for c in chosen]))
+    shares = []
+    for camera in chosen:
+        small = camera.fitted(SUBJECT_LONG_SIDE)
+        cast = scene.cast(small)
+        directions = small.rays() @ small.rotation.T
+        length = np.linalg.norm(directions, axis=-1).reshape(-1)
+        unit = directions.reshape(-1, 3) / length[:, None]
+        along = unit @ normal.T
+        where = -(normal @ small.position + offset - margin) / np.where(along == 0, 1e-12, along)
+        enter = np.where(along < 0, where, -np.inf).max(axis=1)
+        leave = np.where(along > 0, where, np.inf).min(axis=1)
+        through = (enter < leave) & (leave > 0)
+        if through.sum() < 50:
+            continue
+        met = (cast["hit"] & cast["facing"]).reshape(-1)
+        met &= cast["depth"].reshape(-1) * length <= leave
+        shares.append(float(met[through].mean()))
+    return float(np.median(shares)) if len(shares) >= len(chosen) / 2 else None
 
 
 def _cover(facts: Facts, scene: Scene, mesh: str) -> list[dict]:
@@ -341,6 +416,25 @@ def _far(facts: Facts, scene: Scene) -> None:
         facts.far_places = _places(facts.points[away > agreement.LEVELS[-1] * size], size / 10)
 
 
+def _load(facts: Facts, meshes: list) -> list | None:
+    if not meshes:
+        return None
+    try:
+        return load_mesh(meshes[0].path)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        facts.cannot("the mesh", f"{meshes[0].name} cannot be read ({type(exc).__name__})")
+        return None
+
+
+def _open_and_subject(facts: Facts, scene: Scene, parts: list, mesh: str) -> None:
+    if facts.openness is None:
+        diagonal = views_fixed.frame(facts.sheet, parts, facts.cameras).diagonal
+        facts.openness = topology(parts, diagonal)
+        facts.openness_source = f"ruler.topology on {mesh}"
+    if facts.looked and facts.looked[1] >= limit.INWARD_SHARE:
+        facts.subject_covered = subject_covered(scene, facts.cameras, facts.looked[0])
+
+
 def _shape(facts: Facts, rec: Reconstruction, card: dict | None) -> None:
     """Completeness and surface agreement: the scorecard's, else the ruler's own functions on the
     ruler's main mesh."""
@@ -353,9 +447,14 @@ def _shape(facts: Facts, rec: Reconstruction, card: dict | None) -> None:
     if surface and "not_measured" not in surface:
         facts.surface, facts.surface_source = surface, f"scorecard.surface_agreement.{mesh}"
     meshes = facts.meshes = rec.meshes
-    scene = None
-    if meshes and facts.cameras:
-        scene = Scene(load_mesh(meshes[0].path))
+    said = ((card or {}).get("completeness") or {}).get(mesh, {}).get("mesh")
+    if said:
+        facts.openness, facts.openness_source = said, f"scorecard.completeness.{mesh}.mesh"
+    facts.looked = looked_at(facts.cameras)
+    scene, parts = None, _load(facts, meshes)
+    if parts and facts.cameras:
+        scene = Scene(parts)
+        _open_and_subject(facts, scene, parts, meshes[0].name)
         per = per or _cover(facts, scene, meshes[0].name)
         if facts.points is not None:
             if facts.surface is None:
@@ -386,12 +485,28 @@ def _places(points: np.ndarray, cell: float, most: int = 5) -> list[list[float]]
     return [[round(float(v), 3) for v in points[inverse.ravel() == i].mean(axis=0)] for i in order]
 
 
-def read(reconstruction: Path, runs_dir: Path | None, scorecard: Path | None) -> Facts:
+class ProjectRuns(Runs):
+    """The runs of a project whose photographs may lie apart from their records."""
+
+    def __init__(self, records: Path, originals: Path) -> None:
+        super().__init__(records)
+        self.originals = originals
+
+    def original(self, key: Key) -> Path:
+        return self.originals / key[0] / "images" / key[1]
+
+
+def read(
+    reconstruction: Path,
+    runs_dir: Path | None,
+    scorecard: Path | None,
+    runs: Runs | None = None,
+) -> Facts:
     rec = Reconstruction(reconstruction)
     sheet = rec.sheet
     if runs_dir is not None and not runs_dir.is_dir():
         raise ValueError("--runs-dir is no folder")
-    runs = Runs(runs_dir) if runs_dir else None
+    runs = runs or (Runs(runs_dir) if runs_dir else None)
     mesh = block(sheet, "mesh")
     phone = mesh.get("poses") in ("prior", "preview") or bool(mesh.get("depth_maps"))
     cameras, source = cameras_of(rec, runs)

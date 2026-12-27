@@ -24,13 +24,6 @@ _WORKFLOW = (
 _CAPTURE = "add the photographs to the project and start a full pass (" + _FULL_RUN + ")"
 
 ACTIONS: dict[str, dict] = {
-    "shoot-at-gaps": _action(
-        "capture",
-        "At each listed place, take the photographs its own instruction asks for.",
-        "Gives the parts named by the gap list further views.",
-        "2 to 5 photographs for each place",
-        _CAPTURE,
-    ),
     "retake-stretch": _action(
         "capture",
         "Shoot the listed stretch again, slowly and in smaller steps, with detail in every frame.",
@@ -75,7 +68,7 @@ ACTIONS: dict[str, dict] = {
     ),
     "hold-still": _action(
         "capture",
-        "Hold still for each shot, or use a faster shutter, and wipe the lens first.",
+        "Hold still for each shot, or use a faster shutter.",
         "Sharper photographs hold more features to match.",
         "no further photographs beyond the retakes",
         _CAPTURE,
@@ -93,13 +86,6 @@ ACTIONS: dict[str, dict] = {
         "A smudge or glare lays a veil over the picture, which hides faint detail and dulls the"
         " colour of the texture.",
         "a cloth; the listed photographs again",
-        _CAPTURE,
-    ),
-    "more-photographs": _action(
-        "capture",
-        "Take more photographs of the same place, in smaller steps and at other heights.",
-        "Each spot is in more photographs, from places a little apart.",
-        "the further photographs, then one full pass",
         _CAPTURE,
     ),
     "even-light": _action(

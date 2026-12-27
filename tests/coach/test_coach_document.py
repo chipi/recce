@@ -29,10 +29,9 @@ def test_the_same_input_gives_the_same_bytes_and_the_worst_comes_first(tmp_path)
     first = report.encode(analyse(rec))
     assert first == report.encode(analyse(rec))
     document = json.loads(first)
-    assert document["coach_version"] == "0"
+    assert document["coach_version"] == "0.2"
     assert document["made_at"] == "2026-01-01T00:00:00Z"
-    assert [f["severity"] for f in document["findings"]][:2] == ["blocks", "weakens"]
-    assert document["headline"].startswith(document["findings"][0]["title"])
+    assert [f["severity"] for f in document["findings"]][:2] == ["blocks", "limit"]
     assert str(tmp_path) not in first
 
 
@@ -76,7 +75,7 @@ def test_the_command_writes_the_analysis_and_prints_it(tmp_path, capsys):
     assert json.loads(out.read_text())["reconstruction"] == "rec-a"
     said = capsys.readouterr().out
     assert "[blocks]" in said and "Not assessed:" in said
-    assert said.splitlines()[1].startswith("First: ")
+    assert said.splitlines()[2] == "Plan" and said.index("Plan") < said.index("Why (the findings)")
     inside = ["--reconstruction", str(rec), "--out", str(rec / "x.json")]
     assert cli.main(["coach", "analyse", *inside]) == 2
     assert cli.main(["coach", "analyse", "--reconstruction", str(tmp_path / "none")]) == 2

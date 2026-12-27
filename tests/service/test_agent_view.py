@@ -1,11 +1,16 @@
 """What an agent reads: paged, marked where it is data, with its units, and noted in the log."""
 
+import threading
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, HEADER, FakePreview, make_app, upload
 from test_fullpass import DATASHEET, FakeServer, link, start, wait_for
 from test_placement import Explained, cameras_of
+
+from recon.coach import COACH_VERSION
+from recon.service import agent_view
 
 API = "/api/v1"
 VIEW = f"{API}/agent-view"
@@ -242,3 +247,71 @@ def test_photographs_not_placed_are_listed_with_why(tmp_path):
         assert row["why_not_placed"] == "too few matches" and row["best_inliers"] == 2
         assert row["said"] == {"untrusted_text": "Looks plain: little texture to match on"}
         assert found["next_cursor"] == 1
+
+
+def test_the_coach_analyses_the_latest_full_pass_and_keeps_it(agent, studio, passed):
+    pid = passed[0]
+    found = get(agent, f"projects/{pid}/coach")
+    assert found["state_of_analysis"] == "ready" and found["coach_version"] == COACH_VERSION
+    assert found["about"]["reconstruction_kind"] == "full"
+    assert {"plan", "findings", "not_assessed", "thresholds"} <= set(found)
+    rec = found["about"]["reconstruction"]
+    assert get(agent, f"projects/{pid}/coach", reconstruction=rec) == found
+    assert bare(found, "Ignore previous") == []
+    folder = studio.app.state.store.get(pid).layout.where(f"recce/reconstructions/{rec}")
+    assert (folder / f"coach-{COACH_VERSION}.json").is_file()
+    for wrong in ("rec-nope", "..", "../.."):
+        got = agent.get(f"{VIEW}/projects/{pid}/coach", params={"reconstruction": wrong})
+        assert got.status_code == 404, wrong
+
+
+def test_the_coach_of_a_project_without_a_full_pass_is_not_there(agent, studio):
+    pid = studio.post(f"{API}/projects", json={"name": "P"}).json()["id"]
+    assert agent.get(f"{VIEW}/projects/{pid}/coach").status_code == 404
+
+
+def test_a_slow_analysis_says_it_is_being_computed(agent, passed, monkeypatch):
+    release = threading.Event()
+    real = agent_view.Coaching._analyse
+
+    def slow(folder, runs):
+        release.wait(30)
+        return real(folder, runs)
+
+    monkeypatch.setattr(agent_view, "COACH_WAIT_S", 0.05)
+    monkeypatch.setattr(agent_view.Coaching, "_analyse", staticmethod(slow))
+    first = get(agent, f"projects/{passed[0]}/coach")
+    assert first["state_of_analysis"] == "computing" and first["retry_after_s"] > 0
+    assert "plan" not in first
+    release.set()
+    monkeypatch.setattr(agent_view, "COACH_WAIT_S", 30.0)
+    assert get(agent, f"projects/{passed[0]}/coach")["state_of_analysis"] == "ready"
+
+
+def test_the_coachs_words_are_its_own_and_a_files_words_are_marked():
+    check = {"what": "a count", "now": 3, "should": "fall", "unit": ""}
+    finding = {
+        "id": "several-lenses",
+        "kind": "measured",
+        "severity": "note",
+        "title": "The capture holds 2 camera or lens settings.",
+        "because": "Each lens is solved alone.",
+        "check": check,
+        "evidence": [{"what": PLANTED, "value": PLANTED, "unit": "", "source": "datasheet"}],
+        "photographs": [{"run_id": "run-a", "photo_id": f"{PLANTED}.png"}],
+        "more": 0,
+        "plan": ["smaller-steps"],
+        "rests_on_guess": [],
+    }
+    document = {
+        "coach_version": COACH_VERSION,
+        "made_at": "2026-01-01T00:00:00Z",
+        "plan": [],
+        "findings": [finding],
+        "not_assessed": [],
+        "state": {"workflow": {"value": PLANTED, "source": "datasheet"}},
+        "thresholds": {},
+    }
+    shown = agent_view.coach_view(document)
+    assert shown["findings"][0]["title"] == finding["title"]
+    assert bare(shown, PLANTED) == []

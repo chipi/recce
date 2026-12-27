@@ -11,18 +11,26 @@ Studio's own: ids, states, kinds and times."""
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import re
 import sqlite3
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as StillRunning
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from recon import workflows as wf
-from recon.project import Project, ProjectError, inventory, library, measure
+from recon.coach import COACH_VERSION
+from recon.project import Project, ProjectError, inventory, layout, library, measure
 from recon.project.layout import LocationError
+from recon.project.store import atomic_write
+from recon.safe import UnsafeNameError, resolve_within
 from recon.service import agent_logins, measure_api, servers
 from recon.service.auth import Auth
 from recon.service.gate import AGENT
@@ -41,6 +49,12 @@ MOST_RUNS = 20
 MOST_JOBS = 10
 MOST_LISTED = 100
 MOST_EVIDENCE = 20
+# How long an answer waits for an analysis before it says one is being computed. It takes several
+# seconds for a set of tens of photographs.
+COACH_WAIT_S = 3.0
+COACH_RETRY_S = 10
+# The coach's sentences are longer than a name.
+OWN_CHARS = 1000
 
 _TOKEN = re.compile(r"[A-Za-z0-9_.:+/-]{1,64}")
 # The fields whose strings are the program's own words; one that does not look like a word of it
@@ -81,6 +95,113 @@ def safe(value: object, key: str = "", chars: int = LONG_CHARS) -> object:
     if value is None or isinstance(value, bool | int | float):
         return value
     return marked(value, chars)
+
+
+def _own(text: str | None) -> str | None:
+    """A sentence of the coach's own, from the fixed text of its package and its figures."""
+    if text is None:
+        return None
+    return "".join(c if c.isprintable() else " " for c in text)[:OWN_CHARS]
+
+
+def coach_view(document: dict) -> dict:
+    """The analysis: the coach's own sentences as they are; whatever can hold words of a file, a
+    person or another machine (evidence, photograph ids, the datasheet's values) marked."""
+
+    def check(said: dict) -> dict:
+        return {
+            "what": _own(said["what"]),
+            "now": safe(said["now"]),
+            "should": _own(said["should"]),
+            "unit": _own(said["unit"]),
+        }
+
+    def action(item: dict) -> dict:
+        return {
+            "id": safe(item["id"], "id"),
+            "kind": safe(item["kind"], "kind"),
+            "recce_can": item["recce_can"],
+            "answers": [
+                {"finding": safe(a["finding"], "id"), "check": check(a["check"])}
+                for a in item["answers"]
+            ],
+        } | {k: _own(item[k]) for k in ("do", "why", "cost", "how")}
+
+    def found(x: dict) -> dict:
+        return {
+            "id": safe(x["id"], "id"),
+            "kind": safe(x["kind"], "kind"),
+            "severity": safe(x["severity"], "level"),
+            "title": _own(x["title"]),
+            "because": _own(x["because"]),
+            "check": check(x["check"]),
+            "evidence": safe(x["evidence"]),
+            "photographs": [
+                {"run_id": safe(p["run_id"], "run_id"), "photo_id": marked(p["photo_id"], ID_CHARS)}
+                for p in x["photographs"]
+            ],
+            "more": x["more"],
+            "plan": [safe(a, "id") for a in x["plan"]],
+            "rests_on_guess": [safe(g, "id") for g in x["rests_on_guess"]],
+        } | ({"where": safe(x["where"])} if "where" in x else {})
+
+    return {
+        "coach_version": document["coach_version"],
+        "made_at": safe(document.get("made_at"), "made_at"),
+        "plan": [action(a) for a in document["plan"]],
+        "findings": [found(x) for x in document["findings"]],
+        "not_assessed": [
+            {"what": _own(n["what"]), "why": _own(n["why"])} for n in document["not_assessed"]
+        ],
+        "state": safe(document["state"]),
+        "thresholds": safe(document["thresholds"]),
+    }
+
+
+class Coaching:
+    """Analyses being computed: one at a time, off the request. The thread only reads; the cache
+    file is written by the request that collects the result, which a move waits for."""
+
+    def __init__(self) -> None:
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="coach")
+        self._lock = threading.Lock()
+        self._running: dict[str, Future] = {}
+
+    def of(self, folder: Path, runs_of: Callable[[], object]) -> dict | None:
+        """The analysis of the reconstruction in `folder`, or None while it is being computed."""
+        kept = folder / f"coach-{COACH_VERSION}.json"
+        key = str(kept)
+        with contextlib.suppress(OSError, ValueError):
+            found = json.loads(kept.read_bytes())
+            if isinstance(found, dict) and found.get("coach_version") == COACH_VERSION:
+                return found
+        with self._lock:
+            job = self._running.get(key)
+            if job is None:
+                job = self._running[key] = self._pool.submit(self._analyse, folder, runs_of())
+        try:
+            found = job.result(timeout=COACH_WAIT_S)
+        except StillRunning:
+            return None
+        except Exception:
+            with self._lock:
+                self._running.pop(key, None)
+            raise
+        if folder.is_dir():
+            try:
+                atomic_write(kept, json.dumps(found, allow_nan=False).encode())
+            except OSError:
+                log.warning("the coach's analysis of %s was not kept", folder.name, exc_info=True)
+                return found  # held here, so that it is not computed again
+        with self._lock:
+            self._running.pop(key, None)
+        return found
+
+    @staticmethod
+    def _analyse(folder: Path, runs: object) -> dict:
+        from recon.coach import report  # the ruler's libraries: loaded when first asked
+
+        return report.analyse(folder, runs=runs)
 
 
 def _page(total: int, cursor: int, got: int) -> dict:
@@ -136,6 +257,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
             raise HTTPException(403, "only an agent login or the Studio itself may do this")
 
     reader = [Depends(require_reader)]
+    coaching = Coaching()
 
     @api.get("/agent-logins", dependencies=owner)
     def login_list() -> dict:
@@ -421,6 +543,55 @@ def add_routes(  # noqa: C901 - one closure holds the route table
             "about": about(project, None),
             "advice": safe(runtime(project).advice(None)),
         }
+
+    def full_pass_of(project: Project, rec: str | None) -> Path | None:
+        """The folder of a finished full pass of this project: the latest, or the one named."""
+        if rec is None:
+            return project.latest_reconstruction("full", status="done")
+        with project.db() as conn:
+            row = conn.execute(
+                "select folder from reconstructions where id = ? and kind = 'full'"
+                " and status = 'done'",
+                (rec,),
+            ).fetchone()
+        if row is None:
+            return None
+        root = project.layout.root(layout.kind_of(row["folder"]))
+        try:
+            return resolve_within(root, row["folder"])
+        except UnsafeNameError:
+            return None
+
+    @api.get("/agent-view/projects/{project_id}/coach", dependencies=reader)
+    def coach(
+        request: Request,
+        project_id: str,
+        reconstruction: str | None = Query(None, max_length=128),
+    ) -> dict:
+        project = opened(request, project_id)
+        folder = full_pass_of(project, reconstruction)
+        if folder is None or not (folder / "datasheet.json").is_file():
+            raise HTTPException(404, "no finished full pass to analyse")
+        try:
+            project.layout.require("results")
+            project.layout.require("originals")
+        except LocationError as exc:
+            raise HTTPException(503, "the project's files are not there") from exc
+
+        def runs_of() -> object:
+            from recon.coach.facts import ProjectRuns
+
+            return ProjectRuns(project.runs_dir, project.layout.root("originals") / "runs")
+
+        head = {"about": about(project, "full", folder.name)}
+        try:
+            found = coaching.of(folder, runs_of)
+        except Exception as exc:  # whatever a damaged file raises: the answer names no path
+            log.warning("the coach failed on %s", folder.name, exc_info=True)
+            raise HTTPException(500, "the analysis of this pass failed") from exc
+        if found is None:
+            return head | {"state_of_analysis": "computing", "retry_after_s": COACH_RETRY_S}
+        return head | {"state_of_analysis": "ready", **coach_view(found)}
 
     def held_of(project: Project) -> dict:
         rt = running_preview(project)

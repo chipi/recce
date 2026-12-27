@@ -42,7 +42,7 @@ design from them.
 
 ## What exists (2026-12-27)
 
-**MCP.** `recon mcp` (`src/recon/mcp_server.py`) is a stdio server with nine read tools, `mcp` is a
+**MCP.** `recon mcp` (`src/recon/mcp_server.py`) is a stdio server with ten read tools (the tenth, `coach_analysis`, gives the coach's plan and findings), `mcp` is a
 dependency of the package (`pyproject.toml`), and an agent has a login of its own
 (`service/agent_logins.py`): built in commit `f8713f4`. No acting tool exists. The RC-P3 prototype
 (`prototypes/RC-P3-quality/mcp_server.py`) is a stdio server with three read tools over one
@@ -215,7 +215,8 @@ gets a read tool of its own (in progress).
 | `list_photos` | Paged, filtered as the Library: id, name, status, placed, attention | `GET .../photos` | U5, U9 |
 | `photo` | One photograph's details and why it is not placed | `GET .../photos/{run}/{photo}` | U5, U9 |
 | `job` | State, warnings, photographs left out, the error | `GET .../jobs/{job}` | U13, U25 |
-| `list_nodes` | Per server: label, reachable; per node: name, state, offered stages. No address | `GET /nodes` | U18 |
+| `list_nodes` | Per server: label, reachable; per node: name, state, offered stages. No address | `GET /nodes` |
+| `coach_analysis` | The coach's plan, findings, what it did not assess and the thresholds it used, for the latest full reconstruction or a named one; computed on request, cached beside the reconstruction | `GET /projects/{id}/coach` | U18 |
 
 - **Paging** uses the route's `offset` and `limit`; `list_gaps` takes a limit and a kind. Each list
   answer says how many there are in all.

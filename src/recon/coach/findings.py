@@ -1,14 +1,17 @@
 """The findings. Each rule reads `Facts` and gives a finding or nothing.
 
 Severity: `blocks` when part of what was photographed is absent from the model, `weakens` when the
-result itself shows damage, `note` for a habit or a risk, and for what is only inferred."""
+result itself shows damage, `limit` for a property of the result that bounds its use and is no
+fault of the capture, `note` for a habit or a risk, and for what is only inferred.
+
+A title states what was measured. A number that rests on a guessed limit goes into the evidence,
+marked as an estimate."""
 
 from __future__ import annotations
 
 import collections
 import itertools
 import math
-import re
 
 import numpy as np
 
@@ -20,7 +23,20 @@ from recon.project import library
 from recon.ruler.gauges import in_picture
 
 MAX_LISTED = 50
-SEVERITIES = ("blocks", "weakens", "note")
+SEVERITIES = ("blocks", "weakens", "limit", "note")
+# A hypothesis is not raised beside a measured cause of the same evidence; the words say which.
+# For the two of a lost stretch, only where the lost photographs form one.
+SUPPRESSED_BY = {
+    "blank-or-glossy-surfaces": {
+        "too-few-photographs": "too few views of the surface",
+        "large-steps": "large steps between photographs",
+        "cameras-at-one-height": "cameras at one height",
+        "photographs-not-placed": "a lost stretch",
+        "photographs-not-confirmed": "a lost stretch",
+    }
+}
+_LOST = ("photographs-not-placed", "photographs-not-confirmed")
+_STRETCH_SAID = "consecutive stretch"
 # The reason codes of the live preview (recon.preview), in words.
 _HELD = {
     "too_few_tracks": "too few points shared with the others",
@@ -36,6 +52,11 @@ def evidence(what: str, value: object, source: str, unit: str = "") -> dict:
     return {"what": what, "value": value, "unit": unit, "source": source}
 
 
+def estimate(what: str, value: object, basis: str, source: str, unit: str = "") -> dict:
+    """A number that rests on a guess: kept apart from the measured ones."""
+    return evidence(what, value, source, unit) | {"estimate": True, "basis": basis}
+
+
 def finding(
     fid: str,
     severity: str,
@@ -45,17 +66,30 @@ def finding(
     actions: list[str],
     photographs: list[Key] = (),
     where: dict | None = None,
+    *,
+    check: tuple[str, object, str, str],
+    guesses: tuple[str, ...] = (),
+    kind: str = "measured",
 ) -> dict:
+    """`check` is (what, its value now, "fall", "rise" or "become ...", unit): the number that
+    should change if the actions work. `guesses` names the guessed thresholds the finding rests
+    on."""
     listed = [{"run_id": r, "photo_id": p} for r, p in photographs]
+    what, now, should, unit = check
+    if isinstance(now, float):
+        now = round(now, 4)
     found = {
         "id": fid,
+        "kind": kind,
         "title": title,
         "severity": severity,
+        "check": {"what": what, "now": now, "should": should, "unit": unit},
         "evidence": facts_of,
         "photographs": listed[:MAX_LISTED],
         "more": max(0, len(listed) - MAX_LISTED),
         "because": because,
-        "actions": actions,
+        "plan": actions,
+        "rests_on_guess": sorted(g.lower() for g in guesses),
     }
     return found | ({"where": where} if where else {})
 
@@ -99,9 +133,7 @@ def missing_photographs(f: Facts) -> list[dict]:
     ]
     facts_of += [evidence(f"photographs with: {why}", c, source) for why, c in said.most_common()]
     for s in runs[:5]:
-        facts_of.append(
-            evidence("consecutive stretch", f"{s[0][1]} to {s[-1][1]}", "capture order")
-        )
+        facts_of.append(evidence(_STRETCH_SAID, f"{s[0][1]} to {s[-1][1]}", "capture order"))
     if keys and not runs:
         facts_of.append(
             evidence("no stretch of consecutive photographs", "scattered", "capture order")
@@ -123,6 +155,7 @@ def missing_photographs(f: Facts) -> list[dict]:
                 facts_of,
                 ["retake-stretch"] if runs else ["smaller-steps"],
                 keys,
+                check=("photographs not confirmed", n, "fall", "photographs"),
             )
         ]
     return [
@@ -134,6 +167,8 @@ def missing_photographs(f: Facts) -> list[dict]:
             facts_of,
             actions,
             keys,
+            check=("photographs not placed", n, "fall", "photographs"),
+            guesses=("NOT_PLACED_BLOCKS",),
         )
     ]
 
@@ -160,6 +195,7 @@ def left_out(f: Facts) -> list[dict]:
             ],
             ["from-scratch"],
             keys,
+            check=("photographs left out", len(omitted), "fall", "photographs"),
         )
     ]
 
@@ -176,6 +212,7 @@ def pieces(f: Facts) -> list[dict]:
             "The model is the largest piece: no photograph links the others to it.",
             [evidence("pieces", n, "datasheet.registration.pieces")],
             ["retake-stretch", "thorough-features"],
+            check=("pieces", n, "fall", "pieces"),
         )
     ]
 
@@ -193,6 +230,7 @@ def guarded(f: Facts) -> list[dict]:
             " structure can cause.",
             [evidence("taken out", n, "datasheet.registration.guarded", "photographs")],
             ["smaller-steps", "add-texture"],
+            check=("photographs the agreement check took out", n, "fall", "photographs"),
         )
     ]
 
@@ -228,12 +266,18 @@ def weak_matching(f: Facts) -> list[dict]:
             "Few points are seen by several photographs, so the cameras rest on little.",
             facts_of,
             ["smaller-steps", "add-texture", "thorough-features", "more-features"],
+            check=("mean track length", track, "rise", "photographs"),
+            guesses=("TRACK_LENGTH_MIN", "POINTS_PER_PHOTO_MIN", "REPROJECTION_MAX_PX"),
         )
     ]
 
 
 _BAD = {
-    "blurred": ("blurred-photographs", "look soft or blurred", ["hold-still", "leave-out-bad"]),
+    "blurred": (
+        "blurred-photographs",
+        "look soft or blurred",
+        ["hold-still", "wipe-lens", "leave-out-bad"],
+    ),
     "dark": ("dark-photographs", "are mostly black", ["even-light", "leave-out-bad"]),
     "bright": ("blown-photographs", "are mostly blown out", ["even-light", "leave-out-bad"]),
 }
@@ -280,7 +324,12 @@ def veiled_photographs(f: Facts) -> list[dict]:
     usual = float(np.median([m["dark_end"] for m in f.lens.values()]))
     there = float(np.median([f.lens[k]["dark_end"] for k in keys]))
     facts_of = [
-        evidence("photographs under a veil, in stretches", len(keys), "coach.lens"),
+        estimate(
+            "photographs under a veil, in stretches",
+            len(keys),
+            "guessed limits of a lifted dark end",
+            "coach.lens",
+        ),
         evidence("darkest twentieth, these (median)", there, "coach.lens", "grey of 255"),
         evidence("darkest twentieth, the whole set (median)", usual, "coach.lens", "grey of 255"),
     ]
@@ -289,13 +338,15 @@ def veiled_photographs(f: Facts) -> list[dict]:
         finding(
             "veiled-photographs",
             "weakens" if both or share >= limit.BAD_PHOTOS_SHARE else "note",
-            f"A haze lies over {len(keys)} photographs: wipe the lens and mind the lamps.",
+            "A haze lies over a stretch of photographs: wipe the lens and mind the lamps.",
             "The darkest parts of these pictures are grey, several in a row. A smudged or fogged"
             " lens does that, and so does a bright lamp in or near the frame; the figure cannot"
             " tell which. A veil over only part of the frame is not found.",
             facts_of,
             ["wipe-lens"],
             keys,
+            check=("photographs under a veil", len(keys), "fall", "photographs"),
+            guesses=("VEIL_RATIO", "VEIL_LEVELS", "BAD_PHOTOS_SHARE"),
         )
     ]
 
@@ -324,7 +375,9 @@ def covered_lens(f: Facts) -> list[dict]:
     if not found:
         return []
     keys = [k for s in found for k in s]
-    facts_of = [
+    basis = "guessed limits of a smooth, soft-edged patch"
+    facts_of = [estimate("photographs with a covered corner", len(keys), basis, "coach.lens")]
+    facts_of += [
         evidence(
             f"{f.lens[s[0]]['corner']} corner of the sensor's frame",
             f"{s[0][1]} to {s[-1][1]}",
@@ -336,13 +389,15 @@ def covered_lens(f: Facts) -> list[dict]:
         finding(
             "lens-partly-covered",
             "weakens",
-            f"Something covers a corner of the lens in {len(keys)} photographs, likely a finger.",
+            "Something covers a corner of the lens, likely a finger.",
             "A smooth, soft-edged, skin-coloured patch stays in one corner while the scene moves."
             " A skin-coloured thing close to the camera looks the same; a dark strap or glove is"
             " not found.",
             facts_of,
             ["clear-lens", "leave-out-bad"],
             keys,
+            check=("photographs with a covered corner", len(keys), "fall", "photographs"),
+            guesses=("PATCH_SHARE", "PATCH_SMOOTH", "PATCH_EDGE", "SCENE_MOVED"),
         )
     ]
 
@@ -392,6 +447,9 @@ def bad_photographs(f: Facts) -> list[dict]:
                 facts_of,
                 actions,
                 keys,
+                check=(f"photographs that {words}", len(keys), "fall", "photographs"),
+                guesses=("BAD_PHOTOS_SHARE",)
+                + (("MOTION_RATIO", "VEIL_RATIO") if cause == "blurred" else ()),
             )
         )
     return out
@@ -428,6 +486,8 @@ def one_height(f: Facts) -> list[dict]:
         if spread >= limit.ONE_HEIGHT_M:
             return []
         facts_of = [evidence("middle half of the camera heights", spread, "cameras, z", "m")]
+        check = ("spread of the camera heights (middle half)", spread, "rise", "m")
+        guessed = ()
     else:
         distance = _distance(f)
         if not distance:
@@ -435,6 +495,13 @@ def one_height(f: Facts) -> list[dict]:
             return []
         if spread >= limit.ONE_HEIGHT_OF_DISTANCE * distance[0]:
             return []
+        check = (
+            "spread of the camera heights against the distance to the subject",
+            spread / distance[0],
+            "rise",
+            "",
+        )
+        guessed = ("ONE_HEIGHT_OF_DISTANCE",)
         facts_of = [
             evidence(
                 "middle half of the camera heights, against the distance to what was photographed",
@@ -452,20 +519,15 @@ def one_height(f: Facts) -> list[dict]:
             facts_of,
             ["two-heights"],
             [c.key for c in f.cameras],
+            check=check,
+            guesses=guessed,
         )
     ]
 
 
-def viewpoint_jumps(f: Facts) -> list[dict]:
-    position = {k: i for i, k in enumerate(f.given)}
-    pairs = [
-        (a, b)
-        for a, b in zip(f.cameras, f.cameras[1:], strict=False)
-        if a.run_id == b.run_id and position.get(b.key, -9) - position.get(a.key, 9) == 1
-    ]
-    if not pairs:
-        return []
-    jumps, shares = [], []
+def _jumps(f: Facts, pairs: list) -> tuple[list, list[dict], tuple[str, ...]]:
+    """The pairs of neighbours that share too little, the evidence and the guessed limits."""
+    jumps = []
     if f.points is not None:
         seen = {c.key: in_picture(c, f.points) for c in f.cameras}
         for a, b in pairs:
@@ -474,12 +536,13 @@ def viewpoint_jumps(f: Facts) -> list[dict]:
             share = float((seen[a.key] & seen[b.key]).sum() / max(seen[a.key].sum(), 1))
             if share < limit.SHARED_POINTS_MIN:
                 jumps.append((a.key, b.key))
-                shares.append(share)
+        guessed = ("SHARED_POINTS_MIN",)
         facts_of = [
-            evidence(
+            estimate(
                 "pairs of neighbours that share under"
                 f" {limit.SHARED_POINTS_MIN:.0%} of the sparse points in view",
                 len(jumps),
+                "a guessed least share of shared points",
                 "cameras.json, poses and points",
                 f"of {len(pairs)}",
             )
@@ -493,14 +556,38 @@ def viewpoint_jumps(f: Facts) -> list[dict]:
                 distance and step > limit.STEP_OF_DISTANCE * distance[0]
             ):
                 jumps.append((a.key, b.key))
+        guessed = ("STEP_TURN_DEG", "STEP_OF_DISTANCE")
         facts_of = [
-            evidence(
+            estimate(
                 "steps between neighbours that are large in angle or distance",
                 len(jumps),
+                "guessed limits of a step's turn and length",
                 "camera poses in capture order",
                 f"of {len(pairs)}",
             )
         ]
+    return jumps, facts_of, guessed
+
+
+def viewpoint_jumps(f: Facts) -> list[dict]:
+    """Only where the photographs were matched by their order: with every pair tried, a step
+    between neighbours says nothing of what was matched."""
+    f.cannot(
+        "which photographs are weakly tied into the model",
+        "the pass does not keep which photographs see the same points",
+    )
+    matching = block(block(f.sheet, "sfm"), "matching")
+    if matching.get("strategy") not in limit.ORDERED_MATCHING:
+        return []
+    position = {k: i for i, k in enumerate(f.given)}
+    pairs = [
+        (a, b)
+        for a, b in zip(f.cameras, f.cameras[1:], strict=False)
+        if a.run_id == b.run_id and position.get(b.key, -9) - position.get(a.key, 9) == 1
+    ]
+    if not pairs:
+        return []
+    jumps, facts_of, guessed = _jumps(f, pairs)
     if not jumps:
         return []
     for a, b in jumps[:5]:
@@ -509,42 +596,26 @@ def viewpoint_jumps(f: Facts) -> list[dict]:
         finding(
             "large-steps",
             "note",
-            f"The view jumps between {_count(len(jumps), 'pair')} of neighbouring photographs.",
-            "Where the next picture shares little with the one before, the two are tied only"
-            " through other photographs, if any show the same things.",
+            "The view jumps between some neighbouring photographs.",
+            "The photographs were matched by their order, so where the next picture shares little"
+            " with the one before, the two may not have been tried against anything alike.",
             facts_of,
             ["smaller-steps"],
             _ordered(f, {k for pair in jumps for k in pair}),
+            check=("large steps between neighbours", len(jumps), "fall", "pairs"),
+            guesses=guessed,
         )
     ]
 
 
-def looked_at(f: Facts) -> tuple[np.ndarray, float] | None:
-    """The spot the camera axes pass closest to, and the share of cameras that look at it."""
-    if len(f.cameras) < 8:
-        return None
-    forward = _forward(f)
-    at = np.array([c.position for c in f.cameras])
-    across = np.eye(3) - forward[:, :, None] * forward[:, None, :]
-    system = across.sum(axis=0)
-    if np.linalg.cond(system) > 1e6:
-        return None
-    spot = np.linalg.solve(system, np.einsum("nij,nj->i", across, at))
-    towards = spot - at
-    towards /= np.linalg.norm(towards, axis=1, keepdims=True) + 1e-12
-    cosine = np.cos(np.radians(limit.INWARD_ANGLE_DEG))
-    return spot, float(((towards * forward).sum(axis=1) > cosine).mean())
-
-
 def around_a_subject(f: Facts) -> bool:
-    found = looked_at(f)
-    return bool(found and found[1] >= limit.INWARD_SHARE)
+    return bool(f.looked and f.looked[1] >= limit.INWARD_SHARE)
 
 
 def open_ring(f: Facts) -> list[dict]:
     if not around_a_subject(f) or not _upright(f):
         return []
-    spot, share = looked_at(f)
+    spot, share = f.looked
     angle = np.array(
         [np.arctan2(*(c.position - spot)[1::-1]) for c in f.cameras]
     )  # fmt: skip
@@ -563,6 +634,8 @@ def open_ring(f: Facts) -> list[dict]:
                 evidence("cameras that look at one spot", share, "camera poses", "share"),
             ],
             ["close-loop"],
+            check=("largest arc without a camera", round(gap), "fall", "degrees"),
+            guesses=("INWARD_SHARE", "INWARD_ANGLE_DEG", "RING_GAP_DEG"),
         )
     ]
 
@@ -595,6 +668,8 @@ def forward_walk(f: Facts) -> list[dict]:
             ],
             ["step-sideways"],
             [c.key for c in f.cameras],
+            check=("cosine of step against view, median", float(np.median(along)), "fall", ""),
+            guesses=("FORWARD_COSINE", "FORWARD_TURN_DEG"),
         )
     ]
 
@@ -603,7 +678,7 @@ def parallel_views(f: Facts) -> list[dict]:
     focal = block(f.sheet, "focal") or block(block(f.sheet, "sfm"), "focal")
     if focal.get("state") != "undetermined":
         return []
-    _, _, do, why = advice._WORDS["tilt"]["camera"]  # the product's own words
+    _, _, do, why = advice.words("tilt")
     return [
         finding(
             "focal-length-undetermined",
@@ -616,6 +691,7 @@ def parallel_views(f: Facts) -> list[dict]:
                 evidence("the product's advice", do, "recon.advice"),
             ],
             ["tilt-round"],
+            check=("focal state", focal["state"], "become determined", ""),
         )
     ]
 
@@ -639,6 +715,8 @@ def focal_lengths(f: Facts) -> list[dict]:
                         evidence("stated", prior, "datasheet.focal.prior_pixels", "px"),
                     ],
                     ["tilt-round"],
+                    check=("solved focal length against the stated, difference", off, "fall", ""),
+                    guesses=("FOCAL_OFF_PRIOR",),
                 )
             )
     cameras = block(f.sheet, "sfm").get("cameras") or []
@@ -660,6 +738,12 @@ def focal_lengths(f: Facts) -> list[dict]:
                     for c in cameras
                 ],
                 ["smaller-steps"],
+                check=(
+                    "photographs of the least used lens",
+                    min((c.get("images") or 0 for c in cameras), default=0),
+                    "rise",
+                    "photographs",
+                ),
             )
         )
     return out
@@ -672,108 +756,146 @@ def _covered(f: Facts) -> tuple[float, list[Key]] | None:
     return median, _ordered(f, [k for k, v in f.covered.items() if v < limit.COVERED_FAIR])
 
 
+def _missing_surface(f: Facts) -> tuple[float, str] | None:
+    """The covered share that says whether surface is missing: of the whole picture, or round a
+    subject of the subject alone."""
+    if around_a_subject(f):
+        if f.subject_covered is None:
+            return None
+        return f.subject_covered, "coach.subject_covered: inside the hull of the central rays' hits"
+    found = _covered(f)
+    return (found[0], f.covered_source) if found else None
+
+
+def _openness(f: Facts) -> list[dict]:
+    if not f.openness:
+        return []
+    o, source = f.openness, f.openness_source
+    return [
+        evidence("open boundaries", o["boundary_loops"], source, "loops"),
+        evidence(
+            "length of all open boundaries", o["boundary_length_of_diagonal"], source, "diagonals"
+        ),
+        evidence("area in large pieces", o["area_share_in_large_pieces"], source, "share"),
+    ]
+
+
 def too_few_photographs(f: Facts) -> list[dict]:
-    v = f.views
-    if not v:
+    """Both halves: surface is missing, and the surface there is, is thinly seen. Either alone
+    has other causes."""
+    v, missing = f.views, _missing_surface(f)
+    if not v or not missing:
         return []
     under = v["share_seen_by_fewer_than"]
     share = under[str(limit.FEW_VIEWS)]
-    if share <= limit.FEW_VIEWS_SHARE:
+    covered, covered_source = missing
+    if share <= limit.FEW_VIEWS_SHARE or covered >= limit.COVERED_FAIR:
         return []
-    median = v["median_views"]
-    source = f.views_source
+    median, source = v["median_views"], f.views_source
     facts_of = [
         evidence("photographs given", f.given_count, "datasheet.registration.photos"),
+        evidence("share with surface, median", covered, covered_source),
+        *_openness(f),
         evidence("cameras that see a point of the surface, median", median, source),
     ]
     facts_of += [
-        evidence(f"surface seen by fewer than {n}", part, source, "share")
+        evidence(f"thinly seen: surface seen by fewer than {n}", part, source, "share")
         for n, part in under.items()
     ]
-    angles = v.get("largest_angle_deg") or {}
-    if "median" in angles:
-        said = angles["median"]
-        facts_of.append(evidence("widest angle between two views, median", said, source, "deg"))
-    more = 0
     if 0 < median < limit.TARGET_VIEWS:
-        more = math.ceil(f.given_count * (limit.TARGET_VIEWS / median - 1))
         facts_of.append(
-            evidence(
-                "photographs to add, at least (estimate)",
-                more,
-                f"given x ({limit.TARGET_VIEWS} / median views - 1); thresholds.target_views",
+            estimate(
+                "photographs to add, at least",
+                math.ceil(f.given_count * (limit.TARGET_VIEWS / median - 1)),
+                f"a guessed target of {limit.TARGET_VIEWS} views per point",
+                "photographs given and median views",
             )
         )
     inward = around_a_subject(f)
-    count = f": about {more} more at least" if more else ""
-    because = (
-        f"{share:.0%} of the surface that did come out is seen by fewer than {limit.FEW_VIEWS}"
-        " photographs, too few to place it surely. Where the mesh has a hole nothing is counted,"
-        " so the real shortage is larger. The number assumes that views grow with the number of"
-        " photographs taken the same way."
-    )
-    title = f"Too few photographs for the size of the place{count}."
+    title = "Too few photographs for the size of the place."
     if inward:
-        title = f"Parts of what is in view are in too few photographs{count}."
-        because += " The cameras circle one spot, so some of this can be background."
+        title = "Parts of the subject are in too few photographs."
     return [
         finding(
             "too-few-photographs",
-            "note" if inward else "weakens",
+            "weakens",
             title,
-            because,
+            "Surface is missing, and much of the surface that did come out is in too few"
+            " photographs to be placed surely. Where the mesh has a hole nothing is counted, so"
+            " the real shortage is larger.",
             facts_of,
-            ["more-photographs", "two-heights"],
+            ["smaller-steps", "two-heights"],
             f.given,
             {"frame": "model", "positions": f.thin_places} if f.thin_places else None,
+            check=(f"share of the surface seen by fewer than {limit.FEW_VIEWS}", share, "fall", ""),
+            guesses=("FEW_VIEWS_SHARE", "COVERED_FAIR"),
         )
     ]
 
 
 def coverage(f: Facts) -> list[dict]:
     found = _covered(f)
-    if not found or found[0] >= limit.COVERED_FAIR:
+    if not found:
         return []
-    median, thin = found
     inward = around_a_subject(f)
-    least = min(f.covered, key=lambda k: (f.covered[k], k))
+    if inward and f.subject_covered is None:
+        f.cannot(
+            "coverage of the subject",
+            "the cameras circle one spot and the subject could not be told from the background",
+        )
+        return []
+    median, source = _missing_surface(f)
+    if median >= limit.COVERED_FAIR:
+        return []
+    thin = found[1]
+    facts_of = [evidence("share with surface, median", median, source)]
+    if not inward:
+        least = min(f.covered, key=lambda k: (f.covered[k], k))
+        facts_of += [
+            evidence("lowest share", f.covered[least], source, f"({least[1]})"),
+            estimate(
+                "photographs with much of the picture empty",
+                len(thin),
+                f"a guessed least share of {limit.COVERED_FAIR:.0%}",
+                source,
+                f"of {len(f.covered)}",
+            ),
+        ]
+    facts_of += _openness(f)
     track = block(f.sheet, "sfm").get("mean_track_length")
-    facts_of = [
-        evidence("share of the picture with surface, median", median, f.covered_source),
-        evidence("lowest share", f.covered[least], f.covered_source, f"({least[1]})"),
-        evidence(
-            f"photographs under {limit.COVERED_FAIR:.0%}",
-            len(thin),
-            f.covered_source,
-            f"of {len(f.covered)}",
-        ),
-        evidence("photographs given", f.given_count, "datasheet.registration.photos"),
-    ]
     if track is not None:
         said = "datasheet.sfm.mean_track_length"
         facts_of.append(evidence("photographs that saw a sparse point, mean", track, said))
-    actions = ["smaller-steps", "two-heights", "add-texture", "dense-full-size"]
+    actions = ["smaller-steps", "two-heights", "dense-full-size"]
     if f.phone:
-        actions = ["shoot-at-gaps", "add-dense", "dense-full-size"]
+        actions = ["smaller-steps", "add-dense", "dense-full-size"]
+    title = "Large parts of what the photographs show have no surface in the model."
+    because = (
+        "A dense mesh fails where few photographs see a spot from places apart, and on blank,"
+        " glossy or dark surfaces; sky and far background also count."
+    )
+    guesses = ("COVERED_FAIR",)
     if inward:
-        title = "Much of what the photographs show has no surface, the background included."
-        because = (
-            "The cameras circle one spot, so much of each picture is background that may not be"
-            " the subject; the figure does not tell the two apart."
+        title = "The subject itself has holes."
+        guesses += ("SUBJECT_HITS_KEPT", "INWARD_SHARE")
+    return [
+        finding(
+            "thin-coverage",
+            "weakens",
+            title,
+            because,
+            facts_of,
+            actions,
+            thin,
+            check=("share with surface, median", median, "rise", ""),
+            guesses=guesses,
         )
-    else:
-        title = "Large parts of what the photographs show have no surface in the model."
-        because = (
-            f"The mesh leaves about {1 - median:.0%} of the typical picture empty. A dense mesh"
-            " fails where few photographs see a spot from places apart, and on blank, glossy or"
-            " dark surfaces; sky and far background also count."
-        )
-    severity = "note" if inward else "weakens"
-    return [finding("thin-coverage", severity, title, because, facts_of, actions, thin)]
+    ]
 
 
 def blank_surfaces(f: Facts) -> list[dict]:
-    """A hypothesis, never a measurement: holes that blur, exposure and placement do not explain."""
+    """A hypothesis, never a measurement: holes that blur and exposure do not explain. A measured
+    capture cause suppresses it (`SUPPRESSED_BY`)."""
     found = _covered(f)
     if not found or found[0] >= limit.COVERED_FAIR or around_a_subject(f) or not f.measures:
         return []
@@ -784,7 +906,6 @@ def blank_surfaces(f: Facts) -> list[dict]:
         if (told := photo_reason.reason(m, median, None, None)) and told[0] in _BAD
     )
     share_spoilt = spoilt / len(f.measures)
-    share_missing = f.missing_count / max(f.given_count, 1)
     off = ""
     if f.surface:
         far = 1 - f.surface["within_of_scene_size"][f"{limit.FAR_OF_SCENE:g}"]
@@ -793,7 +914,7 @@ def blank_surfaces(f: Facts) -> list[dict]:
                 f" It does not explain all of it: {far:.0%} of the sparse points, which lie on"
                 " textured spots, are off the mesh too."
             )
-    if share_spoilt >= limit.BAD_PHOTOS_SHARE or share_missing >= limit.BAD_PHOTOS_SHARE:
+    if share_spoilt >= limit.BAD_PHOTOS_SHARE:
         return []
     return [
         finding(
@@ -809,85 +930,41 @@ def blank_surfaces(f: Facts) -> list[dict]:
                 evidence("blurred or clipped photographs", spoilt, f.measures_source),
             ],
             ["add-texture", "even-light"],
+            check=("share with surface, median", found[0], "rise", ""),
+            guesses=("COVERED_FAIR", "BAD_PHOTOS_SHARE", "FAR_SHARE_MAX"),
+            kind="hypothesis",
         )
     ]
 
 
-def _nearest(f: Facts, gaps: list[dict]) -> set[Key]:
-    """The photograph each gap's own words say to start from; the list keeps it nowhere else."""
-    found = set()
-    for g in gaps:
-        said = re.search(r"from where (\S+) was taken", (g.get("text") or {}).get("where") or "")
-        runs = (g.get("evidence") or {}).get("runs") or []
-        if said:
-            found |= {(run, said[1]) for run in runs} & set(f.given)
-    return found
-
-
-def gap_places(f: Facts) -> list[dict]:
-    """One finding for the live preview's open places, less those the finished mesh fills; its
-    counts are the advice's."""
+def preview_gaps(f: Facts) -> list[dict]:
+    """No finding: the gap list is the live preview's, and what it marked is not this pass's. Its
+    counts are stated, with what could be checked against this pass's mesh."""
     if not f.gaps:
         return []
+    words = advice.place_words()
     counts = {
         k: n
         for k, n in advice.gap_counts(f.gaps).items()
-        if k in advice._PLACES and k != "pose_disagreement" and n
+        if k in words and k != "pose_disagreement"
     }
-    if not counts:
+    marked = sum(counts.values())
+    if not marked:
         return []
     listed = [
         g
         for g in f.gaps.get("gaps") or []
-        if (g.get("status") or {}).get("state") != "closed"
-        and g.get("scope") != "reconstruction"
-        and g["kind"] in counts
+        if (g.get("status") or {}).get("state") != "closed" and g["kind"] in counts
     ]
-    closed = [g for g in listed if f.filled.get(g["id"])]
-    checked = sum(g["id"] in f.filled for g in listed)
-    before = sum(counts.values())
-    for g in closed:
-        counts[g["kind"]] -= 1
-    after = sum(counts.values())
-    if not after:
-        return []
-    mine = [g for g in listed if not f.filled.get(g["id"])]
-    facts_of = [
-        evidence("open places in the preview", before, "gaps.gaps and gaps.left_out"),
-        evidence("of the listed ones, checked against the finished mesh", checked, "mesh"),
-        evidence("closed by the full pass", len(closed), "mesh"),
-        evidence("still open or not checked", after, "gaps"),
-    ]
-    facts_of += [
-        evidence(f"places {advice._PLACES[kind]}", n, "gaps") for kind, n in counts.items() if n
-    ]
-    for g in mine[:5]:
-        text = g.get("text") or {}
-        said = f"{text.get('where', '')}: {text.get('instruction', '')}".strip(": ")
-        facts_of.append(evidence("place", said, f"gaps.{g['id']}.text"))
-    major = any((g.get("severity") or {}).get("level") == "major" for g in mine)
-    same_frame = block(f.gaps, "frame").get("name") == block(f.sheet, "frame").get("name")
-    centres = [g["region"]["centre"] for g in mine if g.get("region")]
-    where = (
-        {"frame": block(f.gaps, "frame").get("name"), "positions": centres}
-        if same_frame and centres
-        else None
+    checked = [g for g in listed if g["id"] in f.filled]
+    filled = sum(f.filled[g["id"]] for g in checked)
+    f.cannot(
+        "the places the live preview marked to shoot again",
+        f"the live preview marked {_count(marked, 'place')}; {len(checked)} could be checked"
+        f" against this pass's mesh and {filled} {'has' if filled == 1 else 'have'} surface now."
+        " A full pass keeps no gap list of its own.",
     )
-    return [
-        finding(
-            "preview-gaps",
-            "weakens" if major else "note",
-            f"The live preview, not this pass, marked {_count(before, 'place')} to shoot again;"
-            f" the finished mesh was checked at {checked} and has surface at {len(closed)}.",
-            "These were judged on the preview's rough surface. Only the places the preview kept"
-            f" a position for could be checked against the finished mesh ({checked} of {before});"
-            " the others may well be filled too.",
-            facts_of,
-            ["shoot-at-gaps"],
-            _ordered(f, _nearest(f, mine)),
-            where,
-        )
-    ]
+    return []
 
 
 def surface_disagreement(f: Facts) -> list[dict]:
@@ -921,6 +998,17 @@ def surface_disagreement(f: Facts) -> list[dict]:
             facts_of,
             ["smaller-steps", "dense-full-size"],
             where={"frame": "model", "positions": f.far_places} if f.far_places else None,
+            check=(
+                (
+                    f"share of sparse points over {limit.FAR_OF_SCENE:.0%} off the mesh",
+                    far,
+                    "fall",
+                    "",
+                )
+                if far > limit.FAR_SHARE_MAX
+                else ("share of sparse points the mesh hides", hidden, "fall", "")
+            ),
+            guesses=("FAR_SHARE_MAX", "HIDDEN_SHARE_MAX"),
         )
     ]
 
@@ -935,26 +1023,29 @@ def size(f: Facts) -> list[dict]:
         evidence("scale state", state, "datasheet.scale.state"),
         evidence("statement", said.get("statement"), "datasheet.scale.statement"),
     ]
+    check = ("scale state", state, "become metric, checked by a known distance", "")
     if state == "arbitrary":
         return [
             finding(
                 "size-unknown",
-                "weakens",
+                "limit",
                 "The model has no size: nothing in it can be measured.",
                 "Photographs alone give shape up to an unknown factor.",
                 facts_of,
                 ["set-distance", "print-markers"],
+                check=check,
             )
         ]
     if state == "metric-from-priors":
         return [
             finding(
                 "size-not-checked",
-                "note",
+                "limit",
                 "The size comes from the phone's own tracking and nothing has checked it.",
                 "Tracking can drift, and no known distance is in the model to show by how much.",
                 facts_of,
                 ["set-distance"],
+                check=check,
             )
         ]
     return []
@@ -983,6 +1074,8 @@ def cost(f: Facts) -> list[dict]:
                 evidence("peak memory", longest.get("peak_memory_gb"), "scorecard.cost", "GB"),
             ],
             ["fewer-products"],
+            check=("seconds of the longest step", longest["seconds"], "fall", "s"),
+            guesses=("DOMINANT_STEP",),
         )
     ]
 
@@ -1005,7 +1098,7 @@ RULES = (
     focal_lengths,
     coverage,
     blank_surfaces,
-    gap_places,
+    preview_gaps,
     surface_disagreement,
     size,
     cost,
@@ -1022,17 +1115,40 @@ def _possible(f: Facts) -> set[str]:
         done.add("dense-full-size")
     if block(f.sheet, "sfm").get("sift") == "thorough":
         done.add("thorough-features")
-    if not f.gaps:
-        done.add("shoot-at-gaps")
     return done
+
+
+def _explains(cause: dict) -> bool:
+    if cause["kind"] != "measured":
+        return False
+    return cause["id"] not in _LOST or any(e["what"] == _STRETCH_SAID for e in cause["evidence"])
+
+
+def _unsuppressed(f: Facts, found: list[dict]) -> list[dict]:
+    """Without the hypotheses a measured finding already explains."""
+    present = {x["id"]: x for x in found}
+    kept = []
+    for x in found:
+        table = SUPPRESSED_BY.get(x["id"], {}) if x["kind"] == "hypothesis" else {}
+        causes = [
+            said for cause, said in table.items() if cause in present and _explains(present[cause])
+        ]
+        if causes:
+            f.cannot(
+                "blank or glossy surfaces as a cause of holes",
+                f"not separable from {' and '.join(causes)} on this pass",
+            )
+        else:
+            kept.append(x)
+    return kept
 
 
 def find(f: Facts) -> list[dict]:
     """Every finding, the worst first, then by how many photographs it concerns."""
-    found = [x for rule in RULES for x in rule(f)]
+    found = _unsuppressed(f, [x for rule in RULES for x in rule(f)])
     done = _possible(f)
     for x in found:
-        x["actions"] = [a for a in x["actions"] if a not in done]
+        x["plan"] = [a for a in x["plan"] if a not in done]
     return sorted(
         found,
         key=lambda x: (

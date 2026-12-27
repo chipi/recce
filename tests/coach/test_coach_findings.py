@@ -3,6 +3,7 @@ clean set says nothing."""
 
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -21,10 +22,12 @@ from coach_rig import (
     room,
     values,
     wall_points,
+    walls_with_holes,
     write,
 )
 from PIL import Image, ImageDraw, ImageFilter
 
+from recon.coach import facts, findings, thresholds
 from recon.coach.actions import ACTIONS
 from recon.project.library import REJECTED_REASON
 from recon.ruler import RULER_VERSION, complete
@@ -37,12 +40,27 @@ def small_pictures(monkeypatch):
     monkeypatch.setattr(complete, "LONG_SIDE", 64)
 
 
-def found(tmp_path, **how) -> dict:
-    document = analyse(write(tmp_path / "rec-a", **how))
+def checked(document: dict) -> dict:
+    """What holds for every analysis."""
+    planned = {a["id"] for a in document["plan"]}
+    guessed = {n for n, t in document["thresholds"].items() if t["from"] == thresholds.GUESS}
     for f in document["findings"]:
         assert f["evidence"] and all(e["source"] for e in f["evidence"])
-        assert set(f["actions"]) <= set(ACTIONS)
-        assert set(f["actions"]) <= set(document["actions"])
+        assert set(f["plan"]) <= planned <= set(ACTIONS)
+        assert set(f["rests_on_guess"]) <= guessed
+        assert f["check"]["what"] and f["check"]["should"]
+        for e in f["evidence"]:
+            if e.get("estimate"):
+                assert e["basis"]
+                number = str(e["value"])
+                assert not re.search(rf"\b{re.escape(number)}\b", f["title"]), f["title"]
+    return document
+
+
+def found(tmp_path, **how) -> dict:
+    document = checked(analyse(write(tmp_path / "rec-a", **how)))
+    for f in document["findings"]:
+        assert f["evidence"]
     return by_id(document)
 
 
@@ -71,7 +89,7 @@ def test_a_stretch_not_placed_blocks_and_is_named(tmp_path):
     assert said["photographs"] == 6
     assert said["photographs with: Too few matches with the others (best: 7)"] == 6
     assert said["consecutive stretch"] == f"{name(4)} to {name(9)}"
-    assert f["actions"][0] == "retake-stretch"
+    assert f["plan"][0] == "retake-stretch"
 
 
 def test_scattered_ones_are_said_to_be_scattered(tmp_path):
@@ -165,8 +183,21 @@ def test_one_height(tmp_path):
 def test_a_jump_between_neighbours_is_named(tmp_path):
     cameras = ring()
     cameras[7] = camera(7, (3, 0.1, 0.3), target=(6, 0.1, 0.3))  # turned its back on the box
-    f = found(tmp_path, cameras=cameras)["large-steps"]
+
+    def ordered(sheet):
+        sheet["sfm"]["matching"] = {"strategy": "retrieval", "pairs": 100}
+
+    f = found(tmp_path / "a", cameras=cameras, change=ordered)["large-steps"]
     assert ids(f["photographs"]) == [name(6), name(7), name(8)]
+
+    def every(sheet):
+        sheet["sfm"]["matching"] = {"strategy": "exhaustive", "pairs": 276}
+
+    # With every pair tried the order says nothing of what was matched.
+    document = analyse(write(tmp_path / "b" / "rec-a", cameras=cameras, change=every))
+    assert "large-steps" not in by_id(document)
+    unjudged = [n["what"] for n in document["not_assessed"]]
+    assert "which photographs are weakly tied into the model" in unjudged
 
 
 def test_a_walk_that_does_not_close(tmp_path):
@@ -191,18 +222,82 @@ def test_the_lens(tmp_path):
         sheet["sfm"]["cameras"] = [{"camera": "one", "images": 20}, {"camera": "two", "images": 4}]
 
     f = found(tmp_path / "a", change=unknown)["focal-length-undetermined"]
-    assert f["severity"] == "weakens" and f["actions"] == ["tilt-round"]
+    assert f["severity"] == "weakens" and f["plan"] == ["tilt-round"]
     both = found(tmp_path / "b", change=off)
     assert values(both["focal-length-off-prior"])["solved"] == 1000.0
     assert "several-lenses" in both
 
 
-def test_a_room_left_open_is_thin_and_the_cause_is_only_supposed(tmp_path):
-    f = found(tmp_path, cameras=outward(), mesh=room(walls=False), points=wall_points())
-    thin = f["thin-coverage"]
-    assert thin["severity"] == "weakens" and len(thin["photographs"]) == 24
+def _holed(tmp_path, **how) -> dict:
+    """An open box seen from inside turning on the spot: the pictures are mostly empty."""
+    return found(tmp_path, cameras=outward(), mesh=room(walls=False), points=wall_points(), **how)
+
+
+def test_missing_surface_without_a_measured_cause_is_thin_and_only_supposed(tmp_path):
+    document = analyse(
+        write(
+            tmp_path / "rec-a",
+            cameras=outward(heights=(0.3, 2.0)),
+            mesh=walls_with_holes(),
+            points=wall_points(),
+        )
+    )
+    f = by_id(checked(document))
+    assert "too-few-photographs" not in f
+    assert f["thin-coverage"]["severity"] == "weakens"
     guess = f["blank-or-glossy-surfaces"]
-    assert guess["severity"] == "note" and "hypothesis" in guess["title"]
+    assert guess["kind"] == "hypothesis" and "hypothesis" in guess["title"]
+
+
+@pytest.mark.parametrize(
+    ("cause", "how", "said"),
+    [
+        ("cameras-at-one-height", {"heights": (1.0, 1.0)}, "cameras at one height"),
+        ("photographs-not-placed", {"missing": range(4, 10)}, "a lost stretch"),
+    ],
+)
+def test_a_measured_cause_suppresses_the_hypothesis(tmp_path, cause, how, said):
+    cameras = outward(heights=how.get("heights", (0.3, 2.0)))
+    change = None
+    if missing := how.get("missing"):
+        cameras = [c for i, c in enumerate(cameras) if i not in missing]
+        change = _without(*missing)
+    document = analyse(
+        write(
+            tmp_path / "rec-a",
+            cameras=cameras,
+            mesh=walls_with_holes(),
+            points=wall_points(),
+            change=change,
+        )
+    )
+    f = by_id(checked(document))
+    assert cause in f and "blank-or-glossy-surfaces" not in f
+    why = {n["what"]: n["why"] for n in document["not_assessed"]}
+    assert said in why["blank or glossy surfaces as a cause of holes"]
+
+
+def test_scattered_losses_do_not_suppress_it(tmp_path):
+    cameras = [c for i, c in enumerate(outward(heights=(0.3, 2.0))) if i != 3]
+    f = found(
+        tmp_path,
+        cameras=cameras,
+        mesh=walls_with_holes(),
+        points=wall_points(),
+        change=_without(3),
+    )
+    assert "photographs-not-placed" in f and "blank-or-glossy-surfaces" in f
+
+
+def test_the_suppression_table_names_findings_that_exist():
+    assert set(findings.SUPPRESSED_BY) == {"blank-or-glossy-surfaces"}
+    assert set(findings.SUPPRESSED_BY["blank-or-glossy-surfaces"]) == {
+        "too-few-photographs",
+        "large-steps",
+        "cameras-at-one-height",
+        "photographs-not-placed",
+        "photographs-not-confirmed",
+    }
 
 
 def test_no_guess_at_the_cause_when_the_photographs_are_blurred(tmp_path):
@@ -210,14 +305,61 @@ def test_no_guess_at_the_cause_when_the_photographs_are_blurred(tmp_path):
         sheet["sfm"]["measures"] = measures(at={i: {"sharpness": 20.0} for i in range(8)})
 
     f = found(
-        tmp_path, cameras=outward(), mesh=room(walls=False), points=wall_points(), change=blur
+        tmp_path,
+        cameras=outward(heights=(0.3, 2.0)),
+        mesh=walls_with_holes(),
+        points=wall_points(),
+        change=blur,
     )
     assert "thin-coverage" in f and "blank-or-glossy-surfaces" not in f
 
 
-def test_around_a_subject_the_background_makes_thin_coverage_a_note(tmp_path):
-    f = found(tmp_path, mesh=room(walls=False))["thin-coverage"]
-    assert f["severity"] == "note"
+def _six(sheet):
+    cameras = [name(i) for i in range(0, 24, 4)]
+    sheet["registration"] = {"photos": 6, "registered": 6, "pieces": 1}
+    sheet["inputs"]["photos"] = [{"run_id": RUN, "photo_id": p} for p in cameras]
+
+
+def test_too_few_photographs_needs_missing_surface_and_thin_views(tmp_path):
+    cameras = [c for i, c in enumerate(outward()) if i % 4 == 0]
+    f = found(
+        tmp_path / "a", cameras=cameras, mesh=walls_with_holes(), points=wall_points(), change=_six
+    )
+    few = f["too-few-photographs"]
+    said = values(few)
+    assert few["severity"] == "weakens" and len(few["photographs"]) == 6
+    assert said["thinly seen: surface seen by fewer than 3"] > 0.1
+    assert said["share with surface, median"] < 0.75 and said["open boundaries"] > 0
+    median = said["cameras that see a point of the surface, median"]
+    more = [e for e in few["evidence"] if e["what"] == "photographs to add, at least"]
+    assert [e["value"] for e in more] == ([math.ceil(6 * (9 / median - 1))] if median else [])
+    assert all(e["estimate"] and "guessed target" in e["basis"] for e in more)
+    assert few["title"] == "Too few photographs for the size of the place."
+    # Thinly seen, and nothing missing: not said.
+    whole = found(tmp_path / "b", cameras=cameras, points=wall_points(), change=_six)
+    assert "too-few-photographs" not in whole
+
+
+def test_round_a_subject_the_background_is_not_asked_about(tmp_path):
+    document = analyse(write(tmp_path / "rec-a", mesh=room(walls=False)))
+    assert "thin-coverage" not in by_id(document)
+    assert document["state"]["covered_share_median"]["value"] < 0.75
+    assert document["state"]["subject_covered_share_median"]["value"] > 0.9
+
+
+def test_a_hole_in_the_subject_is_found(tmp_path):
+    holed = room(walls=False)
+    centres = holed.triangles_center
+    holed.update_faces(~((np.abs(centres[:, 0]) > 0.45) & (np.abs(centres[:, 2]) < 0.45)))
+    f = found(tmp_path, mesh=holed)["thin-coverage"]
+    assert f["title"] == "The subject itself has holes."
+
+
+def test_a_subject_that_cannot_be_told_apart_is_said_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(facts, "subject_covered", lambda *_: None)
+    document = analyse(write(tmp_path / "rec-a", mesh=room(walls=False)))
+    assert "thin-coverage" not in by_id(document)
+    assert "coverage of the subject" in [n["what"] for n in document["not_assessed"]]
 
 
 def test_points_off_the_mesh(tmp_path):
@@ -231,11 +373,11 @@ def test_points_off_the_mesh(tmp_path):
 
 @pytest.mark.parametrize(
     ("state", "fid", "severity"),
-    [("arbitrary", "size-unknown", "weakens"), ("metric-from-priors", "size-not-checked", "note")],
+    [("arbitrary", "size-unknown", "limit"), ("metric-from-priors", "size-not-checked", "limit")],
 )
 def test_the_size(tmp_path, state, fid, severity):
     f = found(tmp_path, change=lambda s: s.update(scale={"state": state}))[fid]
-    assert f["severity"] == severity and "set-distance" in f["actions"]
+    assert f["severity"] == severity and "set-distance" in f["plan"]
 
 
 def _gap(gid, kind, level, taken):
@@ -259,22 +401,22 @@ def _preview(tmp_path, gaps, held=()):
     (folder / "preview.json").write_text(json.dumps({"held": list(held), "cameras": []}))
 
 
-def test_the_preview_gaps_are_one_finding_and_said_to_be_the_previews(tmp_path):
+@pytest.mark.parametrize("kept_place", [True, False])
+def test_the_previews_gaps_are_counted_and_are_no_finding(tmp_path, kept_place):
     air = _gap("gap-1", "far", "minor", name(1))
     air["region"] = {"centre": [0.0, 0.0, 1.5], "radius": 0.2}
     filled = _gap("gap-2", "few_photos", "minor", name(0))
     filled["region"] = {"centre": [0.5, 0.0, 0.0], "radius": 0.2}  # on the box's side
+    if kept_place:
+        for gap in (air, filled):
+            gap["place"] = {"from": {"photo_id": name(0), "run_id": RUN, "distance_m": 1.0}}
     _preview(tmp_path, [air, filled])
-    f = found(tmp_path)["preview-gaps"]
-    said = values(f)
-    assert "live preview, not this pass" in f["title"]
-    assert said["open places in the preview"] == 6  # two listed, four left out
-    assert said["of the listed ones, checked against the finished mesh"] == 2
-    assert said["closed by the full pass"] == 1
-    assert said["still open or not checked"] == 5
-    assert ids(f["photographs"]) == [name(1)]
-    assert f["where"]["positions"] == [[0.0, 0.0, 1.5]]
-    assert f["actions"] == ["shoot-at-gaps"] and f["severity"] == "note"
+    document = analyse(write(tmp_path / "rec-a"))
+    assert not [f for f in document["findings"] if "gap" in f["id"]]
+    why = {n["what"]: n["why"] for n in document["not_assessed"]}
+    said = why["the places the live preview marked to shoot again"]
+    # Two listed and four left out; one of the two lies on the box.
+    assert "marked 6 places; 2 could be checked" in said and "1 has surface now" in said
 
 
 def test_a_phone_pass_speaks_of_confirmation_not_placement(tmp_path):
@@ -315,24 +457,6 @@ def test_cost_comes_only_from_a_scorecard(tmp_path):
     assert "the scorecard's figures" in [n["what"] for n in other["not_assessed"]]
 
 
-def test_too_few_photographs_says_how_many_more(tmp_path):
-    cameras = [c for i, c in enumerate(outward()) if i % 4 == 0]
-
-    def fewer(sheet):
-        sheet["registration"] = {"photos": 6, "registered": 6, "pieces": 1}
-        sheet["inputs"]["photos"] = [{"run_id": RUN, "photo_id": c["photo_id"]} for c in cameras]
-
-    f = found(tmp_path, cameras=cameras, change=fewer, points=wall_points())
-    few = f["too-few-photographs"]
-    said = values(few)
-    assert few["severity"] == "weakens" and len(few["photographs"]) == 6
-    assert said["surface seen by fewer than 3"] > 0.1
-    median = said["cameras that see a point of the surface, median"]
-    more = said.get("photographs to add, at least (estimate)")
-    assert more == (math.ceil(6 * (9 / median - 1)) if median else None)
-    assert next(iter(f)) == "too-few-photographs"
-
-
 def _runs(tmp_path, change, block=16) -> Path:
     """24 sharp photographs of blocks that move from one to the next; `change` edits some."""
     images = tmp_path / "runs" / RUN / "images"
@@ -365,8 +489,9 @@ def test_a_blob_in_a_corner_of_three_frames_in_a_row_is_a_covered_lens(tmp_path)
     # hides a soft rim (a limit of the measure).
     f = _looked(tmp_path, lambda i, p: _finger(p) if i in (6, 7, 8) else p, block=80)
     covered = f["lens-partly-covered"]
+    assert not any(c.isdigit() for c in covered["title"])
     assert ids(covered["photographs"]) == [name(6), name(7), name(8)]
-    assert covered["evidence"][0]["what"].startswith("top right corner")
+    assert covered["evidence"][1]["what"].startswith("top right corner")
 
 
 def test_two_frames_or_scattered_ones_are_not(tmp_path):
@@ -381,7 +506,7 @@ def test_a_veil_over_a_stretch(tmp_path):
     f = _looked(tmp_path, lambda i, p: veil(i, p) if 10 <= i < 15 else p)
     said = f["veiled-photographs"]
     assert ids(said["photographs"]) == [name(i) for i in range(10, 15)]
-    assert said["actions"] == ["wipe-lens"] and "cannot tell" in said["because"]
+    assert said["plan"] == ["wipe-lens"] and "cannot tell" in said["because"]
     assert "blurred-photographs" not in f and "lens-partly-covered" not in f
 
 

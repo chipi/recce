@@ -117,3 +117,11 @@ def test_the_workflows_mode_wins_over_a_guess_and_a_choice_over_both():
     assert advice.advise(snap, {}, mode="diver")["kind"] == "diver"
     assert advice.advise(snap, {}, "drone", mode="diver")["kind"] == "drone"
     assert advice.advise(snap, {})["kind"] == "phone"
+
+
+def test_the_words_of_a_finding_and_of_a_place_are_public():
+    short, title, do, why = advice.words("tilt")
+    assert "tilt" in title.lower() and do and why and short
+    words = advice.place_words()
+    words.clear()  # a copy: the advice keeps its own
+    assert advice.place_words()["not_seen"] == "with a hidden side"

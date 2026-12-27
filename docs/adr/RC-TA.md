@@ -510,6 +510,7 @@ an agent is answered, as for a phone. At most 32 logins; removing one ends it at
 | `GET /agent-view/projects/{id}/photos/{run_id}/{photo_id}` | | `{"about", "photograph"}`: the row, camera and exposure, the preview's state, what the inventory says of its files; no picture |
 | `GET /agent-view/projects/{id}/jobs/{job_id}` | | `{"about", "job"}`: state, stages, why it waits, warnings, photographs left out (first 100), the error |
 | `GET /agent-view/nodes` | | `{"servers": [{"label", "default", "reachable", "error", "offered_stages", "nodes", "queue"}]}`; no address |
+| `GET /agent-view/projects/{id}/coach?reconstruction=` | | `{"about", "state_of_analysis", "plan", "findings", "not_assessed", "thresholds"}`: the coach's analysis of the latest full reconstruction or the named one; computed off the request and cached beside the reconstruction by coach version; while it runs the answer is `state_of_analysis: "computing"` with `retry_after_s` |
 
 In every `/agent-view` answer a string that may hold words from a file, a person or another
 machine is `{"untrusted_text": "..."}`, cut to 200 characters (500 for sentences, 255 for a

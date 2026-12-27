@@ -17,6 +17,7 @@ READS = {
     ("GET", f"{VIEW}/projects/{{project_id}}/quality"),
     ("GET", f"{VIEW}/projects/{{project_id}}/gaps"),
     ("GET", f"{VIEW}/projects/{{project_id}}/advice"),
+    ("GET", f"{VIEW}/projects/{{project_id}}/coach"),
     ("GET", f"{VIEW}/projects/{{project_id}}/photos"),
     ("GET", f"{VIEW}/projects/{{project_id}}/photos/{{run_id}}/{{photo_id}}"),
     ("GET", f"{VIEW}/projects/{{project_id}}/jobs/{{job_id}}"),

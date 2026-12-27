@@ -349,6 +349,16 @@ _PLACES = {
 _NAMED = 3
 
 
+def words(finding: str, kind: str = "camera") -> tuple[str, str, str, str]:
+    """(short, title, do, why) as this advice says a finding to a capture of this kind."""
+    return _WORDS[finding][kind]
+
+
+def place_words() -> dict[str, str]:
+    """Each kind of open place as it is counted in a sentence, in the order ties are named."""
+    return dict(_PLACES)
+
+
 def _places(counts: dict[str, int]) -> str:
     """How many places remain and of which kinds, the largest first; empty when none does."""
     found = [(counts[k], words) for k, words in _PLACES.items() if counts.get(k)]

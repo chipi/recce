@@ -51,13 +51,13 @@ def ring(count=24, arc=360.0, heights=(0.3, 2.0)) -> list[dict]:
     return found
 
 
-def outward(count=24) -> list[dict]:
+def outward(count=24, heights=(2.0, 0.3)) -> list[dict]:
     """From near the middle of the room, turning on the spot and looking at the walls."""
     found = []
     for i in range(count):
         angle = 2 * np.pi * i / count
         way = np.array([np.cos(angle), np.sin(angle), 0.0])
-        eye = 1.5 * way + [0, 0, 0.3 if i % 2 else 2.0]
+        eye = 1.5 * way + [0, 0, heights[i % 2]]
         found.append(camera(i, eye, eye + way))
     return found
 
@@ -72,6 +72,19 @@ def room(walls=True) -> trimesh.Trimesh:
     around.apply_translation((0.0, 0.0, 1.5))
     around.invert()
     return trimesh.util.concatenate([box, around])
+
+
+def walls_with_holes() -> trimesh.Trimesh:
+    """The room without floor and ceiling and with every second patch of its walls gone: surface
+    is missing, and what is there is well seen."""
+    mesh = room()
+    for _ in range(5):
+        mesh = mesh.subdivide()
+    c = mesh.triangles_center
+    patch = (np.floor(c / 1.0).sum(axis=1) % 2) == 0
+    upright = np.abs(mesh.face_normals[:, 2]) < 0.5
+    mesh.update_faces(patch & upright & (np.abs(c).max(axis=1) > 1))
+    return mesh
 
 
 def box_points(count=1200) -> np.ndarray:
