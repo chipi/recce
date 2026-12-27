@@ -16,7 +16,7 @@ from recon.ruler.render import BACKGROUND, HOLE, Scene
 LONG_SIDE = 480
 SUPERSAMPLE = 3
 MAX_VIEWS = 60
-FIGURES = ("psnr_raw_db", "psnr_fitted_db", "ssim_raw", "ssim_fitted", "covered_share")
+FIGURES = ("psnr_raw_db", "psnr_fitted_db", "ssim_raw", "ssim_fitted", "compared_share")
 
 
 def _reduced(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
@@ -46,7 +46,7 @@ def photographed(
 def figures(picture: np.ndarray, render: np.ndarray, mask: np.ndarray) -> dict:
     fitted, gains, offsets = compare.fit_gain_offset(render, picture, mask)
     return {
-        "covered_share": float(mask.mean()),
+        "compared_share": float(mask.mean()),
         "psnr_raw_db": compare.psnr(picture, render, mask),
         "psnr_fitted_db": compare.psnr(picture, fitted, mask),
         "ssim_raw": compare.ssim(picture, render, mask),

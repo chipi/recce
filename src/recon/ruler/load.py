@@ -95,10 +95,21 @@ class Reconstruction:
             raise ValueError(f"{self.name}: datasheet.json is not an object")
 
     @cached_property
+    def _solved(self) -> dict | None:
+        path = self.folder / "cameras.json"
+        return pass_cameras.parse(path.read_bytes()) if path.is_file() else None
+
+    @property
+    def sparse_points(self) -> np.ndarray | None:
+        """The sample of the triangulated points that `cameras.json` keeps, in the cameras'
+        frame (recon.sfm.model_cameras); None where it keeps none."""
+        points = (self._solved or {}).get("points")
+        return np.array(points, float)[:, :3] if points else None
+
+    @cached_property
     def cameras(self) -> list[Camera] | None:
         """The placed photographs by (run, photograph); None without `cameras.json`."""
-        path = self.folder / "cameras.json"
-        if not path.is_file():
+        if self._solved is None:
             return None
         found = [
             Camera(
@@ -113,7 +124,7 @@ class Reconstruction:
                 c["width"],
                 c["height"],
             )
-            for c in pass_cameras.parse(path.read_bytes())["cameras"]
+            for c in self._solved["cameras"]
         ]
         return sorted(found, key=lambda c: c.key)
 

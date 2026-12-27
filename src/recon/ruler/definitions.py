@@ -3,7 +3,17 @@ the ruler from. The numbers come from the code's own constants."""
 
 from __future__ import annotations
 
-from recon.ruler import compare, complete, panel, repeat, views, views_fixed
+from recon.ruler import (
+    agreement,
+    between,
+    compare,
+    complete,
+    panel,
+    repeat,
+    topology,
+    views,
+    views_fixed,
+)
 from recon.ruler.load import MESHES
 
 
@@ -106,25 +116,79 @@ _PLACEMENT = {
     "sparse_points_per_photograph": _f("points", "not measured: no observations are kept"),
 }
 
+_GAUGES = {
+    "scene_size": _f(
+        "model units",
+        "twice the median distance of the camera centres from their geometric median (Weiszfeld,"
+        " 200 steps): a few misplaced cameras do not set it. Every share of the scene's size uses"
+        " it; a pair of runs uses that of its run `a`.",
+    ),
+    "camera_extent_max": _f(
+        "model units",
+        "largest distance between two camera centres; for reference, no figure is a share of it",
+    ),
+    "working_distance": _f(
+        "model units",
+        "for each camera the median distance to the sparse points in front of it that project"
+        " into its picture (which points it saw is not kept, and nothing is asked about what"
+        " hides them), then the median over cameras",
+    ),
+}
+
+_SURFACE = {
+    "what": "the sparse points cameras.json keeps (every n-th of the model's points by id, at"
+    " most 20,000, rounded to 5 decimals, in the frame of the dense products) against each mesh",
+    "points": _f("points", "how many are kept"),
+    "distance": _f(
+        "share of scene_size, and of working_distance",
+        "unsigned distance from each point to the nearest triangle (Open3D compute_distance):"
+        " median and 90th percentile. It sees surface that is missing or displaced where there"
+        " are points; added surface can only lower it.",
+    ),
+    "within_of_scene_size": _f(
+        "share of points",
+        "points no farther than "
+        + ", ".join(f"{level:.1%}" for level in agreement.LEVELS)
+        + " of scene_size: a description at three stated levels, no threshold",
+    ),
+    "hidden": _f(
+        "share of points",
+        f"of the points in the pictures of {agreement.SEEN_BY} cameras or more, those that fewer"
+        f" than {agreement.SEEN_BY} of these cameras see past the mesh: a camera sees past it"
+        f" when its ray meets no triangle more than {agreement.HIDDEN_BY:.0%} of scene_size"
+        " before the point. It sees surface where there is none. Which cameras saw a point is not"
+        " kept, so all that have it in their picture are asked: a lower bound.",
+    ),
+    "limits": "Sparse points lie on texture, where a dense mesh is at its best: blank surfaces"
+    " are not tested. The camera stage's own wrong points raise the upper percentiles and the"
+    " hidden share. Not measured without sparse points (a phone-pose pass).",
+}
+
 _REPEAT = {
+    "pairs": "every two of the runs, each pair by itself: `a` is the one with the lower"
+    " reconstruction id, `b` is brought onto it by one alignment. A pair's figures are therefore"
+    " the same in every scorecard it appears in.",
+    "comparable": _f(
+        "yes or no",
+        "the two runs are known to have the same photographs (hashes) and the same stage versions"
+        " (made_with.json). A pair that is not comparable is no repeat; the summary notes it.",
+    ),
     "placed": _f(
         "photographs", "datasheet.registration.registered of each run: values, min, max, range"
     ),
-    "same_photographs": _f("yes or no", "the datasheets name the same photograph hashes"),
-    "same_stage_versions": _f("yes or no", "the runs' made_with.json state the same versions"),
-    "scene_size": _f(
-        "model units",
-        "largest distance between two camera centres of the measured reconstruction",
+    "camera_extent_max": _f("model units", "of each run, for reference"),
+    "common": _f("cameras", "cameras both runs of a pair placed (listed under `cameras`)"),
+    "fit": _f(
+        "scale: ratio; inliers: cameras; rms: model units of `a`",
+        "the pair's alignment: its scale, its inliers, the rms distance of the inliers (also as a"
+        " share of scene_size)",
     ),
-    "common": _f("cameras", "cameras both runs of a pair placed"),
-    "fit_inliers": _f("cameras", "inliers of the pair's alignment"),
-    "fit_scale": _f("ratio", "scale of the pair's alignment"),
     "position": _f(
-        "share of scene_size",
-        "every run is first aligned to the measured one, then each pair is aligned; distance"
-        " between the two centres of each common camera (inliers or not) / scene_size; median,"
-        " 95th percentile (linear interpolation), max",
+        "share of a's scene_size",
+        "distance between the two centres of each common camera after the alignment, inliers or"
+        " not: median, 95th percentile (linear interpolation), max",
     ),
+    "position_of_working_distance": _f("share of a's working_distance", "the same differences"),
     "rotation_deg": _f(
         "degrees", "angle of the rotation between the two orientations; median, p95, max"
     ),
@@ -134,7 +198,14 @@ _REPEAT = {
         f" floor ({repeat.POSITION_FLOOR:g} of scene_size; {repeat.ROTATION_FLOOR_DEG:g} deg): a"
         " list, not a verdict",
     ),
-    "not_measured_when": "a run has no cameras.json of its own: at the phone's poses every run"
+    "cameras_across_runs": _f(
+        "lists",
+        "with three runs or more, for each camera on any over_10x_median list (position or"
+        " rotation): unstable_in_every_run when listed in every pair that has it;"
+        " placed_differently_in <run> when listed in exactly the pairs with that run, two or more;"
+        " else no_pattern",
+    ),
+    "not_measured_when": "a run of the pair has no cameras.json: at the phone's poses every run"
     " has the same cameras",
 }
 
@@ -142,7 +213,9 @@ _SEEN = {
     "which": f"the cameras in order, every k-th, k = ceil(count / {views.MAX_VIEWS}) (`every_kth`)",
     "photographs": _PHOTOGRAPHS,
     "sampling": _SAMPLING,
-    "covered_share": _f("share", "compared pixels / all pixels of the view"),
+    "compared_share": _f(
+        "share", "compared pixels / all pixels of the view: not completeness's covered_share"
+    ),
     "psnr_raw_db": _f(
         "dB",
         "10 log10(255^2 / mean squared difference) over R, G, B of the compared pixels;"
@@ -192,7 +265,14 @@ _COMPLETENESS = {
     "boundary_length_of_diagonal": _f("diagonals", "length of all boundary edges / diagonal"),
     "edges_of_more_than_two_triangles": _f("edges", "non-manifold edges"),
     "connected_components": _f("pieces", "triangles joined through shared vertices"),
-    "largest_component_share": _f("share of triangles", "of the piece with the most"),
+    "area_share_in_large_pieces": _f(
+        "share of area",
+        f"area in pieces that each hold {topology.LARGE_PIECE:.0%} of the total area or more,"
+        " over the total area",
+    ),
+    "pieces_for_90_percent_area": _f(
+        "pieces", "the fewest pieces, largest first, that together hold 90% of the area"
+    ),
     "diagonal": _f("model units", "see frame.box; the mesh's own"),
 }
 
@@ -218,16 +298,28 @@ _COST = {
 
 _SUMMARY = {
     "placed_share": "placement.share_placed",
-    "reprojection": "placement.reprojection_px",
-    "repeat_position_median": "median over the compared pairs of their position medians",
-    "repeat_position_max": "largest position max of the compared pairs",
+    "reprojection_px": "placement.reprojection_px. Read it with sparse_points and"
+    " mean_track_length: a stricter outlier filter lowers the error while losing points.",
+    "sparse_points": "placement.sparse_points",
+    "mean_track_length": "placement.mean_track_length",
+    "repeat_position_median": "median over the compared pairs of their position medians, of"
+    " scene_size; repeat_position_max: the largest pair maximum. A `note` names pairs that are"
+    " not comparable. The _working ones are the same, of working_distance.",
+    "surface_distance_median": "surface_agreement of_scene_size median, per mesh",
+    "surface_distance_p90": "surface_agreement of_scene_size p90, per mesh",
+    "surface_points_within_1pct": "surface_agreement within 1% of scene_size, per mesh",
+    "surface_hidden_points": "surface_agreement hidden share, per mesh",
     "covered_median": "completeness covered median, per mesh",
     "covered_p10": "completeness covered p10, per mesh",
-    "largest_component_share": "per mesh",
+    "area_share_in_large_pieces": "per mesh",
+    "pieces_for_90_percent_area": "per mesh",
     "boundary_length": "boundary_length_of_diagonal, per mesh",
     "seen_ssim_median": "seen views ssim_raw median, per mesh",
     "seen_ssim_p10": "seen views ssim_raw p10, per mesh",
-    "total_seconds": "cost.total_seconds",
+    "seen_compared_share": "seen views compared_share median, per mesh",
+    "total_seconds": "cost.total_seconds: a step's time depends on the node that ran it, so"
+    " totals compare only between passes run on the same nodes",
+    "stage_seconds": "seconds of the done rows of each stage, with the node",
     "peak_memory": "cost.peak_memory_gb",
 }
 
@@ -249,6 +341,12 @@ _LIMITS = [
     "'Faces the camera' trusts the triangles' winding.",
     "A developed photograph is compared with the matching copy, not the look the texture may be"
     " made from.",
+    "SSIM is kind to blur, most on flat surfaces: a render that has lost its detail still scores"
+    " high (on three kicker photographs, a copy blurred by a Gaussian of 3 px at long side 480"
+    " scored 0.69 to 0.82 against the sharp one).",
+    "With several lenses, the one for a photograph is chosen by focal length alone: two cameras"
+    " of one model with different distortion cannot be told apart until the datasheet names the"
+    " lens of each photograph.",
     "Picture figures are sensitive to exposure and to colour under water.",
 ]
 
@@ -260,11 +358,21 @@ DEFINITIONS = {
     "frame": _FRAME,
     "pictures": _PICTURES,
     "placement": _PLACEMENT,
+    "gauges": _GAUGES,
+    "surface_agreement": _SURFACE,
     "repeatability": _REPEAT,
     "seen_views": _SEEN,
     "completeness": _COMPLETENESS,
     "scale": _SCALE,
     "cost": _COST,
     "summary": _SUMMARY,
+    "compare": {
+        "figures": "every numeric summary figure, per mesh and per stage where it is so: min,"
+        " median, max and n of each group; overlap of the two ranges; effect = the gap between"
+        " them / the wider range ('inf' where both have no width and differ). Repeat figures are"
+        " made from pairs and are shown without overlap or effect. Scorecards of another ruler"
+        " version are refused.",
+        "rule": between.RULE,
+    },
     "known_limits": _LIMITS,
 }

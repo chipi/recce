@@ -5,7 +5,7 @@ sets, or one set before and after a change, are compared by the same stick
 Every figure is descriptive: there are no thresholds and no verdicts. A change to how any figure
 is made changes `RULER_VERSION`."""
 
-RULER_VERSION = "0"
+RULER_VERSION = "0.2"
 
 
 def not_measured(reason: str) -> dict:

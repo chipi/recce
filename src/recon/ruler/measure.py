@@ -11,6 +11,7 @@ import numpy as np
 
 from recon.ruler import (
     RULER_VERSION,
+    agreement,
     complete,
     not_measured,
     panel,
@@ -21,6 +22,7 @@ from recon.ruler import (
 )
 from recon.ruler.cost import cost
 from recon.ruler.definitions import DEFINITIONS
+from recon.ruler.gauges import gauges
 from recon.ruler.load import Camera, Reconstruction, Runs, cameras_of, load_mesh
 from recon.ruler.placement import placement
 from recon.ruler.render import Scene
@@ -116,14 +118,20 @@ def _camera_caveat(measured: Reconstruction, mesh: str) -> dict:
     return {"camera_caveat": said}
 
 
-def _measure_meshes(measured, cameras, why, runs, frame_of, out) -> dict:
-    """Parts 3, 4 and 8 for every mesh there is, one mesh in memory at a time."""
+def _measure_meshes(measured, cameras, why, runs, frame_of, out, at) -> dict:
+    """Surface agreement and parts 3, 4 and 8, for every mesh, one in memory at a time."""
     found = measured.meshes
     if not found:
         none = not_measured("no mesh in products")
-        return {"meshes": {}, "seen_views": none, "completeness": none, "panel": none}
+        return {
+            "meshes": {},
+            "surface_agreement": none,
+            "seen_views": none,
+            "completeness": none,
+            "panel": none,
+        }
     meshes = {m.name: m.described for m in found}
-    seen, whole, panels, taken = {}, {}, {}, {}
+    seen, whole, panels, taken, surface = {}, {}, {}, {}, {}
     photographs = photo.Photographs(runs, measured.sheet) if runs else None
     fixed = shots = None
     for product in found:
@@ -136,6 +144,9 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out) -> dict:
         first = fixed is None
         own = views_fixed.frame(measured.sheet, scene.meshes, cameras)
         whole[product.name] = complete.completeness(scene, cameras, why, own.diagonal)
+        surface[product.name] = agreement.surface_agreement(
+            scene, cameras, measured.sparse_points, at
+        )
         if first:  # the main mesh: the camera views are chosen on it
             covered = whole[product.name]["covered"]
             fixed = _Views(measured, cameras, frame_of, runs, scene, covered)
@@ -157,6 +168,7 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out) -> dict:
     return {
         "meshes": meshes,
         "main_mesh": next(iter(whole)),
+        "surface_agreement": surface,
         "seen_views": seen,
         "completeness": whole,
         "panel": {
@@ -192,6 +204,7 @@ def measure(
     out.mkdir(parents=True, exist_ok=True)
     runs = Runs(runs_dir) if runs_dir else None
     cameras, source = cameras_of(measured, runs)
+    at = gauges(cameras, measured.sparse_points, source)
     card = {
         "ruler_version": RULER_VERSION,
         "measured": measured.identity(),
@@ -208,11 +221,12 @@ def measure(
         },
         "definitions": DEFINITIONS,
         "cameras": {"source": source, "count": len(cameras)} if cameras else not_measured(source),
+        "gauges": at,
         "placement": placement(measured.sheet),
         "repeatability": repeatability(measured, others),
         "scale": scale.scale(measured.sheet, lengths),
         "cost": cost(measured.sheet, usage, job_id),
-    } | _measure_meshes(measured, cameras, source, runs, frame_of, out)
+    } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at)
     card = {"summary": summary(card)} | card
     text = json.dumps(card, indent=2, allow_nan=False)
     (out / "scorecard.json").write_text(text + "\n")
@@ -225,7 +239,14 @@ def _say(value: object) -> str:
             return f"not measured ({value['not_measured']})"
         if "per_mesh" in value:
             return ", ".join(f"{k} {_say(v)}" for k, v in value["per_mesh"].items())
+        if "per_stage" in value:
+            return ", ".join(
+                f"{k} {v['seconds']:.4g} on {v['node']}" for k, v in value["per_stage"].items()
+            )
+        noted = " (noted: see the scorecard)" if "note" in value else ""
         value = value.get("value", value)
+        if noted:
+            return _say(value) + noted
     return f"{value:.4g}" if isinstance(value, float) else str(value)
 
 

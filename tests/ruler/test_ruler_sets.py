@@ -167,6 +167,10 @@ def test_cost_is_read_from_the_rows_of_the_reconstructions_own_job(tmp_path):
     assert cost["peak_memory_gb"] == 3.0
     assert [a["outcome"] for a in cost["failed_attempts"]] == ["lapsed"]
     assert card["summary"]["total_seconds"] == {"value": 25.0, "unit": "s"}
+    assert card["summary"]["stage_seconds"]["per_stage"] == {
+        "sfm/colmap": {"node": "n1", "seconds": 20.0},
+        "mesh/openmvs": {"node": "n1", "seconds": 5.0},
+    }
     named = measure.measure(rec, tmp_path / "out2", usage=usage, job_id="job-ffff")
     assert named["cost"]["total_seconds"] == 1000.0
     none = measure.measure(rec, tmp_path / "out3", usage=usage, job_id="job-1234")

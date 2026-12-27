@@ -55,20 +55,40 @@ def caps(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return np.concatenate([vertices, middles]), fan
 
 
+# A piece that holds this share of the mesh's area or more is a large one.
+LARGE_PIECE = 0.01
+MOST_OF_IT = 0.9
+
+
+def pieces(vertices: np.ndarray, faces: np.ndarray) -> dict:
+    """The pieces by area: a count of triangles is set by how finely a piece is cut, and the
+    share of the largest one by whether a single triangle bridges two halves."""
+    labels = _components(_edges(faces), len(vertices))[faces[:, 0]]
+    corner = vertices[faces]
+    area = np.linalg.norm(
+        np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1
+    )
+    each = np.bincount(np.unique(labels, return_inverse=True)[1].reshape(-1), weights=area)
+    total = float(each.sum())
+    ordered = np.sort(each)[::-1]
+    return {
+        "connected_components": len(each),
+        "area_share_in_large_pieces": float(each[each >= LARGE_PIECE * total].sum() / total),
+        "pieces_for_90_percent_area": int(np.searchsorted(np.cumsum(ordered), MOST_OF_IT * total))
+        + 1,
+    }
+
+
 def topology(meshes: list, diagonal: float) -> dict:
     vertices, faces = welded(meshes)
     border, loop, crowded = boundary(faces, len(vertices))
     lengths = np.linalg.norm(vertices[border[:, 0]] - vertices[border[:, 1]], axis=1)
     loops = np.bincount(loop, weights=lengths) if len(border) else np.zeros(0)
-    parts = np.bincount(_components(_edges(faces), len(vertices))[faces[:, 0]])
-    parts = parts[parts > 0]
     return {
         "triangles": len(faces),
         "boundary_loops": len(loops),
         "longest_loop_of_diagonal": float(loops.max() / diagonal) if len(loops) else 0.0,
         "boundary_length_of_diagonal": float(loops.sum() / diagonal),
         "edges_of_more_than_two_triangles": crowded,
-        "connected_components": len(parts),
-        "largest_component_share": float(parts.max() / len(faces)),
         "diagonal": diagonal,
-    }
+    } | pieces(vertices, faces)
