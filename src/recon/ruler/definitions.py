@@ -9,7 +9,9 @@ from recon.ruler import (
     blocks,
     compare,
     complete,
+    control_points,
     panel,
+    reference_surface,
     repeat,
     surface_views,
     topology,
@@ -421,10 +423,121 @@ _SUMMARY = {
     "peak_memory": "cost.peak_memory_gb",
 }
 
+_REFERENCE = {
+    "what": "part 5 against a reference: cameras, a surface, control points; each alone. `kind` is"
+    " the free text of --reference-kind, `files` the files' names.",
+    "photograph_names": "a reference names photographs by file name: the run's images.json"
+    " `source_name` (the name before the Studio renamed it), else the photograph's id; else the"
+    " name without its ending; letters' case does not count. A name two photographs answer to is"
+    " left out and listed.",
+    "cameras": {
+        "input": "a COLMAP text model's folder (images.txt: world-to-camera qw qx qy qz tx ty tz,"
+        " OpenCV axes; centre = -R^T t) or a JSON list of {photo, position, rotation"
+        " camera-to-world}",
+        "scene_size": "twice the median distance of the reference's camera centres (all in the"
+        " file) from their geometric median: the same for every run",
+        "by_positions": "similarity, model to reference, on the common camera centres (see"
+        " alignment.method)",
+        "by_orientations": "the turn from the orientations alone: each camera's own"
+        " R_reference R_model^T, the one with the least median angle to the others (500 tried,"
+        " evenly), then the mean (SVD) of those within max(3 x that median, 1 degree); scale and"
+        " shift on the centres with that turn, least squares on those within max(3 x median,"
+        " 0.01 x spread). Steadier for rotations where the centres lie near a plane or a line.",
+        "position": _f(
+            "reference units, and share of the reference's scene size",
+            "distance from each aligned camera centre to the reference's: median, p95, max",
+        ),
+        "rotation_deg": _f("degrees", "angle between aligned and reference orientation"),
+        "cameras_over": _f(
+            "cameras",
+            "positions over 1% and 5% of the reference's scene size, orientations over 2 and 10"
+            " degrees: the repeat part's bands, under each alignment",
+        ),
+        "not_placed": _f(
+            "list", "photographs the pass was given, that the reference has and no camera has"
+        ),
+        "reference_units_per_model_unit": _f(
+            "reference units per model unit", "the scale of the alignment on positions"
+        ),
+    },
+    "surface": {
+        "input": "PLY points or mesh, or a MeshLab .mlp listing them with their matrices; in its"
+        " own units",
+        "alignment": "--reference-transform (model to reference: {matrix 4x4} or {scale,"
+        " rotation, translation}), else the fit of the reference cameras, else of the control"
+        " points; `aligned_by` says which",
+        "spacing": "points: the median distance to the nearest other point"
+        f" ({reference_surface.SPACING_SAMPLES} asked, seed {reference_surface.SEED}); a mesh:"
+        " the median edge length",
+        "tolerances": "the spacing times " + ", ".join(map(str, reference_surface.TOLERANCES)),
+        "convention": "distance-based precision, recall and F-score as in Tanks and Temples"
+        " (Knapitsch et al. 2017); accuracy and completeness as multi-view stereo benchmarks"
+        " state them (ETH3D, DTU). Not ETH3D's occlusion-aware tool: nothing is asked about what"
+        " the scanner could not see.",
+        "accuracy": _f(
+            "reference units; shares",
+            f"{reference_surface.MODEL_SAMPLES} points on the model's mesh by area, each's"
+            " distance to the reference: median and p90, and the share within each tolerance."
+            f" A point farther than {reference_surface.OUTSIDE} spacings from the reference is"
+            " outside it (the reference does not cover that place): counted as outside_share and"
+            " left out. A surface wrong by more than that is therefore not in accuracy; read"
+            " outside_share with it.",
+        ),
+        "completeness": _f(
+            "reference units; shares",
+            "for the reference's points (a mesh is sampled by area; at most"
+            f" {reference_surface.REFERENCE_SAMPLES}), the distance to the model's mesh: median,"
+            " p90, share within each tolerance. Parts of the reference that no photograph shows"
+            " count as missing.",
+        ),
+        "fscore": _f("share", "2 P R / (P + R) of the two shares at a tolerance"),
+    },
+    "control_points": {
+        "input": "points `label,X,Y,Z` in survey units; observations `photo,label,x,y`",
+        "pixels": "the photograph at its full size, upright, origin at the top left corner of the"
+        " top left pixel (COLMAP's and Pix4D's convention; no half-pixel shift). They are scaled"
+        " to the working size of the lens the pass solved, and undistorted with that lens.",
+        "triangulation": "for each point seen in two or more placed photographs: the point"
+        " nearest all rays, then least squares on the reprojection error in full-size pixels;"
+        f" none where the rays are all within {control_points.LEAST_ANGLE_DEG:g} degree or the"
+        " point falls behind a camera",
+        "fit": "similarity from the triangulated points to the surveyed ones (alignment.method),"
+        " about the surveyed points' mean; three usable points or not measured",
+        "residual": _f(
+            "survey units", "each usable point after the fit, inlier or not: rms, median, max"
+        ),
+        "surveyed_reprojection_px": _f(
+            "full-size pixels",
+            "each surveyed point moved into the model by the fit, projected into each placed"
+            " photograph that observes it: distance to the observation",
+        ),
+        "leave_one_out": _f(
+            "survey units",
+            "fit without one point, that point's error, for every point: the accuracy figure when"
+            " the same points fit and test; four usable points or more",
+        ),
+        "to_mesh": _f(
+            "survey units",
+            "distance from each surveyed point, moved into the model, to each mesh",
+        ),
+    },
+    "summary": "reference_camera_position_median and _max (reference units), _of_scene (share),"
+    " reference_cameras_over_1pct and _5pct: from the alignment on positions."
+    " reference_rotation_median: from the alignment on orientations. reference_surface_"
+    "accuracy_median, _completeness_median and _fscore (at the middle tolerance), per mesh."
+    " reference_control_rms, _median (a surveyed point that is itself wrong sets the rms and not"
+    " the median) and _loo_rms. Each carries a note of the reference; compare flags"
+    " two groups measured against different ones.",
+    "limits": "A reference has its own error and its own coverage: an in-air photogrammetric"
+    " model or a publisher's mesh is a reference, not truth. An alignment fitted on the cameras"
+    " being judged absorbs a common error of all of them (the whole model moved, turned or"
+    " scaled). A surface aligned by the cameras carries the cameras' error.",
+}
+
 _LIMITS = [
     "Every figure is descriptive: no threshold and no verdict.",
-    "Without a reference these figures show consistency, not truth; scale and accuracy need"
-    " known lengths.",
+    "Without a reference these figures show consistency, not truth: a complete model with wrong"
+    " cameras can score best on completeness and agreement.",
     "Seen views are not held-out views: these photographs made the model.",
     "PSNR and SSIM count covered pixels only, so a mesh that covers less or only easy surfaces"
     " can score higher. They must not rank meshes; read them beside covered_share.",
@@ -465,6 +578,7 @@ DEFINITIONS = {
     "scale": _SCALE,
     "cost": _COST,
     "named_views": _NAMED,
+    "reference": _REFERENCE,
     "summary": _SUMMARY,
     "compare": {
         "figures": "every numeric summary figure, per mesh and per stage where it is so: min,"

@@ -16,6 +16,7 @@ from recon.ruler import (
     not_measured,
     panel,
     photo,
+    reference,
     scale,
     surface_views,
     views,
@@ -154,7 +155,7 @@ def _named(measured, scene, cameras, photographs, out, folder, taken, size, name
     return found
 
 
-def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names) -> dict:
+def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names, truth) -> dict:
     """Surface agreement and parts 3, 4 and 8, for every mesh, one in memory at a time."""
     found = measured.meshes
     if not found:
@@ -180,6 +181,7 @@ def _measure_meshes(measured, cameras, why, runs, frame_of, out, at, names) -> d
             continue
         scene = Scene(load_mesh(product.path))
         first = fixed is None
+        truth.mesh(product.name, scene)
         own = views_fixed.frame(measured.sheet, scene.meshes, cameras)
         whole[product.name] = complete.completeness(scene, cameras, why, own.diagonal, size)
         surface[product.name] = agreement.surface_agreement(
@@ -255,6 +257,7 @@ def measure(
     job_id: str | None = None,
     lengths: Path | None = None,
     named: Sequence[str] = (),
+    against: reference.Inputs | None = None,
 ) -> dict:
     measured = Reconstruction(reconstruction)
     others = [Reconstruction(folder) for folder in repeat]
@@ -264,6 +267,8 @@ def measure(
     runs = Runs(runs_dir) if runs_dir else None
     cameras, source = cameras_of(measured, runs)
     at = gauges(cameras, measured.sparse_points, source)
+    against = against or reference.Inputs()
+    truth = reference.Measuring(against, measured.sheet, cameras, source, runs)
     card = {
         "ruler_version": RULER_VERSION,
         "measured": measured.identity(),
@@ -278,6 +283,7 @@ def measure(
             "supersample": views.SUPERSAMPLE,
             "max_views": views.MAX_VIEWS,
             "views": list(named),
+            "reference_files": against.files(),
         },
         "definitions": DEFINITIONS,
         "cameras": {"source": source, "count": len(cameras)} if cameras else not_measured(source),
@@ -286,7 +292,8 @@ def measure(
         "repeatability": repeatability(measured, others, runs),
         "scale": scale.scale(measured.sheet, lengths),
         "cost": cost(measured.sheet, usage, job_id),
-    } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at, list(named))
+    } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at, list(named), truth)
+    card["reference"] = truth.part()
     card = {"summary": summary(card)} | card
     text = json.dumps(card, indent=2, allow_nan=False)
     (out / "scorecard.json").write_text(text + "\n")

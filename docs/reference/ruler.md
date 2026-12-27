@@ -1,6 +1,7 @@
 # The ruler: how a reconstruction is measured
 
-**Ruler version 0.4** (2026-12-27). Status: fourth build. 0.2 followed an independent review of
+**Ruler version 0.5** (2026-12-27). Status: fifth build; 0.5 adds the measurement against a
+reference. 0.2 followed an independent review of
 the first build, 0.3 added how many cameras see the surface, and 0.4 follows an independent
 review of the first baseline (five sets, three runs each). Not yet frozen.
 
@@ -68,6 +69,7 @@ one set. It refuses scorecards of another ruler version.
 | 4b. Surface agreement | Is the surface where the photographs put it | Built: against the sparse points; no figure yet from the pictures themselves |
 | 4c. Views per surface | How many photographs see each part of the surface, and from how far apart | Built |
 | 5. Scale | Is the size right | Built; needs known lengths |
+| 5b. Against a reference | Are the cameras and the surface right | Built: reference cameras, a reference surface, surveyed control points; needs the reference |
 | 6. Honesty | Does the quality report say what is true | Not built |
 | 7. Cost | What it took | Built; needs the server's usage rows |
 | 8. The eye | Does it look right | The picture panel is built; the scoring by a person is not |
@@ -229,6 +231,42 @@ Given known lengths (two points in the model and the true distance in metres): t
 the ratio, and with two or more lengths the spread of the ratios. What the datasheet claims
 about scale is reported beside it.
 
+### 5b. Against a reference
+
+The only part that says a result is right, not merely steady or complete. Three forms, each
+usable alone. The scorecard states what the reference was (`--reference-kind`): a laser scan and
+surveyed points are close to truth; a publisher's own photogrammetric model is a reference, not
+truth.
+
+- **Reference cameras** (`--reference-cameras`): known camera poses, as a COLMAP text model or a
+  list. Photographs are matched by the name they had before the Studio numbered them. The model
+  is aligned to the reference by a robust similarity, and each camera's position error is given
+  in the reference's units and as a share of its scene size, and its orientation error in
+  degrees, with the same bands as the repeat part (over 1% and 5%, over 2 and 10 degrees).
+  Positions are read from the alignment on positions and orientations from the alignment on
+  orientations: aligning on positions that lie almost in one plane inflates the orientation
+  error. An alignment fitted on the cameras it judges absorbs an error common to all of them.
+- **A reference surface** (`--reference-surface`): a scan or a reference mesh. Accuracy is the
+  distance from points on the mesh to the reference; completeness is the distance from the
+  reference's points to the mesh; each as a median, a 90th percentile and the share within 2, 5
+  and 10 times the reference's point spacing, with the F-score at each, in the convention of
+  Tanks and Temples. Mesh points beyond 30 spacings from any reference point are outside what
+  the reference covers and are counted apart, not as errors.
+- **Control points** (`--control-points`, `--control-observations`): surveyed points and their
+  pixel positions in named photographs. Each point seen in two or more placed photographs is
+  triangulated from the pass's cameras; a similarity is fitted to the surveyed coordinates; the
+  residual per point is given in the survey's units, with its median, its rms and its largest.
+  Leaving each point out of the fit in turn and reporting its own error is the honest figure
+  where the same points fit and test.
+
+Seen on the first sets it ran on: on a 31-photograph room with reference cameras, the reference
+named the run with a badly placed camera (4.6% of the scene, 6 degrees), which the repeat check
+had only called "unstable in every run"; and for another camera the repeat check's "placed
+differently in one run" pointed at the run the reference found best. A majority of runs is not
+a reference. On a published survey, two of 22 control points lay about 10 cm from where the
+photographs put them while triangulating to a quarter of a pixel: a survey has errors too, and
+the median residual is read beside the rms.
+
 ### 7. Cost
 
 From the server's usage rows of the pass: per step the node, the seconds, the peak memory and
@@ -287,8 +325,9 @@ to 13 decimal places on a test pair, checked once outside the test suite.
 - A blurred render of a flat surface scores well on SSIM: a photograph blurred by 3 pixels scored
   0.69 to 0.82 against its sharp self.
 - No figure yet comes from the pictures themselves through the mesh: agreement between two
-  photographs of the same surface point, which falls when the surface is at the wrong depth. No
-  figure yet compares a mesh with a scan or survey points.
+  photographs of the same surface point, which falls when the surface is at the wrong depth.
+- The reference surface part has run on made-up references only; no real scan has been measured
+  with it yet.
 - Where one capture uses several lenses, the lens of a photograph is told by its focal length
   alone; two cameras of one model with different distortion cannot be told apart.
 - PSNR and SSIM count covered pixels only. A mesh that covers less, or only easy surfaces, can

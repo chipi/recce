@@ -45,6 +45,15 @@ def configure(parser: argparse.ArgumentParser) -> None:
         type=_names,
         help="cameras to look at by name: PHOTO_ID or RUN_ID/PHOTO_ID, separated by commas",
     )
+    for name, said in (
+        ("--reference-cameras", "known poses: a COLMAP text model folder, or a JSON list"),
+        ("--reference-surface", "a laser scan or reference mesh: PLY, or a MeshLab .mlp"),
+        ("--reference-transform", "JSON: model coordinates to the reference surface's"),
+        ("--control-points", "CSV label,X,Y,Z of surveyed points"),
+        ("--control-observations", "CSV photo,label,x,y: where they are seen"),
+    ):
+        p.add_argument(name, type=Path, help=said)
+    p.add_argument("--reference-kind", help="what the reference is, kept in the scorecard")
     c = sub.add_parser(
         "compare", help="the ranges of scorecards: of one set, or of one before and after"
     )
@@ -60,6 +69,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 def _measure(args: argparse.Namespace) -> int:
     from recon.ruler import measure
+    from recon.ruler.reference import Inputs
 
     try:
         card = measure.measure(
@@ -72,6 +82,14 @@ def _measure(args: argparse.Namespace) -> int:
             job_id=args.job_id,
             lengths=args.lengths,
             named=args.views,
+            against=Inputs(
+                cameras=args.reference_cameras,
+                surface=args.reference_surface,
+                transform=args.reference_transform,
+                control_points=args.control_points,
+                control_observations=args.control_observations,
+                kind=args.reference_kind,
+            ),
         )
     except (OSError, ValueError, KeyError) as exc:
         print(f"recon ruler: {type(exc).__name__}: {exc}", file=sys.stderr)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 
 from recon.ruler import not_measured
+from recon.ruler.reference_surface import TOLERANCES
 from recon.ruler.repeat import BANDS
 from recon.stages.mesh_textured import DEFAULT_TARGET_FACES
 
@@ -13,6 +14,8 @@ from recon.stages.mesh_textured import DEFAULT_TARGET_FACES
 OF_PAIRS = "repeat_"
 # The stages whose seconds are `mesh_seconds`.
 MESH_STAGES = "mesh/"
+# The tolerance the summary's F-score is at.
+MIDDLE = f"{TOLERANCES[len(TOLERANCES) // 2]}x"
 
 
 def _figure(value: object, unit: str) -> dict:
@@ -108,6 +111,59 @@ def _stage_seconds(cost: dict) -> dict:
     return {"per_stage": found, "unit": "s"}
 
 
+def _against(card: dict, part: str) -> dict:
+    """The note on a figure that rests on a reference: which one."""
+    truth = card["reference"]
+    files = ", ".join(sorted(truth["files"].values()))
+    return {"note": f"reference: {truth['kind']} ({files})"}
+
+
+def _dig(at: dict, *path: str) -> object:
+    """The figure at `path`, or why there is none: the reason alone, without what stands beside
+    it in the part."""
+    for step in path:
+        if "not_measured" in at:
+            break
+        at = at[step]
+    if isinstance(at, dict) and "not_measured" in at:
+        return not_measured(at["not_measured"])
+    return at
+
+
+def _reference(card: dict) -> dict:
+    truth = card["reference"]
+    cameras, surface, control = truth["cameras"], truth["surface"], truth["control_points"]
+    out = {}
+    for name, part, path, unit in (
+        ("camera_position_median", cameras, ("by_positions", "position", "median"), "ref units"),
+        ("camera_position_max", cameras, ("by_positions", "position", "max"), "ref units"),
+        ("camera_position_median_of_scene", cameras,
+         ("by_positions", "position_of_scene_size", "median"), "share of reference scene size"),
+        ("camera_position_max_of_scene", cameras,
+         ("by_positions", "position_of_scene_size", "max"), "share of reference scene size"),
+        ("cameras_over_1pct", cameras, ("by_positions", "cameras_over", "over_1pct"), "cameras"),
+        ("cameras_over_5pct", cameras, ("by_positions", "cameras_over", "over_5pct"), "cameras"),
+        ("rotation_median", cameras, ("by_orientations", "rotation_deg", "median"), "degrees"),
+        ("control_rms", control, ("residual", "rms"), "ref units"),
+        ("control_median", control, ("residual", "median"), "ref units"),
+        ("control_loo_rms", control, ("leave_one_out", "rms"), "ref units"),
+    ):  # fmt: skip
+        found = _figure(_dig(part, *path), unit)
+        out[f"reference_{name}"] = found | ({} if "not_measured" in found else _against(card, name))
+    for name, path, unit in (
+        ("accuracy_median", ("accuracy", "median"), "ref units"),
+        ("completeness_median", ("completeness", "median"), "ref units"),
+        ("fscore", ("at", MIDDLE, "fscore"), "share, at the middle tolerance"),
+    ):
+        if "meshes" in surface:
+            each = {m: _dig(v, *path) for m, v in surface["meshes"].items()}
+            found = {"per_mesh": each, "unit": unit} | _against(card, name)
+        else:
+            found = _figure(_dig(surface), unit)
+        out[f"reference_surface_{name}"] = found
+    return out
+
+
 def summary(card: dict) -> dict:
     seen, whole, cost = card["seen_views"], card["completeness"], card["cost"]
     surface, viewed = card["surface_agreement"], card["views_per_surface"]
@@ -168,4 +224,5 @@ def summary(card: dict) -> dict:
         "mesh_seconds": _mesh_seconds(cost),
         "stage_seconds": _stage_seconds(cost),
         "peak_memory": _figure(cost.get("peak_memory_gb", cost), "GB"),
+        **_reference(card),
     }

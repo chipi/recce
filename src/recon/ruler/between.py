@@ -129,6 +129,8 @@ def _row(name: str, groups: list[dict]) -> dict:
     notes = sorted({note for f in found for note in f["notes"]})
     if len({n for n in notes if n.startswith("node ")}) > 1:
         notes.append("run on different nodes: times do not compare")
+    if len({n for n in notes if n.startswith("reference: ")}) > 1:
+        notes.append("measured against different references: the figures do not compare")
     row = {"figure": name, "notes": notes}
     labels = ["runs"] if len(groups) == 1 else ["before", "after"]
     if name.startswith(OF_PAIRS):

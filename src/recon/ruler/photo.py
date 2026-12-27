@@ -143,16 +143,20 @@ class Photographs:
         self.lenses = lenses(sheet)
         self.used: set[str] = set()
 
+    def lens(self, camera: Camera) -> tuple[pycolmap.Camera, str]:
+        """The lens the pass solved for this photograph, and where it is stated."""
+        if self.lenses:
+            return lens_for(self.lenses, camera), FROM_DATASHEET
+        record = self.runs.record(camera.key) or {}
+        if self.runs.from_phone(camera.key) and record.get("intrinsics"):
+            return phone_lens(record), FROM_PHONE
+        raise PhotoError("the datasheet states no lens and this is no phone photograph")
+
     def taken(self, camera: Camera, size: Camera) -> tuple[np.ndarray, np.ndarray]:
         """The photograph as `size` (the camera at another size) sees it."""
         key = camera.key
         phone = self.runs.from_phone(key)
-        if self.lenses:
-            lens, source = lens_for(self.lenses, camera), FROM_DATASHEET
-        elif phone and self.runs.record(key).get("intrinsics"):
-            lens, source = phone_lens(self.runs.record(key)), FROM_PHONE
-        else:
-            raise PhotoError("the datasheet states no lens and this is no phone photograph")
+        lens, source = self.lens(camera)
         path = source_file(self.runs, self.sheet, key)
         self.used.add(source)
         return undistorted(read(path, upright=not phone), lens, size)
