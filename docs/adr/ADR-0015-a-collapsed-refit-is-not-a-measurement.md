@@ -66,5 +66,5 @@ a camera on 129 real and made-up models is 0.46% of the points for one re-fit; a
 - A verdict from before version 17 of `undetermined`, with `relative_uncertainty` null and a rise
   well above 0.03, is suspect.
 - The datasheet's lens limit has no wording of its own for a rise that could not be tested.
-  Proposed, not written: "The focal length could not be tested on this model: the test's re-fits
+  Not written yet; the wording to use: "The focal length could not be tested on this model: the test's re-fits
   lost most of their points. It is not shown to be determined."
