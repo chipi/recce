@@ -743,8 +743,8 @@ RELAXED_WORSE_PX = 0.15
 RELAXED_OWN_WORSE_PX = 1.0
 # A photograph that joins so on few points can hold up on them and be wrong: they are triangulated
 # with it, and agree with its pose by construction. One under RELAXED_WEAK_POINTS is placed again
-# from the points that stand without it. ETH3D kicker, 2026-12-28: 22 points and 49 degrees off in
-# 16 of 40 extensions, the next weakest photograph 180 points.
+# from the points that stand without it, in whichever round it joined. ETH3D kicker, 2026-12-28:
+# 22 points and 49 degrees off in 16 of 40 extensions, the next weakest photograph 180 points.
 RELAXED_WEAK_POINTS = 100
 # Placements tried, each from this share of those points, so that no single one decides.
 RELAXED_TRIALS = 20
@@ -753,6 +753,12 @@ RELAXED_TRIAL_SHARE = 0.75
 # centre's move as a share of the cameras' extent.
 RELAXED_AGREE_DEG = 5.0
 RELAXED_AGREE_CENTRE = 0.05
+# Placements can agree and be wrong when most of those points fit no pose: kicker, 3.4 degrees off
+# with 20 of 20 agreeing and 8 of 22 points fitting. So this share of them, or RELAXED_MIN_INLIERS
+# of them, must lie within RELAXED_FIT_PX (the absolute pose estimator's own limit) of where the
+# model's pose sees them.
+RELAXED_FIT_PX = 12.0
+RELAXED_FIT_SHARE = 0.5
 # Every photograph placed by the images alone, whichever round placed it, holds up on its own. On
 # ETH3D kicker a photograph placed 3.4 and 22.7 degrees wrong rested on 13 and 2 points; no other
 # set measured had a photograph under 16, or one more than 0.72 px over its model (2026-12-25).
@@ -1110,19 +1116,43 @@ def _onto(rec: pycolmap.Reconstruction, other: pycolmap.Reconstruction) -> pycol
     return pycolmap.estimate_sim3d(*ends)
 
 
+def _weak(rec: pycolmap.Reconstruction, names: set[str]) -> dict[int, str]:
+    """Those of `names` in `rec` on under RELAXED_WEAK_POINTS triangulated points, by image id."""
+    return {
+        i: rec.image(i).name
+        for i in rec.reg_image_ids()
+        if rec.image(i).name in names and own_fit(rec, i)[0] < RELAXED_WEAK_POINTS
+    }
+
+
+def _fitting(
+    xy: np.ndarray, xyz: np.ndarray, camera: pycolmap.Camera, pose: pycolmap.Rigid3d
+) -> int:
+    """How many of these points a camera at `pose` sees within RELAXED_FIT_PX of their keypoints."""
+    count = 0
+    for keypoint, point in zip(xy, xyz, strict=True):
+        seen = camera.img_from_cam(pose * point)
+        count += seen is not None and bool(np.linalg.norm(seen - keypoint) <= RELAXED_FIT_PX)
+    return count
+
+
+def _deregister(rec: pycolmap.Reconstruction, names) -> None:
+    for image_id in list(rec.reg_image_ids()):
+        if rec.image(image_id).name in names:
+            rec.deregister_frame(rec.image(image_id).frame_id)
+
+
 def _unconfirmed(
     rec: pycolmap.Reconstruction,
     before: pycolmap.Reconstruction,
     db_path: Path,
     names: set[str],
 ) -> dict[str, tuple[int, float]]:
-    """Those of `names`, which joined `before` to make `rec`, that have few points and that placing
-    again does not bring back to where they are; each one's triangulated points and mean error."""
-    weak = {
-        i: rec.image(i).name
-        for i in rec.reg_image_ids()
-        if rec.image(i).name in names and own_fit(rec, i)[0] < RELAXED_WEAK_POINTS
-    }
+    """Those of `names` in `rec` that have few points and that the points standing without them do
+    not confirm: too few of those fit the pose (RELAXED_FIT_SHARE), or placing again does not bring
+    it back. `before` is the model they joined, or `rec` itself where there is none. Each one's
+    triangulated points and mean error."""
+    weak = _weak(rec, names)
     if not weak:
         return {}
     centres = [rec.image(i).projection_center() for i in rec.reg_image_ids()]
@@ -1145,14 +1175,14 @@ def _unconfirmed(
             else:
                 seen = [(k, rec.points3D[p].xyz) for k, p in late]
             keypoints = db.read_keypoints(image_id)
-            agreeing = _placements_agreeing(
-                np.array([keypoints[k, :2] for k, _ in seen], dtype=np.float64),
-                np.array([xyz for _, xyz in seen]),
-                rec.cameras[image.camera_id],
-                image.cam_from_world(),
-                reach,
-            )
-            if agreeing < RELAXED_TRIALS / 2:
+            xy = np.array([keypoints[k, :2] for k, _ in seen], dtype=np.float64)
+            xyz = np.array([xyz for _, xyz in seen])
+            camera, pose = rec.cameras[image.camera_id], image.cam_from_world()
+            if (
+                _fitting(xy, xyz, camera, pose)
+                < min(RELAXED_MIN_INLIERS, RELAXED_FIT_SHARE * len(seen))
+                or _placements_agreeing(xy, xyz, camera, pose, reach) < RELAXED_TRIALS / 2
+            ):
                 refused[name] = own_fit(rec, image_id)
     finally:
         db.close()
@@ -1217,9 +1247,7 @@ def _extend(
     refused = _take_out(better, added, RELAXED_MIN_INLIERS, mean + RELAXED_OWN_WORSE_PX)
     # All are judged before any leaves: one that goes takes points with it.
     unconfirmed = _unconfirmed(better, rec, db_path, added - refused.keys())
-    for image_id in list(better.reg_image_ids()):
-        if better.image(image_id).name in unconfirmed:
-            better.deregister_frame(better.image(image_id).frame_id)
+    _deregister(better, unconfirmed)
     refused |= unconfirmed
     if better.num_reg_images() <= rec.num_reg_images():
         return rec, set(), refused
@@ -1570,6 +1598,13 @@ def _map(
     # A piece the main model has since taken in is no longer a piece of its own.
     others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
     refused |= _guard(rec, _registered(rec))
+    # Then the weak ones `_extend` did not judge: the first round's and those placed again. Not in
+    # a model that is mostly weak photographs, where nothing stands to judge them by.
+    if 2 * len(_weak(rec, _registered(rec))) <= rec.num_reg_images():
+        unconfirmed = _unconfirmed(rec, rec, db_path, _registered(rec) - relaxed)
+        if unconfirmed:
+            _deregister(rec, unconfirmed)
+            refused |= unconfirmed | _guard(rec, _registered(rec))
     main = _registered(rec)
     return _Placed(turned, pieces, rec, main, others, relaxed, refused)
 

@@ -1012,17 +1012,20 @@ most 1.0 px over the first model's mean. One that does not is taken out, with `w
 those that stay (`<run>/<id>`), a sentence in `limits` counts them, the photograph rows carry
 `relaxed: true`, and `full-pass/cameras` lists them in `photographs.relaxed`.
 
-**Weak relaxed placements**
-([ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md)). Points triangulated
-with a photograph agree with its pose by construction, so a photograph that joins in the second
-round on under 100 triangulated points is also placed again from the points that stand without it:
-those its verified matches reach that two other photographs see, in the model before the round or in
-the one after it, whichever has more. It is placed 20 times, each from three quarters of those points
-with a seed of its own. A placement agrees when it turns at most 5 degrees from the model's pose and
-its centre is at most 5% of the cameras' extent away. Under half agreeing, or under five points to
-place from, the photograph is taken out with `why` `not positioned reliably`. The first round, the
-rerun after the agreement check and the registration of photographs without phone poses do not run
-this test.
+**Weak placements**
+([ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md), amended by
+[ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md)). Points triangulated with a
+photograph agree with its pose by construction, so a photograph in the model on under 100
+triangulated points is checked against the points that stand without it: those its verified matches
+reach that two other photographs see, in the model it joined or in the one that holds it, whichever
+has more (a first-round photograph has only the second). At least half of them, or 15, lie within
+12 px of where its pose sees them. It is also placed 20 times, each from three quarters of those
+points with a seed of its own. A placement agrees when it turns at most 5 degrees from the model's
+pose and its centre is at most 5% of the cameras' extent away. Too few points fitting, under half
+agreeing, or under five points to place from, the photograph is taken out with `why`
+`not positioned reliably`. The second round's photographs are judged as they join; the others after
+the rerun of the agreement check, unless more than half of the model's photographs are weak. The
+registration of photographs without phone poses does not run this test.
 
 When a job ends, the Studio keeps its `warnings` on the job's record and in the project's history,
 and adds a `job_warning` notification for a finished one. They come from another machine: only
@@ -2121,7 +2124,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 21 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 22 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 5 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384; `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 24 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2474,6 +2477,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
 | [ADR-0022](ADR-0022-a-pass-delivers-what-succeeded.md) | A pass delivers what succeeded; its minimum is the camera solve and the datasheet | Accepted; built, not yet run on a node |
 | [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
+| [ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md) | A weak photograph is judged in every round, and by the points its pose explains | Accepted; built; amends ADR-0016 |
 
 ### Decisions awaiting an ADR
 
@@ -2671,3 +2675,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** A project's passes: `GET /projects/{id}/passes`, and `?reconstruction=` on the
   datasheet, the pass's cameras and the findings, to read an earlier pass (no schema, protocol or
   stage version changes).
+- **2026-12-28.** A photograph on few points is judged in every round of the camera solve, and stays
+  only where its pose explains half of the points that stand without it, or 15 (ADR-0024,
+  `sfm/colmap` 22).
