@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { differences, namedPass, passDate, placedWords, productsWords, stripText, tick, withPass, type PassRow } from '../src/lib/passes.ts';
+import { changedSince, differences, namedPass, passDate, passWhen, placedWords, productChips, productsWords, sizeWords, stripText, tick, withPass, type PassRow } from '../src/lib/passes.ts';
 import { earlierNotes, earlierLines, type ProductState } from '../src/lib/placement.ts';
 import { results, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
 
@@ -101,4 +101,40 @@ test('an earlier pass that is opened gives its own numbers, whatever changed sin
   assert.equal(results(preview, pass, null, 0).source, 'preview');
   const opened = results(preview, pass, 'preview', 1, true);
   assert.deepEqual([opened.source, opened.pass, opened.placed, opened.note], ['pass', 'current', 3, '']);
+});
+
+test('a pass has one chip a product it was asked for, toned by how it ended', () => {
+  const chips = productChips([
+    { step: 'dense', state: 'made' },
+    { step: 'splat', state: 'failed' },
+    { step: 'textured', state: 'carried' },
+    { step: 'fused', state: 'not asked' }
+  ]);
+  assert.deepEqual(chips.map((c) => [c.label, c.tone]), [['Dense mesh', 'ok'], ['Splat', 'err'], ['Textured mesh', 'dim']]);
+  assert.equal(chips[2].title, 'Textured mesh from an earlier pass');
+  assert.deepEqual(productChips([{ step: 'fused', state: 'not asked' }]), []);
+});
+
+test('the list says what a pass changed against the one before it, and leaves its products to the chips', () => {
+  const before = row({ id: 'rec-a', settings: { lens: 'fisheye' }, scale: 'arbitrary', products: [{ step: 'dense', state: 'made' }, { step: 'splat', state: 'made' }] });
+  const after = row({ id: 'rec-b', settings: { lens: 'normal' }, scale: 'metric-from-priors', points: 99, products: [{ step: 'dense', state: 'made' }] });
+  assert.deepEqual(changedSince(before, after), [
+    { label: 'Lens', a: 'fisheye', b: 'normal' },
+    { label: 'Size', a: 'unknown', b: 'in metres, from positions' }
+  ]);
+  assert.deepEqual(changedSince(before, row({ ...before, id: 'rec-c', points: 1 })), []);
+  assert.equal(changedSince(before, after, 1).length, 1);
+});
+
+test('a size is said in a few words that claim no source the list does not know', () => {
+  assert.equal(sizeWords(null), 'not stated');
+  assert.equal(sizeWords('arbitrary'), 'unknown');
+  assert.equal(sizeWords('metric-from-priors'), 'in metres, from positions');
+  assert.equal(sizeWords('from-reference'), 'from your distance');
+});
+
+test('a pass\'s day and time are told apart', () => {
+  const when = passWhen('2026-12-28T14:30:00+00:00');
+  assert.equal(`${when.day}, ${when.time}`, passDate('2026-12-28T14:30:00+00:00'));
+  assert.deepEqual(passWhen('nonsense'), { day: 'an unknown date', time: '' });
 });

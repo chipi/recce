@@ -54,6 +54,40 @@ export function productsWords(products: ProductState[]) {
   return said.length ? said.join(', ') : 'No product';
 }
 
+export interface ProductChip {
+  step: ProductStep;
+  label: string;
+  /** How the chip is toned: made, failed, or neither (carried from an earlier pass, left out). */
+  tone: 'ok' | 'err' | 'dim';
+  title: string;
+}
+
+/** One chip a product the pass was asked for. */
+export function productChips(products: ProductState[]): ProductChip[] {
+  return products
+    .filter((p) => p.state !== 'not asked')
+    .map((p) => ({
+      step: p.step,
+      label: NAMES[p.step],
+      tone: p.state === 'made' ? 'ok' : p.state === 'failed' ? 'err' : 'dim',
+      title: `${NAMES[p.step]} ${STATES[p.state]}`
+    }));
+}
+
+/** A pass's day and its time of day, apart: the list sets the time in the figures' type. */
+export function passWhen(iso: string): { day: string; time: string } {
+  const [day, time] = passDate(iso).split(', ');
+  return { day, time: time ?? '' };
+}
+
+/** A pass's size in a few words. The list does not know whether positions came from a phone or
+ * from GPS, so it says neither. */
+export function sizeWords(scale: string | null) {
+  if (!scale) return 'not stated';
+  if (scale === 'metric-from-priors') return 'in metres, from positions';
+  return scaleShort(scale).replace(/^Size /, '').replace(/^[A-Z]/, (c) => c.toLowerCase());
+}
+
 export const outcomeWords = (o: Outcome | null) => (!o ? 'not stated' : o.poor ? 'Poor result' : o.state === 'partial' ? 'Partial result' : 'Complete');
 
 export const workflowWords = (w: PassRow['workflow']) => (w ? `${w.name ?? w.id}, version ${w.version}` : 'not recorded');
@@ -106,7 +140,7 @@ export function differences(a: PassRow, b: PassRow): Difference[] {
     ['Cameras', outcomeWords(a.outcome), outcomeWords(b.outcome)],
     ['Placed', placedWords(a).replace(' placed', '') || 'not stated', placedWords(b).replace(' placed', '') || 'not stated'],
     ...productRows(a, b),
-    ['Size', a.scale ? scaleShort(a.scale) : 'not stated', b.scale ? scaleShort(b.scale) : 'not stated'],
+    ['Size', sizeWords(a.scale), sizeWords(b.scale)],
     ['Focal length', a.focal ?? 'not stated', b.focal ?? 'not stated'],
     ['Dense points', count(a.points), count(b.points)]
   ];
@@ -115,3 +149,13 @@ export function differences(a: PassRow, b: PassRow): Difference[] {
 
 /** Two at most: a third takes the place of the one ticked first. */
 export const tick = (ticked: string[], id: string) => (ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id].slice(-2));
+
+const PRODUCT_NAMES = new Set(Object.values(NAMES));
+
+/** What a pass changed against the one before it: lines the list shows under the pass. Its
+ * products are not among them (the chips show those), nor a change of dense points alone. */
+export function changedSince(before: PassRow, r: PassRow, most = 3): Difference[] {
+  return differences(before, r)
+    .filter((d) => d.label !== 'Dense points' && !PRODUCT_NAMES.has(d.label))
+    .slice(0, most);
+}
