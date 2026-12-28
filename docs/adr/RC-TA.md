@@ -2002,7 +2002,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 15 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 16 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 19 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2011,13 +2011,16 @@ and the agent (execution).
 15,000; `resolution_level` defaults to 1 (densify at half size).
 
 **What the datasheet states of a model from photographs**
-([ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md)):
+([ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md), its focal-length rule
+as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) has it):
 
 - `outcome`: `state` (`partial` or `complete`), `poor` and `reasons`
   ([the outcome of a pass](#the-outcome-of-a-pass)).
 - `focal`: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels` of the
   camera with most photographs, `relative_uncertainty` (null where the covariance is singular),
-  `error_rise`, `parallel_views`, and `port` under water. Under an underwater workflow with no
+  `error_rise`, `points_left_out` (points with an error longer than the picture's long side, as
+  behind a camera, which the test's comparisons leave out), `parallel_views`, and `port` under
+  water. Under an underwater workflow with no
   `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one.
 - `scale.statement`: from markers, "Sized from N printed markers, assuming the sheet was printed at
   100% and lies flat; they agree within X%". With an undetermined focal length it adds that lengths
@@ -2056,6 +2059,16 @@ says fisheye is one, and a GoPro, a DJI Osmo Action or an Insta360 is taken for 
 name, a guess the stats and the datasheet state. A short focal length does not make a lens a
 fisheye. With the param `lens` `wide`, a camera whose file states no focal length is a fisheye too.
 No setting in the Studio overrules the maker's name ([RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md)).
+
+**Which photographs share a camera** (a set without poses). Those of one make, model, lens, focal
+length and picture size, and of one body where the files give its serial number. A working copy
+carries the body as a short hash of the serial number, never the number, to the server and the
+nodes. The hash is a grouping key and not anonymity: trying serial numbers finds the one behind it.
+The hash is not in the datasheet, a share or the agent view. Where one make and model has two or
+more bodies, each camera in the stats' `cameras` says which, as `"body": "1 of 2"`. Where only one
+body is named, the files without a number are its too; where several are, such files form a camera
+of their own. Without a serial number in any file (video frames, files that keep it only in maker
+notes) two cameras of one model share one lens: the source folder does not reach the node.
 
 **Which photographs are matched** (`recon.sfm_pairs`, a set without poses). Every pair while the
 estimate, at 8 threads on every node, (0.15 thread-seconds a pair at 8,000 features, each added thread worth half) fits
@@ -2248,10 +2261,11 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0007](ADR-0007-forgetting-a-location.md) | A location whose disk is gone for good is forgotten, not moved | Accepted; built |
 | [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
 | [ADR-0009](ADR-0009-the-server-serves-its-shares.md) | The server serves its share links itself, and keeps everything until deleted | Accepted; built |
-| [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine |
+| [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine; its focal-length rule superseded by ADR-0014 |
 | [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built; its sending of names superseded by ADR-0012 |
 | [ADR-0012](ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md) | A project's name is sent only to a server the Studio owns | Accepted; built |
 | [ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md) | GPS in the photographs' files gives a model its size, up and place | Accepted; built |
+| [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) | The focal-length test leaves out points behind a camera | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2409,3 +2423,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-27.** A pass has an outcome (`failed`, `partial`, `complete`, and `poor`); a failed solve says
   which way it failed and the node keeps what diagnoses it; a fisheye keeps its focal-length prior
   and a short focal length no longer makes one (`sfm/colmap` 15, `datasheet/full` 19).
+- **2026-12-28.** The focal-length test leaves out points behind a camera (ADR-0014,
+  `focal.points_left_out`), and two bodies of one make and model get a lens each where the files
+  give a serial number (`sfm/colmap` 16).

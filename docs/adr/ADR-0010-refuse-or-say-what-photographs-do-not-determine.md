@@ -1,6 +1,6 @@
 # ADR-0010: What photographs do not determine is refused or said
 
-**Status:** Accepted.
+**Status:** Accepted. Superseded in part by [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md), which replaces the focal-length rule only.
 **Date:** 2026-12-26
 **TA anchor:** [RC-TA §contracts/agent-stage](RC-TA.md#contractsagent-stage)
 

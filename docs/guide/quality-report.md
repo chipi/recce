@@ -33,6 +33,9 @@ A full pass from photographs alone ends in one of three ways:
 | Fewer than 65% | A partial result marked as poor: the line starts "A poor result:" |
 | No model, or a handful of photographs (under 10%, or at most 5 and under half) | The pass fails and builds nothing |
 
+The photographs determine the focal length when the fit gets clearly worse with it held wrong, and
+pins it down closely. Points that land behind a camera during that check do not count.
+
 The lines at 95% and 65% are first guesses. They follow the bands
 [Pix4D's quality report](https://support.pix4d.com/hc/en-us/articles/202558679-Quality-report-specifications)
 uses for the share of calibrated images. A poor result is delivered, so that you can look at what

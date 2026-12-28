@@ -2,11 +2,13 @@
 
 A working copy is resized and turned, so what the original said travels inside it: the EXIF tags
 COLMAP reads, and in ImageDescription what EXIF cannot hold after a resize (the original size).
+A serial number identifies a device: only a hash of it goes further than the original.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import math
@@ -49,6 +51,14 @@ def _number(value: object) -> float | None:
     except (TypeError, ValueError, ZeroDivisionError):
         return None
     return found if math.isfinite(found) and found > 0 else None
+
+
+def _body(detail: dict) -> str | None:
+    """Which device took the photograph, without saying its serial number."""
+    serial = _text(detail.get(_TAG.BodySerialNumber))
+    if not serial or not serial.strip("0"):
+        return None
+    return hashlib.sha256(serial.encode()).hexdigest()[:12]
 
 
 def _equivalent_focal(detail: dict, size: tuple[int, int]) -> float | None:
@@ -95,6 +105,7 @@ def raw_identity(path: str) -> dict:
                     "focal_mm": _number(detail.get(_TAG.FocalLength)),
                     "f35": _number(detail.get(_TAG.FocalLengthIn35mmFilm)),
                     "taken": _taken(detail),
+                    "body": _body(detail),
                 }
         with contextlib.suppress(Exception):
             found["lens"] = found.get("lens") or _text(raw.lens.model)
@@ -107,7 +118,8 @@ def raw_identity(path: str) -> dict:
 
 def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
     """`make`, `model`, `lens`, `focal_mm`, `f35` (each None when unsaid), `original`, the
-    long and short side as taken, and `taken` where the file says when."""
+    long and short side as taken, `taken` where the file says when, and `body` where it gives the
+    camera's serial number."""
     exif, detail, size = {}, {}, original_size
     # An unreadable header leaves the camera unknown; a RAW container may raise anything.
     with contextlib.suppress(Exception), Image.open(path) as im:
@@ -125,6 +137,7 @@ def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
         "lens": _text(detail.get(_TAG.LensModel)),
         "focal_mm": _number(detail.get(_TAG.FocalLength)),
         "f35": _equivalent_focal(detail, size),
+        "body": _body(detail),
     }
     # Pillow opens no RAF, CR3, ORF or RW2, and reads only part of some others.
     if Path(path).suffix.lower() in _RAW and not (said["make"] and said["focal_mm"]):
@@ -133,8 +146,8 @@ def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
         with contextlib.suppress(Exception):
             raw = decode.call(raw_identity, str(path))
             said = {k: v or raw.get(k) for k, v in said.items()}
-    taken = said.pop("taken")
-    return {**({"taken": taken} if taken else {}), **said, "original": [max(size), min(size)]}
+    where_said = {k: v for k in ("taken", "body") if (v := said.pop(k))}
+    return {**where_said, **said, "original": [max(size), min(size)]}
 
 
 def to_exif(meta: dict) -> Image.Exif:

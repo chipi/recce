@@ -102,6 +102,7 @@ nav:
       - ADR-0011 Nodes and server data from the Studio: adr/ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md
       - ADR-0012 Project names and joined servers: adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md
       - ADR-0013 Size from GPS in photographs: adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md
+      - ADR-0014 The focal-length test and points behind a camera: adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

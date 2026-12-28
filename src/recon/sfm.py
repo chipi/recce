@@ -1122,9 +1122,10 @@ def placement(
 def _camera_groups(images: list[Path], folder: Path, names: list[str] | None = None) -> list[dict]:
     """The photographs written upright into `folder` (000000.jpg onwards, in the order given,
     which sequential matching pairs by), grouped by camera: make, model, lens, focal length and
-    size as taken. A photograph that says none of these is grouped by size."""
+    size as taken, and the body where the files give its serial number. A photograph that says
+    none of these is grouped by size."""
     folder.mkdir(parents=True, exist_ok=True)
-    groups: dict[tuple, dict] = {}
+    written = []
     for i, src in enumerate(images):
         meta = camera_meta.read(src)
         name = names[i] if names else f"{i:06d}.jpg"
@@ -1134,8 +1135,19 @@ def _camera_groups(images: list[Path], folder: Path, names: list[str] | None = N
         if not (folder / name).exists():
             rgb.save(folder / name, quality=95, exif=camera_meta.to_exif(meta))
         said = tuple(meta.get(k) for k in ("make", "model", "lens", "focal_mm", "f35"))
-        key = (*said, *meta["original"], *rgb.size)
-        group = groups.setdefault(key, {"meta": meta, "size": rgb.size, "names": []})
+        written.append(((*said, *meta["original"], *rgb.size), meta, rgb.size, name))
+    bodies: dict[tuple, set[str]] = {}
+    for key, meta, _, _ in written:
+        if body := meta.get("body"):
+            bodies.setdefault(key, set()).add(body)
+    groups: dict[tuple, dict] = {}
+    for key, meta, size, name in written:
+        # Where only one body is named, the files without its number are its too.
+        named = bodies.get(key, set())
+        body = next(iter(named)) if len(named) == 1 else meta.get("body")
+        group = groups.setdefault((key, body), {"meta": meta, "size": size, "names": []})
+        if body and not group["meta"].get("body"):
+            group["meta"] = meta | {"body": body}
         group["names"].append(name)
     return list(groups.values())
 
@@ -1218,6 +1230,11 @@ def _model_for(
 
 def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
     said = {name: g for g in groups for name in g["names"]}
+    # The bodies of each make and model, so that two of one can be told apart without a serial.
+    bodies: dict[str, dict[str, None]] = {}
+    for group in groups:
+        if body := group["meta"].get("body"):
+            bodies.setdefault(_named(group["meta"]), {})[body] = None
     out = []
     for camera_id, camera in sorted(rec.cameras.items()):
         names = [i.name for i in rec.images.values() if i.camera_id == camera_id]
@@ -1229,6 +1246,9 @@ def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
             "focal_mm": meta.get("focal_mm"),
             "chosen_by": group.get("chosen_by"),
         }
+        same = list(bodies.get(_named(meta), {}))
+        if len(same) > 1 and meta.get("body"):
+            found["body"] = f"{same.index(meta['body']) + 1} of {len(same)}"
         out.append(
             {
                 "model": camera.model.name,

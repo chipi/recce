@@ -24,11 +24,11 @@ The code is described as of this date.
 |---|---|---|
 | Is it a fisheye | `fisheye_rule` in `stages/camera_meta.py` | `fisheye` in the lens name, else the maker's name (`FISHEYE_CAMERAS`), stated as a guess. A short focal length does not count (fixed with `sfm/colmap` 15) |
 | Camera model | `colmap_model`; `_model_for` in `sfm.py` | `OPENCV_FISHEYE` for a fisheye; else `OPENCV` or `SIMPLE_RADIAL`; `OPENCV` behind a `flat` or `unknown` port |
-| Which photographs share a lens | `_camera_groups` in `sfm.py` | By make, model, lens, focal lengths and size. No serial number: two cameras of one model on a bar share one lens |
+| Which photographs share a lens | `_camera_groups` in `sfm.py` | By make, model, lens, focal lengths, size and, since `sfm/colmap` 16, the body's serial number as a hash. Where the files give no serial number, two cameras of one model on a bar share one lens |
 | Starting focal length | `focal_pixels`, `_camera_params` | From the file's 35 mm equivalent; a fisheye whose file says none starts at half the long side. Times `PORT_FOCAL`: flat 1.33, dome 1.0, unknown 1.15. No change of shape |
 | Trust in that start | `_set_prior_flags` | Port `unknown`: a non-fisheye's focal length is marked not known. A fisheye's is marked known (fixed with `sfm/colmap` 15) |
 | What a person sets | `workflows.py`: `port`, `lens` | `uw-dslr` and `uw-action` set port `unknown`; `uw-action` and `action` set lens `wide`, which reaches only a camera whose file states no focal length. No Studio setting overrules the lens type |
-| Whether the photographs hold the focal length | `determine_focal` in `sfm_checks.py` | Asked after the model exists: `determined`, `from-prior` or `undetermined`. Where they do not hold it, the file's value is held if it fits. It has an open fault: points behind a camera swamp its error figure ([v2 plan](../wip/v2-plan-2026-12-26.md)) |
+| Whether the photographs hold the focal length | `determine_focal` in `sfm_checks.py` | Asked after the model exists: `determined`, `from-prior` or `undetermined`. Where they do not hold it, the file's value is held if it fits. Points behind a camera are left out of its error figures ([ADR-0014](../adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md), 2026-12-28) |
 | Under water, in the report | `stages/datasheet.py` | A limit: refraction at the port is not modelled |
 | Preview | `recon.preview` | Grows a model one photograph at a time, at the device's pose where there is one, at most 4,000 features a photograph. Its camera is a pinhole with one radial term; it knows no port and no fisheye |
 
@@ -227,7 +227,7 @@ A calibration that comes with a set, or that a person supplies, is held. It is w
 tray, so it is built first among the new things.
 
 The rule is `determine_focal`'s, extended from the focal length to the lens, and from the file's
-value to a calculated or measured lens. It depends on that test's open fault being fixed.
+value to a calculated or measured lens. It depends on that test leaving out points behind a camera ([ADR-0014](../adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md)).
 
 | The lens Recce has | The photographs hold the lens | They do not |
 |---|---|---|
@@ -283,7 +283,7 @@ passes. Its lens is a start, never held. Its model is not delivered.
 | How it fails | What that asks of it |
 |---|---|
 | A consecutive stretch has small baselines, and may look straight down over flat ground | Several stretches, away from both ends |
-| Two cameras of one model share one lens in the engine today | It runs per camera, which the grouping does not give yet |
+| Two cameras of one model share one lens where the files give no serial number | It runs per camera, which the grouping does not give for such files |
 | A confident wrong choice breaks sets that solve today | It does not override a default that solves |
 
 ### Not built now
