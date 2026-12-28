@@ -2002,7 +2002,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 16 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 17 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 19 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2012,14 +2012,18 @@ and the agent (execution).
 
 **What the datasheet states of a model from photographs**
 ([ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md), its focal-length rule
-as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) has it):
+as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) and
+[ADR-0015](ADR-0015-a-collapsed-refit-is-not-a-measurement.md) have it):
 
 - `outcome`: `state` (`partial` or `complete`), `poor` and `reasons`
   ([the outcome of a pass](#the-outcome-of-a-pass)).
 - `focal`: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels` of the
   camera with most photographs, `relative_uncertainty` (null where the covariance is singular),
-  `error_rise`, `points_left_out` (points with an error longer than the picture's long side, as
-  behind a camera, which the test's comparisons leave out), `parallel_views`, and `port` under
+  `error_rise` (null where no re-fit is sound, and the state is then not `determined`),
+  `refits_failed` (how many of the two held values give no sound rise: 0, 1 or 2),
+  `points_left_out` (points with an error longer than the picture's long side, as behind a camera,
+  which the test's comparisons leave out; a re-fit that loses more than 5% of the points is not
+  used or counted), `parallel_views`, and `port` under
   water. Under an underwater workflow with no
   `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one.
 - `scale.statement`: from markers, "Sized from N printed markers, assuming the sheet was printed at
@@ -2265,7 +2269,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built; its sending of names superseded by ADR-0012 |
 | [ADR-0012](ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns.md) | A project's name is sent only to a server the Studio owns | Accepted; built |
 | [ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md) | GPS in the photographs' files gives a model its size, up and place | Accepted; built |
-| [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) | The focal-length test leaves out points behind a camera | Accepted; built |
+| [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) | The focal-length test leaves out points behind a camera | Accepted; built; its retry of a singular covariance and its use of every re-fit superseded by ADR-0015 |
+| [ADR-0015](ADR-0015-a-collapsed-refit-is-not-a-measurement.md) | A collapsed re-fit is not a measurement | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2426,3 +2431,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** The focal-length test leaves out points behind a camera (ADR-0014,
   `focal.points_left_out`), and two bodies of one make and model get a lens each where the files
   give a serial number (`sfm/colmap` 16).
+- **2026-12-28.** A collapsed re-fit is not a measurement, and a singular covariance is computed
+  again without weakly tied photographs and with a stray camera's lens held (ADR-0015,
+  `focal.refits_failed`, `sfm/colmap` 17).

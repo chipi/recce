@@ -51,11 +51,19 @@ PRIOR_MAX_RISE = 0.2
 # them is the whole mean. A point whose error is longer than the picture's long side is taken for
 # one and left out of both sides of a comparison. A first guess: on the ETH3D sets at 1600 px, held
 # wrong, a few points in 150,000 scored 300 to 1400 px and are counted.
+# A re-fit that leaves out more than this share of the points has lost its way, with nearly all of
+# them behind the cameras, and measures nothing. A first guess, between what was seen: at most 0.5%
+# in a re-fit of the ETH3D sets, 98% in a collapse on a made-up scene (2026-12-28).
+REFIT_MAX_BEHIND = 0.05
 # Points behind a camera with the file's focal length held and not with it free, as a share of all:
 # above this the file's does not fit, whatever the others say. A first guess.
 PRIOR_MAX_BEHIND = 0.01
-# Fewer points than this cannot say where a photograph was taken from.
-POSE_POINTS = 3
+# Where the covariance is singular, photographs with fewer of the test's points than this are left
+# out of it: where one was taken from has six unknowns, which a few points, most seen by two
+# photographs, need not hold. A first guess with room: on a 143 photograph set, photographs with 3
+# to 8 sampled points made it singular, and leaving out those under 6, 10 or 20 each gave a
+# covariance in 20 of 20 samples (9 of 20 with none left out, 2026-12-28).
+POSE_POINTS = 10
 # A camera with fewer photographs than this share of the model's does not decide the set's state.
 MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
 
@@ -242,7 +250,9 @@ def _copy(rec: pycolmap.Reconstruction, folder: Path) -> pycolmap.Reconstruction
     return pycolmap.Reconstruction(folder)
 
 
-def _adjuster(rec: pycolmap.Reconstruction, focal: bool, threads: int):
+def _adjuster(
+    rec: pycolmap.Reconstruction, focal: bool, threads: int, held_lenses: tuple[int, ...] = ()
+):
     options = pycolmap.BundleAdjustmentOptions()
     options.refine_focal_length = focal
     options.refine_principal_point = False
@@ -250,6 +260,8 @@ def _adjuster(rec: pycolmap.Reconstruction, focal: bool, threads: int):
     config = pycolmap.BundleAdjustmentConfig()
     for image_id in rec.reg_image_ids():
         config.add_image(image_id)
+    for camera_id in held_lenses:
+        config.set_constant_cam_intrinsics(camera_id)
     config.fix_gauge(pycolmap.BundleAdjustmentGauge.THREE_POINTS)
     return pycolmap.create_default_ceres_bundle_adjuster(options, config, rec)
 
@@ -262,6 +274,10 @@ def _errors(rec: pycolmap.Reconstruction) -> dict[int, float]:
 def _behind(errors: dict[int, float], rec: pycolmap.Reconstruction) -> set[int]:
     side = max(max(camera.width, camera.height) for camera in rec.cameras.values())
     return {i for i, error in errors.items() if not error <= side}
+
+
+def _sound(errors: dict[int, float], behind: set[int]) -> bool:
+    return len(behind) <= REFIT_MAX_BEHIND * len(errors)
 
 
 def _mean(errors: dict[int, float], without: set[int]) -> float:
@@ -279,8 +295,9 @@ def _set_focal(rec: pycolmap.Reconstruction, camera_id: int, focal) -> None:
 
 def _rises(rec: pycolmap.Reconstruction, work: Path, threads: int) -> tuple[list[float], set[int]]:
     """The share by which the error rises with every focal length held at each of
-    `FOCAL_FACTORS`, over the error with them held where they are; and the points behind a camera
-    in any of those, which none of the means counts."""
+    `FOCAL_FACTORS`, over the error with them held where they are, for the re-fits that are sound
+    (none when the one they are measured against is not); and the points behind a camera in any
+    sound re-fit, which none of the means counts."""
 
     def held_at(factor: float) -> dict[int, float]:
         copy = _copy(rec, work)
@@ -290,9 +307,14 @@ def _rises(rec: pycolmap.Reconstruction, work: Path, threads: int) -> tuple[list
         return _errors(copy)
 
     before, *after = [held_at(f) for f in (1.0, *FOCAL_FACTORS)]
-    behind = set().union(*(_behind(errors, rec) for errors in (before, *after)))
+    lost = _behind(before, rec)
+    if not _sound(before, lost):
+        return [], set()
+    fits = [(errors, _behind(errors, rec)) for errors in after]
+    fits = [(errors, out) for errors, out in fits if _sound(errors, out)]
+    behind = lost.union(*(out for _, out in fits))
     base = max(_mean(before, behind), 1e-9)
-    return [_mean(errors, behind) / base - 1 for errors in after], behind
+    return [_mean(errors, behind) / base - 1 for errors, _ in fits], behind
 
 
 def _uncertainty(covariance, camera: pycolmap.Camera) -> float | None:
@@ -307,23 +329,28 @@ def _uncertainties(
     rec: pycolmap.Reconstruction, cameras: list[int], work: Path, threads: int
 ) -> list[float | None]:
     """`_uncertainty` of each of `cameras`. A covariance that is singular is asked again without
-    the photographs too weakly tied to hold their own pose, which alone make it so."""
+    what was seen to make it so: the photographs too weakly tied to hold their own pose, and the
+    lens, held as it is, of another camera with too few photographs to hold one (a stray)."""
 
-    def of(model: pycolmap.Reconstruction) -> list[float | None]:
+    def of(model: pycolmap.Reconstruction, held: tuple[int, ...] = ()) -> list[float | None]:
         covariance = pycolmap.estimate_ba_covariance(
-            pycolmap.BACovarianceOptions(), model, _adjuster(model, True, threads)
+            pycolmap.BACovarianceOptions(), model, _adjuster(model, True, threads, held)
         )
         return [_uncertainty(covariance, model.cameras[c]) for c in cameras]
 
     found = of(rec)
+    if None not in found:
+        return found
+    used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
+    lone = tuple(c for c in set(used) - set(cameras) if used.count(c) < MAJOR_IMAGES)
     weak = [i for i in rec.reg_image_ids() if rec.image(i).num_points3D < POSE_POINTS]
-    if None not in found or not weak:
+    if not (weak or lone):
         return found
     trimmed = _copy(rec, work)
     for image_id in weak:
         trimmed.deregister_frame(trimmed.image(image_id).frame_id)
     # Written and read again: the covariance refuses a frame left without a pose.
-    return of(_copy(trimmed, work))
+    return of(_copy(trimmed, work), lone)
 
 
 def determine_focal(
@@ -334,8 +361,10 @@ def determine_focal(
 
     The block: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels`
     of the camera with most photographs, `relative_uncertainty` (None: singular),
-    `error_rise`, the least the error rose with the focal length held wrong, and
-    `points_left_out`, the points behind a camera that those errors do not count."""
+    `error_rise`, the least the error rose with the focal length held wrong (None: no re-fit was
+    sound, and the state is not `determined`), `refits_failed`, how many of the held values gave
+    no sound re-fit, and `points_left_out`, the points behind a camera that those errors do not
+    count."""
     test = _copy(rec, work)
     ids = sorted(test.points3D)
     if len(ids) > MAX_TEST_POINTS:
@@ -354,7 +383,9 @@ def determine_focal(
     worst = None if None in uncertainty else max(uncertainty)
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(held, ignore_errors=True)
-    determined = worst is not None and worst <= MAX_RELATIVE_STD and min(rises) >= MIN_RISE
+    least = min(rises, default=None)
+    held_by_rise = least is not None and least >= MIN_RISE
+    determined = worst is not None and worst <= MAX_RELATIVE_STD and held_by_rise
     state = "determined" if determined else "undetermined"
     if not determined and main in priors:
         given = _copy(rec, work)
@@ -364,11 +395,12 @@ def determine_focal(
         _adjuster(given, False, threads).solve()
         free, fixed = _errors(_copy(rec, held)), _errors(given)
         lost, lost_held = _behind(free, rec), _behind(fixed, rec)
-        gone, newly = lost | lost_held, lost_held - lost
-        behind |= gone
-        fits = _mean(fixed, gone) <= _mean(free, gone) * (1 + PRIOR_MAX_RISE)
-        if fits and len(newly) <= PRIOR_MAX_BEHIND * len(fixed):
-            rec, state = given, "from-prior"
+        if _sound(free, lost) and _sound(fixed, lost_held):
+            gone, newly = lost | lost_held, lost_held - lost
+            behind |= gone
+            fits = _mean(fixed, gone) <= _mean(free, gone) * (1 + PRIOR_MAX_RISE)
+            if fits and len(newly) <= PRIOR_MAX_BEHIND * len(fixed):
+                rec, state = given, "from-prior"
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(held, ignore_errors=True)
     prior = priors.get(main)
@@ -377,6 +409,7 @@ def determine_focal(
         "pixels": round(float(rec.cameras[main].params[0]), 1),
         "prior_pixels": None if prior is None else round(float(prior), 1),
         "relative_uncertainty": None if worst is None else round(worst, 4),
-        "error_rise": round(float(min(rises)), 4),
+        "error_rise": None if least is None else round(float(least), 4),
+        "refits_failed": len(FOCAL_FACTORS) - len(rises),
         "points_left_out": len(behind),
     }

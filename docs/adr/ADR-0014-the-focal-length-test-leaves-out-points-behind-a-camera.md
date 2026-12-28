@@ -2,6 +2,8 @@
 
 **Status:** Accepted. Supersedes the focal-length rule of
 [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) only.
+Superseded in part by [ADR-0015](ADR-0015-a-collapsed-refit-is-not-a-measurement.md), which replaces
+the retry of a singular covariance and the use of every re-fit.
 **Date:** 2026-12-28
 **TA anchor:** [RC-TA §contracts/agent-stage](RC-TA.md#contractsagent-stage)
 
