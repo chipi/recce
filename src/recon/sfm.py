@@ -22,7 +22,7 @@ import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
-from recon import gps, markers, pass_outcome, sfm_checks, sfm_diagnosis, sfm_pairs
+from recon import gps, markers, pass_outcome, sfm_checks, sfm_diagnosis, sfm_matching, sfm_pairs
 from recon.preview import compute
 from recon.stages import camera_meta, memory
 
@@ -1439,6 +1439,40 @@ def _lens_start(group: dict, model: str, port: str | None) -> tuple[sfm_checks.L
     return sfm_checks.Lens(focal, "FISHEYE" in model, max(size)), held
 
 
+def _lens_starts(
+    groups: list[dict],
+    camera_model: str | None,
+    port: str | None,
+    lens: str,
+    preview: dict | None = None,
+) -> list[tuple[str, str]]:
+    """The camera model and starting parameters each group is extracted with; what chose the
+    model is noted in the group."""
+    previewed = lens == "auto" and not camera_model and _preview_says_normal(groups, preview)
+    starts = []
+    for group in groups:
+        model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
+        fisheye = False if lens == "normal" and not camera_model else None
+        if previewed and group["chosen_by"] == "camera maker":
+            model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
+            group["chosen_by"], fisheye = LIVE_PREVIEW, False
+        starts.append((model, _camera_params(model, group["meta"], group["size"], port, fisheye)))
+    return starts
+
+
+def _known_lenses(
+    groups: list[dict], starts: list[tuple[str, str]], port: str | None
+) -> tuple[dict, dict[str, float]]:
+    """What is known of each photograph's lens, and the file's focal lengths by photograph."""
+    lenses, priors_by_name = {}, {}
+    for group, (model, _) in zip(groups, starts, strict=True):
+        known, held = _lens_start(group, model, port)
+        lenses |= dict.fromkeys(group["names"], known)
+        if held:
+            priors_by_name |= dict.fromkeys(group["names"], held)
+    return lenses, priors_by_name
+
+
 def _extract_groups(
     db_path: Path,
     folder: Path,
@@ -1452,25 +1486,16 @@ def _extract_groups(
 ) -> tuple[dict, dict[int, float]]:
     """Each camera's photographs extracted with the model and start its lens calls for; what is
     known of each photograph's lens, and the file's focal lengths by camera id."""
-    lenses, priors_by_name = {}, {}
-    previewed = lens == "auto" and not camera_model and _preview_says_normal(groups, preview)
-    for group in groups:
-        model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
-        fisheye = False if lens == "normal" and not camera_model else None
-        if previewed and group["chosen_by"] == "camera maker":
-            model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
-            group["chosen_by"], fisheye = LIVE_PREVIEW, False
+    starts = _lens_starts(groups, camera_model, port, lens, preview)
+    for group, (model, params) in zip(groups, starts, strict=True):
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = model
-        reader.camera_params = _camera_params(model, group["meta"], group["size"], port, fisheye)
+        reader.camera_params = params
         pycolmap.extract_features(
             db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
             reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
-        known, held = _lens_start(group, model, port)
-        lenses |= dict.fromkeys(group["names"], known)
-        if held:
-            priors_by_name |= dict.fromkeys(group["names"], held)
+    lenses, priors_by_name = _known_lenses(groups, starts, port)
     priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
     return lenses, priors
 
@@ -1678,6 +1703,71 @@ def _place(
     return again, lenses, priors, {"lens": block}
 
 
+def _matched_database(
+    db_path: Path,
+    images: list[Path],
+    names: list[str],
+    out: Path,
+    groups: list[dict],
+    extraction,
+    hw,
+    *,
+    kept: sfm_matching.Kept | None,
+    matching: str | None,
+    threads: int,
+    features: int,
+    sift: str,
+    match_minutes: float,
+    allowed_gb: float | None,
+    guided: str | None,
+    camera_model: str | None,
+    port: str | None,
+    lens: str,
+    preview: dict | None,
+) -> tuple[dict, dict[int, float], dict]:
+    """The matching database at `db_path`, the one the node kept or a new one; what is known of
+    each photograph's lens, the file's focal lengths by camera id and the stats' `matching`."""
+    out_folder = out / "images"
+    device = _extract_on(extraction, hw, sift)
+    matched = None
+    if kept:
+        matching = matching or sfm_pairs.strategy(
+            len(names), sfm_pairs.NOMINAL_THREADS, features, match_minutes
+        )
+        starts = _lens_starts(groups, camera_model, port, lens, preview)
+        key = sfm_matching.step_key(
+            images,
+            [(g["names"], *start) for g, start in zip(groups, starts, strict=True)],
+            unsure=port == "unknown",
+            features=features,
+            sift=sift,
+            max_image_size=extraction.max_image_size,
+            extract_gpu=extraction.use_gpu,
+            match_gpu=hw.gpu,
+            strategy=matching,
+        )
+        matched = kept.take(key, db_path)
+        if matched:
+            said = _matching_options(db_path, len(names), threads, hw, allowed_gb, guided)[2]
+            if said["guided"] != matched["guided"]:
+                db_path.unlink()
+                matched = None
+    if matched:
+        kept.reused()
+        lenses, by_name = _known_lenses(groups, starts, port)
+        priors = _set_prior_flags(db_path, by_name, unsure=port == "unknown")
+        return lenses, priors, matched | {"database": "reused"}
+    lenses, priors = _extract_groups(
+        db_path, out_folder, groups, extraction, device, camera_model, port, lens, preview
+    )
+    matched = _match(
+        db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
+    )
+    if kept:
+        kept.keep(db_path, matched)
+    return lenses, priors, matched | {"database": "made"}
+
+
 def build_from_images(
     images: list[Path],
     out: Path,
@@ -1695,6 +1785,7 @@ def build_from_images(
     lens: str = "auto",
     positions: dict[str, dict] | None = None,
     preview: dict | None = None,
+    kept: sfm_matching.Kept | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -1715,7 +1806,11 @@ def build_from_images(
     fisheye, that camera is tried as a normal lens first (ADR-0021). Refuses a set with no
     baseline (ValueError) and says in `focal` whether the photographs hold the focal length.
     With no model, or a handful of the photographs in it (recon.pass_outcome), raises ValueError
-    saying whether they did not match or the cameras could not be placed (recon.sfm_diagnosis)."""
+    saying whether they did not match or the cameras could not be placed (recon.sfm_diagnosis).
+
+    `kept` is the node's matching database store (recon.sfm_matching): a database it holds for
+    the same step key stands in for extraction and matching, which `matching.database` says
+    (`reused`, else `made`)."""
     lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
@@ -1736,15 +1831,14 @@ def build_from_images(
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
     extraction = _extraction(features, threads, max_image_size, sift)
-    device = _extract_on(extraction, hw, sift)
-    lenses, priors = _extract_groups(
-        db_path, folder, groups, extraction, device, camera_model, port, lens, preview
-    )
-    reordered = _tried_first(groups)
     names = [f"{i:06d}.jpg" for i in range(len(images))]
-    matched = _match(
-        db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
-    )
+    lenses, priors, matched = _matched_database(
+        db_path, images, names, out, groups, extraction, hw,
+        kept=kept, matching=matching, threads=threads, features=features, sift=sift,
+        match_minutes=match_minutes, allowed_gb=allowed_gb, guided=guided,
+        camera_model=camera_model, port=port, lens=lens, preview=preview,
+    )  # fmt: skip
+    reordered = _tried_first(groups)
     placed, lenses, priors, second = _place(
         db_path, folder, out, len(images), threads, groups, lenses, priors, matched["pairs"],
         port, lens,

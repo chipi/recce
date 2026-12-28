@@ -112,6 +112,7 @@ nav:
       - ADR-0021 The preview is evidence for the full pass: adr/ADR-0021-the-preview-is-evidence-for-the-full-pass.md
       - ADR-0022 A pass delivers what succeeded: adr/ADR-0022-a-pass-delivers-what-succeeded.md
       - ADR-0023 A retry resumes and a memory failure is remembered: adr/ADR-0023-a-failed-attempts-work-is-used-again.md
+      - ADR-0025 A node keeps the matching database: adr/ADR-0025-a-node-keeps-the-matching-database.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

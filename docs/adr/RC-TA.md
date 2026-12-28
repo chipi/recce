@@ -1912,7 +1912,7 @@ A node says what it holds in its ordinary polls: `holds` on `POST /tasks/lease` 
 "cache_max_gb", "cache_max_days", "memory_gb", "threads"}, "diagnosis", "diagnosis_bytes",
 "resume", "resume_bytes"}`, measured at most every 5 minutes and after a command; the last four count
 the folders kept of failed solves and of [finished steps](#steps-kept-for-a-retry), and are null from
-a node that does not say. The server keeps the latest and `GET /nodes` gives it to the owner's Studio with
+a node that does not say (the last two count the kept matching databases too). The server keeps the latest and `GET /nodes` gives it to the owner's Studio with
 `age_s`, `takes_commands`, `commands` and, where the node keeps results longer than the server takes
 them, `keep_note`. A member sees none of these.
 
@@ -1925,7 +1925,7 @@ ended as not run. Only a build that registers `machine.housekeeping` is sent any
 
 - `clear_cache` removes every cached input no running task holds.
 - `reset` also removes task folders no agent is in, what [failed solves](#a-solve-that-fails)
-  left in `diagnosis/`, the steps kept in `resume/`, and results the server will never take. A
+  left in `diagnosis/`, the steps and matching databases kept in `resume/`, and results the server will never take. A
   result it can still take is offered first and kept when it cannot be handed in. It waits for the
   running task, unless sent with `stop_task`, which cancels that task's job first.
 - `set_limits` writes `keep_results_h` (1 to 336), `cache_max_gb` (0 to the room on the node's
@@ -2327,6 +2327,21 @@ what its own task did. It is removed when the task succeeds, after 72 hours, abo
 (oldest first), on `reset`, and when the disk is wanted for a task. A member's task keeps and takes
 nothing. It only saves time: no cache hit depends on it.
 
+##### The matching database kept for a later solve
+
+[ADR-0025](ADR-0025-a-node-keeps-the-matching-database.md). For an owner's `sfm/colmap` task from
+photographs alone, a node keeps the matching database as matching leaves it, in `resume/<step key>/`,
+whether the solve then succeeds or fails. The step key is a hash of the photographs' content in
+capture order, the cameras and starting parameters given at extraction, the feature settings, the
+use of a graphics card, the way pairs are chosen, the pycolmap and Pillow versions and
+`MATCH_CODE_VERSION`; not the cache key, and not the stage's version. A later solve on the node
+with that key, which would match guided or not as the kept one did, copies the database and skips
+extraction and matching; placing, the second lens type and judging run as ever.
+`sfm_stats.matching.database` says `reused` or `made`. A database goes 7 days after it was made or
+last used, above 20 GB for all of them (oldest first; its own caps, apart from the steps'), on
+`reset`, and when the disk is wanted for a task made of other photographs. A pass from scratch
+takes only its own task's. No other node sees it, and the solve from the phone's poses keeps none.
+
 `sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
 size that would. The measured figures behind it (2026-12-24, pycolmap 4.2.1, 6 synthetic
@@ -2341,7 +2356,8 @@ before it names a file, and that input names and outputs stay in the task's fold
 downloaded blobs up to `--cache-max-gb` (20 by default), dropping the least recently used and never
 the current task's. What failed solves left in [`diagnosis/`](#a-solve-that-fails) has its own
 2 GB, outside `--cache-max-gb`, and is not in the counts a node reports. The
-[steps kept for a retry](#steps-kept-for-a-retry) are outside it too. When it starts to work it removes the task folders and half downloads that an
+[steps kept for a retry](#steps-kept-for-a-retry) and the
+[kept matching databases](#the-matching-database-kept-for-a-later-solve) are outside it too. When it starts to work it removes the task folders and half downloads that an
 earlier run of its own left (a folder that names no process only after 7 days), and reports the
 task in such a folder. The OpenMVS container runs with `--network none`, `--cap-drop ALL`,
 `--security-opt no-new-privileges`, as the agent's user, with the model read-only and one working
@@ -2459,6 +2475,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
 | [ADR-0022](ADR-0022-a-pass-delivers-what-succeeded.md) | A pass delivers what succeeded; its minimum is the camera solve and the datasheet | Accepted; built, not yet run on a node |
 | [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
+| [ADR-0025](ADR-0025-a-node-keeps-the-matching-database.md) | A node keeps a camera solve's matching database under a step key of its own | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
 
@@ -2653,3 +2670,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** A retry resumes from the finished `mesh/openmvs` steps a node keeps; a memory
   failure is remembered by cache key; a reduced mesh or an unguided solve is reused only while no
   live node can do better; a node probes its tools again (ADR-0023; schema 12 and protocol 2 stay).
+- **2026-12-28.** A node keeps a camera solve's matching database under a step key of its own, and a
+  later solve there starts from it (ADR-0025; no schema, protocol or stage version changes).

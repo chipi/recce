@@ -18,6 +18,9 @@ uncompressed tar,
 `sfm_stats` (JSON; given the input `positions`, its `gps` says what they did), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
+
+From photographs alone, the node may keep the matching database and a later solve start from it
+(recon.sfm_matching); `matching.database` in the stats says `reused` or `made`.
 """
 
 from __future__ import annotations
@@ -31,7 +34,15 @@ from pathlib import Path
 
 from PIL import Image
 
-from recon import limits, pass_outcome, photo_reason, sfm, sfm_diagnosis, sfm_pairs
+from recon import (
+    limits,
+    pass_outcome,
+    photo_reason,
+    sfm,
+    sfm_diagnosis,
+    sfm_matching,
+    sfm_pairs,
+)
 from recon.agent import housekeeping
 from recon.agent.capabilities import total_memory_gb
 from recon.preview import compute
@@ -322,6 +333,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             guided=guided,
             positions=_positions(inputs, names),
             preview=preview,
+            kept=sfm_matching.Kept.of(workdir),
             **underwater,
             **fitting,
         )
