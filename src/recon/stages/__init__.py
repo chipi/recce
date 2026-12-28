@@ -99,6 +99,8 @@ class Stage:
     plans_tighter: bool = False
     # The folder, in the task's, of steps a retry need not run again; "": none (ADR-0023).
     keeps: str = ""
+    # The node may keep its matching database for a later solve (ADR-0025).
+    keeps_matching: bool = False
 
     def check_params(self, params: Mapping[str, object]) -> None:
         for name, value in params.items():
@@ -258,6 +260,7 @@ STAGES: dict[str, Stage] = {
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
+            keeps_matching=True,
             memory=memory.sfm_colmap,
             # `match_minutes` alone may be 12 hours.
             time_limit_s=24 * 3600,

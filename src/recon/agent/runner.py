@@ -15,12 +15,12 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import httpx
 
-from .. import SERVER_PROTOCOL, __version__, limits
+from .. import SERVER_PROTOCOL, __version__, limits, sfm_matching
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
 from ..stages import RESTARTED, STAGES, Stage, external
 from ..stages import child as stage_child
@@ -279,6 +279,7 @@ class Agent:
         # A container outlives the agent that was killed with it; its name is in the folder.
         external.remove_noted(folder / stage_child.CONTAINERS)
         self._keep_work(folder)
+        self._keep_matching(folder)
         marker = folder / TASK_ID_FILE
         try:
             task_id = safe_name(marker.read_text(), what="a task id")
@@ -410,7 +411,7 @@ class Agent:
         except (OSError, housekeeping.OutsideError) as exc:
             log.warning("what failed tasks left could not be cleaned: %s", exc)
 
-    def _prune_work(self, room: int | None = None, but: str = "") -> None:
+    def _prune_work(self, room: int | None = None, but: Iterable[str] = ()) -> None:
         try:
             housekeeping.prune_work(self.cache.parent, room, but)
         except (OSError, housekeeping.OutsideError) as exc:
@@ -440,6 +441,32 @@ class Agent:
         except (OSError, housekeeping.OutsideError) as exc:
             log.warning("the steps kept for a retry could not be used: %s", exc)
         return key
+
+    def _note_matching(self, task: dict, stage: Stage, folder: Path) -> None:
+        """Tell a camera solve where the node keeps matching databases: never for a member's
+        task."""
+        if not (stage.keeps_matching and task.get("keep", True)):
+            return
+        note = sfm_matching.note(
+            self.cache.parent / housekeeping.RESUME_DIR,
+            task["task_id"],
+            bool(task.get("from_scratch")),
+            sfm_matching.pictures_hash(task["inputs"]),
+        )
+        try:
+            housekeeping.owned(self.cache.parent, self.cache.parent / housekeeping.RESUME_DIR)
+            (folder / sfm_matching.NOTE).write_text(note)
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("no matching is kept or used again: %s", exc)
+
+    def _keep_matching(self, folder: Path) -> None:
+        try:
+            size = housekeeping.keep_matching(self.cache.parent, folder)
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("the matching could not be kept: %s", exc)
+            return
+        if size is not None:
+            log.info("kept for a later camera solve: the matching (%d bytes)", size)
 
     def _keep_work(self, folder: Path) -> None:
         try:
@@ -473,6 +500,14 @@ class Agent:
                 where, housekeeping.DIAGNOSIS_MAX_BYTES, housekeeping.DIAGNOSIS_ONE_MAX_BYTES,
             )  # fmt: skip
 
+    def _spared(self, wanted: dict[str, str], resumes: str) -> set[str]:
+        """What is kept in `resume/` that this task may yet use."""
+        try:
+            pictures = sfm_matching.pictures_hash(wanted)
+            return {resumes} | housekeeping.matching_of(self.cache.parent, pictures)
+        except (OSError, housekeeping.OutsideError):
+            return {resumes}
+
     def _make_room(
         self, wanted: dict[str, str], sizes: dict[str, int | None], resumes: str = ""
     ) -> None:
@@ -488,7 +523,7 @@ class Agent:
         need = fetch + sum(n or 0 for n in sizes.values()) + ROOM_MARGIN
         if free_bytes(self.cache) < need:
             self._prune_diagnosis(room=0)
-            self._prune_work(room=0, but=resumes)
+            self._prune_work(room=0, but=self._spared(wanted, resumes))
             self._evict(set(wanted.values()), keep_bytes=0)
         if (free := free_bytes(self.cache)) < need:
             raise NotThisNodeError(
@@ -833,6 +868,7 @@ class Agent:
                 self._evict(set(wanted.values()))
                 external.check()
                 key = self._resume(task, stage, folder)
+                self._note_matching(task, stage, folder)
                 try:
                     try:
                         produced = self._run_stage(stage, inputs, task["params"], folder, stop)
@@ -846,6 +882,8 @@ class Agent:
                 except BaseException:  # also a stop: the folder goes with this block
                     self._keep_work(folder)
                     raise
+                finally:
+                    self._keep_matching(folder)
                 if key:
                     with contextlib.suppress(OSError, housekeeping.OutsideError):
                         housekeeping.drop_work(self.cache.parent, key)

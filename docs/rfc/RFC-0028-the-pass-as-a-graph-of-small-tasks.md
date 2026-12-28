@@ -519,6 +519,7 @@ the database schema or the protocol has its rollback written first.
 | 6 | `match`, then `place` and `judge`, as server tasks, only when a second solving node or a rented node needs it | A solve resumes on another node |
 | 7 | The datasheet assembled by the server (its own RFC) | A wording change needs no node update |
 
+- Step 1 is built: [ADR-0025](../adr/ADR-0025-a-node-keeps-the-matching-database.md).
 - Stored passes are read as they are: product names and the datasheet's format stay. Their cache
   keys do not match the new tasks, so a product added to an old pass can need its camera solve
   again. Whether `dense` reads an old `sfm_tar` to avoid that is open.
