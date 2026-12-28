@@ -21,8 +21,8 @@ SPLAT = b"ply\nformat ascii 1.0\nelement vertex 0\nend_header\n"
     ("workflow", "port", "lens"),
     [
         ("uw-dslr", "unknown", None),
-        ("uw-action", "unknown", "wide"),
-        ("action", None, "wide"),
+        ("uw-action", "unknown", None),
+        ("action", None, None),
         ("dslr", None, None),
         ("iphone", None, None),
     ],

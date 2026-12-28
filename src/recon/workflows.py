@@ -57,8 +57,8 @@ _PAIRS = (
         "choices": list(SIFT_SETTINGS),
         "default": "standard",
     },
-    # What the photographs' files cannot say: the port of a housing under water, and a lens with a
-    # fisheye. Nothing is sent where a workflow has no say.
+    # What the photographs' files cannot say: the port of a housing under water, and the kind of
+    # lens. Nothing is sent where a workflow has no say.
     {
         "key": "port",
         "label": "Housing port",
@@ -70,7 +70,7 @@ _PAIRS = (
         "key": "lens",
         "label": "Lens",
         "type": "choice",
-        "choices": ["auto", "wide"],
+        "choices": ["auto", "normal", "fisheye"],
         "default": None,
     },
 )
@@ -170,6 +170,8 @@ def catalogue(presets: Iterable[str] = ()) -> dict:
 def _value(sid: str, setting: dict, value: object) -> object:
     key, kind = setting["key"], setting["type"]
     where = f"{sid}.{key}"
+    if key == "lens" and value == "wide":  # saved before the setting had `fisheye`
+        value = "fisheye"
     if value is None and setting["default"] is None:
         return None
     # A develop preset's name is checked where a workflow is written, so that one deleted since
@@ -304,7 +306,7 @@ SYSTEM_WORKFLOWS = [
             phone={"on": True}),
     _system("camera", "Camera photographs", "JPEG or HEIC stills from any camera.", **_NO_DEPTH),
     _system("action", "Action camera", "Wide-angle stills from an action camera.",
-            **_NO_DEPTH, **_SPLAT, **_VIDEO_STEPS, **_camera(lens="wide")),
+            **_NO_DEPTH, **_SPLAT, **_VIDEO_STEPS, **_camera(lens="auto")),
     _system("dslr", "DSLR RAW", "RAW from a DSLR or mirrorless camera.", **_NO_DEPTH, **_SPLAT,
             **_develop()),
     _system("uw-dslr", "Underwater DSLR", "RAW from a housed camera, with strobes or lights.",
@@ -312,7 +314,7 @@ SYSTEM_WORKFLOWS = [
             **_camera(port="unknown")),
     _system("uw-action", "Underwater action camera", "An action camera under water.",
             **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"), **_VIDEO_STEPS,
-            **_camera(port="unknown", lens="wide")),
+            **_camera(port="unknown", lens="auto")),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
@@ -383,9 +385,13 @@ class WorkflowStore:
             raise UnknownWorkflowError(f"no workflow {wid}")
         try:
             versions = json.loads(self._path(wid).read_text())["versions"]
+            for version in versions:  # saved before the lens setting had `fisheye`
+                camera = version.get("steps", {}).get("sfm", {}).get("settings", {})
+                if camera.get("lens") == "wide":
+                    camera["lens"] = "fisheye"
         except FileNotFoundError:
             raise UnknownWorkflowError(f"no workflow {wid}") from None
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise UnknownWorkflowError(f"the workflow {wid} cannot be read") from exc
         return [{"id": wid, "system": False, **v} for v in versions]
 

@@ -132,22 +132,43 @@ def _focal(sfm: dict, underwater: bool) -> dict:
     return focal
 
 
-def _guessed_fisheye(sfm: dict) -> list[str]:
+def _guessed_lens(sfm: dict) -> list[str]:
+    """What became of a lens type the files did not state: a fisheye taken from the maker's name
+    that held, or cameras that were placed only as the other type."""
     cameras = sfm.get("cameras")
-    guessed = [
-        c.get("camera")
-        for c in (cameras if isinstance(cameras, list) else [])
-        if c.get("chosen_by") == "camera maker"
-    ]
-    return [
-        f"The lens is treated as a fisheye because the camera is a {name}: if its pictures are"
-        " straightened this is wrong, and no setting in the Studio changes it yet."
-        for name in dict.fromkeys(guessed)
-    ]
+    cameras = cameras if isinstance(cameras, list) else []
+    unguided = (
+        ", without the second search for matches"
+        if (sfm.get("matching") or {}).get("guided")
+        else ""
+    )
+    found = []
+    for camera in cameras:
+        name = camera.get("camera")
+        if camera.get("chosen_by") == "camera maker":
+            found.append(
+                f"The lens is treated as a fisheye because the camera is a {name}: if its"
+                " pictures are straightened this is wrong; set Lens to Normal."
+            )
+        elif camera.get("chosen_by") != "second try":
+            continue
+        elif "FISHEYE" in str(camera.get("model")):
+            found.append(
+                f"The files of {f'the {name}' if name else 'a camera they do not name'} state no"
+                " focal length: the photographs could not be placed with a normal lens there, and"
+                f" were placed as a fisheye{unguided}."
+            )
+        else:
+            found.append(
+                f"The camera is a {name}, taken for a fisheye by its maker's name: the"
+                " photographs could not be placed that way, and were placed as a normal"
+                f" lens{unguided}."
+            )
+    return list(dict.fromkeys(found))
 
 
 def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
-    limits = _guessed_fisheye(sfm)
+    limits = _guessed_lens(sfm)
     if focal.get("state") == "undetermined":
         why, add = (
             (

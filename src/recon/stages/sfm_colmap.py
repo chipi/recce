@@ -232,7 +232,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         limits.check_pixels(inputs[name], what=name)
     sift = params.get("sift", "standard")
     guided = params.get("guided")
-    underwater = {"port": params.get("port"), "wide_lens": params.get("lens") == "wide"}
+    underwater = {"port": params.get("port"), "lens": params.get("lens") or "auto"}
     fitting = _fitting(images) | {"sift": sift}
     # A capture with depth has one frame, the phone's: the mesh is fused in it, so the dense
     # products are solved in it too, however few of the photographs carry a pose.

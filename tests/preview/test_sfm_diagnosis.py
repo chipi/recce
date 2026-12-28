@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pycolmap
 import pytest
-from PIL import Image
+from PIL import ExifTags, Image
 
 from recon import sfm
 from recon.agent import housekeeping
@@ -53,7 +53,9 @@ def _fail(tmp_path, monkeypatch, inliers: dict, prior: bool = True, **kw) -> str
         sfm.sfm_checks, "turning_pairs", lambda *a: {"turning": set(), "moving": set()}
     )
     monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {})
-    Image.new("RGB", (64, 48)).save(tmp_path / "a.jpg")
+    exif = Image.Exif()  # a stated focal length: no other lens type is tried
+    exif[ExifTags.IFD.Exif] = {ExifTags.Base.FocalLengthIn35mmFilm: 24}
+    Image.new("RGB", (64, 48)).save(tmp_path / "a.jpg", exif=exif)
     with pytest.raises(ValueError, match=r"^no model") as raised:
         sfm.build_from_images([tmp_path / "a.jpg"] * PHOTOS, tmp_path / "model", **kw)
     return str(raised.value)
@@ -90,13 +92,12 @@ def test_matched_photographs_and_no_model_are_cameras_not_placed(tmp_path, monke
 def test_mostly_uncalibrated_pairs_blame_the_lens_and_name_what_to_set(tmp_path, monkeypatch):
     inliers = _every_pair(150, CONFIG.UNCALIBRATED) | {(0, 1): (900, CONFIG.CALIBRATED)}
 
-    said = _fail(tmp_path, monkeypatch, inliers, port="unknown", wide_lens=True)
+    said = _fail(tmp_path, monkeypatch, inliers, port="unknown", lens="fisheye")
 
     shown = said.split(" Counts:")[0]
     assert f"{PAIRS - 1} of {PAIRS}" in shown and "likely cause" in shown
     assert "OPENCV_FISHEYE" in shown and "1234 px" in shown and "4000 px" in shown
-    assert "Housing port (now: unknown)" in shown and "Lens (now: wide)" in shown
-    assert "files with no focal length" in shown
+    assert "Housing port (now: unknown)" in shown and "Lens (now: fisheye)" in shown
     assert "Treated as a fisheye" not in shown
     assert "calibration" not in shown  # there is no such setting
     assert len(said) <= 440  # with the node's note, what the Studio keeps

@@ -113,12 +113,12 @@ test('a step a pass goes without says so: a splat, and a dense mesh only beside 
 
 test('the housing port and the lens show only where the workflow says something of them', () => {
   const port = { key: 'port', label: 'Housing port', type: 'choice' as const, choices: ['flat', 'dome', 'unknown'], default: null };
-  const lens = { key: 'lens', label: 'Lens', type: 'choice' as const, choices: ['auto', 'wide'], default: null };
+  const lens = { key: 'lens', label: 'Lens', type: 'choice' as const, choices: ['auto', 'normal', 'fisheye'], default: null };
   const pairs = { key: 'pairs', label: 'Pairs', type: 'choice' as const, choices: ['auto'], default: 'auto' };
   const keys = (values: Record<string, unknown>) => shownSettings([pairs, port, lens], values).map((f) => f.key);
   assert.deepEqual(keys({ port: null, lens: null }), ['pairs']);
   assert.deepEqual(keys({ port: 'unknown', lens: null }), ['pairs', 'port']);
-  assert.deepEqual(keys({ port: null, lens: 'wide' }), ['pairs', 'lens']);
+  assert.deepEqual(keys({ port: null, lens: 'auto' }), ['pairs', 'lens']);
   assert.deepEqual(['flat', 'dome', 'unknown'].map((v) => choiceWords('port', v)), ['Flat', 'Dome', 'Not sure']);
   assert.equal(choiceWords('pairs', 'auto'), 'auto');
 });

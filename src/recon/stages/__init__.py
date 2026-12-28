@@ -242,7 +242,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "sfm/colmap",
-            "19",
+            "20",
             ("cpu", "cuda", "mps"),
             _sfm_colmap,
             tools=("pycolmap",),
@@ -258,8 +258,8 @@ STAGES: dict[str, Stage] = {
                 "sift": Param(str, choices=SIFT_SETTINGS),
                 # A camera in a housing under water, behind which port.
                 "port": Param(str, choices=("flat", "dome", "unknown")),
-                # `wide`: a camera its files say nothing of has a fisheye.
-                "lens": Param(str, choices=("auto", "wide")),
+                # `wide` is what stored jobs and older Studios say for `fisheye`.
+                "lens": Param(str, choices=("auto", "normal", "fisheye", "wide")),
                 "guided": Param(str, choices=("required", "off"), by_server=True),
             },
         ),
@@ -291,7 +291,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "19",
+            "20",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on

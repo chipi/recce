@@ -2015,10 +2015,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 19 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 20 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 19 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 20 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2074,8 +2074,21 @@ not among those the focal test may hold. Refraction itself is not modelled (RFC-
 **Which camera model.** A job's `camera_model` decides where one is named. Else a lens whose name
 says fisheye is one, and a GoPro, a DJI Osmo Action or an Insta360 is taken for one by its maker's
 name, a guess the stats and the datasheet state. A short focal length does not make a lens a
-fisheye. With the param `lens` `wide`, a camera whose file states no focal length is a fisheye too.
-No setting in the Studio overrules the maker's name ([RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md)).
+fisheye. The param `lens` overrules both rules: `normal` makes no camera of the set a fisheye,
+`fisheye` makes every one a fisheye (`wide`, from stored jobs and older Studios, means the same).
+
+**Placing again with the other type** ([ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md)).
+Under `auto`, where placing gives no model or a handful, the lens type that was guessed is tried as
+the other, at most once a pass. Cameras that are fisheyes by their maker's name alone become normal
+lenses. Else cameras whose file states neither a focal length nor a 35 mm equivalent, and whose
+lens name decided nothing, become fisheyes. A camera with a stated focal length stays normal. The
+matches already made are verified again and the cameras are placed again, on a copy of the database
+that takes its place where this solves. Features and descriptors are not matched a second time, and
+the second verification is not guided. The stats then carry `lens` (`tried` in the order tried,
+`solved_as`, `first_chosen_by`: `camera maker`, or null for a file that says nothing), each changed
+camera has `chosen_by` `second try`, and the datasheet says so. Where both fail, the error says both
+were tried, and `diagnosis.json` holds the counts of both (`candidates`); the kept database is the
+first's.
 
 **Which photographs share a camera** (a set without poses). Those of one make, model, lens, focal
 length and picture size, and of one body where the files give its serial number. A working copy
@@ -2100,7 +2113,8 @@ which carry EXIF's `DateTimeOriginal`. After mapping, a second round continues t
 with [relaxed registration](#why-a-photograph-is-not-placed). `sfm_stats` lists the pieces (`models`), the photographs outside the
 largest with why (`unplaced`), what each photograph shows (`measures`) and the pass's
 [`outcome`](#the-outcome-of-a-pass). Each of its `cameras` carries `chosen_by`, what chose the
-camera model: `camera maker`, `lens name`, `lens setting`, `camera model setting`, or null. A job
+camera model: `camera maker`, `lens name`, `lens setting`, `camera model setting`, `second try`,
+or null. A job
 may set `match_minutes`.
 
 #### The outcome of a pass
@@ -2286,6 +2300,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0015](ADR-0015-a-collapsed-refit-is-not-a-measurement.md) | A collapsed re-fit is not a measurement | Accepted; built |
 | [ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md) | A photograph that joins on few points is placed again | Accepted; built |
 | [ADR-0017](ADR-0017-the-focal-test-keeps-points-of-every-photograph.md) | The focal test keeps points of every photograph; a cropped picture's focal length is read against the whole frame | Accepted; built |
+| [ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) | A lens setting wins; a guessed lens type that does not place is tried as the other | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2455,3 +2470,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** The focal-length test's sample keeps 30 points of every photograph, and an
   iPhone's cropped picture reads its file's focal length against the 4:3 frame (ADR-0017,
   `sfm/colmap` 19).
+- **2026-12-28.** The lens setting is `auto`, `normal` or `fisheye`, and under `auto` a guessed
+  lens type that does not place is tried as the other on the matches already made (ADR-0018, `lens`
+  in the stats, `sfm/colmap` 20, `datasheet/full` 20).

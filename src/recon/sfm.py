@@ -48,6 +48,10 @@ DETAIL_KEPT = 0.75
 # Where the focal length behind a housing's port starts, as a factor of the file's in-air value:
 # a flat port magnifies by water's index, a dome does not; unknown starts between.
 PORT_FOCAL = {"flat": 1.33, "dome": 1.0, "unknown": 1.15}
+# The lens setting's values; `wide` is what stored jobs and older Studios say for `fisheye`.
+LENS_ALIASES = {"wide": "fisheye"}
+# How `chosen_by` marks a camera that `auto` placed as the other type of lens.
+SECOND_TRY = "second try"
 
 
 @dataclass
@@ -1286,9 +1290,15 @@ def _camera_groups(images: list[Path], folder: Path, names: list[str] | None = N
     return list(groups.values())
 
 
-def _camera_params(model: str, meta: dict, size: tuple[int, int], port: str | None = None) -> str:
+def _camera_params(
+    model: str,
+    meta: dict,
+    size: tuple[int, int],
+    port: str | None = None,
+    fisheye: bool | None = None,
+) -> str:
     """The model's starting parameters when the focal length is known, else "" for COLMAP's own."""
-    focal = camera_meta.focal_pixels(meta, size)
+    focal = camera_meta.focal_pixels(meta, size, fisheye)
     if focal is None and "FISHEYE" in model:
         focal = 0.5 * max(size)
     if focal is None:
@@ -1345,21 +1355,22 @@ def _guessed(groups: list[dict]) -> str | None:
 
 
 def _model_for(
-    group: dict, split: bool, camera_model: str | None, port: str | None, wide_lens: bool
+    group: dict, split: bool, camera_model: str | None, port: str | None, lens: str
 ) -> tuple[str, str | None]:
     """The camera model of a group of photographs, and what chose it where it was not the plain
     rule of the files: `camera model setting`, `lens setting`, `lens name`, `camera maker`."""
     meta = group["meta"]
     if camera_model:
         return camera_model, "camera model setting"
-    model = camera_meta.colmap_model(meta, len(group["names"]), split=split)
-    if rule := camera_meta.fisheye_rule(meta):
-        return model, rule
-    if wide_lens and not (meta.get("f35") or meta.get("focal_mm")):
+    count = len(group["names"])
+    if lens == "fisheye":
         return "OPENCV_FISHEYE", "lens setting"
+    said = "lens setting" if lens == "normal" else None
+    if not said and (rule := camera_meta.fisheye_rule(meta)):
+        return "OPENCV_FISHEYE", rule
     if port in ("flat", "unknown"):  # refraction bends more than one radial term
-        return "OPENCV", None
-    return model, None
+        return "OPENCV", said
+    return camera_meta.colmap_model(meta, count, split=split, fisheye=False), said
 
 
 def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
@@ -1394,6 +1405,17 @@ def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
     return out
 
 
+def _lens_start(group: dict, model: str, port: str | None) -> tuple[sfm_checks.Lens, float | None]:
+    """What is known of a group's lens before mapping, and the file's focal length where it may
+    be held."""
+    meta, size = group["meta"], group["size"]
+    focal = None
+    if meta.get("f35"):
+        focal = camera_meta.focal_pixels(meta, size) * PORT_FOCAL.get(port, 1.0)
+    held = focal if port != "unknown" else None
+    return sfm_checks.Lens(focal, "FISHEYE" in model, max(size)), held
+
+
 def _extract_groups(
     db_path: Path,
     folder: Path,
@@ -1402,32 +1424,128 @@ def _extract_groups(
     device,
     camera_model: str | None,
     port: str | None,
-    wide_lens: bool,
+    lens: str,
 ) -> tuple[dict, dict[int, float]]:
     """Each camera's photographs extracted with the model and start its lens calls for; what is
     known of each photograph's lens, and the file's focal lengths by camera id."""
     lenses, priors_by_name = {}, {}
     for group in groups:
-        meta, size = group["meta"], group["size"]
-        model, group["chosen_by"] = _model_for(
-            group, len(groups) > 1, camera_model, port, wide_lens
-        )
+        model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = model
-        reader.camera_params = _camera_params(model, meta, size, port)
+        fisheye = False if lens == "normal" and not camera_model else None
+        reader.camera_params = _camera_params(model, group["meta"], group["size"], port, fisheye)
         pycolmap.extract_features(
             db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
             reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
-        focal = None
-        if meta.get("f35"):
-            focal = camera_meta.focal_pixels(meta, size) * PORT_FOCAL.get(port, 1.0)
-            if port != "unknown":
-                priors_by_name |= dict.fromkeys(group["names"], focal)
-        lens = sfm_checks.Lens(focal, "FISHEYE" in model, max(size))
-        lenses |= dict.fromkeys(group["names"], lens)
+        known, held = _lens_start(group, model, port)
+        lenses |= dict.fromkeys(group["names"], known)
+        if held:
+            priors_by_name |= dict.fromkeys(group["names"], held)
     priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
     return lenses, priors
+
+
+def _second_type(groups: list[dict]) -> tuple[str, list[dict]] | None:
+    """The lens type `auto` may try next, and the cameras it changes: those taken for fisheyes by
+    their maker's name become normal; else those whose files state no focal length, and no rule
+    decided, become fisheyes."""
+    if guessed := [g for g in groups if g.get("chosen_by") == "camera maker"]:
+        return "normal", guessed
+    silent = [
+        g for g in groups
+        if not (g.get("chosen_by") or g["meta"].get("f35") or g["meta"].get("focal_mm"))
+    ]  # fmt: skip
+    return ("fisheye", silent) if silent else None
+
+
+def _relens(
+    db_path: Path,
+    groups: list[dict],
+    to: str,
+    changed: list[dict],
+    port: str | None,
+    threads: int,
+) -> tuple[dict, dict[int, float]]:
+    """The `changed` cameras made `to` lenses in the database, and the matches already made
+    verified again under them: features and raw matches do not depend on the lens. Returns as
+    `_extract_groups` does."""
+    lenses, priors_by_name = {}, {}
+    db = pycolmap.Database.open(db_path)
+    try:
+        ids = {i.name: i.camera_id for i in db.read_all_images()}
+        for group in groups:
+            meta, size = group["meta"], group["size"]
+            if group not in changed:
+                model = db.read_camera(ids[group["names"][0]]).model.name
+            else:
+                model, _ = _model_for(group, len(groups) > 1, None, port, to)
+                group["chosen_by"] = SECOND_TRY
+                params = _camera_params(model, meta, size, port, fisheye=to == "fisheye")
+                # 1.2 x the long side is COLMAP's own start where the file says none.
+                camera = pycolmap.Camera.create_from_model_name(
+                    ids[group["names"][0]], model, 1.2 * max(size), *size
+                )
+                if params:
+                    camera.params = [float(p) for p in params.split(",")]
+                camera.has_prior_focal_length = bool(params)
+                db.update_camera(camera)
+            known, held = _lens_start(group, model, port)
+            lenses |= dict.fromkeys(group["names"], known)
+            if held:
+                priors_by_name |= dict.fromkeys(group["names"], held)
+        db.clear_two_view_geometries()
+    finally:
+        db.close()
+    priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
+    verifier = pycolmap.GeometricVerifierOptions()
+    verifier.num_threads = threads
+    pycolmap.geometric_verification(
+        db_path, verifier_options=verifier, two_view_geometry_options=_verification()
+    )
+    return lenses, priors
+
+
+@dataclass
+class _Placed:
+    turned: dict
+    pieces: list  # the mapper's models, the largest first
+    rec: pycolmap.Reconstruction | None
+    main: set[str]
+    others: list  # the pieces the largest has not taken in
+    relaxed: set[str]
+    refused: dict
+
+
+def _map(
+    db_path: Path, folder: Path, out: Path, photos: int, threads: int, lenses: dict
+) -> _Placed:
+    """The cameras placed from the database's matches, under the lenses it holds now."""
+    turned = sfm_checks.turning_pairs(db_path, lenses)
+    sfm_checks.refuse_without_baseline(turned)
+    mapped = out / "mapped"
+    shutil.rmtree(mapped, ignore_errors=True)
+    mapped.mkdir()
+    models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads))
+    pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
+    if not pieces:
+        return _Placed(turned, [], None, set(), [], set(), {})
+    rec = pieces[0]
+    relaxed, refused = set(), {}
+    if rec.num_reg_images() < photos:
+        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
+    rec, contradicted = _place_again(rec, db_path, folder, out, threads)
+    refused = {n: v for n, v in refused.items() if n not in _registered(rec)} | contradicted
+    # A piece the main model has since taken in is no longer a piece of its own.
+    others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
+    refused |= _guard(rec, _registered(rec))
+    main = _registered(rec)
+    return _Placed(turned, pieces, rec, main, others, relaxed, refused)
+
+
+def _failed(placed: _Placed, photos: int) -> bool:
+    return not placed.main or pass_outcome.tiny(len(placed.main), photos)
 
 
 def _spot(rec: pycolmap.Reconstruction, turned: dict, main: set[str]) -> list[str]:
@@ -1471,6 +1589,63 @@ def _failed_solve(
     return ValueError(sfm_diagnosis.sentence_and_counts(found, placed))
 
 
+def _place(
+    db_path: Path,
+    folder: Path,
+    out: Path,
+    photos: int,
+    threads: int,
+    groups: list[dict],
+    lenses: dict,
+    priors: dict[int, float],
+    pairs: int,
+    port: str | None,
+    lens: str,
+) -> tuple[_Placed, dict, dict[int, float], dict]:
+    """The cameras placed, the lenses and priors they were placed under, and the stats' `lens`
+    block when it took the second type. Raises `_failed_solve` when no type places them."""
+    guessed = _guessed(groups)
+    second_type = _second_type(groups) if lens == "auto" else None
+
+    def diagnose(database: Path, placed: _Placed) -> dict:
+        return sfm_diagnosis.counts(
+            database, pairs, [p.num_reg_images() for p in placed.pieces], port, lens,
+            mapped=(placed.rec if placed.main else placed.pieces[0]) if placed.pieces else None,
+            guessed=guessed,
+        )  # fmt: skip
+
+    placed = _map(db_path, folder, out, photos, threads, lenses)
+    if not _failed(placed, photos):
+        return placed, lenses, priors, {}
+    found = diagnose(db_path, placed)
+    if not second_type:
+        raise _failed_solve(out, db_path, found, placed.rec)
+    to, changed = second_type
+    tried = ["fisheye", "normal"] if to == "normal" else ["normal", "fisheye"]
+    log.warning("no placing as a %s lens: verifying the matches again as a %s one", *tried)
+    # Read before `_relens` marks the cameras as tried again.
+    first_chosen_by = changed[0].get("chosen_by")
+    # On a copy: a second failure leaves the database as the first attempt's, for the diagnosis.
+    second = out / "database_normal.db"
+    shutil.copyfile(db_path, second)
+    lenses, priors = _relens(second, groups, to, changed, port, threads)
+    try:
+        again = _map(second, folder, out, photos, threads, lenses)
+    except ValueError:  # no baseline under this lens, where the first one saw some
+        again = _Placed({}, [], None, set(), [], set(), {})
+    if _failed(again, photos):
+        both = diagnose(second, again)
+        second.unlink()
+        # The attempt that got further in verifying says what went wrong.
+        said = max((found, both), key=lambda f: f["verified"])
+        said = said | {"tried": tried, "candidates": [found, both]}
+        best = max((placed, again), key=lambda p: len(p.main))
+        raise _failed_solve(out, db_path, said, best.rec)
+    second.replace(db_path)
+    block = {"tried": tried, "solved_as": to, "first_chosen_by": first_chosen_by}
+    return again, lenses, priors, {"lens": block}
+
+
 def build_from_images(
     images: list[Path],
     out: Path,
@@ -1485,7 +1660,7 @@ def build_from_images(
     sift: str = "standard",
     guided: str | None = None,
     port: str | None = None,
-    wide_lens: bool = False,
+    lens: str = "auto",
     positions: dict[str, dict] | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
@@ -1497,12 +1672,16 @@ def build_from_images(
     same photographs developed for texture and splat. Writes `out/undistorted` like `build`;
     returns its stats.
 
-    `port` (`flat`, `dome`, `unknown`) says the camera was in a housing under water; `wide_lens`
-    that a camera its files say nothing of is a fisheye; `guided` (`required`, `off`) what the
-    server decided of guided matching, else this node's memory does. Refuses a set with no
+    `port` (`flat`, `dome`, `unknown`) says the camera was in a housing under water; `lens`
+    (`auto`, `normal`, `fisheye`) what kind of lens every camera has; `guided` (`required`,
+    `off`) what the server decided of guided matching, else this node's memory does. Under
+    `auto`, where placing fails, cameras taken for fisheyes by their maker's name are placed
+    again as normal lenses, else cameras whose files state no focal length are placed again as
+    fisheyes, on the same matches (`lens` in the result). Refuses a set with no
     baseline (ValueError) and says in `focal` whether the photographs hold the focal length.
     With no model, or a handful of the photographs in it (recon.pass_outcome), raises ValueError
     saying whether they did not match or the cameras could not be placed (recon.sfm_diagnosis)."""
+    lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
     if guided == "required" and allowed_gb:
@@ -1520,38 +1699,18 @@ def build_from_images(
     extraction = _extraction(features, threads, max_image_size, sift)
     device = _extract_on(extraction, hw, sift)
     lenses, priors = _extract_groups(
-        db_path, folder, groups, extraction, device, camera_model, port, wide_lens
+        db_path, folder, groups, extraction, device, camera_model, port, lens
     )
     names = [f"{i:06d}.jpg" for i in range(len(images))]
     matched = _match(
         db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
     )
-    turned = sfm_checks.turning_pairs(db_path, lenses)
-    sfm_checks.refuse_without_baseline(turned)
-    mapped = out / "mapped"
-    shutil.rmtree(mapped, ignore_errors=True)
-    mapped.mkdir()
-    models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads))
-    pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
-    diagnose = functools.partial(
-        sfm_diagnosis.counts, db_path, matched["pairs"],
-        [p.num_reg_images() for p in pieces], port, wide_lens, guessed=_guessed(groups),
+    placed, lenses, priors, second = _place(
+        db_path, folder, out, len(images), threads, groups, lenses, priors, matched["pairs"],
+        port, lens,
     )  # fmt: skip
-    if not pieces:
-        raise _failed_solve(out, db_path, diagnose())
-    rec = pieces[0]
-    relaxed, refused = set(), {}
-    if rec.num_reg_images() < len(images):
-        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
-    rec, contradicted = _place_again(rec, db_path, folder, out, threads)
-    refused = {n: v for n, v in refused.items() if n not in _registered(rec)} | contradicted
-    # A piece the main model has since taken in is no longer a piece of its own.
-    others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
-    refused |= _guard(rec, _registered(rec))
-    main = _registered(rec)
-    if not main or pass_outcome.tiny(len(main), len(images)):
-        raise _failed_solve(out, db_path, diagnose(mapped=rec if main else pieces[0]), rec)
-    relaxed &= main
+    rec, main, others, turned = placed.rec, placed.main, placed.others, placed.turned
+    relaxed, refused = placed.relaxed & main, placed.refused
     unplaced = placement(names, main, [_registered(p) for p in others], *_inliers(db_path), refused)
     parallel = _parallel(rec)
     rec, focal = sfm_checks.determine_focal(rec, priors, out / "focal_test", threads)
@@ -1609,6 +1768,7 @@ def build_from_images(
         **({"one_spot": spot} if spot else {}),
         **cost,
         **({"port": port} if port else {}),
+        **second,
         **_video(rec, groups, db_path, main),
         **({"look_images": looked} if looked else {}),
         **scale,

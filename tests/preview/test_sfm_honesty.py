@@ -93,7 +93,7 @@ def test_a_wide_lens_that_names_nothing_is_a_fisheye(tmp_path, monkeypatch):
     monkeypatch.setattr(pycolmap, "match_exhaustive", lambda *a, **k: None)
     monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {})
     with pytest.raises(ValueError, match="no model"):
-        _build(tmp_path, ss.grid(tmp_path)[:4], wide_lens=True)
+        _build(tmp_path, ss.grid(tmp_path)[:4], lens="wide")
     db = pycolmap.Database.open(tmp_path / "model" / "database.db")
     (camera,) = db.read_all_cameras()
     db.close()

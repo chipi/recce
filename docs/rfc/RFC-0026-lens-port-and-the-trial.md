@@ -292,6 +292,15 @@ passes. Its lens is a start, never held. Its model is not delivered.
 - The rig and reference fields of the camera set-up.
 - A focal length prior inside the adjustment.
 
+## Built so far
+
+[ADR-0018](../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) (2026-12-28)
+builds part of step 2 ahead of step 1: the lens type as a person's setting (**Auto**, **Normal**,
+**Fisheye**, from A and E), and placing again with the next lens on the matches already made (C),
+for two cases only: a fisheye guessed from the maker's name is tried as a normal lens, and a camera
+whose files state no focal length as a fisheye. The ray
+test, the calculated port, the calibration file and the rest of the camera set-up are not built.
+
 ## Order of building *(proposed)*
 
 | Step | Holds |

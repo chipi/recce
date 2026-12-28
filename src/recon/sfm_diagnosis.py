@@ -49,13 +49,13 @@ def counts(
     pairs: int,
     models: list[int],
     port: str | None,
-    wide_lens: bool,
+    lens: str,
     mapped: pycolmap.Reconstruction | None = None,
     guessed: str | None = None,
 ) -> dict:
     """What the database holds of a solve that tried `pairs` pairs and built models of `models`
     photographs, the largest of them `mapped`. `guessed` is a camera taken for a fisheye by its
-    maker's name."""
+    maker's name, which was then tried as a normal lens too."""
     db = pycolmap.Database.open(db_path)
     try:
         images = db.read_all_images()
@@ -92,7 +92,7 @@ def counts(
         "cameras": sorted(cameras, key=lambda c: -c["images"]),
         "models": models,
         "port": port,
-        "lens": "wide" if wide_lens else "auto",
+        "lens": lens,
         "guessed": guessed,
     }
     if mapped is not None:
@@ -103,6 +103,16 @@ def counts(
     return found
 
 
+def _both_tried(found: dict) -> str:
+    """The sentence of a solve that tried both lens types, else ""."""
+    if (found.get("tried") or [None])[0] == "normal":
+        return " Tried as a normal lens and as a fisheye (the files state no focal length)."
+    # A guessed fisheye is only reported after the normal lens failed too.
+    if guess := found.get("guessed"):
+        return f" Tried as a fisheye, because the camera is a {guess}, and as a normal lens."
+    return ""
+
+
 def said(found: dict, placed: int | None = None) -> str:
     """The sentences for a person: of a solve with no model, or with only `placed` of the
     photographs, a handful. One line, and short (SHOWN_CHARS)."""
@@ -111,13 +121,7 @@ def said(found: dict, placed: int | None = None) -> str:
     else:
         head = f"only {placed} of {found['photos']} photographs were placed: "
     room = SHOWN_CHARS - NOTE_CHARS - _COUNT_CHARS
-    guess = found.get("guessed")
-    taken = (
-        f" Treated as a fisheye because the camera is a {guess}; if its pictures are"
-        " straightened, no setting in the Studio changes that yet."
-        if guess
-        else ""
-    )
+    both = _both_tried(found)
     pairs, verified = found["pairs"], found["verified"]
     if found["photos_with_a_partner"] < MATCHED_SHARE * found["photos"]:
         if verified:
@@ -128,18 +132,22 @@ def said(found: dict, placed: int | None = None) -> str:
         else:
             head += f"the photographs did not match each other (0 of {pairs} pairs tried were"
             head += " verified)."
+        head += both
         return (
             f"{head} Usual causes: the photographs do not overlap, are blurred or dark, or show"
-            f" little detail (open water, plain surfaces).{taken}"
+            " little detail (open water, plain surfaces)."
         )
     head += (
         f"the photographs match each other ({verified} of {pairs} pairs, best"
         f" {found['best_inliers']} matches), but the cameras could not be placed."
     )
+    head += both
     camera = found["cameras"][0]
     start = f"{camera['model']}, {camera['params'][0]:.0f} px focal at {camera['width']} px wide"
-    evidence = found["uncalibrated"] > UNCALIBRATED_SHARE * verified
-    if not evidence:
+    evidence = not both and found["uncalibrated"] > UNCALIBRATED_SHARE * verified
+    if both:
+        why = ""
+    elif not evidence:
         why = f"The matches do not show why. The solve started from {start}."
     elif any(c["prior_focal"] for c in found["cameras"]):
         why = (
@@ -150,21 +158,16 @@ def said(found: dict, placed: int | None = None) -> str:
         # Without a focal length to hold, COLMAP calls every pair uncalibrated: no evidence.
         why = f"The lens the solve started from may be the cause ({start})."
     advice = (
-        f" Under water check Housing port (now: {found['port'] or 'not set'}); Lens (now:"
-        f" {found['lens']}) is for files with no focal length."
+        f" Under water check Housing port (now: {found['port'] or 'not set'}) and Lens (now:"
+        f" {found['lens']})."
     )
-    if evidence and guess:  # both must fit, so the cause is said in short
-        why = f"The starting lens ({camera['model']}, {camera['params'][0]:.0f} px) is the likely"
-        why += " cause."
-    why = f" {why}"
-    # The likely cause first where the pairs show one, else what is known of the camera.
-    first = (why, taken) if evidence else (taken, why)
+    why = f" {why}" if why else ""
     kept, length = set(), len(head)
-    for part in (*first, advice):
+    for part in (why, advice):
         if length + len(part) <= room:
             kept.add(part)
             length += len(part)
-    return head + "".join(part for part in (why, taken, advice) if part in kept)
+    return head + "".join(part for part in (why, advice) if part in kept)
 
 
 def _cameras_line(cameras: list[dict]) -> str:

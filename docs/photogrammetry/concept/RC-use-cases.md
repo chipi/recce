@@ -124,9 +124,11 @@ model); a scale-entry tool; ProRAW through the develop stage.
   mode is dewarped in-camera to a near-pinhole image at some cost in field of view. The recipe
   differs: a fisheye camera model for Wide, pinhole for Linear. The engine does not read the lens mode: it
   takes every GoPro for a fisheye by the maker's name, Linear photographs included, and the
-  datasheet says so. Reading the mode from metadata (the GPMF spec defines field-of-view and
-  projection tags; whether HERO13 photos write them is tested on a real file) and letting a person
-  set the lens type are proposed in [RFC-0026](../../rfc/RFC-0026-lens-port-and-the-trial.md).
+  datasheet says so. Where they cannot be placed that way it places them again as a normal lens,
+  and a person can set the lens type
+  ([ADR-0018](../../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md)). Reading
+  the mode from metadata (the GPMF spec defines field-of-view and projection tags; whether HERO13
+  photos write them is tested on a real file) is not built.
 - **Close focus and resolution.** The GoPro has fixed focus (minimum distance unpublished; measured on the camera); the Macro Lens Mod focuses at 11–75 cm and, like every lens mod, is calibrated as its own camera; a
   small Lego model fills little of the wide frame, so effective resolution on the object is low.
   Shoes and the book are better targets than Lego.

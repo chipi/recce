@@ -190,17 +190,21 @@ def is_fisheye(meta: dict) -> bool:
     return fisheye_rule(meta) is not None
 
 
-def colmap_model(meta: dict, photographs: int, split: bool = False) -> str:
-    """`split`: the set holds more than one camera (a zoom step, the camera turned on end)."""
-    if is_fisheye(meta):
+def colmap_model(
+    meta: dict, photographs: int, split: bool = False, fisheye: bool | None = None
+) -> str:
+    """`split`: the set holds more than one camera (a zoom step, the camera turned on end).
+    `fisheye` overrules what the files say of the lens."""
+    if is_fisheye(meta) if fisheye is None else fisheye:
         return "OPENCV_FISHEYE"
     unknown = not any(meta.get(k) for k in ("make", "model", "focal_mm", "f35"))
     few = (split and photographs <= FEW_PHOTOGRAPHS) or (unknown and photographs < SMALL_SET)
     return "SIMPLE_RADIAL" if few else "OPENCV"
 
 
-def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:
-    """The focal length in pixels of a `size` photograph, or None when the file does not say."""
+def focal_pixels(meta: dict, size: tuple[int, int], fisheye: bool | None = None) -> float | None:
+    """The focal length in pixels of a `size` photograph, or None when the file does not say.
+    `fisheye` overrules what the files say of the lens."""
     if meta.get("f35"):
         long, short = max(size), min(size)
         native = NATIVE_ASPECT.get("".join((meta.get("make") or "").lower().split()))
@@ -208,7 +212,7 @@ def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:
             short = long / native
         return meta["f35"] / _DIAGONAL_35MM * math.hypot(long, short)
     # COLMAP's own default (1.2 x the long side) is far off for a fisheye.
-    return 0.5 * max(size) if is_fisheye(meta) else None
+    return 0.5 * max(size) if (is_fisheye(meta) if fisheye is None else fisheye) else None
 
 
 __all__ = [

@@ -61,7 +61,7 @@ def _verified(tmp_path, make, model, port, camera_model=None) -> tuple[pycolmap.
     groups = sfm._camera_groups(images, folder)
     sfm._extract_groups(
         db_path, folder, groups, sfm._extraction(200, 2, 500), pycolmap.Device.cpu,
-        camera_model, port, False,
+        camera_model, port, "auto",
     )  # fmt: skip
     db = pycolmap.Database.open(db_path)
     (camera,) = db.read_all_cameras()
@@ -131,7 +131,7 @@ def test_the_stats_say_which_rule_chose_the_model(tmp_path, make, model, named, 
     groups = sfm._camera_groups(images, tmp_path / "images")
     sfm._extract_groups(
         tmp_path / "database.db", tmp_path / "images", groups, sfm._extraction(200, 2, 500),
-        pycolmap.Device.cpu, named, None, False,
+        pycolmap.Device.cpu, named, None, "auto",
     )  # fmt: skip
     camera = pycolmap.Camera.create_from_model_name(1, named or "OPENCV", 800.0, 2000, 1500)
     image = SimpleNamespace(camera_id=1, name="000000.jpg")
@@ -151,8 +151,8 @@ def test_a_failure_of_a_camera_taken_for_a_fisheye_says_so(tmp_path, monkeypatch
         sfm.build_from_images(images, tmp_path / "model", features=200, port="unknown")
 
     said = str(raised.value)
-    assert "Treated as a fisheye because the camera is a GoPro HERO10 Black" in said
-    assert "no setting in the Studio" in said and len(said) <= 440
+    assert "Tried as a fisheye, because the camera is a GoPro HERO10 Black, and as a normal" in said
+    assert len(said) <= 440
 
 
 def test_the_datasheet_says_a_fisheye_is_the_makers_name(tmp_path):
@@ -162,7 +162,7 @@ def test_the_datasheet_says_a_fisheye_is_the_makers_name(tmp_path):
     (line,) = datasheet._lens_limits({"cameras": cameras}, {}, False)
 
     assert "because the camera is a GoPro HERO10 Black" in line and "straightened" in line
-    assert "no setting in the Studio changes it yet" in line
+    assert "set Lens to Normal" in line
     assert datasheet._lens_limits({"cameras": [{"model": "OPENCV"}]}, {}, False) == []
 
 

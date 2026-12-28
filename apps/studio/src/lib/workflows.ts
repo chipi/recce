@@ -98,7 +98,7 @@ export function shownSettings(settings: SettingSpec[], values: Record<string, un
 
 const CHOICE_WORDS: Record<string, Record<string, string>> = {
   port: { flat: 'Flat', dome: 'Dome', unknown: 'Not sure' },
-  lens: { auto: 'As the files say', wide: 'Wide (fisheye)' }
+  lens: { auto: 'Auto', normal: 'Normal', fisheye: 'Fisheye', wide: 'Fisheye' }
 };
 export const choiceWords = (key: string, value: string) => CHOICE_WORDS[key]?.[value] ?? value;
 export const SETTING_WHY: Record<string, string> = { port: 'A flat port magnifies by about a third under water.' };

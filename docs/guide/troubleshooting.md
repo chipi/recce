@@ -46,11 +46,17 @@ Messages are grouped by where you meet them.
 The message reads "the photographs match each other ... but the cameras could not be placed". Taking
 more photographs does not help if the lens is the cause.
 
-- **The message says the camera is treated as a fisheye.** Recce takes a GoPro, a DJI Osmo Action
-  and an Insta360 for a fisheye by the maker's name. If your pictures are straightened ones (a
-  "Linear" mode), that is wrong, and no setting changes it yet.
-- **Under water.** Set **Housing port** in your workflow to the port you used (flat or dome). The
-  **Lens** setting only applies to files that state no focal length.
+- **The message says both lens types were tried.** Neither worked, so the lens is not shown to be
+  the cause. Under **Auto**, Recce tries both in two cases:
+  - A GoPro, a DJI Osmo Action or an Insta360 is taken for a fisheye by the maker's name. Where that
+    does not place the photographs, a normal lens is tried.
+  - Files that state no focal length, and no lens name that says fisheye, start as a normal lens.
+    Where that does not place the photographs, a fisheye is tried. A camera whose files state a
+    focal length is not tried as a fisheye.
+- **You know the lens.** Set **Lens** in a workflow of your own to **Normal** (straightened
+  pictures, such as a "Linear" mode) or **Fisheye**. Your choice is used as it is, and no other
+  type is tried. **Auto** reads the files.
+- **Under water.** Set **Housing port** in your workflow to the port you used (flat or dome).
 - **An under-water action camera.** Use the **Underwater action camera** workflow and set the port.
   Refraction at the port is not modelled, so some sets still do not solve.
 
