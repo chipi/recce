@@ -1,8 +1,10 @@
 <script lang="ts">
   // What to change in the next capture, for the whole run (recon.advice); the gap list below says
-  // where. Refreshed when the gaps or the held photographs change.
+  // where. Refreshed when the gaps or the held photographs change. Without a preview, the full
+  // pass's measured findings stand here instead: never both.
   import { api, type Advice, type CaptureKind } from '../api.ts';
   import { adviceNote } from '../results.ts';
+  import { evidenceLine, topFindings, watchFindings, type Findings } from '../findings.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
 
@@ -18,9 +20,29 @@
   let failed = $state('');
   const from = $derived(adviceNote(store.results, store.pass));
 
+  let findings = $state.raw<Findings | null>(null);
+  let findingsFailed = $state('');
+  const ready = $derived(findings?.state === 'ready' ? findings : null);
+  const top = $derived(ready ? topFindings(ready) : []);
+  const passId = $derived(store.datasheet?.reconstruction);
+
+  $effect(() => {
+    if (!store.noPreview) return;
+    // A new pass has its own findings; a size given by hand takes back those about the size.
+    void passId;
+    void store.scaleState;
+    const ctrl = new AbortController();
+    findings = null;
+    findingsFailed = '';
+    watchFindings(() => api.findings(store.id, ctrl.signal), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
+      if (!ctrl.signal.aborted) findingsFailed = e.message;
+    });
+    return () => ctrl.abort();
+  });
+
   const version = $derived(`${store.openGaps.length}:${store.s.held.length}:${store.camList.length}`);
   $effect(() => {
-    // Without a preview there is nothing to advise from.
+    // Without a preview the advice has nothing to work from.
     if (store.noPreview) return;
     void version;
     const ctrl = new AbortController();
@@ -37,9 +59,30 @@
   });
 </script>
 
-<Panel title="Next capture" meta={!store.noPreview && advice?.items.length ? `${advice.items.length} to change` : ''}>
+<Panel title="Next capture" meta={store.noPreview ? (ready?.measured.length ? `${ready.measured.length} found` : '') : advice?.items.length ? `${advice.items.length} to change` : ''}>
   {#if store.noPreview}
-    <p class="note">This project has no live preview. This panel would say what to change in the next capture, worked out from the preview. What the full pass found is in the quality report.</p>
+    <p class="note">From the full pass: this project has no live preview.</p>
+    {#if store.results.pass === 'stale'}<p class="note">{store.results.note}</p>{/if}
+    {#if findingsFailed}
+      <p class="note">The findings did not load: {findingsFailed}</p>
+    {:else if !ready}
+      <p class="note" role="status">Reading the full pass and its photographs. A large set takes a few minutes.</p>
+    {:else}
+      {#if top.length}
+        <ol class="items">
+          {#each top as f (f.id)}
+            <li class={[(f.severity === 'blocks' || f.severity === 'weakens') && 'p1']}>
+              <b>{f.title}</b>
+              {#if f.instruction}<p class="do">{f.instruction}</p>{/if}
+              {#if f.evidence.length}<p class="why">{evidenceLine(f.evidence[0])}</p>{/if}
+            </li>
+          {/each}
+        </ol>
+      {:else}
+        <p class="summary">No measured finding from the full pass.</p>
+      {/if}
+      <p class="note more"><a href={`/projects/${store.id}/report`}>All findings in the quality report</a></p>
+    {/if}
   {:else}
   {#if from}<p class="note">{from}</p>{/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
@@ -75,4 +118,5 @@
   .do { margin: 2px 0; }
   .why { color: var(--text-dim); font-size: 12px; }
   .note { color: var(--text-dim); }
+  .more { margin-top: var(--sp-3); }
 </style>

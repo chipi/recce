@@ -3,6 +3,7 @@
   import { api } from '../api.ts';
   import { count, exposureLine, formatBytes, heldOnly, keyOf, type LibraryRun, type PhotoDetail, type PhotoRow } from '../library.ts';
   import { plain } from '../errors.ts';
+  import { watchFindings, weaknesses, type ReadyFindings } from '../findings.ts';
   import { when } from '../stats.ts';
   import Icon from '../Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
@@ -42,6 +43,17 @@
     api.photo(project, run, photo, ctl.signal).then((d) => (detail = d), (e) => !ctl.signal.aborted && (error = plain(e)));
     return () => ctl.abort();
   });
+  // Once for the project, not for each photograph. Without a full pass, or where the analysis
+  // fails, the pane says nothing of findings; the report says why.
+  let found = $state.raw<ReadyFindings | null>(null);
+  $effect(() => {
+    const id = project;
+    const ctl = new AbortController();
+    found = null;
+    watchFindings(() => api.findings(id, ctl.signal), (f) => f.state === 'ready' && (found = f), ctl.signal).catch(() => undefined);
+    return () => ctl.abort();
+  });
+  const weak = $derived(found ? weaknesses(found, row.run_id, row.photo_id, row.placed === false) : []);
   // The address alone, so a flag change does not fetch the picture again.
   const src = $derived(row.thumb_large);
   $effect(() => {
@@ -84,6 +96,7 @@
   <h3>{row.name}</h3>
   {#if row.attention}<p class={['note', 'why', heldOnly(row) ? 'warn' : 'err']}><Icon of={Warning} on /><span>{row.attention}</span></p>{/if}
   {#if row.placed === false}<p class="note warn">Not placed by the full pass{row.said ? `: ${row.said}` : ''}</p>{/if}
+  {#each weak as w (w.id)}<p class="note warn">{w.text}{w.measured ? '' : ' (possible cause, not measured)'}</p>{/each}
   {#if row.relaxed}<p class="note warn">Placed with relaxed thresholds; its position is less certain.</p>{/if}
   {#if error}<p class="note err">{error}</p>{/if}
   {#if row.left_out && row.flag !== 'rejected'}

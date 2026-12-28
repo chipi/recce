@@ -3,6 +3,7 @@
 // and the types can be tested under node.
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome } from './placement.ts';
+import type { Findings } from './findings.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
@@ -958,6 +959,7 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
+  findings: (id: string, signal?: AbortSignal) => request<Findings>(`/projects/${id}/findings`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, products?: string[]) =>
     request<{ job_id: string }>(`/projects/${id}/full-pass`, json(products ? { products } : {})),

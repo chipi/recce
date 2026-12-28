@@ -224,6 +224,12 @@ class Coaching:
         return report.analyse(folder, runs=runs)
 
 
+def runs_of(project: Project) -> object:
+    from recon.coach.facts import ProjectRuns
+
+    return ProjectRuns(project.runs_dir, project.layout.root("originals") / "runs")
+
+
 def _page(total: int, cursor: int, got: int) -> dict:
     after = cursor + got
     return {"total": total, "cursor": cursor, "next_cursor": after if after < total else None}
@@ -271,13 +277,13 @@ def add_routes(  # noqa: C901 - one closure holds the route table
     runtimes: dict,
     workflows: wf.WorkflowStore,
     links: Links,
+    coaching: Coaching,
 ) -> None:
     def require_reader(request: Request) -> None:
         if not (request.scope.get(AGENT) or auth.is_launch(bearer(request))):
             raise HTTPException(403, "only an agent login or the Studio itself may do this")
 
     reader = [Depends(require_reader)]
-    coaching = Coaching()
 
     @api.get("/agent-logins", dependencies=owner)
     def login_list() -> dict:
@@ -598,14 +604,9 @@ def add_routes(  # noqa: C901 - one closure holds the route table
         except LocationError as exc:
             raise HTTPException(503, "the project's files are not there") from exc
 
-        def runs_of() -> object:
-            from recon.coach.facts import ProjectRuns
-
-            return ProjectRuns(project.runs_dir, project.layout.root("originals") / "runs")
-
         head = {"about": about(project, "full", folder.name)}
         try:
-            found = coaching.of(folder, runs_of)
+            found = coaching.of(folder, lambda: runs_of(project))
         except Exception as exc:  # whatever a damaged file raises: the answer names no path
             log.warning("the coach failed on %s", folder.name, exc_info=True)
             raise HTTPException(500, "the analysis of this pass failed") from exc
