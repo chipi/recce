@@ -21,11 +21,11 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `tests/` | Tests for `src/recon` |
 | `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes, one folder each |
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |
-| `scripts/` | Repo tooling, such as `check_docs.sh`, and `simulate_phone.py`, which replays a dataset as the phone |
+| `scripts/` | Repo tooling, such as `check_docs.sh`, `simulate_phone.py`, which replays a dataset as the phone, and `build-openmvs-image.sh`, which builds the image a node runs its dense mesh from |
 | `apps/studio/` | The Studio web UI (SvelteKit), served by `recon studio --ui` |
 | `apps/desktop/` | The Studio's Electron shell and its packaging ([README](apps/desktop/README.md)) |
 | `apps/ios/` | The iPhone capture app (SwiftUI, ARKit), built on a Mac with Xcode |
-| `infra/` | Later; not created yet |
+| `infra/` | `openmvs/Dockerfile`, the recipe of the dense-mesh tool's image (`scripts/build-openmvs-image.sh`) |
 
 ## Doc system
 

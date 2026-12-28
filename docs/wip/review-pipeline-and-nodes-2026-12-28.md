@@ -1,9 +1,13 @@
-# Two independent reviews, 2026-12-28: the render node, and the pipeline
+# Independent reviews, 2026-12-28: the render node, the pipeline, and the two drafts
 
 Working note. It holds two reviews of 2026-12-28: of the render-node approach, and of the pipeline,
 its concepts and how work reaches nodes. An independent advisor made both, read-only, given the
 code and the documents and not the author's conclusions. The reviewer ran nothing. "Verified" means
 read at the place cited; "inferred" is marked. File names and line numbers are as of that day.
+
+Review 3 is a later independent review of the two draft RFCs written from the first two. It is
+recorded here from the revision it asked for: the reviewer's own text, its verdicts and whether it
+ran anything are not in this note.
 
 ## Review 1: the render-node approach
 
@@ -141,3 +145,51 @@ read at the place cited; "inferred" is marked. File names and line numbers are a
 6. The large-set path before the reef set.
 7. Before rented nodes: cost and data location in placement, interruption not counted as an attempt,
    `stays_home` enforced.
+
+## Review 3: the drafts of RFC-0027 and RFC-0028
+
+The findings in short. Both RFCs take them in their v0.2.
+
+### Findings on RFC-0028
+
+1. **The draft lags the tree:** the OpenMVS recipe is tracked, failed attempts carry per-step
+   records, and a memory failure can take one tighter retry on the same node. Recommendation: one
+   stated rule for reusing an asked, a reduced and a tighter-plan result.
+2. **The case for splitting dense points from mesh rested on minutes a retry**, which the kept work
+   folder and the same-node retry save. Recommendation: argue it from the memory needs, the cloud
+   that survives, the mesh half about to change and the tighter plan.
+3. **The lens start shapes the matches.** Recommendation: it is a parameter of `match`.
+4. **Judging reads the matching database.** Recommendation: placing writes a document of facts, and
+   judging reads that.
+5. **Cameras, undistortion and markers have no owner after the split.** Recommendation: name the
+   task that writes the cameras; decide the marker scale before the split.
+6. **An expired intermediate must not change a result.** Recommendation: a cache hit needs the
+   recorded hash, not the bytes, with a test.
+7. **One blob a picture breaks the protocol's limits.** Recommendation: a described output set, and
+   a lease that names its members, under a new protocol version.
+8. **Product states were mixed into the pass outcome.** Recommendation: the outcome stays about the
+   cameras; say what happens with fewer products, a failed add and readers that assume a mesh.
+9. **The graph sketch covers less than the code does.** Recommendation: name each behaviour it must
+   cover.
+10. **Versions have no guard.** Recommendation: a test over each stage's sources; numbers and codes
+    in stats; unguided treated as reduced; the reduced mark downstream.
+11. **The server-assembled datasheet is a topic of its own**, as are the renames. Recommendation:
+    move them out.
+12. **The large-set path promised too much.** Recommendation: cameras only first, dense products by
+    regions, and one measured camera solve.
+13. **Smaller facts:** the working size, the pair cap, transfers, sizes not measured, and the
+    architecture sketch's storage classes.
+14. **The order of building was too large a jump.** Recommendation: golden tests first, the matching
+    database on the node, a thin stage table, then the dense split beside the old stage.
+15. **Closing evidence tested the step-0 fixes** and had no tolerance.
+
+### Findings on RFC-0027
+
+1. **The recipe is tracked; the image has no source** (30.6 GB as built, about 35 minutes to build).
+   Recommendation: a slim image served by the server.
+2. **Two sources of the install.** Recommendation: the server only.
+3. **An interruption spends an attempt.** Recommendation: it is not the task's failure.
+4. **Nothing says a rented node holds no only copy.** Recommendation: drain until the server has the
+   result.
+5. **Probing, price-blind placement, machine names and per-task "may receive"** need stating.
+6. **No adapter code before a hand run**, and written conditions before the first paid proof.

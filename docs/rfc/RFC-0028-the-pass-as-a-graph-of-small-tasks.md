@@ -1,10 +1,14 @@
 # RFC-0028: The pass as a graph of small tasks
 
-> Status · Draft v0.1 · 2026-12-28
+> Status · Draft v0.2 · 2026-12-28 · revised after an independent review
 > TA anchor · [RC-TA §contracts/agent-stage](../adr/RC-TA.md#contractsagent-stage) · §contracts/server-api · §components/server
-> Related · [RFC-0003](RFC-0003-partitioning-large-registrations.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [RFC-0021](RFC-0021-shared-render-capacity.md) · [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) · [RFC-0026](RFC-0026-lens-port-and-the-trial.md) · [RFC-0027](RFC-0027-rented-render-nodes.md) · [ADR-0018](../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) · [ADR-0019](../adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) · [review of 2026-12-28](../wip/review-pipeline-and-nodes-2026-12-28.md)
+> Related · [RFC-0003](RFC-0003-partitioning-large-registrations.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [RFC-0021](RFC-0021-shared-render-capacity.md) · [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) · [RFC-0026](RFC-0026-lens-port-and-the-trial.md) · [RFC-0027](RFC-0027-rented-render-nodes.md) · [ADR-0018](../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) · [ADR-0019](../adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) · [ADR-0020](../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) · [reviews of 2026-12-28](../wip/review-pipeline-and-nodes-2026-12-28.md)
 > Closes into · ADR (pending)
 > Why this is an RFC · It changes what a task is, what a pass must deliver, what the cache key holds and which data moves between machines. Each has more than one workable answer, and a wrong grain either loses hours of finished work or spends them moving files.
+
+In this document **decided** means an ADR or the owner has settled it, **recommended** means this RFC
+proposes it and it awaits that, and **open** means no answer is proposed yet or one needs a
+measurement.
 
 ## The question
 
@@ -33,16 +37,23 @@ The code is described as of this date.
 
 | What | Where | Today |
 |---|---|---|
-| Stages | `src/recon/stages/__init__.py` | `mesh/tsdf`, `mesh/textured`, `sfm/colmap` (20), `mesh/openmvs` (4), `splat/brush`, `datasheet/full` (22) |
+| Stages and versions | `STAGES` in `src/recon/stages/__init__.py` | `mesh/tsdf` 4, `mesh/textured` 2, `sfm/colmap` 20, `mesh/openmvs` 5, `splat/brush` 3, `datasheet/full` 23 |
 | Cache key | `Stage.cache_key` | Stage name, stage version, input hashes, parameters |
 | Camera solve | `build_from_images` in `sfm.py` | One task: extract, match, place, try a second lens type, test the focal length, set upright, GPS, undistort, markers |
-| Its outputs | `stages/sfm_colmap.py` | `sfm_tar` (undistorted pictures and the model), `sfm_stats`, `sfm_cameras` |
-| Matching database | `sfm.py` | Deleted at the start of each run; never an output. A copy is kept with a failed solve's diagnosis |
-| Dense mesh | `stages/mesh_openmvs.py` | One task: InterfaceCOLMAP, DensifyPointCloud, ReconstructMesh, TextureMesh |
-| Work folder | `agent/runner.py` | A temporary folder, removed when the task ends |
+| Its outputs | `run` in `stages/sfm_colmap.py` | `sfm_tar` (undistorted pictures and the model), `sfm_stats`, `sfm_cameras` |
+| Matching database | `build_from_images` | Deleted at the start of each run; never an output. A copy is kept with a failed solve's diagnosis (`sfm_diagnosis.keep`) |
+| Dense mesh | `run` in `stages/mesh_openmvs.py` | One task: InterfaceCOLMAP, DensifyPointCloud, ReconstructMesh, TextureMesh |
+| OpenMVS build | `infra/openmvs/Dockerfile`, `scripts/build-openmvs-image.sh` | Tracked, pinned to a source commit, which the image carries as the label `org.recce.openmvs.commit`. Nothing reads the label |
+| Work folder | `Agent._execute` in `agent/runner.py` | A temporary folder, removed when the task ends |
 | Datasheet | `stages/datasheet.py`, then `service/fullpass.py` | A node task writes it; the Studio adds to it |
-| Required products | `products.extras`, `_mark_extras` in `server/app.py` | From photographs alone, the dense mesh is required; a splat beside it is not |
+| Required products | `extras` in `service/products.py`, `_mark_extras` in `server/app.py` | From photographs alone, the dense mesh is required; a splat beside it is not |
 | Pass outcome | `src/recon/pass_outcome.py` | `complete` or `partial`, with a `poor` mark, judged from the cameras; a failed solve fails the job |
+
+**Being built in the same batch as this revision**, and not described further here: a pass delivers
+what succeeded (ADR-0022); one shared lens and focal-length rule, with the preview's result as
+evidence (ADR-0021); a retry resumes from finished steps; a memory failure is remembered across
+passes; a reduced or unguided result is not reused when a better one can be made; a node checks its
+tools again (ADR-0023).
 
 ## Evidence
 
@@ -50,7 +61,7 @@ The code is described as of this date.
 [ADR-0018](../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) and
 [ADR-0019](../adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node.md), and from reading the code. A
 figure marked *(estimate)* is not measured. A claim marked *(from the review, not re-checked)* comes
-from the [review](../wip/review-pipeline-and-nodes-2026-12-28.md) and was not confirmed in the code.
+from the [reviews](../wip/review-pipeline-and-nodes-2026-12-28.md) and was not confirmed in the code.
 
 ### What 2026-12-28 showed
 
@@ -63,79 +74,71 @@ from the [review](../wip/review-pipeline-and-nodes-2026-12-28.md) and was not co
 | The live preview placed 223 of 228 photographs of a set on which the full pass placed 2 | ADR-0018 | The preview's result is evidence that the full pass does not read |
 | `sfm/colmap` went from version 12 to 20 | From the evening of 2026-12-27 to 2026-12-28. Each step marks every stored pass out of date (`why_stale` in `service/products.py`) | One version for a large stage is a coarse instrument |
 
-Since ADR-0019 a task that ran out of memory does not return to the same node, so the three attempts
-on one node do not repeat. The redone 31 minutes do, on whichever node takes the retry.
+[ADR-0020](../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) (decided) replaced
+the retry rule since. After a confirmed memory kill the task goes to another node only if that node
+is roomier; where none is, the same node gets it **once** with a tighter plan.
 
 ### What the code shows
 
 1. **The dense mesh is required with photographs alone**, and its failure cancels the job's other
-   tasks (`_fail` in `server/coordinator.py`; `_store_outputs` in `service/fullpass.py` refuses a job
-   with neither a mesh nor a splat). The pieces for partial delivery exist: `_go_on_without` and the
-   datasheet's `failed` list.
+   tasks (`_fail` in `server/coordinator.py`). The Studio also refuses a job with neither a mesh nor
+   a splat (`_store_outputs` in `service/fullpass.py`). The pieces for partial delivery exist:
+   `_go_on_without` and the datasheet's `failed` list.
 2. **A change of the colour look redoes the camera solve.** The look pictures are its inputs
    (`_sfm_inputs`), since it undistorts them.
 3. **The whole live preview document is an input of the camera solve**, so of its cache key
-   (`fullpass.py` uploads the snapshot as `preview`). The stage reads its `working` block and, for a
-   posed capture, poses.
+   (`job_inputs` in `service/fullpass.py` uploads the snapshot as `preview`). The stage reads its
+   `working` block and, for a posed capture, poses.
 4. **The fleet's state is in the camera solve's cache key.** The server sets `guided` (a second
    matching search) from which nodes are live (`_matching`), and it is a task parameter.
 5. **The node does not read the cache key its lease carries.**
-6. **The tool build is not in a result's identity.** `produced_by` holds the node, its build, the
-   Recce version and the stage version. It holds no OpenMVS image digest. The image tag
-   (`recce/openmvs:develop`) is mutable, and its Dockerfile is not tracked. The camera stats record
-   the pycolmap version; the key does not.
-7. **A memory failure is remembered for one task only** (`_starved`). A new pass tries the same node.
-8. **A reduced result is stored under the key of the asked one** (ADR-0019, "Consequences").
-9. **Per-step memory peaks are recorded on success** (`mesh_dense_stats`). A failed task leaves no
-   per-step record there.
+6. **The tool build is not in a result's identity.** `_producer` records the node, its build, the
+   Recce version and the stage version. It records no image digest or label. A node looks for the
+   image by the mutable tag `recce/openmvs:develop` (`agent/capabilities.py`). The camera stats
+   record the pycolmap version; the key does not.
+7. **A memory failure is remembered for one task only** (`_memory_failures`). A new pass tries the
+   same node.
+8. **A result reduced to fit is stored under the key of the asked one** (ADR-0019,
+   "Consequences"). A tighter-plan result has no cache key (ADR-0020).
+9. **Per-step figures of the dense mesh are recorded on every outcome** (ADR-0020): a finished pass
+   holds them in `mesh_dense_stats`, a failed attempt keeps them with the attempt. The camera solve
+   records none.
+10. **A stored result is a cache hit only while its bytes are there** (`_whole`).
 
-## Proposed design *(proposed)*
+## Proposed design
 
 ### A. What a pass delivers at least
 
-**Cameras and datasheet.** Every product after the camera solve can fail without failing the pass.
+**Cameras and datasheet.** Every product after the camera solve can fail without failing the pass. A
+first version is being built now (ADR-0022).
 
-A small version of this is being built now, outside this RFC. This RFC adds the rest:
+**The pass's outcome stays about the cameras.** `outcome` (`pass_outcome.py`) keeps its two states,
+`complete` and `partial`, and its `poor` mark, and no product changes it. *Recommended.*
 
-- **A state for each product**, in the datasheet:
+**Each product has its own state**, in a list of its own:
 
-  | State | Means |
-  |---|---|
-  | `made` | As asked |
-  | `reduced` | Made smaller than asked, with the reason |
-  | `failed` | A task ran and did not finish it, with the error |
-  | `not possible` | No node can make it, with what it needs |
-  | `not asked` | Not part of this pass |
-
-- **Retry one product.** The pass's page offers it. The earlier tasks come from the cache.
-- **The pass's outcome.** `pass_outcome.py` has two states, `complete` and `partial`, and `poor` is a
-  mark beside them, not a third state. `failed` is never recorded: the job fails. Proposal:
-
-  | Case | State | `poor` |
-  |---|---|---|
-  | Every asked product made, cameras as today's `complete` | `complete` | as judged from the cameras |
-  | An asked product `failed` or `not possible` | `partial`, with one reason for each | unchanged: `poor` speaks of the cameras only |
-  | Cameras and datasheet only | `partial`, named "cameras only" | unchanged |
-  | No model, or a handful of the photographs | the job fails, as today | |
-
-- **A capture with depth** has cameras from the phone before any solve, and its fused mesh is made
-  first. Proposal: the minimum is the same, cameras and datasheet, and the fused mesh may fail too.
-  This is an open question.
-
-### B. The graph as data
-
-Each stage declares its inputs by the output names of other stages. The server derives from that:
-the order, what depends on what, what is skipped after a failure, and the datasheet's inputs.
-
-A sketch, not a format:
-
-| Stage declares | Example for the dense mesh |
+| State | Means |
 |---|---|
-| `reads` | `dense.scene`, `dense.cloud`, `look.pictures` or `undistort.pictures` |
-| `outputs`, `optional` | `mesh_dense_glb`; `mesh_dense_stats` |
-| `product` | `mesh_dense` |
-| `when` | The job asks for `mesh_dense` |
-| `words` | "Dense mesh" (for the queue, the pass page, the failure sentence) |
+| `made` | Made in this pass. A reduced product is `made` and carries a mark and its reason |
+| `failed` | A task ran and did not finish it, with the error |
+| `carried` | Taken from the previous pass, which solved the same cameras (`carry_over` does this today) |
+| `skipped` | Asked for and not run: no node can make it, or what it reads was not made |
+| `not asked` | Not part of this pass |
+
+The person can ask again for one product. The earlier tasks come from the cache.
+
+Partial delivery needs care in three places:
+
+| Case | Today | Proposal |
+|---|---|---|
+| A new pass holds fewer products than the previous one | The Studio shows the newest finished pass (`latest_sheet`); what the old cameras cannot carry is said in words | *Recommended, open for the owner:* show the newest pass, with a pointer to the previous pass's product. The other choice is to show the most complete pass |
+| A product added to an existing pass fails | An add is a new job (`_adding` in `service/app.py`) that asks for the held products again and stores a new reconstruction | *Recommended:* the pass is left as it is, and the failure is said on it |
+| Readers that assume a mesh | `_store_outputs` refuses a result with neither mesh nor splat; a share is built from a mesh (`build_bundle` in `share/bundle.py`) | Each reader takes a pass of cameras and datasheet, or says in words that it needs a mesh |
+
+A capture with depth has cameras from the phone before any solve, and its fused mesh is made first.
+Whether that fused mesh may fail too is **open**.
+
+### B. The graph
 
 The graph is hard-coded in these places today:
 
@@ -149,22 +152,51 @@ The graph is hard-coded in these places today:
 | `service/fullpass.py`: `_EXTRA_STAGES`, `_PRODUCT_KINDS`, `_store_outputs` | What a pass can do without; which outputs are fetched |
 | `server/scores.py`: `_OVERHEAD_S`, `_BY_PIXELS`, `_STEP_WORDS` | Time per stage and the stage's words |
 
-This step changes no behaviour. Its proof is that the same job gives the same tasks and the same
-cache keys.
+The first step is **a thin stage table**: each stage's names, its words, its product and what it
+reads by name, from which the order is derived. The wiring stays code. Whether a task is
+**optional** is not declared: it is derived from the products the job asks for, as `_mark_extras`
+does.
+
+A full graph as data is a later choice. A sketch, not a format:
+
+| Stage declares | Example for the dense mesh |
+|---|---|
+| `reads` | `dense.scene`, `dense.cloud`, `look.pictures` or `undistort.pictures` |
+| `outputs` | `mesh_dense_glb`, `mesh_dense_stats` |
+| `product` | `mesh_dense` |
+| `when` | The job asks for `mesh_dense` |
+| `params_from` | The job's parameters this stage declares, and values copied from an earlier task |
+| `job_inputs` | Which of the job's own inputs the task takes |
+| `words` | "Dense mesh" (for the queue, the pass page, the failure sentence) |
+
+The hard-coded graph does the following, and a graph as data must cover all of it:
+
+| Behaviour | Where |
+|---|---|
+| Copies parameters from one task to the next (`poses`, `min_confidence`, `job_id`, `counts`, `fusion`, `workflow`) | `_after_tsdf`, `_advance`, `_add_datasheet` |
+| Chooses the job's inputs stage by stage: the look pictures go to stages that read colour | `create_job`, `_sfm_inputs`, `_after_tsdf` |
+| Passes the datasheet the dense parameters only of products not given up | `_add_datasheet` |
+| Makes the camera solve optional when everything after it is | `_mark_extras` |
+| Rewrites a queued task's parameters and cache key for unguided matching | `_make_unguided` |
+| Takes no stored result for a job that asks `from_scratch` | `_add_task` |
+
+A node that resumes finished steps also needs to know that a job asks `from_scratch`, so the lease
+carries it for every task. In the tree it reaches a node only inside the datasheet task's `made_by`
+(`_made_by`).
 
 ### C. The splits
 
-| Task | What it does | Reads | Writes | Cost to move its output | What a failure there leaves |
+| Task | What it does | Reads | Writes | Size of what moves | What a failure there leaves |
 |---|---|---|---|---|---|
-| `match` | Finds features and matches between pictures | Working pictures; `features`, `sift`, pairing settings | The matching database, descriptors removed | Not measured | Nothing yet; no other task's work lost |
-| `place` | Places the cameras, tries the second lens type | The database; lens, port, positions, the preview's evidence | A model, not yet judged | Small *(estimate)* | The matches |
-| `judge` | Tests the focal length, sets upright, applies GPS, judges the outcome | The model; the lens priors | The model, camera stats, camera list | Small *(estimate)* | The matches and the placed model |
-| `undistort` | Makes the pictures the dense stages read; reads printed markers | The model; working pictures | Pictures, one file each; the scaled model | Large: grows with the set; not measured | The cameras |
-| `look` | The same for the colour look | The model; look pictures | Look pictures | Large, as above | Everything but the colour |
-| `dense` | InterfaceCOLMAP and DensifyPointCloud | `undistort` | The dense scene and the point cloud | About 20 million points on the measured set; some hundreds of MB *(estimate)* | The cameras and, for this set, a splat |
+| `match` | Finds features and matches between pictures | Working pictures; feature and pairing settings; the lens start | The matching database | Not measured | Nothing yet |
+| `place` | Places the cameras, tries the second lens type | The database; positions | A model, not yet judged; the placing facts | Not measured | The matches |
+| `judge` | Tests the focal length, sets upright, applies GPS, judges the outcome | The model; the placing facts; the working pictures | The model, camera stats, camera list | Not measured | The matches and the placed model |
+| `undistort` | Makes the pictures the dense stages read | The model; working pictures | Pictures, one blob each | Grows with the set; not measured | The cameras |
+| `look` | The same for the colour look | The model; look pictures | Look pictures | As above | Everything but the colour |
+| `dense` | InterfaceCOLMAP and DensifyPointCloud | `undistort` | The dense scene and the point cloud | Not measured (about 20 million points on the measured set) | The cameras and, for this set, a splat |
 | `mesh` | ReconstructMesh and TextureMesh | `dense`; `look` or `undistort` pictures | The textured mesh and its stats | The product itself | The point cloud |
 | `splat` | As today | `look` or `undistort` pictures; the model | As today | As today | Everything else |
-| `datasheet` | Not a node task (section G) | Each task's stats | The datasheet | Small | |
+| `datasheet` | As today, a node task | Each task's stats | The datasheet | Small | |
 
 Each task has its own version. A change in the focal test changes `judge` and what reads its output,
 never `match`.
@@ -179,62 +211,154 @@ never `match`.
 | ReconstructMesh and TextureMesh | ReconstructMesh is about 4 minutes; a resume within the task covers it |
 | One task a photograph or a pair | The sketch asks for tasks of seconds to minutes. Matching stays far above that. Cutting it is partitioning ([RFC-0003](RFC-0003-partitioning-large-registrations.md)) |
 
-**The smallest first split is `dense` and `mesh`.** It moves files that already exist on disk, has
-one boundary and touches nothing of the camera solve.
+#### The first split: `dense` and `mesh`
 
-What it would have saved on each of the two failures of 2026-12-28:
+It has one boundary, leaves the camera solve untouched (the most-changed code), and is chosen for
+four reasons:
 
-| Split | Dense mesh failure | Camera solve failure |
+1. **The halves need different memory:** 10.9 GB and 21.8 GB measured (ADR-0019). Split, they can
+   run on different nodes.
+2. **The point cloud is delivered when the mesh fails.** Today the stage converts the cloud after
+   TextureMesh, so a failed texturing delivers neither.
+3. **The mesh half changes soon.** ADR-0019 calls the face lever a placeholder, and each change of
+   it raises the stage's version, which redoes densify.
+4. **The tighter plan belongs to the half that fails.** The measured deaths are in TextureMesh.
+   Today the tighter share applies to every step of the stage, DensifyPointCloud included (`run` in
+   `mesh_openmvs.py`), and the whole result has no cache key. Split, a kill in `mesh` leaves the
+   dense result and its key as they are.
+
+Minutes saved on a retry are not the argument. The kept work folder, which is being built, and the
+same-node retry of ADR-0020 save most of the 31 minutes without a split.
+
+Two checks come before it: that `scene_dense.mvs` opens in another folder, and how large it is.
+Neither is done.
+
+#### The lens start is a parameter of `match`
+
+The lens type and the starting focal length are written into the database at extraction
+(`_extract_groups`), and guided matching follows the geometry verified under them. So `lens`,
+`camera_model` and `port` belong to `match`'s key, and a changed lens setting matches again.
+The preview's evidence enters as the start it yields: a new preview matches again only where it
+changes the first lens type.
+
+*Recommended, awaiting the owner's decision.* The other choice is under "Alternatives considered".
+
+What the splits of the camera solve save, on the set that failed on 2026-12-28:
+
+| Next run after | `match` keyed with the lens start (recommended) | `match` without it, `place` always verifying again |
 |---|---|---|
-| `dense` and `mesh` | 27 minutes a retry, 54 over two retries. The point cloud is delivered although the mesh is not | 0 |
-| `match`, `place`, `judge` | 0 | About 80 minutes on the next run after a placing fix or a changed lens setting. Within the same pass ADR-0018's retry saves it already |
+| A fix in placing or judging | About 80 minutes (the matching) | About 80 minutes, less 355 s of verification |
+| A changed lens, port or camera model setting | Nothing: it matches again | About 80 minutes, less 355 s |
+| Any pass | No change in matches | Fewer matches, since the second verification is not guided |
 
-Keeping the failed task's work folder (section D), which is being built, saves 31 minutes a retry on
-the dense failure, on the same node only. The split saves less per retry and works on any node.
+Within one pass ADR-0018's second try already reuses the matches.
 
-Posed captures take another path (`sfm.build`, the camera solve at the phone's poses). The same
-task names apply; that path is not designed here.
+#### Placing facts
+
+Today the steps after placing read the matching database. `judge` does not get it: `place` writes a
+small **placing facts** document, and `judge` reads that and never the database.
+
+| Read from the database after placing | By | In the facts |
+|---|---|---|
+| Each photograph's keypoint count | `_inliers` in `build_from_images`; `_measures` in `sfm_colmap.py` | Yes |
+| Verified inlier count of each pair | `_inliers`, for the reason each photograph is out | Yes |
+| A photograph's camera id, for video groups | `_video`, through `_camera_id` | Yes |
+| Keypoints, inlier counts, two-view configurations, cameras of a failed placing | `sfm_diagnosis.counts` | No: `place` writes the diagnosis |
+| The database file of a failed placing | `sfm_diagnosis.keep` | No: it stays with `place` |
+
+The facts also carry what `place` holds in memory and `judge` uses: the turning pairs, the refused
+and the relaxed photographs, the other pieces (their photographs and point counts), the priors, the
+camera groups, what matching did (strategy, pairs, guided) and the second lens type where it was
+taken. `turning_pairs` and the refinements `_extend` and `_place_again` read the database too; they
+are part of `place`.
+
+#### Cameras, undistortion and markers
+
+- A pass's cameras document (`sfm_cameras`) is written today from the **undistorted** model
+  (`_cameras_document` in `run`). After the split, `judge` writes it, so a failed `undistort` still
+  delivers cameras. A failed placing delivers its diagnosis cameras from `place`, as `_from_images`
+  does today.
+- Printed markers are read in undistorted pictures (`_scale_by_markers`), and their scale changes
+  the model, the cameras and what `_settle_gps` says. So the scale's owner is decided **before** the
+  undistort split (open, and it blocks step 5):
+
+| Choice | What it means | What it costs |
+|---|---|---|
+| `judge` decides the scale | It finds the markers in the working pictures and undistorts their corners through the camera model. Every later document is in final units | `markers.locate` takes pinhole projections today, so it changes |
+| `undistort` decides the scale | It writes the scaled model and cameras, which replace `judge`'s | A failed `undistort` delivers cameras of arbitrary size although the photographs show markers |
+
+With either choice, `judge`'s cameras document states the intrinsics of the undistorted model, or
+readers handle a distorted one. Which, is designed with the choice.
 
 ### D. Intermediates and resuming
 
-**Being built now, outside this RFC:** a failed task's work folder is kept on the node, and a
-finished step is skipped on a retry. It helps only the node that did the work, and ADR-0019 sends a
-task that ran out of memory to another node.
+**Being built now (ADR-0023):** a retry skips finished steps. It helps only the node that did the
+work.
 
-Proposed for the split tasks:
-
-| Intermediate | Where | Kept | Found by |
+| Intermediate | Where (recommended) | Found by | Kept |
 |---|---|---|---|
-| Matching database | A blob on the server; a copy in the node's cache | 7 days after the pass ends, then removed | `match`'s cache key |
-| Dense scene and cloud | The same | The same; the cloud as a product stays with the pass | `dense`'s cache key |
-| Undistorted pictures | One blob a picture | The same; they can be made again from the model | `undistort`'s cache key |
-| Steps within a task | The node's work folder | As the fix being built decides | The task's cache key and the exact command line |
+| Matching database | On the node, a copy taken after matching and before placing (placing can replace the database) | A step key of its own (step 1); `match`'s cache key from step 6 | Under the node's cache cap. On the server only once a second node needs it |
+| Dense scene and cloud | A task's outputs, so on the server from step 3 | `dense`'s cache key | The cloud as a product stays with the pass; the scene's time limit is open |
+| Undistorted pictures | One blob a picture, on the server | `undistort`'s cache key | They can be made again from the model |
+| Steps within a task | The node's work folder | The task's cache key and the exact command line | As the fix being built decides |
 
-- A retry or a new pass finds an intermediate by the cache key, as any stored result.
+The architecture sketch puts decoded and developed images, features, matches, depth maps and
+intermediate clouds in a **cache** class: content-addressed, recomputable and evicted least recently
+used under a per-machine cap
+([§8, "Storage and retention"](../photogrammetry/concept/RC-architecture-sketch.md)). This RFC agrees
+that each intermediate is recomputable and the matching database stays per machine. It differs for
+what a second node reads: that is a task output on the server, with a time limit.
+
+**Expiry never changes a result.**
+
+- A cache hit needs the **recorded hash** of an intermediate, not its bytes. Today `_whole` asks for
+  the bytes, so this changes.
+- An intermediate is made again only when a task that reads it must run.
+- A remade intermediate with another hash gives its readers another key, so they run; no stored
+  result is relabelled.
+
+Other rules:
+
 - A node that made an output keeps it in its cache. Today an upload leaves no cached copy, so the
   same node downloads it again for the next stage.
-- **Who may read:** the member whose job made it, and a node holding a lease that names it. The
-  per-member rule of the cache and the rule on members' files on nodes apply unchanged.
+- **Who may read:** the member whose job made it, and a node holding a lease that names it.
 - **Never** in a share, an export or a project archive. A database and undistorted pictures are
   derived from the photographs and are as private as they are.
 - Removing a job or a project removes them. They count against the member's storage.
-- A cleared or expired intermediate costs time, never a result.
 
-The 7 days is a proposal with no measurement behind it.
+### E. Versions, the cache key and reuse
 
-### E. Versions and the cache key
+**One version a task.** The same inputs and parameters give a result that is as good under the same
+version. A change in how a result is made changes it. A change of words or of a report does not.
 
-**One version a task.** The version says: the same inputs and parameters give a result that is as
-good as this one. A change in how a result is made changes it. A change of words or of a report
-does not.
+- **A test guards it** *(recommended)*: each stage lists its source modules, the test hashes them,
+  and it fails when they change without a version change.
+- **Stats documents carry numbers and codes; the assembler writes the sentences.** Today stats carry
+  sentences: `warning` and `outcome.reasons` in `sfm_stats`, `warning` in `mesh_dense_stats`
+  (`dense_reduced`), which the server reads out as the job's warnings.
+
+**One rule for reuse:** a stored result serves a later job only if nothing better could be made now.
+
+| Result | Cache key | Served again |
+|---|---|---|
+| As asked | The task's key | Always |
+| Reduced to fit (ADR-0019) | The task's key, with a reduced mark | Only where no live node holds the asked size, with its statement. Being built |
+| Tighter plan, after a memory kill (ADR-0020) | None | Never (decided) |
+
+- An **unguided** result is treated as a reduced one: it is served only where no live node can match
+  guided.
+- A **reduced mark follows downstream**: a product made from a reduced input carries the mark.
+- The **feature device** (CPU or GPU) is recorded in the result. Today only `sift_on_cpu` is, for a
+  thorough search on a node with a GPU.
 
 **The tool build.**
 
 | Tool | Proposal |
 |---|---|
-| pycolmap, Open3D | Pinned by the lock file; a change of the pin changes the version of the stages that use it, checked by a test |
-| OpenMVS | Its Dockerfile and build in the repository. The stage declares the build it expects (a hash of the build recipe, labelled on the image). A node with another build is behind, as with an older stage version |
+| pycolmap, Open3D | Pinned by the lock file; a change of the pin changes the version of the stages that use it, checked by the test |
+| OpenMVS as an image | The stage declares the build it expects. The image carries its source commit as a label today; a hash of the whole recipe covers the rest. A node with another build is behind, as with an older stage version |
 | Brush | The same rule, on its pinned release |
+| Programs on `PATH` | **Open.** They carry no label, so no build is known |
 | Every result | The image digest and tool versions in `produced_by` |
 
 The server computes the key before it knows the node, so a node's digest cannot be in the key at
@@ -245,31 +369,24 @@ the key holds the recipe's hash and the record holds the digest.
 
 | Leaves | Why | When |
 |---|---|---|
-| The whole preview document | A new preview redoes a solve that reads almost none of it | Being fixed now |
-| The fleet's state in `guided` | Which node is switched on is not a property of the set. The result records whether it was guided | Being fixed now |
-| The look pictures, from the solve | Colour does not move cameras | With the `look` task (section C) |
+| The whole preview document | A new preview redoes a solve that reads almost none of it | Among the owner's small fixes; not in the tree |
+| The fleet's state in `guided` | Which node is switched on is not a property of the set | With the reuse rule above |
+| The look pictures, from the solve | Colour does not move cameras | With the `look` task |
 
-**A reduced result is marked.** It keeps its key, and the stored task says it was reduced and to
-what size. It is not served while a live node holds the asked size. It is served, with its statement,
-where none does.
+**A memory failure is remembered across passes**, by cache key and node: the step, the memory limit
+and whether the kill was confirmed. Being built.
 
-**A failure is remembered across passes.** By cache key and node: the step, the memory limit and
-whether the kill was confirmed. It is cleared when the node registers with a larger allowance.
-
-**Per-step figures are recorded on every outcome:** what drives the need, the limit, the peak, how
-it ended.
-
-**What a version change invalidates after the split:**
+**What a change invalidates after the split:**
 
 | Changed | Run again | Kept |
 |---|---|---|
-| `match` | All | |
+| Lens, camera model or port setting; `match` | All | |
 | `place` | `place` and all after it | `match` |
 | `judge` | `judge` and all after it, where the model's bytes change | `match`, `place` |
 | `look`, or the colour recipe | `look`, `mesh`, `splat` | `match` to `undistort`, `dense` |
 | `dense` | `dense`, `mesh` | The rest |
 | `mesh` | `mesh` | The rest |
-| The datasheet's assembly | The datasheet | Every product |
+| The datasheet's words | The datasheet | Every product |
 
 Two conditions for this table to hold:
 
@@ -279,182 +396,205 @@ Two conditions for this table to hold:
 - "Out of date" compares every task's version. Today `_versions` compares `mesh/tsdf` and
   `sfm/colmap`.
 
-### F. One set of camera rules, two speeds
+### F. An output set, by a protocol version
+
+The protocol's shape stays (pull, leases, one task a node). Its payloads change, so it gets a new
+protocol version. Three rules of today do not fit one blob a picture:
+
+| Today | Where |
+|---|---|
+| A completion holds at most 64 outputs | `complete` in `server/app.py`, `_MAX_LISTED` |
+| Output names are fixed by the stage | `Stage.output_problems` |
+| A node fetches only the blobs its lease names | `may_read` in `server/app.py` |
+
+So an output of one blob a picture is a **described output set**: one output that names a document
+listing its members. A lease that reads it **names the members**, and the node's right to fetch
+stays what the lease says.
+
+### G. One set of camera rules, two speeds
 
 The **preview** (fast, on the Studio while photographs arrive) and the full pass follow different
-rules:
+rules in the tree:
 
 | | Preview (`preview/session.py`) | Full pass (`sfm.py`, `stages/camera_meta.py`) |
 |---|---|---|
 | Camera model | `SIMPLE_RADIAL`, always | By lens name, maker and port |
 | Features | 4,000 | 8,000 |
 | Pairs | 20 partners a photograph | Every pair while it fits the time limit, else by order and retrieval |
-| Working size | 1,600 px | The pass's working size, up to 3,200 px |
+| Working size | 1,600 px | The pass's working size: by default 3,200 px from photographs alone and 1,600 px with depth, from 640 to 8,192 px (`_working_size` in `service/fullpass.py`); features are sought at no more than 3,200 px |
 | Focal length from EXIF | `service/calibration.py`: over the frame's diagonal | `focal_pixels`: by the long side, or the maker's native frame |
 
-The two speeds are right. The two rule sets are not.
+The two speeds are right. The two rule sets are not. One shared rule and the preview's result as
+evidence are being built (ADR-0021). Beyond that:
 
-- **One shared function** gives the lens type and the starting focal length from a photograph's file
-  and the person's settings. Both use it. This small version is being built now, outside this RFC.
-- **The preview hands over evidence.** Its outcome (how many it placed, under which lens) sets the
-  order in which the full pass tries lens types. This is being built with the shared rule.
-- **Later, its verified pairs** are the first matching candidates.
+- **Later, the preview's verified pairs** are the first matching candidates.
   [RC-04 §4.3](../photogrammetry/concept/RC-04-technical-architecture.md) says this already; the
   camera solve takes no pairs from the preview.
 - **Never as truth.** No preview pose or focal length is held in the full solve on the strength of
   the preview alone.
-- **When the two disagree badly**, the datasheet says so in words: "The live preview placed 223
-  photographs; this pass placed 2." The threshold is an open question. The preview knows no fisheye
-  and no port ([RFC-0026](RFC-0026-lens-port-and-the-trial.md)), so its success does not prove a
-  lens.
-
-The preview's evidence enters `place`, not `match`, so a new preview does not redo matching.
-
-### G. The datasheet
-
-Today a node writes the datasheet and the Studio edits it. A node therefore writes the document
-that its own products are checked against
-([RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) covers bytes, not results).
-
-- **Each task emits a small stats document** with what only it knows: counts, sizes, what was
-  reduced, mesh figures.
-- **The server assembles the datasheet** from those. It hashes the products itself.
-- **The Studio's additions go in a file beside it** (where the model sits on the map, what the
-  Studio left out, what was carried from the last pass). The datasheet's hash then stays true.
-- **The datasheet's format does not change** for its readers: the Studio, shares, the coach, the
-  ruler.
-- **One id for a pass.** Today the Studio and the server each make a `job-…` id, and the datasheet
-  names a reconstruction `rec-…` built from the server's id, which is not the Studio's folder.
-  Proposal: the Studio makes the pass's id when the pass starts and sends it with the job; the
-  datasheet uses it.
+- **When the two disagree badly**, the datasheet says so in words. The threshold is open. The
+  preview knows no fisheye and no port ([RFC-0026](RFC-0026-lens-port-and-the-trial.md)), so its
+  success does not prove a lens.
 
 ### H. The large-set path
 
-Sets of thousands of photographs are the case the project is built for. What breaks, in the order
-the evidence gives. Every photograph count here is an estimate.
+Sets of thousands of photographs are the case the project is built for.
 
-| What breaks | Where it comes from | Helped by | Not helped by the splits |
-|---|---|---|---|
-| Texturing memory: a 24 GB node refuses over about 430 photographs of 2421 x 1820 *(estimate, on a term with no measurement behind it; from the review, not re-checked)* | `memory.py`, ADR-0019 | Measure the term; `mesh` leased to a roomier node while `dense` runs anywhere | The need itself. Cutting the scene into parts is in no RFC |
-| The camera solve's memory estimate refuses large sets on an unmeasured term | `memory.py` | Measure it | |
-| The 16 GiB limit on one output of a node (`max_output_bytes`): reached near 2,400 photographs *(estimate, from the review)* | `sfm_tar` holds the undistorted pictures, twice where there is a colour look | One blob a picture | |
-| One stream a file, no resume *(from the review, not re-checked)* | Blob transfer | Small files: a lost transfer costs one picture | A resume for large products |
-| Working copies re-encoded on every pass | `fullpass.py` | Keep them by recipe and size, as renditions are kept | Not a split |
-| The 24-hour limit of the camera solve; 12 hours for the dense mesh and the splat | `STAGES` | `match`, `place`, `judge` each have their own limit | Matching itself. [RFC-0003](RFC-0003-partitioning-large-registrations.md) cuts the view graph across machines |
-| The node that made a file downloads it again | The agent's upload | It keeps the copy (section D) | |
+**The first large-set result is cameras only** (decided by the owner, 2026-12-28): a workflow asks
+for cameras and datasheet first, and products are added afterwards with the existing add path. It
+needs one change: today `_products` in `server/app.py` refuses a job without depth that asks for
+neither a dense mesh nor a splat.
 
-The splits make partitioning possible: `match` over blocks of pairs and `place` over clusters are
-tasks of the same graph. How to cut and merge stays in RFC-0003, which covers registration, not the
-dense stages.
+**Dense products for thousands of photographs need the scene cut into regions.**
+[RFC-0003](RFC-0003-partitioning-large-registrations.md) covers cutting the registration; no RFC
+designs the cut of the dense stages.
 
-### I. Names
+**The first measurement** is one camera solve on the largest set at hand, recording peak memory, the
+database's size and the time of each step. The solve's memory estimate
+(`stages/memory.py`: 1.4 GB plus 0.01 GB a photograph for mapping, adjustment and undistortion) is
+marked **not measured** in the code.
 
-Nothing is renamed by this RFC. The table is the proposal for one name each.
-
-| Concept | Names today, and where | Proposed |
+| What breaks | Where it comes from | Helped by |
 |---|---|---|
-| One full processing of a project | pass (UI, docs), reconstruction (project store, datasheet), job (server) | **pass**; `reconstruction` is its stored result |
-| The server's and the Studio's ids for it | two different ids, both `job-…` | **pass id** (the Studio's), **job id** (the server's) |
-| A node's unit of work | task (server), stage run | **task** |
-| A kind of task | stage (registry), step (product steps, datasheet `failed`) | **stage** |
-| One program inside a stage | step (`mesh_openmvs.py`) | **step**, only this |
-| What a person gets | product: job products (`mesh_textured`), steps (`fused`, `dense`, `splat`), output names (`mesh_dense_glb`), datasheet kinds (`mesh_ply`), result keys (`points`) | **product**, one list of names, the datasheet's |
-| "Extra" | a stage no pass waits for (server), the products module's alias (`extras_mod`), a list of outputs to fetch (`fullpass.py`) | **optional stage** |
-| The Studio's snapshot sent with a job | `preview` input; also `poses: preview` | **working document** for the input; `preview` for the live model |
-| "Recipe" | a job's fixed chain (`e2e-1`), a colour development, a stage's implementation and settings (RC-03) | **develop recipe** for colour; **graph** for the chain |
-| The machine that works | node (UI), agent (code, API), worker (architecture sketch) | **node** to a person, **agent** for the program |
-| How it ended | job state (`done`, `failed`), pass outcome (`complete`, `partial`) | **job state** and **pass outcome**, always with both words |
+| Texturing memory: a 24 GB node refuses over about 430 photographs of 2421 x 1820 *(estimate, on a term with no measurement behind it; from the review, not re-checked)* | `memory.py`, ADR-0019 | Measuring the term; `mesh` on a roomier node while `dense` runs elsewhere. Not the need itself |
+| The camera solve's memory estimate refuses large sets on an unmeasured term | `memory.py` | The measurement above |
+| The 16 GiB limit on one output of a node (`max_output_bytes`): reached near 2,400 photographs *(estimate, from the review)* | `sfm_tar` holds the undistorted pictures, twice where there is a colour look | One blob a picture |
+| One stream a file, no resume: a failed download or upload starts from the first byte | `_download` and `upload` in `agent/runner.py` | Small files: a lost transfer costs one picture. A resume for large products |
+| Working copies re-encoded on every pass | `job_inputs` | Keeping them by recipe and size, as renditions are kept |
+| Every pair is matched only up to the time limit and never beyond 200,000 pairs; past that, pairs are chosen by order and retrieval | `strategy` in `sfm_pairs.py` | Already there; its quality on large sets is not measured |
+| The 24-hour limit of the camera solve; 12 hours for the dense mesh and the splat | `STAGES` | A limit for each split task. Matching itself needs RFC-0003 |
+| The node that made a file downloads it again | The agent's upload | It keeps the copy (section D) |
 
-RC-TA's stack table (§stack/dense) names PatchMatch, mvs-texturing and gsplat. The code runs
-OpenMVS and Brush. That row is wrong and needs its own fix.
+### Not in this RFC: its own RFC later
+
+**The server assembles the datasheet.** The reason first: a node must hold the server's version of a
+stage, or it refuses the task (`_check_version` in `agent/runner.py`). The datasheet is a node stage
+(`datasheet/full`, version 23), so **every change of its wording needs every node updated** that
+might write it.
+
+What that RFC has to carry:
+
+- The Studio writes into the datasheet today: `_describe` and `_place_on_map` in
+  `service/fullpass.py`, `add_points`, `add_mesh_view` and `carry_over` in `service/products.py`,
+  and `record_provenance` in `service/renditions.py`.
+- Readers take those fields from it: the Studio's phone copies pick products by the datasheet's
+  `kind` (`service/phone_copies.py`), and a share prints its `limits` (`about_lines`).
+- A server-assembled datasheet therefore needs **one merge function** of the server's document and
+  the Studio's additions, which every reader uses.
+- A node writes today the document its own products are checked against;
+  [RFC-0022](RFC-0022-integrity-and-hostile-payloads.md) covers bytes, not results.
 
 ### Not built now
 
-- A change of the protocol: pull, leases and one task a node stay.
+- One id for a pass: the Studio and the server each make a `job-…` id, and both stay.
+- Renaming "job" and "reconstruction" to "pass" where the person does not see them.
+- One name list for products in place of the five in use.
+- "Optional stage" in place of the three meanings of "extra".
+- "Working document" for the snapshot a job calls `preview`.
+- "Node" to a person and "agent" for the program, wherever "worker" appears.
+- A fix of RC-TA's §stack/dense row, which names PatchMatch, mvs-texturing and gsplat while the code
+  runs OpenMVS and Brush. It needs its own change.
 - Cost and data location in placement, and interruption not counted as an attempt. They come before
   rented nodes ([RFC-0027](RFC-0027-rented-render-nodes.md)).
 - Partitioning of matching, placing or the dense stages.
 - One task a photograph.
 - A workflow editor or canvas over the graph.
-- The renames of section I.
 - Enforcing `stays_home` in placement: it is written and nothing reads it. It belongs to RFC-0027.
 
-## Order of building *(proposed)*
+## Order of building *(recommended)*
 
-Every step leaves the product working and every stored pass readable.
+Every step leaves the product working and stored passes readable. A retired stage name stays in the
+registry, since the server reads `STAGES[...]` for the stage of a stored task row. Each change of
+the database schema or the protocol has its rollback written first.
 
-| Step | Holds | Proves | Does not touch |
-|---|---|---|---|
-| 0 | The four small fixes (being built, outside this RFC): partial delivery, the kept work folder, one lens rule with the preview's evidence, the two cache-key leaks | A failure keeps finished work | The graph |
-| 1 | The graph as data | Same jobs, same tasks, same cache keys | Any stage's behaviour or version |
-| 2 | The tool build in the key and record; per-step figures on every outcome; reduced results marked; failures remembered | A result says what made it | The grain |
-| 3 | `dense` and `mesh` | A dense retry resumes on any node; a point cloud without a mesh | The camera solve |
-| 4 | The datasheet assembled by the server; one pass id | One author; the hash stays true | Products |
-| 5 | `undistort` and `look` out of the camera solve; one blob a picture | A colour change keeps the solve; no single large file | Matching and placing |
-| 6 | `match`, `place`, `judge` | A focal-test change keeps matching | The dense stages |
-| 7 | The preview's verified pairs as matching candidates | Matching time against the same result | The graph |
+| Step | Holds | Proves |
+|---|---|---|
+| 0 | The fixes in the current batch | A failure keeps finished work |
+| 0b | Golden tests on today's code: job to tasks, inputs, parameters, keys, optional marks, the states after each failure, `from_scratch`, `add` | The later steps change only what they mean to |
+| 1 | The matching database kept on the node under a step key of its own: pictures, feature settings, pairing, guided, lens start, pycolmap version and a match-code version. Not the task's cache key. No protocol change | A change to placing or judging does not redo matching |
+| 2 | A thin stage table: names, words, product, optional. The order is derived; the wiring stays code | The golden tests pass unchanged |
+| 3 | Dense points and mesh as two tasks beside the old stage, switched by a setting, reading today's camera-solve output unchanged | A mesh retry on any node; a point cloud without a mesh |
+| 4 | The build identity in key and record; the version guard test; reduced marks downstream | A result says what made it |
+| 5 | `undistort` and the colour look apart; the output set; markers decided | A colour change keeps the solve; no single large file |
+| 6 | `match`, then `place` and `judge`, as server tasks, only when a second solving node or a rented node needs it | A solve resumes on another node |
+| 7 | The datasheet assembled by the server (its own RFC) | A wording change needs no node update |
 
 - Stored passes are read as they are: product names and the datasheet's format stay. Their cache
-  keys do not match the new tasks, so a product added to an old pass needs its camera solve again.
-  Whether the old `sfm_tar` is read by `dense` to avoid that is an open question.
+  keys do not match the new tasks, so a product added to an old pass can need its camera solve
+  again. Whether `dense` reads an old `sfm_tar` to avoid that is open.
 - A node of an older build is not handed the new stages, as with an older version today.
-- Steps 3 to 6 each change the stage table in RC-TA.
 
 ## Alternatives considered
 
 | Alternative | What it gives | Why it is not the proposal |
 |---|---|---|
-| Keep the stages opaque and only add resume | The smallest change; no new intermediates on the server | Resume holds on one node, and a memory failure moves to another (ADR-0019). The colour look still redoes the solve, a focal-test change still redoes matching, and `sfm_tar` still hits its limit. It is step 0 and stays inside each task |
-| A general workflow engine or task library (Temporal, Prefect, Celery, Ray) in place of the coordinator | Retries, graphs, a UI, maturity | None knows this project's placement rules (memory that reduces a result, members, may-leave-home), and the node must connect out only. It is a new dependency and usually a server process. [LICENSING](../LICENSING.md) lets MIT code import permissive libraries only, and copyleft runs as an external program; each candidate's licence needs checking *(not checked)*. New dependencies need the owner's approval. The architecture sketch §9 leans to the project's own pull protocol, and to Ray only on evidence that it has outgrown a small module |
+| Keep the stages opaque and only add resume | The smallest change; no new intermediates | Resume holds on one node only. The colour look still redoes the solve, the hungriest step still sizes the whole stage, and `sfm_tar` still hits its limit. It is step 0 and stays inside each task |
+| The lens start left out of `match`: `place` always verifies again under the lens it wants | A changed lens setting keeps the features and raw matches | Verification is not guided, so every pass gets fewer matches, and each pays it: 355 s on the set of 228 (ADR-0018) |
+| A general workflow engine or task library (Temporal, Prefect, Celery, Ray) in place of the coordinator | Retries, graphs, a UI, maturity | None knows this project's placement rules (memory that reduces a result, members, may-leave-home), and the node must connect out only. It is a new dependency and usually a server process. [LICENSING](../LICENSING.md) keeps copyleft code out of the MIT code; each candidate's licence needs checking *(not checked)*. New dependencies need the owner's approval |
 | Split everything into the smallest steps | The most reuse and the most parallel work | Each boundary moves files over a home uplink and adds a version, a key and a failure to say. Most small steps cost less to redo than to move |
 | Let the Studio orchestrate, and the server only store and hand out | The graph in one place, near the person | A closed or sleeping Studio stops the pass. Members' jobs share one queue on the server ([RFC-0021](RFC-0021-shared-render-capacity.md)) |
 
 ## Trade-offs
 
 - More tasks: more uploads and downloads, more states to show, more rows in a queue.
-- Intermediates use the server's disk and hold data derived from the photographs.
+- Intermediates use disk and hold data derived from the photographs.
 - A version for each task is more to get wrong. A version not raised serves an old result.
 - A pass with failed products is delivered, and a person can take it for finished. The product
-  states and the outcome must say it plainly.
+  states must say it plainly.
 - A second node may make `mesh` from another node's `dense`, so two builds meet in one product.
-- Declaring the graph as data is work with no visible result.
+- The stage table is work with no visible result.
 
 ## Open questions
 
 | Question | How it is answered |
 |---|---|
-| On a capture with depth, may the fused mesh fail and the pass still be delivered? | The owner decides; leaning: yes |
-| Does a reduced product make a pass `partial`? | The owner decides; leaning: no, it is said on the product |
-| `dense` and `mesh` first, or `match` and `place` first? The first is smaller; the second saves more minutes | The owner decides; leaning: `dense` and `mesh` |
-| Where do intermediates live: the server, or the node that made them? | Measure their sizes and the upload time on one set of 228 |
-| How long are they kept? | From the sizes and the server's room |
-| Does verification belong to `match` or `place`? It depends on the lens; a guided search does too, and a second verification is not guided (ADR-0018) | Measure placing quality with verification in `place` on the coral set |
-| Printed markers are read in undistorted pictures and scale the model after it is judged. Is that part of `undistort`, or a task of its own? | Design at step 5 |
+| Does `scene_dense.mvs` open in another folder, and how large is it? | Before step 3: copy it and run TextureMesh on it |
+| Which choice scales the model by markers? | Before step 5, which it blocks |
+| What is the build identity of programs on `PATH`? | Before step 4 |
+| How large is each intermediate, and how long does it take to move? | Measured on one set of 228 |
+| How long is the dense scene kept? | From its size and the server's room |
+| Does verification belong to `match` or `place`? | Measure placing quality with verification in `place` on the coral set |
 | Are a rerun's outputs byte-identical? | Run `place` and `judge` twice on the same database |
 | How far apart must preview and full pass be to be said? | From sets where both ran |
 | Can `dense` read an old pass's `sfm_tar`? | Design at step 3 |
 
 ## Closing evidence
 
-1. A pass in which the dense mesh is made to fail: it ends delivered, `partial`, with cameras,
-   datasheet and every other product, each with its state.
-2. A dense mesh killed in TextureMesh and retried on another node: the retry takes minutes, shown by
-   each task's time.
+The fixes of step 0 close with their own records (ADR-0021 to ADR-0023), not here.
+
+1. **The stored results stay the same.** The ruler's runs on the sets that solve today, before and
+   after each split. The tolerance is the spread of two runs of today's code on the same set and
+   node, measured at step 0b, for the photographs placed, the reprojection error and the ruler's
+   figures.
+2. A dense mesh killed in TextureMesh and retried **on another node**: the dense task does not run,
+   shown by the task times.
 3. A change of the focal test on the set of 228: no matching runs, shown by the task times before
    and after.
 4. A change of the colour look: no camera solve runs, shown by the task times.
-5. On the coral set, the preview's evidence changes the order in which lens types are tried, and the
-   first one tried places the cameras.
-6. A set of thousands of photographs passes the point where today's output limit stops it.
-7. The ruler's runs on the sets that solve today, before and after each split, showing no loss.
+5. A pass whose undistorted pictures total over 16 GiB, the limit of one output today, from an
+   existing set at a large working size. That an existing set reaches it is not verified.
+6. The size and the transfer time of each intermediate.
+7. A table-driven test of the invalidation table in section E.
+8. A stored pass from before each step opens, and takes an added product.
+9. An expiry test: an intermediate is removed, a job that needs no reader of it takes cache hits,
+   and a job that needs a reader makes it again with the same results within the tolerance of item 1.
 
-Closing gate: items 1 to 5 on real sets through the Studio; item 6 with the first large set.
+Closing gate: items 1 to 4 on real sets through the Studio; items 5 and 6 with the first large set;
+items 7 to 9 in the test suite.
 
 ## How this closes
 
-ADRs: what a pass delivers at least and how failed products are named; the graph as data; the splits
-and their intermediates; what a version and a cache key hold; who writes the datasheet. One set of
-camera rules takes its own ADR or closes with RFC-0026. The large-set cut stays with RFC-0003.
+ADRs: the graph and its stage table; the splits and their intermediates; what a version and a cache
+key hold. What a pass delivers at least closes with ADR-0022. The datasheet's assembly takes its own
+RFC. The large-set cut stays with RFC-0003.
+
+## Changelog
+
+- **v0.2, 2026-12-28.** Revised after an independent review: brought up to ADR-0020 and the tracked
+  OpenMVS recipe; the case for the first split restated; the lens start in `match`; placing facts;
+  markers as a blocking question; expiry, the output set, product states and one reuse rule added;
+  the datasheet and the renames moved out; a new order of building and new closing evidence.
+- **v0.1, 2026-12-28.** First version.
 
 ## Decided by the owner
 
@@ -462,8 +602,17 @@ camera rules takes its own ADR or closes with RFC-0026. The large-set cut stays 
 |---|---|
 | A new RFC for the restructuring of the pass | Yes |
 | Four small fixes before it: partial delivery, keeping the work folder for resume, one shared lens rule with the preview's evidence, and the two cache-key leaks | Yes |
-| What a capture with depth delivers at least | |
-| Which split comes first | |
-| Where intermediates live, and for how long | |
-| Whether a reduced product makes a pass `partial` | |
-| Whether the names of section I are taken | |
+| The first large-set result: cameras only, products added later through a workflow | Yes |
+
+The first split (`dense` and `mesh`) is taken from the review's reasons (section C), not from a
+decision of the owner.
+
+## Open decisions for the owner
+
+| Question | Recommended |
+|---|---|
+| Which pass is shown when a new one holds fewer products? | The newest, with a pointer to the previous pass's product |
+| Does a changed lens setting match again, or does placing always verify again? | Match again |
+| Is the first large-set result cameras only, through a workflow? | **Decided** on 2026-12-28: yes |
+| Do intermediates stay on the node until a second node needs them? | Yes. This holds for the matching database; the dense scene is uploaded from step 3, since the split exists to run `mesh` elsewhere |
+| May the fused mesh of a capture with depth fail and the pass still be delivered? | Yes |
