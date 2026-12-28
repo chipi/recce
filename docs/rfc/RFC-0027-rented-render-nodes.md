@@ -509,7 +509,7 @@ No private project goes to a rented node before step 2.
 | Is there an AWS account with GPU quota? | The owner says; quota is requested before step 3 |
 | Is a short paid trial on a Higgsfield box wanted, to answer Docker, the route home and the price of a credit? | The owner decides; the trial records all three |
 | Who holds the delete credential when the Studio is closed? Some rented machines cannot end their own bill | The owner decides: accept the gap, keep the Studio open, or a narrow delete key on the server, which changes section F |
-| Which route from a rented machine to the Studio and server? | RFC-0004; step 1 tries one |
+| Which route from a rented machine to the server, for people in general? The server is on a private network today; the Studio need not be reached, since the server serves the install script too | Open. Four routes: the machine joins the person's private network with a one-time key; the server gets a public address; a tunnel service gives it a public name; the server itself runs in the cloud. The first proof uses the first (the owner's decision below). Recce does not require or promote one private-network product, so the general answer is thought through when the proof is done |
 | How long does a pairing code of a rented node live? | Measured start-to-installer times at step 1 |
 | Does the sweep delete an orphan by itself once it is past the pool's lifetime? | The owner decides; leaning: show it, delete on a press |
 
@@ -541,6 +541,7 @@ OpenTofu); stopping, budgets and keys. RFC-0004 keeps the route from a rented ma
 | The first proof on a cloud account | Hetzner Cloud; the owner has an API token |
 | `boto3` as a dependency | Approved, for AWS as the second cloud adapter |
 | The Render nodes page for owned nodes | Redesigned now, outside this RFC |
+| The route home for the first proof | The rented machine joins the owner's Tailscale network with a one-time, short-lived key limited to the server's port. For the proof only: people are not to need Tailscale, and the route for everyone is decided later |
 | How rented nodes appear | Behind a setting that enables cloud accounts and rental services; until it is on, the page shows owned nodes only (section I) |
 | Start by the queue, or only by hand | |
 | The default for "may receive" | |
