@@ -88,6 +88,7 @@ class Stage:
     memory_base_gb: float = 0.5
     memory_per_photo_gb: float = 0.0
     memory: Callable[[int, int, Mapping], float] | None = None
+    least: Callable[[int, int, Mapping], float] | None = None
     # The names it completes with: all of `outputs`, any of `optional`, nothing else.
     outputs: tuple[str, ...] = ()
     optional: tuple[str, ...] = ()
@@ -116,6 +117,13 @@ class Stage:
         if self.memory is not None:
             return round(self.memory(max(photos, 0), long_side, params or {}), 2)
         return round(self.memory_base_gb + self.memory_per_photo_gb * max(photos, 0), 2)
+
+    def least_gb(self, photos: int, long_side: int = 0, params: Mapping | None = None) -> float:
+        """What a node must be allowed to make it at all: a stage that reduces its own size to fit
+        needs less than `memory_gb`, which is for the asked size."""
+        if self.least is None:
+            return self.memory_gb(photos, long_side, params)
+        return round(self.least(max(photos, 0), long_side, params or {}), 2)
 
     def runs_on(self, backends: tuple[str, ...], arch: str, tools: tuple[str, ...]) -> bool:
         return (
@@ -265,14 +273,15 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "3",
+            "4",
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
             memory=memory.mesh_openmvs,
+            least=memory.mesh_openmvs_least,
             time_limit_s=12 * 3600,
             outputs=("mesh_dense_glb",),
-            optional=("points_ply",),
+            optional=("points_ply", "mesh_dense_stats"),
             params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
         ),
         Stage(
@@ -291,7 +300,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "21",
+            "22",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on

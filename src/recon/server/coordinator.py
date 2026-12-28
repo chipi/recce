@@ -115,6 +115,8 @@ _UNREACHABLE = (
 # How long a task waits for a node that can match guided once none is reachable.
 GUIDED_WAIT_S = 300.0
 _MAX_STATS_BYTES = 16 * 1024**2
+# The output in which a stage says what a person should know of its result.
+_STATS_OUTPUT = {"sfm/colmap": "sfm_stats", "mesh/openmvs": "mesh_dense_stats"}
 RECIPE_E2E1_STAGES = ("mesh/tsdf", "mesh/textured", "datasheet/full")
 # Products a full pass can make beyond the textured mesh, and the stage that renders each; both
 # start from the shared COLMAP model (plan-products-and-nodes-2026-12-24).
@@ -428,7 +430,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             # Asked of placement only: a task's own parameters are its cache key.
             params = params | {"image_pixels": spec["image_pixels"]}
         return (
-            STAGES[stage].memory_gb(photos, long_side, params),
+            STAGES[stage].least_gb(photos, long_side, params),
             None if names is None else json.dumps(names),
             photos,
             long_side,
@@ -754,9 +756,30 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             # RFC-0020: never more than the agent's owner allows
             and (node.memory_gb is None or task["need_gb"] <= node.memory_gb)
             and (node.drops or task["member_id"] == OWNER)
+            and not self._left_for_roomier(task, node)
             and not (
                 task["task_id"] in tried and self._passed_over(task, node.name, node.registered_at)
             )
+        )
+
+    def _left_for_roomier(self, task: sqlite3.Row, node: _Node) -> bool:
+        """Whether the stage would reduce its size on this node and another has the memory for the
+        asked one. That is judged with the stage's default parameters: a queued task's own are not
+        read."""
+        stage = STAGES[task["stage"]]
+        if stage.least is None or node.memory_gb is None or task["photos"] is None:
+            return False
+        asked = stage.memory_gb(task["photos"], task["long_side"] or 0)
+        if asked <= node.memory_gb:
+            return False
+        short = self._starved(task)
+        return any(
+            a["name"] != node.name
+            and a["name"] not in short
+            and a["memory_gb"] is not None
+            and a["memory_gb"] >= asked
+            and self._could_take(task, a)
+            for a in self._node_rows()
         )
 
     def _queued(self) -> list[sqlite3.Row]:
@@ -915,6 +938,13 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         stage = task["stage"]
         need = task["need_gb"]
         roomy = [a for a in backed if a["memory_gb"] is None or need <= a["memory_gb"]]
+        if roomy and (short := self._starved(task)):
+            roomy = [a for a in roomy if a["name"] not in short]
+            if not roomy:
+                return (
+                    f"waiting: {stage} ran out of memory on {', '.join(sorted(short))}, and no"
+                    " other node that can run it is here"
+                )
         if not roomy:
             if STAGES[stage].memory is None and not STAGES[stage].memory_per_photo_gb:
                 has = dict.fromkeys(f"{a['name']} has {a['memory_gb']:g}" for a in backed)
@@ -1612,17 +1642,22 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         return any(a["name"] not in but and self._could_take(task, a) for a in self._node_rows())
 
     def _passed_over(self, task: sqlite3.Row, name: str, registered_at: float) -> bool:
-        """Whether the node is not to be given the task now: it refused it, or it died in it and
-        another node can take it (for good after twice, else for RETRY_GRACE_S)."""
+        """Whether the node is not to be given the task now: it refused it, it ran short of memory
+        in it, or it died in it and another node can take it (for good after twice, else for
+        RETRY_GRACE_S)."""
         if self._refusal(task, name, registered_at):
             return True
         failed = self._stage_failures(task["task_id"])
-        if name in failed and self._another_takes(task, set(failed)):
+        if name in failed and self._another_takes(task, set(failed) | self._starved(task)):
             return True
-        if self._transfer_failed(task["task_id"], name) and self._another_takes(task, {name}):
+        if self._transfer_failed(task["task_id"], name) and self._another_takes(
+            task, {name} | self._starved(task)
+        ):
             return True
         deaths, starved = self._deaths(task), self._starved(task)
-        if name not in deaths and name not in starved:
+        if name in starved:  # a stage sizes itself to the node, so it would run short again
+            return True
+        if name not in deaths:
             return False
         others = any(
             a["name"] != name
@@ -1633,8 +1668,6 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         )
         if not others:
             return False
-        if name in starved:  # it would need as much again
-            return True
         return len(deaths[name]) >= 2 or self._clock() - deaths[name][-1] < RETRY_GRACE_S
 
     # leases
@@ -2045,13 +2078,14 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         return self.lease_s
 
     def _stage_warnings(self, tasks: list[sqlite3.Row]) -> dict[str, str]:
-        """What a finished stage says is short of its purpose: `warning` in its `sfm_stats`."""
+        """What a finished stage says is short of its purpose: `warning` in its statistics."""
         found: dict[str, str] = {}
         for task in tasks:
-            if task["stage"] != "sfm/colmap" or task["state"] != "done" or not self._blob_read:
+            stats = _STATS_OUTPUT.get(task["stage"])
+            if stats is None or task["state"] != "done" or not self._blob_read:
                 continue
             try:
-                sha = json.loads(task["outputs"])["sfm_stats"]
+                sha = json.loads(task["outputs"])[stats]
                 if (self._blob_size(sha) or 0) > _MAX_STATS_BYTES:
                     continue
                 said = json.loads(self._blob_read(sha)).get("warning")
@@ -2119,8 +2153,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         the task back until its attempts are spent. A node that restarted has a new agent id:
         it may give back what `caller_sha256`'s earlier registration holds. `not_this_node`: the
         node would not start it, which spends no attempt and keeps the task from that node. With
-        a StageMemoryError it did start: the attempt is spent, another node is preferred, and the
-        only node gets it again until the attempts are."""
+        a StageMemoryError it did start: the attempt is spent and that node is not given the task
+        again. Another node that can run it gets it while attempts remain; with none, the task
+        fails at once."""
         with self._lock, self._db:
             if retryable and caller_sha256:
                 agent_id = self._earlier_self(task_id, agent_id, caller_sha256)
@@ -2129,6 +2164,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             ending = error if error == RESTARTED else f"failed: {error}"[:_ENDING_CHARS]
             if ending.startswith(_STARVED):
                 not_this_node = False
+                retryable, error = self._after_starving(row, agent_id, error)
             if error == HANDED_BACK:
                 ending, not_this_node, retryable = "cancelled", False, True
                 self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))
@@ -2160,6 +2196,27 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 )
             else:
                 self._fail(row, error)
+
+    def _after_starving(self, row: sqlite3.Row, agent_id: str, error: str) -> tuple[bool, str]:
+        """Whether another node is to try a task that ran out of memory, and what the job says
+        should it end here. Called before the attempt is ended."""
+        name = self._db.execute("SELECT name FROM agents WHERE agent_id=?", (agent_id,)).fetchone()[
+            "name"
+        ]
+        earlier = self._starved(row) - {name}
+        another = self._another_takes(row, earlier | {name})
+        if another and row["attempts"] < self.max_attempts:
+            return True, error
+        need = self._db.execute(
+            "SELECT need_gb FROM tasks WHERE task_id=?", (row["task_id"],)
+        ).fetchone()["need_gb"]
+        said = f"failed on {name}: {error}"
+        if earlier:
+            said += f"; it had also run out of memory on {', '.join(sorted(earlier))}"
+        said += "; no attempt is left" if another else "; no other node can run this step"
+        if need:
+            said += f", which needs at least {need:g} GB"
+        return False, said
 
     def _elsewhere(self, row: sqlite3.Row, agent_id: str, error: str) -> tuple[bool, str] | None:
         """For a failure of the stage that may be the node's doing: whether another node is to
@@ -2399,7 +2456,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         merged = json.loads(job["outputs"])
         base = merged["_datasheet"]
         inputs = dict(base["inputs"])
-        for name in ("mesh_dense_glb", "splat_ply", "sfm_stats"):
+        for name in ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "sfm_stats"):
             if name in merged:
                 inputs[name] = merged[name]
         spec = json.loads(job["spec"])

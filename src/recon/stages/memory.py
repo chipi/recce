@@ -42,6 +42,37 @@ ASPECT = 0.75  # 4:3, the squarest the cameras here take
 # A richly textured photograph has this many keypoints per feature asked for.
 KEYPOINTS_PER_FEATURE = 2.5
 
+# mesh/openmvs is four OpenMVS programs, each in a container of its own with its own need. The
+# figures are from ONE SET, measured on 2026-12-28 (container cgroup memory.peak, 16 CPUs, a 22 GB
+# limit): 226 photographs of 2421 x 1820. They are not known to hold for another.
+#
+# DensifyPointCloud, depth maps of 1200 x 902: 10.9 GB, 27 minutes, 20,217,631 dense points. That is
+# 44.6 bytes a depth pixel with everything in it, and 0.083 points a depth pixel.
+# Its lever: the depth maps' size (`--max-resolution`).
+DENSIFY_BYTES_PER_DEPTH_PIXEL = 45
+DENSE_POINTS_PER_DEPTH_PIXEL = 0.083
+# ReconstructMesh on those points at `--min-point-distance` 2.5, OpenMVS's default: 8.43 GB (417
+# bytes a point), 7.8 million faces. At 4: 5.02 GB, 4.2 million. At 6: 4.03 GB, 2.3 million.
+# Its lever: that distance, at the three measured.
+RECONSTRUCT_BYTES_PER_DENSE_POINT = 420
+RECONSTRUCT_AT_DISTANCE = ((2.5, 1.0), (4.0, 0.60), (6.0, 0.48))  # (px, share of the need at 2.5)
+# TextureMesh, the step that outgrew the node, with full-size pictures: 21.77 GB on 7,768,394 faces
+# and 12.97 GB on 2,261,659. So about 1,600 bytes a face, and 9.35 GB that does not depend on the
+# faces: 9.4 bytes a picture pixel of all 226 (996 million). The pixel term comes from one picture
+# size and was not separated from a base. Half-size pictures saved only 2.5 GB, so they are no
+# lever; the faces are. They were 0.032 a depth pixel.
+TEXTURE_BYTES_PER_PIXEL = 9.4
+TEXTURE_BYTES_PER_FACE = 1600
+TEXTURE_BASE_GB = 0.5  # chosen, not measured
+DENSE_FACES_PER_DEPTH_PIXEL = 0.032
+# The fewest faces the stage reduces a mesh to.
+TEXTURE_MIN_FACES = 1_000_000
+# The least the stage is taken to need, whatever its steps say. Not measured.
+DENSE_BASE_GB = 4.0
+# The smallest depth long side the stage reduces to; OpenMVS's own `--min-resolution`.
+DENSE_MIN_DEPTH_SIDE = 640
+OPENMVS_MAX_RESOLUTION = 2560
+
 SPLAT_RESOLUTION = 1920
 SPLAT_STEPS = 15_000
 
@@ -125,12 +156,116 @@ def mesh_textured(photos: int, long_side: int, params: Mapping) -> float:
     return 1.0 + 0.01 * photos * _area(long_side, 1600)
 
 
+def dense_side(long_side: int, params: Mapping) -> int:
+    """The long side of the depth maps OpenMVS makes of photographs of `long_side` when nothing is
+    reduced for memory."""
+    halved = long_side >> int(params.get("resolution_level", 1))
+    halved = max(halved, min(long_side, DENSE_MIN_DEPTH_SIDE))
+    return min(halved, int(params.get("max_resolution") or OPENMVS_MAX_RESOLUTION))
+
+
+def densify_gb(depth_pixels: float) -> float:
+    """What DensifyPointCloud holds for this many depth pixels in all the photographs."""
+    return depth_pixels * DENSIFY_BYTES_PER_DEPTH_PIXEL / 1e9
+
+
+def reconstruct_gb(points: float, distance: float = RECONSTRUCT_AT_DISTANCE[0][0]) -> float:
+    """What ReconstructMesh holds for this many dense points, at a measured point distance."""
+    share = dict(RECONSTRUCT_AT_DISTANCE)[distance]
+    return points * RECONSTRUCT_BYTES_PER_DENSE_POINT * share / 1e9
+
+
+def texture_gb(photo_pixels: float, faces: float) -> float:
+    """What TextureMesh holds for pictures of this many pixels in all and a mesh of `faces`."""
+    held = photo_pixels * TEXTURE_BYTES_PER_PIXEL + faces * TEXTURE_BYTES_PER_FACE
+    return TEXTURE_BASE_GB + held / 1e9
+
+
+def faces_that_fit(allowed_gb: float, photo_pixels: float) -> int:
+    """The most faces TextureMesh is expected to fit; 0 when the pictures alone do not."""
+    room = USABLE * allowed_gb - texture_gb(photo_pixels, 0)
+    return max(0, int(room * 1e9 / TEXTURE_BYTES_PER_FACE))
+
+
+def openmvs_gb(
+    depth_pixels: float,
+    photo_pixels: float = 0,
+    distance: float = RECONSTRUCT_AT_DISTANCE[0][0],
+    faces: float | None = None,
+) -> float:
+    """What OpenMVS must be allowed: the largest of its steps' needs, as far as they are known
+    before it starts. `faces` None: as many as the depth maps are expected to give."""
+    points = depth_pixels * DENSE_POINTS_PER_DEPTH_PIXEL
+    if faces is None:
+        faces = depth_pixels * DENSE_FACES_PER_DEPTH_PIXEL
+    steps = [densify_gb(depth_pixels), reconstruct_gb(points, distance)]
+    if photo_pixels:
+        steps.append(texture_gb(photo_pixels, faces))
+    return max(DENSE_BASE_GB, *steps) / USABLE
+
+
+def point_distance(allowed_gb: float, points: int) -> float | None:
+    """The least measured `--min-point-distance` at which ReconstructMesh fits; None: none does."""
+    for distance, _ in RECONSTRUCT_AT_DISTANCE:
+        if reconstruct_gb(points, distance) <= USABLE * allowed_gb:
+            return distance
+    return None
+
+
+def dense_side_that_fits(
+    allowed_gb: float, sizes: Sequence[tuple[int, int]], params: Mapping
+) -> tuple[int, int]:
+    """`(asked, fits)`: the depth long side asked for photographs of `sizes` and the largest one,
+    no larger, that `allowed_gb` holds; `fits` 0 when not even the smallest does."""
+    own = [(dense_side(max(w, h), params), min(w, h) / max(w, h)) for w, h in sizes]
+    asked = max(side for side, _ in own)
+
+    def need(cap: int) -> float:
+        pixels = sum(min(side, cap) ** 2 * aspect for side, aspect in own)
+        return openmvs_gb(pixels, distance=RECONSTRUCT_AT_DISTANCE[-1][0])
+
+    low, high = min(asked, DENSE_MIN_DEPTH_SIDE), asked
+    if need(high) <= allowed_gb:
+        return asked, asked
+    if need(low) > allowed_gb:
+        return asked, 0
+    while high - low > 1:  # the need grows with the side
+        middle = (low + high) // 2
+        low, high = (middle, high) if need(middle) <= allowed_gb else (low, middle)
+    return asked, low
+
+
+def dense_reduced(
+    side: int | None, asked: int | None, fewer: bool, faces: tuple[int, int] | None = None
+) -> str:
+    """`faces`: the mesh's before and after it was reduced."""
+    made = [f"at a reduced size ({side:,} px in place of {asked:,})"] if side else []
+    made += ["from fewer points"] if fewer else []
+    said = [f"made {' and '.join(made)}"] if made else []
+    if faces:
+        said.append(f"reduced from {faces[0] / 1e6:.1f} to {faces[1] / 1e6:.1f} million triangles")
+    return f"The dense mesh was {' and '.join(said)} to fit this node's memory."
+
+
 def mesh_openmvs(photos: int, long_side: int, params: Mapping) -> float:
-    # The desk's coefficient (89 photographs, 1600 px, densified at level 1: 800 px), scaled by the
-    # densified area. Not measured at any other size.
-    side = long_side / 2 ** params.get("resolution_level", 1)
-    side = min(side, params.get("max_resolution") or side)
-    return 4.0 + 0.02 * photos * _area(side, 800)
+    """At the asked size; `long_side` 0 is taken as SIFT_MAX_SIDE."""
+    long_side = long_side or SIFT_MAX_SIDE
+    side = dense_side(long_side, params)
+    return openmvs_gb(photos * side * side * ASPECT, photos * long_side * long_side * ASPECT)
+
+
+def mesh_openmvs_least(photos: int, long_side: int, params: Mapping) -> float:
+    """At the smallest depth size the stage reduces to, the points as far apart as measured and
+    the mesh at no more than its fewest faces. The pictures are textured at their own size."""
+    long_side = long_side or SIFT_MAX_SIDE
+    side = min(dense_side(long_side, params), DENSE_MIN_DEPTH_SIDE)
+    pixels = photos * side * side * ASPECT
+    return openmvs_gb(
+        pixels,
+        photos * long_side * long_side * ASPECT,
+        RECONSTRUCT_AT_DISTANCE[-1][0],
+        min(pixels * DENSE_FACES_PER_DEPTH_PIXEL, TEXTURE_MIN_FACES),
+    )
 
 
 def splat_brush(photos: int, long_side: int, params: Mapping) -> float:

@@ -1778,8 +1778,16 @@ Nodes are told apart here by name. A node has died in a task when its attempt en
 | It died in it once, and another node can take it | For 60 s (`RETRY_GRACE_S`) from that death |
 | It died in it twice or more, and another node can take it | While such a node exists |
 | It died in it, and no other node can take it | No wait: it may have it at once |
-| It stopped the stage for memory (`StageMemoryError`), and another node can take it | While such a node exists; the attempt is spent |
-| It stopped the stage for memory, and no other node can take it | No wait: it has it again until the attempts are spent |
+| It stopped the stage for memory (`StageMemoryError`) | Never again; the attempt is spent |
+
+A task that ran out of memory goes to another node that can take it while attempts remain. With none,
+it fails at once and its error names the need
+([ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md)). Where that other node goes away
+before it takes the task, the task waits and says so.
+
+A stage that can reduce its own size (`mesh/openmvs`) is leased by the least it can be made with. A
+node that would reduce it is not given it while another, live and able to take it, has the memory
+for the asked size.
 
 Another node can take a task when it has died in it fewer than twice, is not paused, was seen
 within 180 s, offers the stage at the server's version with one of its backends, is targeted if the
@@ -1913,6 +1921,9 @@ itself holds; on Linux it is 0.85 of the node's memory less the agent's, which i
 service's `MemoryHigh`. The OpenMVS container is outside this sum and keeps Docker's own cap, which
 is always set: what the agent allows the stage (the owner's cap), and never more than the machine's
 memory less 2 GB or a tenth of it, less the stage's own peak. The
+container's memory is looked at while it runs (its cgroup's `memory.peak`, else `docker stats`) and
+added to the `peak_rss_bytes` the node reports; where neither reads, nothing is added. A step of
+OpenMVS that fails or is killed is named in the error. The
 time limits are 6 hours for a stage, 12 for `mesh/openmvs` and `splat/brush`, 24 for `sfm/colmap`.
 A stop (a lost lease, a cancelled job) or a time limit asks a child with programs running to stop
 and kills it and what it started after 20 s; a memory stop kills at once. The agent removes the
@@ -2033,9 +2044,9 @@ and the agent (execution).
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
 | `sfm/colmap` | 20 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
-| `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
+| `mesh/openmvs` | 4 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 21 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 22 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2192,8 +2203,23 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 | `datasheet/full` | 0.5 |
 | `mesh/textured` | 1.0 + 0.01 per photograph, scaled by area above 1600 px |
 | `sfm/colmap` | (1.4 + 0.01 per photograph + threads x pixels x 320 / 10^9) / 0.85, leased at one thread |
-| `mesh/openmvs` | 4.0 + 0.02 per photograph, scaled by the densified area above 800 px |
+| `mesh/openmvs` | The largest of 4.0 and the steps' needs, / 0.85; [below](#the-dense-meshs-memory) |
 | `splat/brush` | 4.0 + 0.02 per photograph, scaled by the trained area above 1280 px |
+
+##### The dense mesh's memory
+
+Each OpenMVS step has its own need ([ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md)).
+The figures are from one set of 226 photographs on 2026-12-28.
+
+| Step | Need | What the stage gives up to fit |
+|---|---|---|
+| `DensifyPointCloud` | 45 bytes a depth pixel of all the photographs | Depth maps' size (`--max-resolution`), to no less than 640 px |
+| `ReconstructMesh` | 420 bytes a dense point at `--min-point-distance` 2.5 px; 0.60 of that at 4, 0.48 at 6. Before the cloud exists, 0.083 points a depth pixel | The point distance, 4 or 6 px |
+| `TextureMesh` | 0.5 GB, 9.4 bytes a picture pixel of all the photographs, 1,600 bytes a face; before the mesh exists, 0.032 faces a depth pixel | The faces (`--decimate`, a placeholder), to no fewer than 1,000,000 |
+
+The server leases by the largest of these at 640 px, 6 px and 1,000,000 faces, and prefers a node
+that holds the asked size. What was given up, and each step's container peak, are in `mesh_dense_stats`; what was given
+up is also in the job's `warning` and a datasheet limit.
 
 `sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
@@ -2320,6 +2346,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md) | A photograph that joins on few points is placed again | Accepted; built |
 | [ADR-0017](ADR-0017-the-focal-test-keeps-points-of-every-photograph.md) | The focal test keeps points of every photograph; a cropped picture's focal length is read against the whole frame | Accepted; built |
 | [ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) | A lens setting wins; a guessed lens type that does not place is tried as the other | Accepted; built |
+| [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
 
@@ -2496,5 +2523,8 @@ ADR (no RFC) once the first build confirms it:
   result (`refits_failed` 2) as not completed, not as photographs that do not hold the focal
   length (ADR-0015, `datasheet/full` 21). A stored pass's `made_with.json` carries `job`: the
   Studio's and the server's job ids and the server's id (not its label: an unnamed link's label is its address).
+- **2026-12-28.** `mesh/openmvs` gives each OpenMVS step its own memory need, fits the depth
+  size and point distance to the node, names the step that failed and records each step's peak; a task that ran out of memory is not given to
+  that node again (ADR-0019, `mesh/openmvs` 4, `datasheet/full` 22).
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.

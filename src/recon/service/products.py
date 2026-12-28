@@ -74,7 +74,7 @@ def need_gb(stage: str, size: tuple[int, int, int], params: dict) -> float:
     own = {k: v for k, v in params.items() if k in STAGES[stage].params}
     if pixels and stage == "sfm/colmap":
         own["image_pixels"] = pixels
-    return STAGES[stage].memory_gb(photos, long_side, own)
+    return STAGES[stage].least_gb(photos, long_side, own)
 
 
 def _holds(node: dict, need: float) -> bool:

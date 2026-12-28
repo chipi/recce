@@ -32,6 +32,7 @@ _GRACE_S = 20.0
 _SPEC = "recce-child-spec.json"
 _RESULT = "recce-child-result.json"
 CONTAINERS = "recce-child-containers"
+CONTAINER_PEAK = "recce-child-container-peak"
 _MAX_RESULT_BYTES = 1 << 20
 _MAX_ERROR_CHARS = 4000
 
@@ -175,7 +176,7 @@ def _stop_child(proc: subprocess.Popen) -> None:
 # the agent's side
 
 
-def _environment(allowed_gb: float | None, noted: Path) -> dict[str, str]:
+def _environment(allowed_gb: float | None, noted: Path, peak: Path | None = None) -> dict[str, str]:
     """The agent's, without what names or holds its token."""
     env = {
         k: v
@@ -183,6 +184,8 @@ def _environment(allowed_gb: float | None, noted: Path) -> dict[str, str]:
         if not (k.startswith("RECCE_") and ("TOKEN" in k or k == "RECCE_AGENT_CONFIG"))
     }
     env[external.NOTED_IN] = str(noted)
+    if peak is not None:
+        env[external.NOTED_PEAK] = str(peak)
     if allowed_gb is not None:
         env["RECCE_STAGE_ALLOWED_GB"] = f"{allowed_gb:.3f}"
     if allowed_gb is not None and "RECCE_MAX_MEMORY_GB" in env:
@@ -206,12 +209,15 @@ def run(
     """The stage's outputs, by name. `memory_gb` bounds the memory (`_held`) of the child and all
     it starts; `allowed_gb` is what the stage is told it may size itself to. `entry`
     (`module:function`, instead of the registered one) is for tests and the Studio's own fixed
-    callers: never from a task. `measured` is given the those bytes at each look."""
+    callers: never from a task. `measured` is given the those bytes at each look, its containers'
+    peak added (recon.stages.external); the limit does not count the containers."""
     spec = workdir / _SPEC
     result = workdir / _RESULT
     result.unlink(missing_ok=True)
     noted = workdir / CONTAINERS
     noted.unlink(missing_ok=True)
+    peak = workdir / CONTAINER_PEAK
+    peak.unlink(missing_ok=True)
     spec.write_text(
         json.dumps(
             {
@@ -227,11 +233,11 @@ def run(
         # -P: nothing is imported from the directory the agent happens to be in.
         [sys.executable, "-P", "-m", "recon.stages.child", str(spec)],
         stdin=subprocess.PIPE,
-        env=_environment(allowed_gb, noted),
+        env=_environment(allowed_gb, noted, peak),
         start_new_session=True,
     )
     try:
-        _watch(proc, memory_gb, time_s, stop, measured)
+        _watch(proc, memory_gb, time_s, stop, measured, peak)
     finally:
         _kill_tree(proc)  # also what the stage left running
         if proc.returncode != 0:  # it may not have removed its containers itself
@@ -247,18 +253,21 @@ class _Gauge:
     def __init__(self) -> None:
         self.unmeasured = False
         self.pressed = 0  # looks in a row at which the machine was critically short of memory
+        self.used = 0  # bytes at the last look
 
     def look(
         self,
         proc: subprocess.Popen,
         memory_gb: float | None,
         measured: Callable[[int], None] | None,
+        peak: Path | None = None,
     ) -> None:
         """Raises after ending a stage that holds more than it may."""
         processes = _processes()
         used = sum(_held(p, processes) for p in _tree(proc.pid, processes) if p in processes)
+        self.used = used
         if measured is not None:
-            measured(used)
+            measured(used + _noted_bytes(peak))
         if memory_gb is not None and (why := self._over(used, memory_gb)):
             _kill_tree(proc)
             raise StageMemoryError(why)
@@ -283,29 +292,46 @@ class _Gauge:
         return None
 
 
+def _noted_bytes(noted: Path | None) -> int:
+    """What the child noted of its containers' memory, read as something from outside; 0: none."""
+    if noted is None or noted.is_symlink() or not noted.is_file():
+        return 0
+    with contextlib.suppress(OSError, ValueError):
+        said = noted.read_text()[:20].strip()
+        return int(said) if said.isdigit() else 0
+    return 0
+
+
 def _watch(
     proc: subprocess.Popen,
     memory_gb: float | None,
     time_s: float,
     stop: threading.Event | None,
     measured: Callable[[int], None] | None = None,
+    peak: Path | None = None,
 ) -> None:
     """Until the child ends by itself; raises after ending one that may not go on."""
     deadline = time.monotonic() + time_s
     gauge = _Gauge()
-    while proc.poll() is None:
+    try:
+        while proc.poll() is None:
+            if stop is not None and stop.is_set():
+                _stop_child(proc)
+                break
+            if time.monotonic() >= deadline:
+                _stop_child(proc)
+                raise StageTimeoutError(
+                    f"the stage ran past its limit of {time_s:g} s and was stopped"
+                )
+            if memory_gb is not None or measured is not None:
+                gauge.look(proc, memory_gb, measured, peak)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=_POLL_S)
         if stop is not None and stop.is_set():
-            _stop_child(proc)
-            break
-        if time.monotonic() >= deadline:
-            _stop_child(proc)
-            raise StageTimeoutError(f"the stage ran past its limit of {time_s:g} s and was stopped")
-        if memory_gb is not None or measured is not None:
-            gauge.look(proc, memory_gb, measured)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=_POLL_S)
-    if stop is not None and stop.is_set():
-        raise external.StoppedError
+            raise external.StoppedError
+    finally:  # a container's last look may come after the child's
+        if measured is not None and (held := _noted_bytes(peak)):
+            measured(gauge.used + held)
 
 
 def _said(result: Path) -> dict:

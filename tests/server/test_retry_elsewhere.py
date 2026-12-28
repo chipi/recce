@@ -163,15 +163,14 @@ def test_a_task_stopped_for_memory_goes_to_another_node_at_once(server):
     assert _first(server, job)["attempts"] == 2
 
 
-def test_the_only_node_short_of_memory_ends_the_task_at_the_attempts_limit(server):
+def test_the_only_node_short_of_memory_ends_the_task_at_once(server):
     x3, job = _node(server, "x3"), _job(server)
-    for _ in range(3):
-        task = _lease(server, x3)
-        assert task is not None
-        _starve_in(server, x3, task)
+    _starve_in(server, x3, _lease(server, x3))
     assert _lease(server, x3) is None
     state = server.get(f"{B}/jobs/{job}").json()
     assert state["state"] == "failed" and "StageMemoryError" in state["error"]
+    assert "no other node can run this step, which needs at least" in state["error"]
+    assert _first(server, job)["attempts"] == 1
 
 
 def test_nodes_all_short_of_memory_do_not_wait_for_each_other(server):
@@ -179,7 +178,69 @@ def test_nodes_all_short_of_memory_do_not_wait_for_each_other(server):
     mac = _node(server, "mac")
     _starve_in(server, x3, _lease(server, x3))
     _starve_in(server, mac, _lease(server, mac))
-    task = _lease(server, x3)
-    assert task is not None
-    _starve_in(server, x3, task)
-    assert server.get(f"{B}/jobs/{job}").json()["state"] == "failed"
+    assert _lease(server, x3) is None
+    state = server.get(f"{B}/jobs/{job}").json()
+    assert state["state"] == "failed" and "had also run out of memory on x3" in state["error"]
+
+
+def test_a_node_short_of_memory_is_not_given_the_task_again_when_the_other_goes(server, clock):
+    x3, job = _node(server, "x3"), _job(server)
+    _node(server, "mac")
+    _starve_in(server, x3, _lease(server, x3))
+    clock.now += 200
+    assert _lease(server, x3) is None
+    stage = _first(server, job)
+    assert stage["state"] == "waiting for a node"
+    assert "ran out of memory on x3" in stage["reason"]
+
+
+def _dense_node(server, name, memory_gb):
+    headers, _ = _node(server, name)
+    stages = ["mesh/openmvs"]
+    body = {
+        "name": name,
+        "stages": stages,
+        "versions": {s: STAGES[s].version for s in stages},
+        "backends": ["cpu"],
+        "memory_gb": memory_gb,
+    }
+    agent = server.post(f"{B}/agents/register", json=body, headers=headers).json()["agent_id"]
+    return headers, agent
+
+
+def _dense_task(server):
+    coord = server.app.state.coordinator
+    spec = {
+        "kind": "full_pass",
+        "recipe": "e2e-1",
+        "products": [],
+        "counts": {"photos": 226, "depth_maps": 0},
+        "long_side": 2421,
+    }
+    job = coord.create_job(spec, {}, {})
+    coord._db.execute("DELETE FROM tasks WHERE job_id=?", (job,))
+    coord._add_task(job, 0, "mesh/openmvs", {}, {})
+    coord._db.commit()
+    return job
+
+
+def test_a_dense_mesh_waits_for_the_node_that_holds_its_asked_size(server, clock):
+    small, big = _dense_node(server, "x3", 24), _dense_node(server, "dgx", 128)
+    _dense_task(server)
+    assert _lease(server, small) is None
+    assert _lease(server, big)["stage"] == "mesh/openmvs"
+
+
+def test_a_dense_mesh_goes_to_the_smaller_node_when_the_roomier_one_is_away(server, clock):
+    small = _dense_node(server, "x3", 24)
+    _dense_node(server, "dgx", 128)
+    clock.now += 200
+    _dense_task(server)
+    task = _lease(server, small)
+    assert task["stage"] == "mesh/openmvs" and task["need_gb"] < 24
+
+
+def test_a_node_that_holds_no_size_is_not_given_the_dense_mesh(server):
+    small = _dense_node(server, "nuc", 4)
+    _dense_task(server)
+    assert _lease(server, small) is None

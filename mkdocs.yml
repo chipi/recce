@@ -107,6 +107,7 @@ nav:
       - ADR-0016 A photograph that joins on few points: adr/ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md
       - ADR-0017 The focal test keeps points of every photograph: adr/ADR-0017-the-focal-test-keeps-points-of-every-photograph.md
       - ADR-0018 A guessed lens type is tried as the other: adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md
+      - ADR-0019 The dense mesh fits itself to the node: adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

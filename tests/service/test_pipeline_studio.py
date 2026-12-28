@@ -58,7 +58,7 @@ def test_a_required_stage_too_large_for_every_node_is_said_with_the_numbers():
     view = {"nodes": [_node("x3", ["sfm/colmap", "mesh/openmvs"], 24)]}
     size = (500, 3200, 3200 * 2400)
     said = products.too_large(["mesh_dense"], False, {}, view, size)
-    assert said == "The mesh needs about 44 GB for 500 photographs; the largest node here has 24 GB"
+    assert said == "The mesh needs about 45 GB for 500 photographs; the largest node here has 24 GB"
     assert products.too_large(["mesh_dense"], False, {}, view, (100, 3200, 3200 * 2400)) is None
     # Nothing linked that has the stage: the server says that, not this.
     assert products.too_large(["mesh_dense"], False, {}, {"nodes": []}, size) is None

@@ -485,6 +485,40 @@ def _outcome(sheet: dict, sfm: dict) -> None:
         sheet["limits"].insert(0, pass_outcome.said(found))
 
 
+def _dense_reduced(inputs: dict[str, Path]) -> dict:
+    """Where the dense mesh was made with less detail than asked, what it was made with, from its
+    stage's statistics, which come from another node."""
+    if "mesh_dense_glb" not in inputs or "mesh_dense_stats" not in inputs:
+        return {}
+    said = json.loads(inputs["mesh_dense_stats"].read_text())
+
+    def pair(name: str) -> tuple[int, int] | None:
+        found = said.get(name), said.get(f"asked_{name}")
+        return found if all(type(v) is int and v > 0 for v in found) else None
+
+    used: dict = {}
+    if depth := pair("depth_side"):
+        used |= {"max_resolution": depth[0], "asked_max_resolution": depth[1]}
+    if faces := pair("faces"):
+        used |= {"triangles": faces[0], "asked_triangles": faces[1]}
+    apart = said.get("min_point_distance")
+    if type(apart) in (int, float) and 0 < apart < 1000:
+        used["min_point_distance"] = apart
+    return used
+
+
+def _say_dense_reduced(inputs: dict[str, Path], limits: list[str], working: dict) -> None:
+    if not (used := _dense_reduced(inputs)):
+        return
+    asked = used.pop("asked_max_resolution", None)
+    faces = (used["asked_triangles"], used["triangles"]) if "triangles" in used else None
+    used.pop("asked_triangles", None)
+    fewer = "min_point_distance" in used
+    limits.append(memory.dense_reduced(used.get("max_resolution"), asked, fewer, faces))
+    if "mesh_dense" in working:
+        working["mesh_dense"] = working["mesh_dense"] | used
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
     counts = params.get("counts", {})
@@ -582,6 +616,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             | dense
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
+    _say_dense_reduced(inputs, sheet["limits"], working)
     if provenance := _provenance(params, working, sfm):
         sheet["provenance"] = provenance
     sheet.update(_made_from(snapshot))
