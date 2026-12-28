@@ -105,6 +105,8 @@ def counts(
 
 def _both_tried(found: dict) -> str:
     """The sentence of a solve that tried both lens types, else ""."""
+    if name := found.get("previewed"):
+        return f" Tried {name} as a normal lens, as the live preview did, and as a fisheye."
     if (found.get("tried") or [None])[0] == "normal":
         return " Tried as a normal lens and as a fisheye (the files state no focal length)."
     # A guessed fisheye is only reported after the normal lens failed too.

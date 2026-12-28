@@ -619,3 +619,12 @@ def test_a_rendition_already_at_the_working_size_is_taken_as_it_is(tmp_path):
     with pytest.raises(PreviewError, match="decoded"):
         other = sc.write_jpeg(tmp_path / "o.jpg", np.zeros((900, 1600, 3), dtype=np.uint8))
         session._prepare_image(other, full, "000001.jpg")
+
+
+def test_the_snapshot_says_what_lens_the_preview_solved_with(no_priors):
+    session, _ = no_priors
+
+    said = session.snapshot()["lens"]
+
+    assert said["model"] == "SIMPLE_RADIAL"
+    assert said["focal_share"] == pytest.approx(sc.FOCAL / max(sc.W, sc.H), rel=0.1)

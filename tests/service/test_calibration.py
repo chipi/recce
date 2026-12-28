@@ -30,7 +30,7 @@ PXW = ExifTags.Base.ExifImageWidth
 def test_the_35mm_equivalent_gives_the_focal_in_pixels_over_the_diagonal():
     k = intrinsics_from_exif(jpeg_with({F35: 20}), 600, 400)
     assert k is not None and k["source"] == "exif_35mm"
-    assert k["fx"] == pytest.approx(20 * math.hypot(600, 400) / 43.27)
+    assert k["fx"] == pytest.approx(20 * math.hypot(600, 400) / math.hypot(36, 24))
     assert k["fy"] == k["fx"] and (k["cx"], k["cy"]) == (300.0, 200.0)
 
 

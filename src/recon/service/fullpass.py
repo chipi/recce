@@ -31,6 +31,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -421,12 +422,50 @@ def _check_originals(project: Project, photos: list[dict], publish, job_id: str 
     return {(e["run"], e["id"], e["role"]) for e in found["missing"]}
 
 
+# What the camera solve reads of a camera of the preview, where it takes the preview's poses.
+_POSE_FIELDS = (
+    "photo_id", "run_id", "registered", "position", "orientation", "direction", "intrinsics",
+)  # fmt: skip
+
+
+def _preview_evidence(snapshot: dict) -> dict | None:
+    """What the preview found: how many photographs its largest model holds of how many it was
+    given, the lens model and the solved focal length; None without a finished preview."""
+    lens = snapshot.get("lens")
+    cameras = snapshot.get("cameras") or []
+    placed = Counter(c.get("component") for c in cameras if c.get("registered"))
+    if snapshot.get("rebuilding") or not lens or not placed:
+        return None
+    return {"placed": max(placed.values()), "photos": len(cameras)} | lens
+
+
+def solve_document(snapshot: dict, working: dict, poses: bool = False) -> dict:
+    """What sfm/colmap reads of the preview, in place of the snapshot: nothing else of it may
+    change the solve's cache key (ADR-0021). `poses`: the solve takes the preview's poses."""
+    said: dict = {"working": working}
+    if poses:
+        said["cameras"] = [
+            {k: c[k] for k in _POSE_FIELDS if k in c}
+            for c in snapshot.get("cameras") or []
+            if c.get("registered")
+        ]
+    if found := _preview_evidence(snapshot):
+        said["evidence"] = found
+    return said
+
+
+def _solve_poses(params: dict) -> dict:
+    """`job_inputs`' `preview_poses`, where the job takes the preview's poses."""
+    return {"preview_poses": True} if params.get("poses") == "preview" else {}
+
+
 def job_inputs(
     project: Project,
     client: httpx.Client,
     snapshot: dict,
     publish,
     job_id: str | None = None,
+    preview_poses: bool = False,
 ) -> dict:
     """Upload what the job needs; returns the `inputs` of the job."""
     stored = project.photos()
@@ -494,6 +533,8 @@ def job_inputs(
     made_from = {"photos": sent.photos, "omitted": sent.omitted, "posed": len(poses)}
     said = {**snapshot, "working": working, "inputs": made_from}
     inputs["preview"] = put_blob(client, _json_bytes(said))
+    solve = solve_document(snapshot, working, poses=preview_poses and has_depth)
+    inputs["solve"] = put_blob(client, _json_bytes(solve))
     return inputs | {"items": sent.items, "omitted": sent.omitted}
 
 
@@ -637,6 +678,7 @@ def run_full_pass(
     if chosen:
         snapshot = {**snapshot, "working": chosen}
     kept = {} if job_id is None else {"job_id": job_id}
+    kept |= _solve_poses(params)
     inputs = job_inputs(project, client, snapshot, publish, **kept)
     _check_omitted(inputs, on_omitted)
     _send_positions(project, client, inputs, job_id)

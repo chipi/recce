@@ -386,7 +386,8 @@ grows from the depth. `gaps_updated` also carries `left_out`, the count per kind
 gaps it does not list. `photo_registered` and its `reset` remain for photographs without device
 poses. Cameras carry `placed_by` (`device` or `images`), `depth_m` and `reprojection_px`; the
 snapshot carries `surface`, `floor_z`, `latency` and `unaligned`, the photographs without a device
-pose whose model is in a frame of its own and is not drawn.
+pose whose model is in a frame of its own and is not drawn; and, with a model, `lens` (`model`, and
+`focal_share`, the median solved focal length over the long side, of the largest model).
 
 `GET /events` is the Studio's own stream and carries `catalog_opened {id, name}`.
 
@@ -1483,7 +1484,7 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `PUT /blobs/{sha256}` | raw bytes | `201`; `400` for bytes whose hash differs; `413` over the [cap](#server-limits-and-checks); `403` for a node that holds no task, or when the task was taken away during the upload; `507` on a full disk or at a member's stored limit. From a Studio the upload [grants](#members-and-isolation) the blob to its member. A second upload by a holder replaces a stored copy that no longer hashes to its name; any other upload replaces the copy without reading it |
 | `HEAD /blobs/{sha256}` | | `200` when the caller's member holds a grant on the blob or it is an input of a task this token holds, else `404`, so a Studio uploads what it does not hold; a node asking for what is not an input of its task gets `403` |
 | `GET /blobs/{sha256}` | | raw bytes, by the rule of `HEAD`; the owner's Studio also reads the blobs of a member who [allows it](#members-and-isolation) |
-| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "positions"?: "<sha256 of positions JSON>", "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, "from_scratch"?, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
+| `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "solve"?: "<sha256 of the camera solve's document>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "positions"?: "<sha256 of positions JSON>", "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, "from_scratch"?, <stage parameters>}}` | `{"job_id", "warnings"?}`; a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
 | `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
 | `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
@@ -2032,10 +2033,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 20 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 21 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 21 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 22 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2103,10 +2104,32 @@ lens name decided nothing, become fisheyes. A camera with a stated focal length 
 matches already made are verified again and the cameras are placed again, on a copy of the database
 that takes its place where this solves. Features and descriptors are not matched a second time, and
 the second verification is not guided. The stats then carry `lens` (`tried` in the order tried,
-`solved_as`, `first_chosen_by`: `camera maker`, or null for a file that says nothing), each changed
+`solved_as`, `first_chosen_by`: `camera maker`, `live preview`, or null for a file that says
+nothing), each changed
 camera has `chosen_by` `second try`, and the datasheet says so. Where both fail, the error says both
 were tried, and `diagnosis.json` holds the counts of both (`candidates`); the kept database is the
 first's.
+
+**What the preview found** ([ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md)).
+`sfm/colmap` reads as its input `preview` a small document, the job's `solve`: `working`, the
+preview's posed `cameras` where the solve takes them (`poses` `preview` on a capture with depth),
+and `evidence`: `placed` (the photographs of the preview's largest model), `photos` (those it was
+given), `model` and `focal_share` (the median solved focal length over the long side). A preview
+with no model, or one still being rebuilt, gives no evidence. Under `auto`, cameras that are
+fisheyes by their maker's name alone are tried as normal lenses first where `placed`, less the
+photographs of every other camera, is at least 65% of theirs and more than 5; `chosen_by` is then
+`live preview`, and the fisheye is the second candidate. The evidence changes nothing else, and no
+focal length is held at it. The stats carry `preview` (the evidence, with `order_changed` naming
+the camera), and `warning` says so when the pass places under half of `placed`. The job's `preview`,
+the whole snapshot, goes to the fusion, the texture and the datasheet. A job with no `solve` gives
+the solve the snapshot.
+
+**What a file says of its camera** (`recon.lens`). The lens type rule and the focal length from a
+file are shared by the import's calibration, the preview and the full pass. A 35 mm equivalent is
+read over the 36 x 24 mm diagonal against the maker's whole frame (4:3 for Apple). The import takes
+a focal plane resolution before the equivalent, and scales it to a resized file; the full pass takes
+the equivalent first, and refuses a resized file's focal plane. The preview starts every picture as
+`SIMPLE_RADIAL`.
 
 **Which photographs share a camera** (a set without poses). Those of one make, model, lens, focal
 length and picture size, and of one body where the files give its serial number. A working copy
@@ -2320,6 +2343,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md) | A photograph that joins on few points is placed again | Accepted; built |
 | [ADR-0017](ADR-0017-the-focal-test-keeps-points-of-every-photograph.md) | The focal test keeps points of every photograph; a cropped picture's focal length is read against the whole frame | Accepted; built |
 | [ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) | A lens setting wins; a guessed lens type that does not place is tried as the other | Accepted; built |
+| [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2496,5 +2520,9 @@ ADR (no RFC) once the first build confirms it:
   result (`refits_failed` 2) as not completed, not as photographs that do not hold the focal
   length (ADR-0015, `datasheet/full` 21). A stored pass's `made_with.json` carries `job`: the
   Studio's and the server's job ids and the server's id (not its label: an unnamed link's label is its address).
+- **2026-12-28.** The preview, the import and the full pass read a camera's file by one rule, the
+  camera solve takes a small `solve` document in place of the preview's snapshot, and what the
+  preview placed decides which lens type a maker-guessed camera is tried as first (ADR-0021,
+  `sfm/colmap` 21, `datasheet/full` 22).
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.

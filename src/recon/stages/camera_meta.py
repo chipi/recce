@@ -17,26 +17,11 @@ from pathlib import Path
 
 from PIL import ExifTags, Image
 
+from recon import lens
+from recon.lens import FISHEYE_CAMERAS, fisheye_rule
+
 _TAG = ExifTags.Base
 _PREFIX = "recce:"
-_DIAGONAL_35MM = math.hypot(36, 24)
-# Millimetres per FocalPlaneResolutionUnit.
-_UNIT_MM = {2: 25.4, 3: 10.0, 4: 1.0, 5: 0.001}
-
-# Cameras taken for fisheyes by their maker's name: (make, part of the model; empty for every
-# model). A guess: some of their modes deliver straightened pictures. Said as such in the stats.
-FISHEYE_CAMERAS = (
-    ("gopro", ""),
-    ("dji", "osmoaction"),
-    ("insta360", ""),
-    ("arashivision", ""),
-)
-# The shape of the frame a maker's 35 mm-equivalent focal length is stated for, where it is not the
-# picture's: an iPhone's 16:9 photograph is its 4:3 frame with the top and bottom cut off, and its
-# file still says the 4:3 frame's 24 mm. Read against the 16:9 picture's own diagonal, that was
-# 2,037 px for Kitchen2 where eight passes solved 2,258 to 2,262; against the 4:3 frame it is 2,219
-# (2026-12-28). Other makers are not measured.
-NATIVE_ASPECT = {"apple": 4 / 3}
 # A set this small of a camera nothing is known about cannot constrain tangential terms.
 SMALL_SET = 30
 # In a set of several cameras, one of this few photographs cannot constrain them whatever is known
@@ -67,17 +52,20 @@ def _body(detail: dict) -> str | None:
     return hashlib.sha256(serial.encode()).hexdigest()[:12]
 
 
-def _equivalent_focal(detail: dict, size: tuple[int, int]) -> float | None:
+def _equivalent_focal(detail: dict, size: tuple[int, int], make: str | None) -> float | None:
     if stated := _number(detail.get(_TAG.FocalLengthIn35mmFilm)):
         return stated
-    focal = _number(detail.get(_TAG.FocalLength))
-    density = _number(detail.get(_TAG.FocalPlaneXResolution))
-    unit = _UNIT_MM.get(detail.get(_TAG.FocalPlaneResolutionUnit, 2))
     taken = detail.get(_TAG.ExifImageWidth)
     # The density is per pixel of the photograph as taken: a resized file would mislead.
-    if not (focal and density and unit) or (taken and taken not in size):
+    if taken and taken not in size:
         return None
-    return round(focal * density / unit * _DIAGONAL_35MM / math.hypot(*size), 2)
+    pixels = lens.plane_focal(
+        _number(detail.get(_TAG.FocalLength)),
+        _number(detail.get(_TAG.FocalPlaneXResolution)),
+        detail.get(_TAG.FocalPlaneResolutionUnit, 2),
+        size,
+    )
+    return None if pixels is None else round(lens.pixels_to_equivalent(pixels, size, make), 2)
 
 
 def _taken(detail: dict) -> str | None:
@@ -142,7 +130,7 @@ def read(path: Path, original_size: tuple[int, int] | None = None) -> dict:
         "model": _text(exif.get(_TAG.Model)),
         "lens": _text(detail.get(_TAG.LensModel)),
         "focal_mm": _number(detail.get(_TAG.FocalLength)),
-        "f35": _equivalent_focal(detail, size),
+        "f35": _equivalent_focal(detail, size, _text(exif.get(_TAG.Make))),
         "body": _body(detail),
     }
     # Pillow opens no RAF, CR3, ORF or RW2, and reads only part of some others.
@@ -174,18 +162,6 @@ def to_exif(meta: dict) -> Image.Exif:
     return exif
 
 
-def fisheye_rule(meta: dict) -> str | None:
-    """What makes this a fisheye: `lens name`, `camera maker` (a guess), or None for not one.
-    Never the focal length: a fisheye is how a lens maps the view, and rectilinear lenses are
-    made far shorter than any limit."""
-    if "fisheye" in (meta.get("lens") or "").lower():
-        return "lens name"
-    make, model = ("".join((meta.get(k) or "").lower().split()) for k in ("make", "model"))
-    if any(m in make and part in model for m, part in FISHEYE_CAMERAS):
-        return "camera maker"
-    return None
-
-
 def is_fisheye(meta: dict) -> bool:
     return fisheye_rule(meta) is not None
 
@@ -205,12 +181,8 @@ def colmap_model(
 def focal_pixels(meta: dict, size: tuple[int, int], fisheye: bool | None = None) -> float | None:
     """The focal length in pixels of a `size` photograph, or None when the file does not say.
     `fisheye` overrules what the files say of the lens."""
-    if meta.get("f35"):
-        long, short = max(size), min(size)
-        native = NATIVE_ASPECT.get("".join((meta.get("make") or "").lower().split()))
-        if native and long / short > native:
-            short = long / native
-        return meta["f35"] / _DIAGONAL_35MM * math.hypot(long, short)
+    if found := lens.stated_focal(size, make=meta.get("make"), f35=meta.get("f35")):
+        return found[0]
     # COLMAP's own default (1.2 x the long side) is far off for a fisheye.
     return 0.5 * max(size) if (is_fisheye(meta) if fisheye is None else fisheye) else None
 

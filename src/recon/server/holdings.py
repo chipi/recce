@@ -46,7 +46,9 @@ class Holdings:
         for job in jobs:
             declared = json.loads(job["inventory"] or "{}").get("items", [])
             given = {item["sha256"] for item in declared if item.get("sha256")}
-            given.update(json.loads(job["spec"]).get("looks", {}).values())
+            spec = json.loads(job["spec"])
+            given.update(spec.get("looks", {}).values())
+            given.update([spec["solve"]] if "solve" in spec else [])
             outputs = json.loads(job["outputs"] or "{}")
             given.update((outputs.pop("_datasheet", None) or {}).get("inputs", {}).values())
             made = {v for v in outputs.values() if isinstance(v, str)}
