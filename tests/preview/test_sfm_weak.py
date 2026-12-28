@@ -70,6 +70,40 @@ def _misplace(rec: pycolmap.Reconstruction, image_id: int, count: int) -> None:
         rec.add_point3D(wrong.inverse() * (5.0 * ray), track)
 
 
+def _mostly_unfitting(rec, db_path, image_id: int, fit: int, standing: int = WEAK) -> None:
+    """Leave the photograph matches with `standing` points, `fit` of them where it sees them; the
+    other photographs keep all of theirs."""
+    points = enumerate(rec.image(image_id).points2D)
+    seen = [(i, p.point3D_id) for i, p in points if p.has_point3D()]
+    some = dict(seen[:standing])
+    database = pycolmap.Database.open(db_path)
+    try:
+        ids, _ = database.read_two_view_geometry_num_inliers()
+        for i, j in [pycolmap.pair_id_to_image_pair(p) for p in ids]:
+            if image_id not in (i, j):
+                continue
+            geometry = database.read_two_view_geometry(i, j)
+            column = 0 if i == image_id else 1
+            matches = geometry.inlier_matches
+            geometry.inlier_matches = matches[[int(m[column]) in some for m in matches]]
+            database.update_two_view_geometry(i, j, geometry)
+    finally:
+        database.close()
+    stray = np.random.default_rng(0)
+    for point_id in list(some.values())[fit:]:
+        point = rec.points3D[point_id]
+        point.xyz = point.xyz + stray.uniform(-3.0, 3.0, 3)
+
+
+def _turned(rec: pycolmap.Reconstruction, image_id: int, degrees: float) -> None:
+    """Turn the photograph about its own centre."""
+    image = rec.image(image_id)
+    half = np.radians(degrees) / 2
+    turn = pycolmap.Rotation3d(np.array([0.0, np.sin(half), 0.0, np.cos(half)]))
+    pose = pycolmap.Rigid3d(turn, np.zeros(3)) * image.cam_from_world()
+    rec.frame(image.frame_id).set_cam_from_world(image.camera_id, pose)
+
+
 def _extended(monkeypatch, before, after, db_path, folder):
     monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {0: after})
     return sfm._extend(before, db_path, folder / "images", folder, 1)
@@ -104,3 +138,64 @@ def test_a_weak_photograph_is_judged_by_what_joined_with_it(scene, tmp_path, mon
     _keep_points(rec, image_id, WEAK)
     got, joined, refused = _extended(monkeypatch, before, rec, db_path, tmp_path)
     assert got is rec and joined == {rec.image(image_id).name} and not refused
+
+
+def test_a_pose_that_placements_agree_with_but_few_points_fit_is_refused(
+    scene, tmp_path, monkeypatch
+):
+    # ETH3D kicker, 3.4 degrees off: 20 of 20 placements within 5 degrees, 8 of 22 points fitting.
+    rec, db_path = scene
+    _, image_id = _split(rec)
+    _mostly_unfitting(rec, db_path, image_id, fit=8)
+    before, _ = _split(rec)
+    _keep_points(rec, image_id, WEAK)
+    _turned(rec, image_id, 3.0)
+    name = rec.image(image_id).name
+    refused = sfm._unconfirmed(rec, before, db_path, {name})
+    assert list(refused) == [name]
+
+
+def test_a_pose_that_enough_points_fit_stays_though_they_are_under_half(scene, tmp_path):
+    rec, db_path = scene
+    _, image_id = _split(rec)
+    _mostly_unfitting(rec, db_path, image_id, fit=17, standing=40)
+    before, _ = _split(rec)
+    _keep_points(rec, image_id, WEAK)
+    assert not sfm._unconfirmed(rec, before, db_path, {rec.image(image_id).name})
+
+
+def _first_round(monkeypatch, rec, db_path, folder):
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {0: rec})
+    monkeypatch.setattr(sfm.sfm_checks, "turning_pairs", lambda *a: {})
+    monkeypatch.setattr(sfm.sfm_checks, "refuse_without_baseline", lambda turned: None)
+    monkeypatch.setattr(sfm, "_place_again", lambda rec, *a: (rec, {}))
+    monkeypatch.setattr(sfm, "_guard", lambda rec, names: {})
+    photos = rec.num_reg_images()
+    return sfm._map(db_path, folder / "images", folder, photos, 1, {})
+
+
+def test_a_weak_photograph_of_the_first_round_is_judged_too(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    _, image_id = _split(rec)
+    _mostly_unfitting(rec, db_path, image_id, fit=8)
+    _keep_points(rec, image_id, WEAK)
+    name = rec.image(image_id).name
+    placed = _first_round(monkeypatch, rec, db_path, tmp_path)
+    assert name not in placed.main and len(placed.main) == 11
+    assert list(placed.refused) == [name]
+
+
+def test_a_right_weak_photograph_of_the_first_round_stays(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    _, image_id = _split(rec)
+    _keep_points(rec, image_id, WEAK)
+    placed = _first_round(monkeypatch, rec, db_path, tmp_path)
+    assert len(placed.main) == 12 and not placed.refused
+
+
+def test_a_model_of_weak_photographs_is_not_judged_by_them(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    for image_id in list(rec.reg_image_ids()):
+        _keep_points(rec, image_id, WEAK)
+    placed = _first_round(monkeypatch, rec, db_path, tmp_path)
+    assert len(placed.main) == 12 and not placed.refused
