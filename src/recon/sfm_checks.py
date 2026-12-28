@@ -34,8 +34,8 @@ _PAIRS_TO_CHOOSE_BY = 40
 # Camera centres closer together than this share of the distance to what they see: one spot.
 SPREAD_OF_DEPTH = 0.02
 
-# The focal length test. A fixed number of points, so that the figures mean the same for a set of
-# twelve photographs and of a thousand.
+# The focal length test. A bounded number of points, so that the figures mean much the same for a
+# set of twelve photographs and of a thousand (a long set's sample is larger: SAMPLE_PER_PHOTO).
 MAX_TEST_POINTS = 5000
 FOCAL_FACTORS = (0.8, 1.25)
 # The reprojection error must rise by this share when the focal length is held 20% short or 25%
@@ -64,6 +64,10 @@ PRIOR_MAX_BEHIND = 0.01
 # to 8 sampled points made it singular, and leaving out those under 6, 10 or 20 each gave a
 # covariance in 20 of 20 samples (9 of 20 with none left out, 2026-12-28).
 POSE_POINTS = 10
+# Each photograph keeps this many of its points in the test's sample. Drawn from all the points
+# alike, 5,000 of Listening station's 135,627 left photographs of its 424 with none: the covariance
+# was singular, and a focal length that four passes repeated to 0.05% read undetermined.
+SAMPLE_PER_PHOTO = 30
 # A camera with fewer photographs than this share of the model's does not decide the set's state.
 MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
 
@@ -353,6 +357,29 @@ def _uncertainties(
     return of(_copy(trimmed, work), lone)
 
 
+def _beyond_the_sample(rec: pycolmap.Reconstruction) -> list[int]:
+    """The points the test does without: all but SAMPLE_PER_PHOTO of each photograph's, and of
+    the rest as many as fill MAX_TEST_POINTS."""
+    ids = sorted(rec.points3D)
+    if len(ids) <= MAX_TEST_POINTS:
+        return []
+    rng = np.random.default_rng(0)
+    kept: set[int] = set()
+    for image_id in sorted(rec.reg_image_ids()):
+        own = sorted({p.point3D_id for p in rec.image(image_id).points2D if p.has_point3D()})
+        have = len(kept.intersection(own))
+        spare = [i for i in own if i not in kept]
+        if have < SAMPLE_PER_PHOTO and spare:
+            kept.update(
+                int(i)
+                for i in rng.choice(spare, min(len(spare), SAMPLE_PER_PHOTO - have), replace=False)
+            )
+    rest = [i for i in ids if i not in kept]
+    more = max(0, MAX_TEST_POINTS - len(kept))
+    kept.update(int(i) for i in rng.choice(rest, min(len(rest), more), replace=False))
+    return [i for i in ids if i not in kept]
+
+
 def determine_focal(
     rec: pycolmap.Reconstruction, priors: dict[int, float], work: Path, threads: int
 ) -> tuple[pycolmap.Reconstruction, dict]:
@@ -366,11 +393,8 @@ def determine_focal(
     no sound re-fit, and `points_left_out`, the points behind a camera that those errors do not
     count."""
     test = _copy(rec, work)
-    ids = sorted(test.points3D)
-    if len(ids) > MAX_TEST_POINTS:
-        rng = np.random.default_rng(0)
-        for i in rng.choice(ids, len(ids) - MAX_TEST_POINTS, replace=False):
-            test.delete_point3D(int(i))
+    for i in _beyond_the_sample(test):
+        test.delete_point3D(i)
     held = work.parent / "focal_held"
     rises, behind = _rises(test, held, threads)
     images = {c: 0 for c in rec.cameras}

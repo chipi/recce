@@ -31,6 +31,12 @@ FISHEYE_CAMERAS = (
     ("insta360", ""),
     ("arashivision", ""),
 )
+# The shape of the frame a maker's 35 mm-equivalent focal length is stated for, where it is not the
+# picture's: an iPhone's 16:9 photograph is its 4:3 frame with the top and bottom cut off, and its
+# file still says the 4:3 frame's 24 mm. Read against the 16:9 picture's own diagonal, that was
+# 2,037 px for Kitchen2 where eight passes solved 2,258 to 2,262; against the 4:3 frame it is 2,219
+# (2026-12-28). Other makers are not measured.
+NATIVE_ASPECT = {"apple": 4 / 3}
 # A set this small of a camera nothing is known about cannot constrain tangential terms.
 SMALL_SET = 30
 # In a set of several cameras, one of this few photographs cannot constrain them whatever is known
@@ -196,7 +202,11 @@ def colmap_model(meta: dict, photographs: int, split: bool = False) -> str:
 def focal_pixels(meta: dict, size: tuple[int, int]) -> float | None:
     """The focal length in pixels of a `size` photograph, or None when the file does not say."""
     if meta.get("f35"):
-        return meta["f35"] / _DIAGONAL_35MM * math.hypot(*size)
+        long, short = max(size), min(size)
+        native = NATIVE_ASPECT.get("".join((meta.get("make") or "").lower().split()))
+        if native and long / short > native:
+            short = long / native
+        return meta["f35"] / _DIAGONAL_35MM * math.hypot(long, short)
     # COLMAP's own default (1.2 x the long side) is far off for a fisheye.
     return 0.5 * max(size) if is_fisheye(meta) else None
 

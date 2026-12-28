@@ -768,6 +768,7 @@ def add_routes(
             "viewpoint": _viewpoint(project, rec),
             "up": frame["up"] is not None,
             "warnings": _warnings(project, sheet),
+            "outcome": placement.stated(sheet),
         }
 
     @router.get("/projects/{project_id}/phone/{product}", response_model=None)

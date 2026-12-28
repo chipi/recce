@@ -256,8 +256,13 @@ def test_a_node_measures_what_it_holds_without_following_links(tmp_path, monkeyp
     (tmp_path / "huge").write_bytes(b"x" * 10_000)
     (agent.cache / ("f" * 64)).symlink_to(tmp_path / "huge")
     (agent.cache.parent / f"{runner.TASK_PREFIX}999999999-old").mkdir()
+    kept = agent.cache.parent / housekeeping.DIAGNOSIS_DIR / "tsk-2"
+    kept.mkdir(parents=True)
+    (kept / "database.db").write_bytes(b"d" * 500)
 
     said = agent.holds()
+
+    assert (said["diagnosis"], said["diagnosis_bytes"]) == (1, 500)
 
     assert (said["cache_bytes"], said["cache_entries"]) == (3000, 3)
     assert said["results"] == 1 and said["results_oldest_s"] >= 60
@@ -513,3 +518,12 @@ def test_a_database_over_the_higher_bound_is_left_and_the_counts_kept(tmp_path, 
 
     kept = agent.cache.parent / "diagnosis" / "tsk-1"
     assert [p.name for p in kept.iterdir()] == ["diagnosis.json"]
+
+
+def test_a_node_from_before_says_nothing_of_diagnosis_folders(app, studio):
+    node = _node(app)
+    _ask(node, holds=HOLDS)
+    assert _listed(studio, node)["holds"]["diagnosis"] is None
+    _ask(node, holds=HOLDS | {"diagnosis": 2, "diagnosis_bytes": 7})
+    said = _listed(studio, node)["holds"]
+    assert (said["diagnosis"], said["diagnosis_bytes"]) == (2, 7)

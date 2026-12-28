@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flat, fromEngine, fromGps, median, scaleBar, scaleShort, standFor, stat, when } from '../src/lib/stats.ts';
+import { flat, fromEngine, fromGps, median, scaleBar, scaleShort, standFor, stat, when, shortCount } from '../src/lib/stats.ts';
 import type { Camera, Gap } from '../src/lib/api.ts';
 
 test('stat gives the nearest-rank median, p95 and maximum', () => {
@@ -79,4 +79,10 @@ test('a size is GPS only where the scale answer says so, or without one the data
   assert.equal(fromGps(null, sheet), true);
   assert.equal(fromGps(null, { scale: { gps: { usable: false } } }), false);
   assert.equal(fromGps(null, null), false);
+});
+
+test('a count of a million or more is shortened, a smaller one is exact', () => {
+  assert.equal(shortCount(14_184_821), '14.2 M');
+  assert.equal(shortCount(1_000_000), '1.0 M');
+  assert.equal(shortCount(999_999), (999_999).toLocaleString());
 });

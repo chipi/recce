@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { placementLine, type Placed } from './placement.ts';
+  import { placementLine, type Outcome, type Placed } from './placement.ts';
   import Icon from './Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
 
-  let { project, registration }: { project: string; registration: Placed | undefined } = $props();
-  const line = $derived(placementLine(registration));
+  let { project, registration, outcome }: { project: string; registration: Placed | undefined; outcome?: Outcome | null } = $props();
+  const line = $derived(placementLine(registration, outcome));
 </script>
 
 {#if line}

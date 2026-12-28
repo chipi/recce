@@ -95,3 +95,6 @@ export function when(iso: string, now = Date.now()) {
 export function rebuildWords({ done, total }: { done: number; total: number }) {
   return `Rebuilding the preview: ${done} of ${total} ${total === 1 ? 'photograph' : 'photographs'}`;
 }
+
+/** A count for a narrow column; give the exact number beside it, in a title. */
+export const shortCount = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n.toLocaleString());

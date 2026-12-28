@@ -401,6 +401,7 @@ class Project:
             "updated_at": self.updated_at(),
             "has_full_pass": self.latest_reconstruction("full", status="done") is not None,
             "placed_share": self.placed_share(),
+            "outcome": self.full_pass_outcome(),
             "thumbnail": self.thumbnail_at(),
             "picture_pinned": self.picture_pinned,
             # The names are the workflow store's to give; the project holds only the reference.
@@ -411,6 +412,11 @@ class Project:
         from recon.project import placement  # it is built on this module
 
         return placement.share(self)
+
+    def full_pass_outcome(self) -> dict | None:
+        from recon.project import placement  # it is built on this module
+
+        return placement.outcome(self.latest_reconstruction("full", status="done"))
 
     @property
     def thumbnail_path(self) -> Path:
@@ -871,13 +877,23 @@ class Project:
             sql += " and status is not 'lost'"
         with self.db() as conn:
             row = conn.execute(sql + " order by rowid desc limit 1", args).fetchone()
+        return self._reconstruction_folder(kind, row)
+
+    def reconstruction(self, rec_id: str) -> Path | None:
+        """The folder of a finished reconstruction; None where there is none to read."""
+        sql = "select folder from reconstructions where id = ? and status = 'done'"
+        with self.db() as conn:
+            row = conn.execute(sql, (rec_id,)).fetchone()
+        return self._reconstruction_folder(rec_id, row)
+
+    def _reconstruction_folder(self, what: str, row: sqlite3.Row | None) -> Path | None:
         if row is None:
             return None
         try:
             root = self.layout.root(layout.kind_of(row["folder"]))
             resolve_within(root, row["folder"])
         except UnsafeNameError as exc:
-            log.warning("%s: a %s reconstruction is taken for missing: %s", self.id, kind, exc)
+            log.warning("%s: a %s reconstruction is taken for missing: %s", self.id, what, exc)
             return None
         return root / row["folder"]
 

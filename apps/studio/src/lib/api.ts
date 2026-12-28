@@ -2,6 +2,7 @@
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
 import type { Holds, NodeCommand } from './care.ts';
+import type { Outcome } from './placement.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
@@ -515,6 +516,8 @@ export interface JobStage {
 
 export interface Job {
   job_id?: string;
+  /** Of a finished full pass, in the list. */
+  outcome?: Outcome | null;
   kind?: string;
   state: JobState;
   progress: number;
@@ -551,6 +554,8 @@ export interface ProjectRow {
   has_full_pass?: boolean;
   /** The share of its photographs the latest full pass placed. */
   placed_share?: number | null;
+  /** The latest full pass's; null without one. */
+  outcome?: Outcome | null;
   thumbnail?: string | null;
   /** A person chose the picture: the 3D view's own does not replace it. */
   picture_pinned?: boolean;
@@ -718,6 +723,8 @@ export interface PairingStart {
 
 export interface Datasheet {
   kind?: string;
+  /** Of a full pass. */
+  outcome?: Outcome | null;
   scale?: { state?: string; statement?: string; reason?: string; gps?: { usable?: boolean } };
   products?: { kind: string; file?: string; path?: string; view_path?: string; same_as?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */

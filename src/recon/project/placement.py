@@ -7,7 +7,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from recon import photo_reason
+from recon import pass_outcome, photo_reason
 from recon.project.store import Project
 
 # The camera stage's own words (recon.sfm.placement); a datasheet from a node says nothing else.
@@ -195,3 +195,33 @@ def share(project: Project) -> float | None:
     found = _document(folder / "datasheet.json").get("registration")
     value = found.get("share") if isinstance(found, dict) else None
     return float(value) if type(value) in (int, float) and 0 <= value <= 1 else None
+
+
+def stated(sheet: dict) -> dict | None:
+    """A full pass's outcome: the datasheet's, else the solve's, else, for a pass stored before
+    outcomes, judged from its registration as the datasheet does."""
+    sfm = sheet.get("sfm")
+    for found in (sheet.get("outcome"), sfm.get("outcome") if isinstance(sfm, dict) else None):
+        if not isinstance(found, dict):
+            continue
+        if found.get("state") not in (pass_outcome.PARTIAL, pass_outcome.COMPLETE):
+            continue
+        # A node's words: only text, printable and bounded.
+        reasons = found.get("reasons")
+        said = [
+            "".join(c for c in r if c.isprintable())[:300]
+            for r in (reasons if isinstance(reasons, list) else [])[:8]
+            if isinstance(r, str)
+        ]
+        return {"state": found["state"], "poor": found.get("poor") is True, "reasons": said}
+    found = sheet.get("registration")
+    if not isinstance(found, dict):
+        return None
+    photos, registered = found.get("photos"), found.get("registered")
+    if type(photos) is not int or type(registered) is not int or photos <= 0:
+        return None
+    return pass_outcome.judge(registered, photos)
+
+
+def outcome(folder: Path | None) -> dict | None:
+    return None if folder is None else stated(_document(folder / "datasheet.json"))

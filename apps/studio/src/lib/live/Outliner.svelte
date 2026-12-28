@@ -5,6 +5,7 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import { gridShown, heldKey, runVar } from '../model.ts';
   import { runsNote } from '../importing.ts';
+  import { shortCount } from '../stats.ts';
   import type { Source } from '../results.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -114,19 +115,19 @@
 
 <Panel title="Photographs" meta={full ? 'Full pass' : 'Preview'}>
   <dl class="kv">
-    <dt>Received</dt><dd>{res.received}</dd>
+    <dt>Received</dt><dd class="num">{res.received}</dd>
     {#if full}
-      <dt>Placed</dt><dd>{res.placed}</dd>
-      {#if res.received > res.placed + res.unplaced.length}<dt>Not in the pass</dt><dd>{res.received - res.placed - res.unplaced.length}</dd>{/if}
-      <dt>Reprojection error, mean</dt><dd>{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
-      {#if store.passTriangles}<dt>Mesh triangles</dt><dd>{store.passTriangles.toLocaleString()}</dd>{/if}
+      <dt>Placed</dt><dd class="num">{res.placed}</dd>
+      {#if res.received > res.placed + res.unplaced.length}<dt>Not in the pass</dt><dd class="num">{res.received - res.placed - res.unplaced.length}</dd>{/if}
+      <dt>Reprojection error, mean</dt><dd class="num">{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      {#if store.passTriangles}<dt>Mesh triangles</dt><dd class="num" title={store.passTriangles.toLocaleString()}>{shortCount(store.passTriangles)}</dd>{/if}
     {:else}
-      {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd>{res.byDevice}</dd>{/if}
-      <dt>Confirmed by the images</dt><dd>{res.confirmed}</dd>
-      <dt>Reprojection error, median</dt><dd>{#if res.reprojection === null}<span class="unit">none yet</span>{:else}{res.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd class="num">{res.byDevice}</dd>{/if}
+      <dt>Confirmed by the images</dt><dd class="num">{res.confirmed}</dd>
+      <dt>Reprojection error, median</dt><dd class="num">{#if res.reprojection === null}<span class="unit">none yet</span>{:else}{res.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
       {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}
-      <dt>Surface</dt><dd>{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
-      {#if s.surface?.triangles}<dt>Triangles</dt><dd>{s.surface.triangles.toLocaleString()}</dd>{/if}
+      <dt>Surface</dt><dd class="num">{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
+      {#if s.surface?.triangles}<dt>Triangles</dt><dd class="num" title={s.surface.triangles.toLocaleString()}>{shortCount(s.surface.triangles)}</dd>{/if}
     {/if}
   </dl>
 </Panel>
@@ -164,6 +165,8 @@
 {/if}
 
 <style>
+  /* The label column gives way, never the number. */
+  .kv dd.num { white-space: nowrap; min-width: max-content; }
   .row {
     display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); min-height: 28px; padding: 0 var(--sp-2);
     margin: 0 calc(var(--sp-2) * -1); border: 0; background: transparent; border-radius: var(--r-2); cursor: pointer;

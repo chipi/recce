@@ -147,3 +147,16 @@ def test_a_video_that_fails_twice_is_set_aside_too(studio, monkeypatch, tmp_path
     assert left_over(client) == []
     [item] = aside(client, project)
     assert item["name"] == "v.mp4"
+
+
+def test_a_killed_studio_takes_no_lock_back(tmp_path):
+    """A thread of the instance a test killed took the catalog's lock back, and the Studio started
+    after it answered 503 to the press of Finish: once in 96 runs on a loaded machine
+    (2026-12-28). A killed process holds nothing."""
+    from recon.service import pending
+
+    dead, live = pending.Locks(), pending.Locks()
+    assert dead.hold(tmp_path)
+    dead.end()
+    assert not dead.hold(tmp_path)
+    assert live.hold(tmp_path)

@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 from svc_helpers import AUTH, HEADER, make_app, upload
 from test_fullpass import DATASHEET, FakeServer, start, wait_for
 
+from recon import pass_outcome
+
 API = "/api/v1"
 SAID = "2 of 3 photographs were not placed"
 
@@ -212,3 +214,28 @@ def test_a_datasheet_from_before_names_the_unplaced_without_a_reason(client, pid
         got["relaxed"] == []
         and [set(u) for u in got["unplaced"]] == [{"run_id", "photo_id", "name"}] * 2
     )
+
+
+def test_the_outcome_is_shown_wherever_a_finished_pass_is(client, pid):
+    """A pass stored without one is judged from its registration, as the datasheet judges."""
+    (row,) = client.get(f"{API}/projects").json()
+    assert row["outcome"] is None
+    wait_for(client, pid, start(client, pid))
+    judged = pass_outcome.judge(1, 3)
+    (row,) = client.get(f"{API}/projects").json()
+    assert row["outcome"] == judged and judged["poor"] is True
+    (job,) = client.get(f"{API}/projects/{pid}/jobs").json()
+    assert job["outcome"] == judged
+    assert client.get(f"{API}/projects/{pid}/datasheet").json()["outcome"] == judged
+    assert client.get(f"{API}/projects/{pid}/phone").json()["outcome"] == judged
+
+
+@pytest.mark.parametrize("where", ["datasheet", "solve"])
+def test_a_stored_outcome_is_shown_as_it_is(client, pid, fake, where):
+    stored = {"state": "partial", "poor": False, "reasons": ["a\x1b split model", 7]}
+    fake.told = lambda listed: (
+        {"outcome": stored} if where == "datasheet" else {"sfm": {"outcome": stored}}
+    )
+    wait_for(client, pid, start(client, pid))
+    (job,) = client.get(f"{API}/projects/{pid}/jobs").json()
+    assert job["outcome"] == {"state": "partial", "poor": False, "reasons": ["a split model"]}

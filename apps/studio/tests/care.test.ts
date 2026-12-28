@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { changedLimits, commandWords, confirmWords, deletionWords, filtered, formOf, holdsRows, limitsProblem, NO_FILTER, projectChoices, projectWords, removedWords, resetList, type HeldJob, type Holds, type NodeCommand } from '../src/lib/care.ts';
+import { formatBytes } from '../src/lib/catalogs.ts';
 
 const holds: Holds = {
   cache_bytes: 3.2e9, cache_cap_bytes: 20e9, cache_entries: 40, results: 1, results_bytes: 5e8, results_oldest_s: 7200,
@@ -71,4 +72,13 @@ test('the confirmation and the result say what goes and how much is freed', () =
   assert.match(confirmWords({ jobs: 0, shares: 0, uploads: 0, cancelled: 0, freed_bytes: 0 }), /Nothing matches/);
   const said = deletionWords({ at: '2026-12-26T00:00:00+00:00', by: 'owner', of: 'Ana', what: 'jobs', count: 1, bytes: 1e6 }, Date.parse('2026-12-26T01:00:00Z'));
   assert.equal(said, '1 hour ago: owner deleted 1 job of Ana, 1 MB');
+});
+
+test('a reset names the folders kept of failed tasks, and nothing for a node that does not say', () => {
+  const named = (h: Partial<Holds>) => resetList(h as Holds, false).filter((l) => l.includes('diagnose'));
+  assert.deepEqual(named({ diagnosis: 2, diagnosis_bytes: 1.5e9 }), [`2 folders kept to diagnose failed tasks (${formatBytes(1.5e9)})`]);
+  assert.equal(named({ diagnosis: 1, diagnosis_bytes: 10 }).length, 1);
+  assert.deepEqual(named({ diagnosis: 0, diagnosis_bytes: 0 }), []);
+  assert.deepEqual(named({ diagnosis: null }), []);
+  assert.deepEqual(named({}), []);
 });

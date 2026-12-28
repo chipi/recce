@@ -419,10 +419,13 @@ class Locks:
         self.name = name
         self._guard = threading.Lock()
         self._held: dict[Path, IO] = {}
+        self._ended = False
 
     def hold(self, catalog: Path) -> bool:
         path = catalog / self.name
         with self._guard:
+            if self._ended:
+                return False
             held = self._held.get(catalog)
             if held is not None:
                 try:  # a move or a removal replaced the file: the lock was on the old one
@@ -444,6 +447,14 @@ class Locks:
             for folder in [catalog] if catalog else list(self._held):
                 if held := self._held.pop(folder, None):
                     held.close()
+
+    def end(self) -> None:
+        """Everything let go, and nothing taken again: a process that was killed holds no lock,
+        and a thread of it that still runs (a test's stand-in for the kill) must not take one
+        back from the Studio started after it."""
+        with self._guard:
+            self._ended = True
+        self.release()
 
 
 Probe = Callable[[Path], str | None]

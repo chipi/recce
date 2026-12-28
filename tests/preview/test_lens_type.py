@@ -164,3 +164,14 @@ def test_the_datasheet_says_a_fisheye_is_the_makers_name(tmp_path):
     assert "because the camera is a GoPro HERO10 Black" in line and "straightened" in line
     assert "no setting in the Studio changes it yet" in line
     assert datasheet._lens_limits({"cameras": [{"model": "OPENCV"}]}, {}, False) == []
+
+
+def test_a_cropped_iphone_picture_reads_its_focal_length_against_the_whole_frame():
+    """Kitchen2: 2268 x 4032 from an iPhone 15 Pro, 24 mm stated; solved 2,845 px at that size."""
+    meta = {"make": "Apple", "model": "iPhone 15 Pro", "f35": 24}
+    whole = camera_meta.focal_pixels(meta, (4032, 3024))
+    assert camera_meta.focal_pixels(meta, (2268, 4032)) == pytest.approx(whole)
+    assert whole == pytest.approx(2795.5, abs=1)
+    # A maker not measured keeps the picture's own diagonal.
+    other = camera_meta.focal_pixels(meta | {"make": "Nikon"}, (4032, 2268))
+    assert other == pytest.approx(24 / 43.2666 * 4626.1, abs=1)

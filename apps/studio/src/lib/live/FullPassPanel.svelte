@@ -148,6 +148,6 @@
   .made { margin: 0; font-size: 13px; }
   .made.off { color: var(--error-ink); }
   .products legend { font-size: 12px; color: var(--text-dim); margin-bottom: var(--sp-1); }
-  .acts { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
-  .acts .btn { flex: 1; }
+  .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+  .acts .btn { flex: 1 1 auto; }
 </style>

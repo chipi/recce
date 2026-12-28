@@ -9,6 +9,8 @@
   import { when } from '#lib/stats.ts';
   import JobProgress from '#lib/live/JobProgress.svelte';
   import JobInventory from '#lib/JobInventory.svelte';
+  import OutcomeBadge from '#lib/OutcomeBadge.svelte';
+  import { unsaid } from '#lib/placement.ts';
   import ProjectOnServer from '#lib/ProjectOnServer.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -129,6 +131,13 @@
           warnings={j.warnings}
           oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
         />
+        {#if j.state === 'done' && j.outcome?.state === 'partial'}
+          {const more = $derived(unsaid(j.outcome, [...(j.warnings ?? []), ...(j.stages ?? []).map((s) => s.warning)]))}
+          <div class="outcomeline">
+            <OutcomeBadge outcome={j.outcome} />
+            {#if more.length}<p class="note">{more.join('; ')}</p>{/if}
+          </div>
+        {/if}
         {#if j.job_id}<JobInventory project={info.id} job={j.job_id} state={j.state} />{/if}
         <dl class="kv facts">
           {#if j.created_at}<dt>Started</dt><dd>{when(j.created_at)}</dd>{/if}
@@ -159,6 +168,7 @@
 <style>
   .list { display: grid; gap: var(--sp-4); }
   .list :global(.sec) { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); }
+  .outcomeline { display: grid; margin-top: var(--sp-2); }
   .facts { margin-top: var(--sp-3); }
   .note { margin-top: var(--sp-3); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }

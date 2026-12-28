@@ -1459,7 +1459,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     app.state.drain = drain
     # What the system does to a killed Studio, for the tests that leave one frozen.
-    app.state.die = lambda: (killed.set(), closing.set(), locks.release(), writers.release())
+    app.state.die = lambda: (killed.set(), closing.set(), locks.end(), writers.end())
     app.state.runtime = runtime
     app.state.runtimes = runtimes
     app.state.bus = bus
@@ -3813,6 +3813,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         scales = measure_api.Scales(rt.project, rt.snapshot)
         rec = scales.current()[kind] or measure.PREVIEW
         shown = measure_api.presented(sheet, scales.effective(rec))
+        if kind == "full" and (found := placement.stated(sheet)):
+            shown["outcome"] = found
         frame = shown.get("frame")
         if phone_of(request) is not None and isinstance(frame, dict):
             # Where the capture was, on a map: not for a paired phone.
@@ -4215,11 +4217,20 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         link = servers.find(catalogs.home, job["server"])
         return job | {"server_label": link["label"] if link else None}
 
+    def job_outcome(project: Project, job: dict) -> dict:
+        if job["kind"] != "full_pass" or job["state"] != "done":
+            return {}
+        rec = project.job(job["job_id"])["result"].get("reconstruction")
+        folder = project.reconstruction(rec) if isinstance(rec, str) else None
+        return {"outcome": placement.outcome(folder)}
+
     @protected.get("/projects/{project_id}/jobs")
     def jobs(project_id: str) -> list[dict]:
         project = project_of(project_id)
         return [
-            with_label(j) | {"on_server": bool(project.server_job(j["job_id"]))}
+            with_label(j)
+            | {"on_server": bool(project.server_job(j["job_id"]))}
+            | job_outcome(project, j)
             for j in project.jobs()
         ]
 

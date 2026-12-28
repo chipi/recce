@@ -1,6 +1,7 @@
 // The phone's results page, without its drawing: which products a pass offers, what it says of the
 // pass in a line, the photographs it did not place, and where a cloud or a splat lies.
 import type { PassCamera } from '../pass.ts';
+import type { Outcome } from '../placement.ts';
 import { fromGps } from '../stats.ts';
 
 export type ProductId = 'mesh' | 'points' | 'splat';
@@ -39,6 +40,7 @@ export interface PhoneSummary {
   running: boolean;
   products: PhoneProduct[];
   warnings: string[];
+  outcome?: Outcome | null;
   photographs?: Photographs | null;
   /** The pass in a line, where it says nothing of single photographs: shown as it is. */
   line?: string | null;

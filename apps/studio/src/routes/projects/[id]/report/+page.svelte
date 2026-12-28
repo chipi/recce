@@ -15,6 +15,7 @@
   import EmptyState from '#lib/ui/EmptyState.svelte';
   import StampCard from '#lib/ui/Stamp.svelte';
   import PlacementLine from '#lib/PlacementLine.svelte';
+  import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const info = projectInfo();
@@ -93,8 +94,10 @@
       <article class="doc">
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
         <h2>{scaleShort(scaleState, fromGps(sized, sheet))}</h2>
+        <OutcomeBadge outcome={sheet.outcome} />
+        {#if sheet.outcome?.state === 'partial'}<p class={['why', sheet.outcome.poor ? 'err' : 'warn']}>{sheet.outcome.reasons.join('; ')}</p>{/if}
         {#if statement}<p class="lead">{statement}</p>{/if}
-        <PlacementLine project={info.id} registration={reg} />
+        <PlacementLine project={info.id} registration={reg} outcome={sheet.outcome} />
 
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">
@@ -162,6 +165,9 @@
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }
   .doc { font-family: var(--serif); font-size: var(--fs-lg); line-height: 1.6; display: grid; gap: var(--sp-3); min-width: 0; }
   .doc .kv { font-family: var(--ui); font-size: var(--fs-md); }
+  .why { font-family: var(--ui); font-size: var(--fs-md); overflow-wrap: anywhere; }
+  .why.warn { color: var(--warn-ink); }
+  .why.err { color: var(--error-ink); }
   .kicker { color: var(--text-faint); font-family: var(--mono); }
   .doc h2 { font-family: var(--serif); font-size: 26px; font-weight: 500; }
   .lead { font-size: var(--fs-xl); color: var(--text); max-width: 62ch; }

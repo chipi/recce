@@ -26,7 +26,7 @@
       {#if cloud}<dt>Dense points</dt><dd>{cloud.count.toLocaleString()} · {Math.max(1, Math.round(cloud.bytes / 1e6))} MB</dd>{/if}
       {#if mesh?.unit}<dt>Units</dt><dd>{store.factor === null ? 'model units' : 'm'}</dd>{/if}
     </dl>
-    <PlacementLine project={store.id} registration={reg} />
+    <PlacementLine project={store.id} registration={reg} outcome={sheet.outcome} />
   {:else}
     <p class="note">No datasheet yet: the preview writes one when a run ends. Scale is <span class="mono">{store.scaleState}</span>.</p>
   {/if}

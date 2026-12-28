@@ -222,3 +222,42 @@ def test_the_collapse_as_it_was_seen(tmp_path):
     got = judged(tmp_path, rec)
     assert got["state"] == "determined" and got["error_rise"] < 2
     assert got["points_left_out"] <= len(KNIFE_EDGE)
+
+
+def long_scene(cameras=40, points=4000, reach=1.2, seed=0) -> pycolmap.Reconstruction:
+    """A walk past a wall: each photograph sees only the points near it, as in a video."""
+    rng = np.random.default_rng(seed)
+    camera = pycolmap.Camera.create_from_model_name(1, "SIMPLE_RADIAL", F, W, H)
+    rec = pycolmap.Reconstruction()
+    rec.add_camera_with_trivial_rig(camera)
+    xs = np.linspace(-10, 10, cameras)
+    cloud = rng.uniform([-11, -1.5, 3], [11, 1.5, 8], (points, 3))
+    seen_by: dict[int, list[tuple[int, int]]] = {}
+    for i, x in enumerate(xs, 1):
+        centre = np.array([x, 0.2 * np.sin(3 * x), 0.8 * np.sin(1.3 * x)])
+        turn = pycolmap.Rotation3d(np.array([0.0, 0.3 * np.sin(1.7 * x), 0.0]))
+        pose = pycolmap.Rigid3d(turn, -(turn.matrix() @ centre))
+        mine = [j for j, p in enumerate(cloud) if abs(p[0] - x) < reach]
+        xy = np.array([camera.img_from_cam(pose * cloud[j]) for j in mine])
+        xy += rng.normal(0, 0.5, xy.shape)
+        image = pycolmap.Image(name=f"{i}.jpg", keypoints=xy, camera_id=1, image_id=i)
+        rec.add_image_with_trivial_frame(image, pose)
+        for k, j in enumerate(mine):
+            seen_by.setdefault(j, []).append((i, k))
+    for j, seen in seen_by.items():
+        if len(seen) >= 2:
+            track = pycolmap.Track()
+            for i, k in seen:
+                track.add_element(i, k)
+            rec.add_point3D(cloud[j], track)
+    return rec
+
+
+def test_a_long_set_is_not_starved_by_the_sample(tmp_path, monkeypatch):
+    """Listening station, 424 video frames: 5,000 points drawn from 135,627 left photographs with
+    none, the covariance was singular and a focal length that repeated to 0.05% in four passes
+    read undetermined (2026-12-28)."""
+    monkeypatch.setattr(sfm_checks, "MAX_TEST_POINTS", 60)
+    got = judged(tmp_path, long_scene())
+    assert got["relative_uncertainty"] is not None
+    assert got["state"] == "determined"

@@ -166,7 +166,10 @@ def measure(
         kept, bytes_kept = kept + 1, bytes_kept + size_of(folder)
         age = max(time.time() - made, 0.0)
         oldest = age if oldest is None else max(oldest, age)
+    diagnosis = entries(data / DIAGNOSIS_DIR)
     return {
+        "diagnosis": len(diagnosis),
+        "diagnosis_bytes": sum(map(size_of, diagnosis)),
         "cache_bytes": cache_bytes,
         "cache_entries": count,
         "results": kept,

@@ -11,6 +11,8 @@
   import { lazyThumb, thumbCache } from '#lib/thumbs.ts';
   import Icon from '#lib/Icon.svelte';
   import Viewer from '#lib/phone/Viewer.svelte';
+  import OutcomeBadge from '#lib/OutcomeBadge.svelte';
+  import { unsaid } from '#lib/placement.ts';
   import {
     firstShown, fullLabel, lightLabel, limitsOf, limitsWords, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
     type Offer, type PhoneSummary, type ProductId
@@ -184,6 +186,7 @@
       <button class="line" aria-expanded={open !== 'closed'} onclick={() => (open = open === 'closed' ? 'summary' : 'closed')}>
         <span>
           <b>{line}</b>
+          <OutcomeBadge outcome={summary.outcome} />
           <small>{madeWords(summary.pass.made_at) && `Full pass · ${madeWords(summary.pass.made_at)}`}</small>
         </span>
         <Icon of={open === 'closed' ? CaretUp : CaretDown} />
@@ -209,6 +212,7 @@
 
       {#if open === 'summary'}
         <div class="more">
+          {#each unsaid(summary.outcome, warnings) as r (r)}<p class="warnrow"><Icon of={Warning} on /><span>{r}</span></p>{/each}
           {#each warnings as w (w)}<p class="warnrow"><Icon of={Warning} on /><span>{w}</span></p>{/each}
           {#each products.filter((p) => p.note) as p (p.id)}<p class="warnrow"><Icon of={Warning} on /><span>{p.note}</span></p>{/each}
           {#if limits.length}

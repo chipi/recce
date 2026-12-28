@@ -14,6 +14,9 @@ export type Holds = {
   disk_free_bytes: number;
   running: boolean;
   limits: NodeLimits;
+  /** Folders kept of failed tasks; absent or null from a node that does not say. */
+  diagnosis?: number | null;
+  diagnosis_bytes?: number | null;
   /** Since the node looked. */
   age_s: number;
 };
@@ -57,6 +60,7 @@ export function commandWords(c: NodeCommand): string {
 export function resetList(h: Holds | undefined, stopTask: boolean): string[] {
   const out = [h ? `Every downloaded input in the cache (${formatBytes(h.cache_bytes)})` : 'Every downloaded input in the cache'];
   if (h?.leftover_tasks) out.push(`${h.leftover_tasks} left-over task folder${h.leftover_tasks === 1 ? '' : 's'}`);
+  if (h?.diagnosis) out.push(`${h.diagnosis} folder${h.diagnosis === 1 ? '' : 's'} kept to diagnose failed tasks (${formatBytes(h.diagnosis_bytes ?? 0)})`);
   out.push('Results the server will never take: cancelled, deleted, taken over or too old. A result it can still take is sent first, and kept if it cannot be sent yet');
   if (stopTask) out.push('The running task is stopped, and the job it belongs to is cancelled');
   return out;

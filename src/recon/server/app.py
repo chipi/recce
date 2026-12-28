@@ -149,6 +149,9 @@ class HoldsBody(BaseModel):
     disk_free_bytes: int = Field(ge=0, le=_MAX_BYTES)
     running: bool = False
     limits: NodeLimits
+    # What failed tasks left; None from a node that does not say.
+    diagnosis: int | None = Field(default=None, ge=0, le=_MAX_BYTES)
+    diagnosis_bytes: int | None = Field(default=None, ge=0, le=_MAX_BYTES)
 
 
 class Outcome(BaseModel):

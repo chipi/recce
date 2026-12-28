@@ -105,6 +105,7 @@ nav:
       - ADR-0014 The focal-length test and points behind a camera: adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md
       - ADR-0015 A collapsed re-fit is not a measurement: adr/ADR-0015-a-collapsed-refit-is-not-a-measurement.md
       - ADR-0016 A photograph that joins on few points: adr/ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md
+      - ADR-0017 The focal test keeps points of every photograph: adr/ADR-0017-the-focal-test-keeps-points-of-every-photograph.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
