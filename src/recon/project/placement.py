@@ -48,10 +48,10 @@ def _read(folder: Path, stamps: tuple[int, int]) -> dict[tuple[str, str], bool]:
     return {name: name in placed for name in sent}
 
 
-def placed(project: Project) -> dict[tuple[str, str], bool]:
+def placed(project: Project, folder: Path | None = None) -> dict[tuple[str, str], bool]:
     """(run, photograph) -> whether the pass placed it, for those it was given. Empty when there
-    is no pass, or it brought no cameras home."""
-    folder = project.latest_reconstruction("full", status="done")
+    is no pass, or it brought no cameras home. The pass is the newest unless `folder` is one."""
+    folder = folder or project.latest_reconstruction("full", status="done")
     if folder is None:
         return {}
     try:
@@ -110,10 +110,11 @@ def _account(folder: Path, stamps: tuple[int, int]) -> tuple[dict, frozenset]:
     return said, frozenset(p for p in pairs if p)
 
 
-def account(project: Project) -> tuple[dict, frozenset]:
+def account(project: Project, folder: Path | None = None) -> tuple[dict, frozenset]:
     """(run, photograph) -> `why`, `best_inliers`, `cause` and `said` for those the latest finished
-    full pass did not place; and those it placed with relaxed thresholds."""
-    folder = project.latest_reconstruction("full", status="done")
+    full pass did not place; and those it placed with relaxed thresholds. Of the pass in `folder`
+    where one is given."""
+    folder = folder or project.latest_reconstruction("full", status="done")
     if folder is None:
         return {}, frozenset()
     try:
@@ -123,7 +124,7 @@ def account(project: Project) -> tuple[dict, frozenset]:
     return _account(folder, stamps)
 
 
-def standing(project: Project) -> dict | None:
+def standing(project: Project, folder: Path | None = None) -> dict | None:
     """The photographs as they are now against the latest finished full pass: how many it was given
     and placed, which it did not place, and how many were added or taken away since. None when the
     pass does not say what went in.
@@ -132,12 +133,12 @@ def standing(project: Project) -> dict | None:
     its answer has no `placed`, in all or per run."""
     from recon.project import library  # it imports this module
 
-    folder = project.latest_reconstruction("full", status="done")
+    folder = folder or project.latest_reconstruction("full", status="done")
     if folder is None:
         return None
     sheet = _document(folder / "datasheet.json")
     inputs = sheet.get("inputs")
-    was = placed(project)
+    was = placed(project, folder)
     matched = bool(was)
     if not matched and not (folder / "cameras.json").exists() and isinstance(inputs, dict):
         was = dict.fromkeys(_named(inputs.get("photos")), False)
@@ -161,7 +162,7 @@ def standing(project: Project) -> dict | None:
         row = runs.setdefault(run, {"run_id": run, "sent": 0, "placed": 0})
         row["sent"] += 1
         row["placed"] += got
-    said, relaxed = account(project)
+    said, relaxed = account(project, folder)
     made_at = sheet.get("made_at")
     found = {
         "made_at": made_at if isinstance(made_at, str) else None,
@@ -227,20 +228,25 @@ _PRODUCT_STEPS = ("fused", "textured", "dense", "splat")
 _PRODUCT_STATES = ("made", "failed", "carried", "skipped", "not asked")
 
 
-def passed(folder: Path | None) -> dict:
-    """What a full pass says of itself on a job: the cameras' `outcome`, `registration`, and what
-    became of each product. An older pass says nothing of its products."""
-    if folder is None:
-        return {"outcome": None}
-    sheet = _document(folder / "datasheet.json")
+def product_states(sheet: dict) -> list[dict]:
+    """What became of each product, as a datasheet says it: only known words, bounded."""
     listed = sheet.get("product_states")
-    products = [
+    return [
         {k: str(v)[:500] for k, v in p.items() if k in ("step", "state", "error", "previous")}
         for p in (listed if isinstance(listed, list) else [])[:8]
         if isinstance(p, dict)
         and p.get("step") in _PRODUCT_STEPS
         and p.get("state") in _PRODUCT_STATES
     ]
+
+
+def passed(folder: Path | None) -> dict:
+    """What a full pass says of itself on a job: the cameras' `outcome`, `registration`, and what
+    became of each product. An older pass says nothing of its products."""
+    if folder is None:
+        return {"outcome": None}
+    sheet = _document(folder / "datasheet.json")
+    products = product_states(sheet)
     found = sheet.get("registration")
     registration = {
         k: found[k]

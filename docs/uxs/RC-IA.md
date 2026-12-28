@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.15 · 2026-12-28
+> Status · v0.16 · 2026-12-28
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -191,6 +191,29 @@ warning-toned mark beside it, "1 product failed".
   cameras and matched points. An addition that fails leaves the view as it was; its job says why.
 - **Report:** under the headline, "Cameras solved, 226 of 228. Dense mesh failed: ... Splat is
   ready."; "What it does not know" names each missing product and why.
+
+## The passes of a project
+
+A project shows its newest full pass. The earlier ones stay and can be opened, to see what a change
+of options changed.
+
+- **The list:** the Live page's inspector has a **Passes** section, newest first: when each was made
+  (its link opens it), placed of total and a partial or poor result, what became of each product, the
+  workflow, the settings that differ from the defaults and the size on disk. "Newest" marks the one
+  the project shows, "Open" the one being read.
+- **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
+  says "Showing the pass of 27 Dec, 09:00. The newest is 28 Dec, 14:30." with **Back to the newest**.
+  The view, the datasheet, the findings, the size statement and the pass's numbers are that pass's;
+  the gap list and the "Next capture" advice of a live preview stay the preview's, and the report
+  leaves the preview's gaps out. What would change or publish something is not there: adding a
+  product, starting or cancelling a full pass, share, export, measuring, the workflow note and
+  protection. The project's picture is not taken from it. Jobs, Shares and the other tabs are of the
+  project and leave the pass behind.
+- **The previous pass:** "The previous pass has a dense mesh.", on the Live page and on a job's card,
+  opens that pass.
+- **Two side by side, as figures:** tick two and **Compare two passes** lists only what differs:
+  workflow and settings, the cameras' outcome, placed, the products, the size's state, the focal
+  length's and the number of dense points. The models are not compared, and no pass is deleted here.
 
 ## The phone app
 
@@ -412,6 +435,7 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 | `/nodes` | Render nodes |
 | `/workflows` | Workflows |
 | `/projects/{id}` | Live view |
+| `/projects/{id}?pass=`, `/projects/{id}/report?pass=` | [An earlier pass](#the-passes-of-a-project), read-only |
 | `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
 | `/phone/projects/{id}` | A project's results for the phone app, without the Studio's bars |
 
@@ -514,6 +538,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.16, 2026-12-28.** The passes of a project: their list on the Live page, an earlier pass opened
+  read-only under a strip, the previous pass's line as a link, and two compared by their figures.
 - **v0.15, 2026-12-28.** A pass with a failed product: its mark beside the cameras' badge, what
   Jobs, the Live page and the report say of it, and making one product again.
 - **v0.14, 2026-12-28.** The findings shown by default are a named list; the other measured ones

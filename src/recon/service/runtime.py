@@ -584,8 +584,9 @@ class ProjectRuntime:
     def preview_datasheet(self) -> dict | None:
         return self._read(lambda s: s.datasheet(), "datasheet.json") or None
 
-    def full_datasheet(self) -> dict | None:
-        rec = self.project.latest_reconstruction("full", status="done")
+    def full_datasheet(self, folder: Path | None = None) -> dict | None:
+        """The newest full pass's, or that of the pass in `folder`."""
+        rec = folder or self.project.latest_reconstruction("full", status="done")
         if rec is not None:
             self.project.layout.require("results")
         if rec is not None and (rec / "datasheet.json").is_file():

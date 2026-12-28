@@ -64,11 +64,12 @@ function changes(added: number, removed: number) {
 
 const staleNote = (added: number, removed: number) => `The full pass is out of date: ${changes(added, removed)} since. These numbers are the preview's.`;
 
-export function results(preview: PreviewCounts, pass: PassPhotographs | null, choice: Source | null, arrived: number): Results {
-  const state = passState(pass, arrived);
+/** `opened`: the pass was asked for by name, so its numbers are shown whatever changed since. */
+export function results(preview: PreviewCounts, pass: PassPhotographs | null, choice: Source | null, arrived: number, opened = false): Results {
+  const state = opened && pass ? 'current' : passState(pass, arrived);
   // A preview that placed nothing has no numbers to offer instead, even beside an older pass.
   const only = preview.placed === 0 && !!pass?.placed;
-  if (pass && pass.placed !== undefined && (only || (state === 'current' && choice !== 'preview'))) {
+  if (pass && pass.placed !== undefined && (only || opened || (state === 'current' && choice !== 'preview'))) {
     return {
       source: 'pass',
       pass: state,

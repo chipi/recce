@@ -10,7 +10,8 @@
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
   import { distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
-  import { earlierLines, failedMark } from '../placement.ts';
+  import { earlierNotes, failedMark } from '../placement.ts';
+  import { withPass } from '../passes.ts';
   import type { NodesView } from '../api.ts';
   import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
@@ -126,6 +127,8 @@
   let pictureTimer: ReturnType<typeof setTimeout> | undefined;
   let pictureAt = 0;
   function takePicture(delayMs: number, force = false) {
+    // The project's picture is the newest's: an earlier pass is not what its card shows.
+    if (store.named) return;
     clearTimeout(pictureTimer);
     pictureTimer = setTimeout(async () => {
       if (!scene || (!force && Date.now() - pictureAt < 60_000)) return;
@@ -289,7 +292,7 @@
     });
   });
   const offered = $derived(
-    hasPass ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed) : []
+    hasPass && !store.named ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed) : []
   );
   let asking = $state.raw<Addition | null>(null);
   let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
@@ -367,7 +370,7 @@
     });
   });
   $effect(() => {
-    measurer.available = shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
+    measurer.available = !store.named && shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
   });
   const s = $derived(store.s);
   // The caption and the legend explain the coverage; with it off the view shows only the model.
@@ -424,14 +427,16 @@
           <button aria-pressed={drawnPath === detail.full} disabled={loading?.drawing} onclick={() => showDetail(true)} title="Load the mesh as it was built">Full detail{detail.bytes ? ` (${Math.round(detail.bytes / 1e6)} MB)` : ''}</button>
         </div>
       {/if}
-      <div class="seg" role="group" aria-label="Measure">
-        <button
-          aria-pressed={measurer.tool.on}
-          disabled={!measurer.available && !measurer.tool.on}
-          onclick={() => measurer.send({ type: 'toggle' })}
-          title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
-        ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
-      </div>
+      {#if !store.named}
+        <div class="seg" role="group" aria-label="Measure">
+          <button
+            aria-pressed={measurer.tool.on}
+            disabled={!measurer.available && !measurer.tool.on}
+            onclick={() => measurer.send({ type: 'toggle' })}
+            title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
+          ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
+        </div>
+      {/if}
       {#if onview}
         <div class="seg" role="group" aria-label="Show on the model">
           <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
@@ -457,8 +462,8 @@
     {#if hasPass && !products.length && failedMark(store.datasheet?.product_states)}
       <p class="why">No surface was made. The cameras and their points are what this pass has.</p>
     {/if}
-    {#each hasPass ? earlierLines(store.datasheet?.product_states) : [] as line (line)}
-      <p class="why">{line}</p>
+    {#each hasPass ? earlierNotes(store.datasheet?.product_states) : [] as note (note.text)}
+      <p class="why">{#if note.pass}<a href={withPass(`/projects/${store.id}`, note.pass)}>{note.text}</a>{:else}{note.text}{/if}</p>
     {/each}
     {#each offered.filter((a) => a.failed) as a (a.step)}
       <p class="why">{a.failed}</p>

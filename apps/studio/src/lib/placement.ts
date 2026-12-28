@@ -74,13 +74,15 @@ export function readyLine(states: ProductState[] | undefined) {
   return sentence(`${made.length ? `${made.join(', ')} and ` : ''}${last} ${one ? 'is' : 'are'} ready`);
 }
 
-/** What an earlier pass has that this one did not make. */
-export function earlierLines(states: ProductState[] | undefined) {
-  return (states ?? []).flatMap((s) => {
-    if (s.state === 'carried' && s.error) return [`The ${PRODUCT[s.step]} shown is an earlier pass's: this pass did not make it.`];
-    return s.previous ? [`The previous pass has a ${PRODUCT[s.step]}.`] : [];
+/** What an earlier pass has that this one did not make; `pass` names it where it can be opened. */
+export function earlierNotes(states: ProductState[] | undefined): { text: string; pass: string | null }[] {
+  return (states ?? []).flatMap((s): { text: string; pass: string | null }[] => {
+    if (s.state === 'carried' && s.error) return [{ text: `The ${PRODUCT[s.step]} shown is an earlier pass's: this pass did not make it.`, pass: null }];
+    return s.previous ? [{ text: `The previous pass has a ${PRODUCT[s.step]}.`, pass: s.previous }] : [];
   });
 }
+
+export const earlierLines = (states: ProductState[] | undefined) => earlierNotes(states).map((n) => n.text);
 
 /** The pass in words: its cameras, what failed and why, and what is ready. */
 export function productsLine(states: ProductState[] | undefined, reg?: Placed) {

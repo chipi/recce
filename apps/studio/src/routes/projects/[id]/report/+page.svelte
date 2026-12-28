@@ -18,6 +18,7 @@
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import { productsLine } from '#lib/placement.ts';
+  import { withPass } from '#lib/passes.ts';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const info = projectInfo();
@@ -36,9 +37,10 @@
     error = '';
     try {
       const [s, g, scale] = await Promise.all([
-        api.datasheet(info.id, signal).catch((e) => (e instanceof ApiError && e.status === 404 ? null : Promise.reject(e))),
-        api.gaps(info.id, signal).catch(() => null),
-        api.scale(info.id, signal).catch(() => null)
+        api.datasheet(info.id, signal, info.pass).catch((e) => (e instanceof ApiError && e.status === 404 ? null : Promise.reject(e))),
+        // The gaps are the preview's of now: not an earlier pass's.
+        info.pass ? null : api.gaps(info.id, signal).catch(() => null),
+        api.scale(info.id, signal, info.pass).catch(() => null)
       ]);
       sheet = s;
       gaps = g;
@@ -53,7 +55,7 @@
     const ctrl = new AbortController();
     void load(ctrl.signal);
     // 404: no full pass yet, so there is nothing to say of one.
-    watchFindings(() => api.findings(info.id, ctrl.signal), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
+    watchFindings(() => api.findings(info.id, ctrl.signal, info.pass), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
       if (ctrl.signal.aborted) return;
       if (e instanceof ApiError && e.status === 404) noPass = true;
       else findingsFailed = e.message;
@@ -64,7 +66,7 @@
     };
   });
   $effect(() => {
-    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: `/projects/${info.id}` }, { label: 'Report' }];
+    frame.crumbs = [{ label: 'Projects', href: '/' }, { label: info.name || info.id, href: withPass(`/projects/${info.id}`, info.pass) }, { label: 'Report' }];
   });
 
   const list = $derived(stamps(sheet, sized));
@@ -101,7 +103,7 @@
   {#if loaded && !sheet && !error}
     <EmptyState icon={FileText} title="No report yet">
       <p>The preview writes a datasheet when a run ends; the full pass writes a fuller one. Finish a capture, or start a full pass from the live view.</p>
-      {#snippet actions()}<a class="btn primary" href={`/projects/${info.id}`}>Open the live view</a>{/snippet}
+      {#snippet actions()}<a class="btn primary" href={withPass(`/projects/${info.id}`, info.pass)}>Open the live view</a>{/snippet}
     </EmptyState>
   {:else if sheet}
     <div class="cols">
@@ -112,7 +114,7 @@
         {#if sheet.outcome?.state === 'partial'}<p class={['why', sheet.outcome.poor ? 'err' : 'warn']}>{sheet.outcome.reasons.join('; ')}</p>{/if}
         {#if made}<p class="why warn">{made}</p>{/if}
         {#if statement}<p class="lead">{statement}</p>{/if}
-        <PlacementLine project={info.id} registration={reg} outcome={sheet.outcome} />
+        <PlacementLine project={info.id} registration={reg} outcome={sheet.outcome} link={!info.pass} />
 
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">

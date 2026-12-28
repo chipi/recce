@@ -298,6 +298,19 @@ def made_with(project: Project, params: dict) -> dict:
     return {"recipes": recipes, "settings": settings, "versions": _versions()}
 
 
+def changed_settings(folder: Path, defaults: dict) -> dict | None:
+    """The settings the pass was made with that differ from the defaults; None when the pass
+    keeps none."""
+    said = document(folder / MADE_WITH).get("settings")
+    if not isinstance(said, dict):
+        return None
+    return {
+        key: value[:100] if isinstance(value, str) else value
+        for key, value in said.items()
+        if key in _SETTINGS and isinstance(value, (str, int, float)) and value != defaults.get(key)
+    }
+
+
 def why_stale(project: Project, sheet: dict, folder: Path, params: dict) -> str | None:
     """Why the pass in `folder` would not be made the same way again; None when it would."""
     listed = sheet.get("inputs")
@@ -380,9 +393,10 @@ def record_job(project: Project, job_id: str | None, asked: dict) -> None:
     asked["made_with"]["job"] = {k: v for k, v in said.items() if v}
 
 
-def job_of_pass(project: Project) -> dict | None:
-    """The `job` of the latest full pass; None for one stored before it was kept."""
-    folder, _ = latest_sheet(project)
+def job_of_pass(project: Project, folder: Path | None = None) -> dict | None:
+    """The `job` of the latest full pass, or of the one in `folder`; None for one stored before
+    it was kept."""
+    folder = folder or latest_sheet(project)[0]
     return document(folder / MADE_WITH).get("job") if folder else None
 
 

@@ -2,6 +2,7 @@
   // The live project (RC-05 section 5): outliner, scene, inspector, timeline and status bar
   // around one ProjectStore. This page owns only the layout, the selection and the sheets.
   import { failedMark } from '#lib/placement.ts';
+  import { withPass } from '#lib/passes.ts';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, type Camera, type Gap } from '#lib/api.ts';
@@ -29,6 +30,7 @@
   import MeasurePanel from '#lib/live/MeasurePanel.svelte';
   import StatusBar from '#lib/live/StatusBar.svelte';
   import Timeline from '#lib/Timeline.svelte';
+  import PassesPanel from '#lib/live/PassesPanel.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import Icon from '#lib/Icon.svelte';
   import Stack from 'phosphor-svelte/lib/StackIcon';
@@ -36,7 +38,9 @@
   import X from 'phosphor-svelte/lib/XIcon';
 
   const info = projectInfo();
-  const store = new ProjectStore(info.id);
+  const store = new ProjectStore(info.id, info.pass);
+  // An earlier pass is read and nothing else: what changes or publishes follows the newest.
+  const earlier = info.pass !== null;
   const thumbs = thumbCache(info.id);
   const measurer = new Measurer(store);
 
@@ -80,7 +84,7 @@
 
   onMount(() => {
     store.start();
-    void measurer.load();
+    if (!earlier) void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
     const set = () => ((narrow = mq.matches), (phone = mp.matches));
@@ -123,7 +127,7 @@
         tone: store.metric ? undefined : 'warn',
         title: store.scale?.statement ?? store.datasheet?.scale?.statement ?? s.scaleState
       },
-      { label: 'Showing', value: store.fullMeshPath || failedMark(store.datasheet?.product_states) ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
+      { label: 'Showing', value: earlier ? 'Earlier pass' : store.fullMeshPath || failedMark(store.datasheet?.product_states) ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
       { label: 'Frame', value: s.frameName || 'unknown', title: 'The frame the model is in' },
       store.results.source === 'pass'
         ? { label: 'Placed', value: `${store.results.placed} / ${store.results.received}`, title: `Photographs placed, of those received. ${store.sourceLabel}` }
@@ -164,9 +168,9 @@
         : []),
       { id: 'jobs', label: 'Open the jobs of this project', run: () => goto(`/projects/${info.id}/jobs`) },
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
-      { id: 'report', label: 'Open the quality report', run: () => goto(`/projects/${info.id}/report`) },
+      { id: 'report', label: 'Open the quality report', run: () => goto(withPass(`/projects/${info.id}/report`, info.pass)) },
       { id: 'import', label: 'Add photographs', run: () => goto(`/projects/${info.id}/import`) }
-    ];
+    ].filter((c) => !earlier || !['measure', 'full', 'cancel', 'share'].includes(c.id));
   });
 
   function pickPhoto(key: string | null) {
@@ -217,7 +221,7 @@
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} />
-    <MeasurePanel {measurer} onframe={frameMeasurement} />
+    {#if !earlier}<MeasurePanel {measurer} onframe={frameMeasurement} />{/if}
   </aside>
 
   <div class="view">
@@ -246,12 +250,17 @@
     {/if}
     <AdvicePanel {store} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
-    <WorkflowNote {info} />
-    <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />
-    <SharePanel bind:this={sharePanel} {store} />
-    <ExportPanel {store} />
+    {#if !earlier}
+      <WorkflowNote {info} />
+      <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />
+    {/if}
+    <PassesPanel {info} {store} />
+    {#if !earlier}
+      <SharePanel bind:this={sharePanel} {store} />
+      <ExportPanel {store} />
+    {/if}
     <DatasheetPanel {store} />
-    <ProtectPanel {info} />
+    {#if !earlier}<ProtectPanel {info} />{/if}
   </aside>
 
   <div class="timeline">
