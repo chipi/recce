@@ -4,7 +4,8 @@
   import { api } from './api.ts';
   import { SCORES_HELP, scoresRefused } from './servers.ts';
 
-  let { server }: { server: string } = $props();
+  /** `scope`: said first where the setting stands among one node's facts. */
+  let { server, scope }: { server: string; scope?: string } = $props();
   let on = $state<boolean | undefined>(undefined);
   let note = $state('');
   let failed = $state('');
@@ -37,6 +38,7 @@
 
 {#if on !== undefined}
   <div class="scores">
+    {#if scope}<p class="note">{scope}</p>{/if}
     <span>Give tasks to the fastest node</span>
     <button class="btn" role="switch" aria-checked={on} aria-label="Give tasks to the fastest node" disabled={busy} onclick={flip}>{on ? 'ON' : 'OFF'}</button>
     <p class="note">{on ? SCORES_HELP.on : SCORES_HELP.off}</p>

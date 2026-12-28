@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.11 · 2026-12-26
+> Status · v0.12 · 2026-12-28
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -33,8 +33,8 @@ model" card.
 | §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
-| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones |
-| §surfaces/nodes | Render nodes | `/nodes` | Built: [grouped by server](#servers) |
+| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
+| §surfaces/nodes | Render nodes | `/nodes` | Built: [the pipeline, what needs attention, a table of nodes and one node's detail](#render-nodes), [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
 | §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
@@ -224,9 +224,26 @@ owner or member, and a surface offers only what the role may do.
 | Surface | What it shows |
 |---|---|
 | Settings, "Recce servers" | Each server: label, role, default marker, answering or the error, address, "encrypted" with the pin or "not encrypted by Recce". Make default, Forget; for a member, "Leave…" (the label typed) and the switch "Let the owner open my results", off unless switched on. "Link a server" opens one dialog with a segmented bar: Invitation, Pairing code, Token; it says that whoever runs the server or a node can read what is processed there |
-| Render nodes | One group per server, the default first. An owner's group has the pipeline, the node cards with Pause and Unpair (and, per node, its measured speed per stage in words, "camera positions: about 3.6 s a photograph at 1920 px, from 7 runs", a rating against the other nodes, and "marked down until 21:40: stopped answering" while that applies), the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts |
+| [Render nodes](#render-nodes) | One group per server, the default first. An owner's group has the pipeline, what needs attention, the nodes and one node's detail with Pause, Unpair and the clean-up commands, the queue, "Add a node", "Invite a Studio" (name, address, then the line with Copy and its expiry; open invitations with Revoke) and "Members" (joined, last used, the switch's state, "Remove…" with the name typed, then what was deleted). A member's group shows the nodes and their own queue, with no action and no task counts |
 | Workflows | "Renders on" above the flow: the default or a server, a segmented bar up to three servers and a menu beyond. A step's nodes are that server's |
 | Jobs | Each job names its server's label, and each stage that has a node says why it was chosen ("Node chosen: held 18 s for x3"). No surface has a field for a server's address |
+
+## Render nodes
+
+`/nodes` (§surfaces/nodes) shows each server's group from the top:
+
+| Part | What it shows |
+|---|---|
+| Pools | Only while "Rented render nodes" is on, and only on a server the Studio owns: one pool, "Yours", the paired nodes, "no cost", and a line that cloud accounts and GPU rental services are not built ([RFC-0027](../rfc/RFC-0027-rented-render-nodes.md)) |
+| Pipeline | Capture (the phone), Preview (this Studio), then one cell per stage in order: its plain name and id, a bar of busy, free and out, and one line ("2 free · 1 busy · 1 out"). "Out" is offline, paused or older than the server. A stage no node can run now is outlined as a gap and says why; with no free node it says "none free", and "work waits" in the warning colour only when tasks do wait for it; the queued tasks of a stage are counted under it (a member's own). The cell's title says what the stage makes, which product needs it and which nodes can take it |
+| Needs attention | Under the page's heading, at the left and no wider than its words need, one list for every server: a line per node that needs something (its server named where there are several), with every reason on one line: offline, paused, marked down after its own failures, older than the server or than the Studio's build, under 10 GB of disk free, results waiting that could not be sent, left-over task folders, and the server's own warnings. A line opens the node's detail in its server's group. With nothing to say, the heading alone: "Needs attention · nothing" |
+| Nodes | A table: node, state, doing (stage and job), a square per pipeline stage it offers with the running one marked, memory allowed, disk free, build (marked "behind"), last seen. A column header sorts and, again, reverses. Filters: a search over name and job, state, offered stage, needs attention; "3 of 3 nodes". A row takes the focus and Enter, Space or a click opens the node |
+| A node's detail | A column of its own at the right from 1,100 px, from the top of the server's group (under its buttons) beside the pipeline and the table; below them under that width. **Machine**: hardware, memory, what it can run, last seen, build, cache, results waiting, disk, left-overs. **Work**: task, offered stages, task counts, measured speed, warnings, and the server's "Give tasks to the fastest node". **Care**, the owner's only: Clean up (Clear cache, Limits, Reset), Pause or Resume, Unpair. Esc or the close button closes it |
+
+The queue and "Add a node" follow.
+
+"Rented render nodes" is a switch in Settings, off by default, kept by the Studio. Switching it on
+rents and charges nothing.
 
 ## Settings: storage
 
@@ -406,6 +423,7 @@ hint goes in the control's title, not in a sentence beside it.
 | Reduced motion | Browser `localStorage` | `recce.studio.motion` |
 | The Live view's coverage and camera layers, per project | Browser `localStorage` | `recce.studio.view.{id}` |
 | What of the first setup is done or skipped | The Studio's home, `first_run.json` | |
+| Rented render nodes, on or off | The Studio's home, `studio_settings.json` | `rented_nodes` |
 | The phone's Studio token | The phone's Keychain | |
 | The phone's open project, the projects opened on it (per Studio and catalog) and the last list read | The phone's `UserDefaults` | `openProject`, `recentProjects`, `cachedProjects` |
 | The projects' pictures on the phone | The phone's Caches, `Recce/thumbnails` | |
@@ -448,6 +466,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.12, 2026-12-28.** Render nodes: the pipeline as counts, what needs attention, a table with
+  sorting and filters and one node's detail; the "Rented render nodes" setting.
 - **v0.11, 2026-12-26.** Protected projects; **Add** beside a found catalog folder; a share link that
   opens only on the network; sign-in links on where the Studio opens the browser.
 - **v0.10, 2026-12-25.** The words that guide a capture.

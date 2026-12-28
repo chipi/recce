@@ -103,6 +103,7 @@ from recon.service import (
     setup_api,
     storage_api,
     stray,
+    studio_settings,
     taking,
     thumbnails,
     videos,
@@ -4769,6 +4770,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner)
     phone_copies.add_routes(protected, project_of, runtime, catalogs.home / "phone-staging")
+    studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
         protected,
         catalogs,

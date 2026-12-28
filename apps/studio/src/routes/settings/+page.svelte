@@ -1,7 +1,7 @@
 <script lang="ts">
   import { LICENCES } from '#lib/licences.ts';
   // Settings: how the Studio looks and moves, which engine and Recce server it talks to, and what
-  // ships inside it, all kept in this browser; above them the catalogs, which the Studio keeps.
+  // ships inside it, kept in this browser; the catalogs and rented render nodes the Studio keeps.
   import { onMount } from 'svelte';
   import { api } from '#lib/api.ts';
   import { auth, setToken } from '#lib/auth.svelte.ts';
@@ -10,6 +10,7 @@
   import Panel from '#lib/ui/Panel.svelte';
   import CatalogSettings from '#lib/CatalogSettings.svelte';
   import ServerSettings from '#lib/ServerSettings.svelte';
+  import RentedNodes from '#lib/RentedNodes.svelte';
   import { catalogs } from '#lib/catalogs.svelte.ts';
   import { runSetupAgain, setup } from '#lib/setup.svelte.ts';
   import Icon from '#lib/Icon.svelte';
@@ -37,8 +38,8 @@
 <Page
   title="Settings"
   lede={catalogs.view
-    ? 'Catalogs and the server link belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
-    : 'Kept in this browser only; another browser or computer starts from the defaults.'}
+    ? 'Catalogs, the server link and rented render nodes belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'
+    : 'Rented render nodes belong to the Studio. The rest is kept in this browser only; another browser or computer starts from the defaults.'}
 >
   {#snippet actions()}
     {#if setup.view}<button class="btn" onclick={runSetupAgain}><Icon of={ListChecks} />Run the setup again</button>{/if}
@@ -85,6 +86,8 @@
       </form>
       {#if auth.token && !window.recceDesktop}<button class="btn small forget" onclick={() => setToken('')}>Sign out</button>{/if}
     </Panel>
+
+    <RentedNodes />
 
     <Panel title="Bundled with the Studio">
       <ul class="lic">

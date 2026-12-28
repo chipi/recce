@@ -1,8 +1,8 @@
 <script lang="ts">
-  // What one render node holds, and the owner's commands to it. A command waits on the server
+  // The owner's commands to one render node; what it holds is listed by NodeDetail. A command waits on the server
   // until the node next asks for work.
   import { careApi } from './careApi.ts';
-  import { NO_COMMANDS, changedLimits, commandWords, formOf, holdsRows, limitsProblem, resetList, type Holds, type LimitsForm, type NodeCommand } from './care.ts';
+  import { NO_COMMANDS, changedLimits, commandWords, formOf, limitsProblem, resetList, type Holds, type LimitsForm, type NodeCommand } from './care.ts';
   import Dialog from './ui/Dialog.svelte';
   import Menu from './library/Menu.svelte';
 
@@ -50,11 +50,6 @@
   }
 </script>
 
-{#if node.holds}
-  <dl class="kv">
-    {#each holdsRows(node.holds) as [name, value] (name)}<dt>{name}</dt><dd>{value}</dd>{/each}
-  </dl>
-{/if}
 {#if node.keep_note}<p class="note warn">This node keeps results longer than the server takes them: {node.keep_note}.</p>{/if}
 {#each (node.commands ?? []).slice(0, 2) as c (c.id)}
   <p class={['note', c.state === 'refused' && 'warn']} role="status">{commandWords(c)}</p>

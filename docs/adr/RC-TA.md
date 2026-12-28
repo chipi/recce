@@ -122,6 +122,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
 | `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
+| `GET`, `PUT /studio-settings` | `{"rented_nodes": bool}` | What is set for the Studio as a whole, kept in `studio_settings.json` in its home; a file that is missing or cannot be read leaves each off. `PUT` takes the Studio's own token only; `422` for anything but the boolean |
 | `POST /catalogs` | `{"name", "path"?, "existing"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters. With `existing: true` only a folder that holds projects is taken in, and nothing is made: `409` for one that is gone or holds none. The Studio's **Add** beside a folder found during the [repair of a damaged list](#what-a-studio-cannot-read) sends it, with the folder's name as the catalog's |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
@@ -1325,7 +1326,7 @@ this.
 for each [agent login](#agent-logins), named by its token's SHA-256, and one for its use),
 `servers.json` (with
 `server.json`, its copy of the default link), `workflows/`,
-`develop-presets/`, `notices.jsonl`, `marker-sheets`, `catalogs.json`, `decode/` (the
+`develop-presets/`, `notices.jsonl`, `studio_settings.json`, `marker-sheets`, `catalogs.json`, `decode/` (the
 [decoder's](#decoding) scratch) and `phone-staging/` (the [light copies](#a-phones-results-page)
 while they are made). A catalog's folder holds
 its projects, `.trash`, `.exports` and `.uploads`; a multipart body spools to `.uploads/tmp` on
@@ -2495,3 +2496,5 @@ ADR (no RFC) once the first build confirms it:
   result (`refits_failed` 2) as not completed, not as photographs that do not hold the focal
   length (ADR-0015, `datasheet/full` 21). A stored pass's `made_with.json` carries `job`: the
   Studio's and the server's job ids and the server's id (not its label: an unnamed link's label is its address).
+- **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
+  settings, today "Rented render nodes", off by default.

@@ -20,6 +20,7 @@ _ASIDE = (
 )
 _JSON = (
     ("first_run.json", "The record of the first start cannot be read"),
+    ("studio_settings.json", "The Studio's settings cannot be read: each is off"),
     ("workflows/*.json", "A workflow cannot be read and is not listed"),
     ("develop-presets/*.json", "A develop preset cannot be read and is not listed"),
     (
