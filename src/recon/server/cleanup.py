@@ -57,7 +57,9 @@ class Cleanup:
         ):
             declared = json.loads(row["inventory"] or "{}").get("items", [])
             found.update(item["sha256"] for item in declared if item.get("sha256"))
-            found.update(json.loads(row["spec"]).get("looks", {}).values())
+            spec = json.loads(row["spec"])
+            found.update(spec.get("looks", {}).values())
+            found.update([spec["solve"]] if "solve" in spec else [])
             outputs = json.loads(row["outputs"] or "{}")
             base = outputs.pop("_datasheet", None) or {}
             found.update(base.get("inputs", {}).values())

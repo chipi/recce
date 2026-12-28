@@ -52,6 +52,8 @@ PORT_FOCAL = {"flat": 1.33, "dome": 1.0, "unknown": 1.15}
 LENS_ALIASES = {"wide": "fisheye"}
 # How `chosen_by` marks a camera that `auto` placed as the other type of lens.
 SECOND_TRY = "second try"
+# How `chosen_by` marks a camera tried as a normal lens first because the preview placed it so.
+LIVE_PREVIEW = "live preview"
 
 
 @dataclass
@@ -1356,6 +1358,11 @@ def _guessed(groups: list[dict]) -> str | None:
     return next((_named(g["meta"]) for g in groups if g.get("chosen_by") == "camera maker"), None)
 
 
+def _tried_first(groups: list[dict]) -> str | None:
+    """The first camera tried as a normal lens because the preview placed it so."""
+    return next((_named(g["meta"]) for g in groups if g.get("chosen_by") == LIVE_PREVIEW), None)
+
+
 def _model_for(
     group: dict, split: bool, camera_model: str | None, port: str | None, lens: str
 ) -> tuple[str, str | None]:
@@ -1373,6 +1380,20 @@ def _model_for(
     if port in ("flat", "unknown"):  # refraction bends more than one radial term
         return "OPENCV", said
     return camera_meta.colmap_model(meta, count, split=split, fisheye=False), said
+
+
+def _preview_says_normal(groups: list[dict], preview: dict | None) -> bool:
+    """Whether the preview placed, as a normal lens, most of the photographs of the cameras that
+    only their maker's name makes fisheyes (ADR-0021). The preview's count does not say which
+    photographs it placed, so every other camera's are taken to be among them. Most is the share
+    under which a pass is poor, and more than a handful."""
+    if not preview or "FISHEYE" in preview["model"]:
+        return False
+    guessed = sum(
+        len(g["names"]) for g in groups if camera_meta.fisheye_rule(g["meta"]) == "camera maker"
+    )
+    sure = preview["placed"] - (sum(len(g["names"]) for g in groups) - guessed)
+    return sure > pass_outcome.HANDFUL and sure >= pass_outcome.POOR_BELOW * guessed
 
 
 def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
@@ -1427,15 +1448,20 @@ def _extract_groups(
     camera_model: str | None,
     port: str | None,
     lens: str,
+    preview: dict | None = None,
 ) -> tuple[dict, dict[int, float]]:
     """Each camera's photographs extracted with the model and start its lens calls for; what is
     known of each photograph's lens, and the file's focal lengths by camera id."""
     lenses, priors_by_name = {}, {}
+    previewed = lens == "auto" and not camera_model and _preview_says_normal(groups, preview)
     for group in groups:
         model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
+        fisheye = False if lens == "normal" and not camera_model else None
+        if previewed and group["chosen_by"] == "camera maker":
+            model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
+            group["chosen_by"], fisheye = LIVE_PREVIEW, False
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = model
-        fisheye = False if lens == "normal" and not camera_model else None
         reader.camera_params = _camera_params(model, group["meta"], group["size"], port, fisheye)
         pycolmap.extract_features(
             db_path, folder, image_names=group["names"], camera_mode=pycolmap.CameraMode.SINGLE,
@@ -1451,10 +1477,12 @@ def _extract_groups(
 
 def _second_type(groups: list[dict]) -> tuple[str, list[dict]] | None:
     """The lens type `auto` may try next, and the cameras it changes: those taken for fisheyes by
-    their maker's name become normal; else those whose files state no focal length, and no rule
-    decided, become fisheyes."""
+    their maker's name become normal, or fisheyes where the preview had them tried as normal
+    first; else those whose files state no focal length, and no rule decided, become fisheyes."""
     if guessed := [g for g in groups if g.get("chosen_by") == "camera maker"]:
         return "normal", guessed
+    if previewed := [g for g in groups if g.get("chosen_by") == LIVE_PREVIEW]:
+        return "fisheye", previewed
     silent = [
         g for g in groups
         if not (g.get("chosen_by") or g["meta"].get("f35") or g["meta"].get("focal_mm"))
@@ -1607,6 +1635,7 @@ def _place(
     """The cameras placed, the lenses and priors they were placed under, and the stats' `lens`
     block when it took the second type. Raises `_failed_solve` when no type places them."""
     guessed = _guessed(groups)
+    previewed = _tried_first(groups)
     second_type = _second_type(groups) if lens == "auto" else None
 
     def diagnose(database: Path, placed: _Placed) -> dict:
@@ -1641,6 +1670,7 @@ def _place(
         # The attempt that got further in verifying says what went wrong.
         said = max((found, both), key=lambda f: f["verified"])
         said = said | {"tried": tried, "candidates": [found, both]}
+        said |= {"previewed": previewed} if previewed else {}
         best = max((placed, again), key=lambda p: len(p.main))
         raise _failed_solve(out, db_path, said, best.rec)
     second.replace(db_path)
@@ -1664,6 +1694,7 @@ def build_from_images(
     port: str | None = None,
     lens: str = "auto",
     positions: dict[str, dict] | None = None,
+    preview: dict | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -1679,7 +1710,9 @@ def build_from_images(
     `off`) what the server decided of guided matching, else this node's memory does. Under
     `auto`, where placing fails, cameras taken for fisheyes by their maker's name are placed
     again as normal lenses, else cameras whose files state no focal length are placed again as
-    fisheyes, on the same matches (`lens` in the result). Refuses a set with no
+    fisheyes, on the same matches (`lens` in the result). `preview` is what the live preview found
+    (`placed`, `photos`, `model`): where it placed a camera that only its maker's name makes a
+    fisheye, that camera is tried as a normal lens first (ADR-0021). Refuses a set with no
     baseline (ValueError) and says in `focal` whether the photographs hold the focal length.
     With no model, or a handful of the photographs in it (recon.pass_outcome), raises ValueError
     saying whether they did not match or the cameras could not be placed (recon.sfm_diagnosis)."""
@@ -1705,8 +1738,9 @@ def build_from_images(
     extraction = _extraction(features, threads, max_image_size, sift)
     device = _extract_on(extraction, hw, sift)
     lenses, priors = _extract_groups(
-        db_path, folder, groups, extraction, device, camera_model, port, lens
+        db_path, folder, groups, extraction, device, camera_model, port, lens, preview
     )
+    reordered = _tried_first(groups)
     names = [f"{i:06d}.jpg" for i in range(len(images))]
     matched = _match(
         db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
@@ -1775,6 +1809,11 @@ def build_from_images(
         **cost,
         **({"port": port} if port else {}),
         **second,
+        **(
+            {"preview": preview | ({"order_changed": reordered} if reordered else {})}
+            if preview
+            else {}
+        ),
         **_video(rec, groups, db_path, main),
         **({"look_images": looked} if looked else {}),
         **scale,

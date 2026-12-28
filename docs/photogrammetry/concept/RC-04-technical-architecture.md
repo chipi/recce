@@ -385,6 +385,10 @@ full size, the preview's pairs as the first candidates, a global bundle adjustme
 frame from the references (RC-03 §2.4), then dense, mesh, texture and splat. The full
 reconstruction records the preview as its `parent` (RC-03 §4.1).
 
+For photographs without device poses this is not built: the full pass takes from the preview what
+it found, to choose which lens type it tries first, and not its poses or pairs
+([ADR-0021](../../adr/ADR-0021-the-preview-is-evidence-for-the-full-pass.md)).
+
 ### 4.4 What the first build measures
 
 RC-01's bet 1 is two times: a photograph landing to its place in the preview, and a run's last

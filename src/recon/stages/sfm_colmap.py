@@ -52,6 +52,9 @@ MAX_CAMERA_POINTS = 20_000
 # A capture is not wider than this; a number past it is no position.
 MAX_OFFSET_M = 1e6
 
+# A pass that places under this share of what the live preview placed is warned of.
+FAR_FEWER = 0.5
+
 # OpenMVS's sizes for a capture with depth, whose working size is the preview's.
 _DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}}
 
@@ -226,9 +229,34 @@ def _judge(result: dict, given: int) -> None:
         result.setdefault("warning", pass_outcome.said(found))
 
 
+def _evidence(document: dict) -> dict | None:
+    """What the live preview found, as the document says it (ADR-0021): it comes from outside, so
+    one that is not whole is none."""
+    said = document.get("evidence")
+    if not isinstance(said, dict):
+        return None
+    counts = all(type(said.get(k)) is int and said[k] >= 0 for k in ("placed", "photos"))
+    return said if counts and isinstance(said.get("model"), str) else None
+
+
+def _compare_preview(result: dict, preview: dict | None, registered: int) -> None:
+    """A warning when the pass placed far fewer photographs than the preview had."""
+    if not preview or preview["placed"] <= pass_outcome.HANDFUL:
+        return
+    if registered >= FAR_FEWER * preview["placed"]:
+        return
+    said = (
+        f"The live preview placed {preview['placed']} photographs, and this pass only {registered}."
+    )
+    before = result.get("warning")
+    result["warning"] = f"{before.rstrip('.')}. {said}" if before else said
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     features = int(params.get("features", 8000))
-    working = dict(_load(inputs, "preview")).get("working") or {}
+    document = dict(_load(inputs, "preview"))
+    working = document.get("working") or {}
+    preview = _evidence(document)
     found = shots(inputs, params.get("poses", "prior"))
     names = [n for n in sorted(inputs) if n.startswith("image/")]
     images = [inputs[n] for n in names]
@@ -293,6 +321,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             allowed_gb=_allowed_gb() or None,
             guided=guided,
             positions=_positions(inputs, names),
+            preview=preview,
             **underwater,
             **fitting,
         )
@@ -300,6 +329,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     else:
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
     _judge(result, len(images))
+    _compare_preview(result, preview, result.get("registered", result.get("images")))
     result["sift"] = sift
     result.setdefault("guarded", 0)
     if sift == "thorough" and compute.current().gpu:

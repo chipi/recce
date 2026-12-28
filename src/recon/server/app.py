@@ -323,7 +323,8 @@ _PER_PHOTO = {
     "look_images": "look",
 }
 # `positions`: metres between the places the photographs were taken, never a place on a map.
-_DOCUMENTS = ("intrinsics", "poses", "preview", "positions")
+# `solve`: what sfm/colmap reads in place of `preview` (ADR-0021).
+_DOCUMENTS = ("intrinsics", "poses", "preview", "positions", "solve")
 # The role of each input, by the start of its name (RFC-0022 section 1).
 _ROLES = {"depth": "depth", "confidence": "confidence", "image": "working", "look": "look"}
 

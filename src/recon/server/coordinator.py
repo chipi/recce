@@ -1129,6 +1129,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         looks = {k: v for k, v in mesh_inputs.items() if k.startswith("look/")}
         mesh_inputs = {k: v for k, v in mesh_inputs.items() if k not in looks}
         spec = spec | ({"looks": looks} if looks else {})
+        # What sfm/colmap reads in place of the preview's snapshot, kept on the job like the looks.
+        if solve := mesh_inputs.pop("solve", None):
+            spec = spec | {"solve": solve}
         with self._lock, self._db:
             self._require_member(member_id)
             self.check_open_jobs(member_id)
@@ -1143,7 +1146,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if first == "sfm/colmap":
                 sfm_inputs = self._sfm_inputs(spec, mesh_inputs)
                 # The datasheet's base: no surface, the preview's snapshot if there is one.
-                base = {"inputs": {k: v for k, v in sfm_inputs.items() if k == "preview"},
+                base = {"inputs": {k: v for k, v in mesh_inputs.items() if k == "preview"},
                         "params": {"job_id": job_id, "counts": spec.get("counts", {}),
                                    "fusion": None}}  # fmt: skip
                 self._db.execute(
@@ -1177,7 +1180,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             for k, v in source.items()
             if k.startswith("image/") or k in ("poses", "intrinsics", "preview", "positions")
         }
-        return named | spec.get("looks", {})
+        solve = {"preview": spec["solve"]} if "solve" in spec else {}
+        return named | spec.get("looks", {}) | solve
 
     def _add_task(self, job_id: str, seq: int, stage: str, inputs: dict, params: dict) -> None:
         """Queue a task, or take its outputs from an earlier task of the same member with the same

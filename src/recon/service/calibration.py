@@ -11,12 +11,7 @@ import math
 
 from PIL import ExifTags, Image
 
-from recon import decode, limits
-
-# The diagonal of a 36 x 24 mm frame: the 35 mm equivalent focal length is defined over it.
-FULL_FRAME_DIAGONAL_MM = 43.27
-# EXIF FocalPlaneResolutionUnit: 2 inch, 3 centimetre, 4 millimetre, 5 micrometre.
-_UNIT_MM = {2: 25.4, 3: 10.0, 4: 1.0, 5: 0.001}
+from recon import decode, lens, limits
 
 
 def _number(value: object) -> float | None:
@@ -44,28 +39,28 @@ def intrinsics_from_exif(
         return None
     tags = {**exif, **exif.get_ifd(ExifTags.IFD.Exif)}
     base = ExifTags.Base
-    focal_px = None
-    source = None
-
-    focal_mm = _number(tags.get(base.FocalLength))
-    plane = _number(tags.get(base.FocalPlaneXResolution))
-    unit_mm = _UNIT_MM.get(int(_number(tags.get(base.FocalPlaneResolutionUnit)) or 2))
-    if focal_mm and plane and unit_mm:
-        # The focal plane resolution counts the sensor's own pixels; scale to this image's.
-        sensor_px = _number(tags.get(base.ExifImageWidth)) or float(max(width, height))
-        focal_px = focal_mm * plane / unit_mm * max(width, height) / max(sensor_px, 1.0)
-        source = "exif_focal_plane"
-    else:
-        f35 = _number(tags.get(base.FocalLengthIn35mmFilm))
-        if f35:
-            focal_px = f35 * math.hypot(width, height) / FULL_FRAME_DIAGONAL_MM
-            source = "exif_35mm"
-    if focal_px is None:
+    size = (width, height)
+    # The focal plane resolution counts the sensor's own pixels; scale to this image's.
+    plane = lens.plane_focal(
+        _number(tags.get(base.FocalLength)),
+        _number(tags.get(base.FocalPlaneXResolution)),
+        int(_number(tags.get(base.FocalPlaneResolutionUnit)) or 2),
+        size,
+        _number(tags.get(base.ExifImageWidth)),
+    )
+    found = lens.stated_focal(
+        size,
+        make=str(tags.get(base.Make) or "").strip("\x00 "),
+        f35=_number(tags.get(base.FocalLengthIn35mmFilm)),
+        plane=plane,
+    )
+    if found is None:
         return None
+    focal_px, source = found
     return {
         "fx": focal_px,
         "fy": focal_px,
         "cx": width / 2.0,
         "cy": height / 2.0,
-        "source": source,
+        "source": "exif_focal_plane" if source == "focal plane" else "exif_35mm",
     }

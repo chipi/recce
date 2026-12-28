@@ -140,7 +140,8 @@ def _focal(sfm: dict, underwater: bool) -> dict:
 
 def _guessed_lens(sfm: dict) -> list[str]:
     """What became of a lens type the files did not state: a fisheye taken from the maker's name
-    that held, or cameras that were placed only as the other type."""
+    that held, cameras the live preview had tried as normal lenses first, or cameras that were
+    placed only as the other type."""
     cameras = sfm.get("cameras")
     cameras = cameras if isinstance(cameras, list) else []
     unguided = (
@@ -148,16 +149,30 @@ def _guessed_lens(sfm: dict) -> list[str]:
         if (sfm.get("matching") or {}).get("guided")
         else ""
     )
+    preview = sfm.get("preview") or {}
+    saw = f"the live preview placed {preview.get('placed')} of {preview.get('photos')} photographs"
+    previewed = (sfm.get("lens") or {}).get("first_chosen_by") == "live preview"
     found = []
     for camera in cameras:
         name = camera.get("camera")
-        if camera.get("chosen_by") == "camera maker":
+        if camera.get("chosen_by") == "live preview":
+            found.append(
+                f"The camera is a {name}, a fisheye by its maker's name, but was tried as a normal"
+                f" lens first, because {saw} as one."
+            )
+        elif camera.get("chosen_by") == "camera maker":
             found.append(
                 f"The lens is treated as a fisheye because the camera is a {name}: if its"
                 " pictures are straightened this is wrong; set Lens to Normal."
             )
         elif camera.get("chosen_by") != "second try":
             continue
+        elif previewed:
+            found.append(
+                f"The camera is a {name}: {saw} as a normal lens, so that was tried first, but the"
+                " pass could not place them that way and placed them as a"
+                f" fisheye{unguided}."
+            )
         elif "FISHEYE" in str(camera.get("model")):
             found.append(
                 f"The files of {f'the {name}' if name else 'a camera they do not name'} state no"

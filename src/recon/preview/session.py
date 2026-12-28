@@ -29,7 +29,7 @@ import pycolmap
 from pi_heif import register_heif_opener
 from PIL import Image
 
-from recon import decode, limits
+from recon import decode, lens, limits
 from recon import gaps as gap_rules
 from recon import model as model_view
 from recon import quality as quality_state
@@ -70,6 +70,18 @@ COVERAGE_SAMPLE_M = 0.05
 # 2 a second): it fell 51 s behind. With more than this many waiting behind it, a photograph the
 # device placed is left unchecked, so confirmation stays seconds behind the walk.
 MATCH_BACKLOG_MAX = 3
+
+
+def _solved_lens(comps: dict) -> dict:
+    """The lens model and the median solved focal length, as a share of the long side so that it
+    holds at any working size, of the largest component; {} without one."""
+    largest = max(comps.values(), key=lambda r: r.num_reg_images(), default=None)
+    ids = [] if largest is None else largest.reg_image_ids()
+    cameras = [largest.camera(largest.image(i).camera_id) for i in ids]
+    if not cameras:
+        return {}
+    share = np.median([c.mean_focal_length() / max(c.width, c.height) for c in cameras])
+    return {"model": cameras[0].model.name, "focal_share": round(float(share), 3)}
 
 
 class PreviewError(RuntimeError):
@@ -412,6 +424,7 @@ class PreviewSession:
                 place_by_prior=self._aligned,
             )
             visible = self._visible()
+            solved = _solved_lens(visible)
             snap["points"] = model_view.points_payload(
                 visible, self._kept_points(model_view.point_ids(visible))
             )
@@ -426,6 +439,8 @@ class PreviewSession:
             ]
         snap["surface"] = surface
         snap["floor_z"] = floor_z
+        if solved:
+            snap["lens"] = solved
         snap["latency"] = quality_state.latency_summary(latencies)
         for cam in snap["cameras"]:
             cam["depth_m"] = depth_m.get(f"{cam['run_id']}/{cam['photo_id']}")
@@ -569,7 +584,7 @@ class PreviewSession:
         # One focal length: a pinhole with fx != fy is within a pixel or two of it on phones.
         focal = scale * (meta.fx + meta.fy) / 2
         reader = pycolmap.ImageReaderOptions()
-        reader.camera_model = "SIMPLE_RADIAL"
+        reader.camera_model = lens.PREVIEW_MODEL
         reader.camera_params = f"{focal},{scale * (meta.cx + off)},{scale * (meta.cy + off)},0"
         extraction = pycolmap.FeatureExtractionOptions()
         extraction.sift.max_num_features = MAX_FEATURES
