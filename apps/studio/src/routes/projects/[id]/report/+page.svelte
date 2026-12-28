@@ -10,6 +10,7 @@
   import type { Scale } from '#lib/measure.ts';
   import { flat, fromGps, isMetric, scaleShort, when } from '#lib/stats.ts';
   import { gapLabel, gapVar } from '#lib/model.ts';
+  import { evidenceLine, POSSIBLE_TITLE, watchFindings, type Finding, type Findings } from '#lib/findings.ts';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -23,6 +24,10 @@
   let gaps = $state<GapsDoc | null>(null);
   let sized = $state<Scale | null>(null);
   let loaded = $state(false);
+  let findings = $state.raw<Findings | null>(null);
+  let findingsFailed = $state('');
+  // No full pass to have findings of; until one of the two is known, nothing is said.
+  let noPass = $state(false);
   let error = $state('');
   let raw = $state(false);
 
@@ -46,6 +51,12 @@
   onMount(() => {
     const ctrl = new AbortController();
     void load(ctrl.signal);
+    // 404: no full pass yet, so there is nothing to say of one.
+    watchFindings(() => api.findings(info.id, ctrl.signal), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
+      if (ctrl.signal.aborted) return;
+      if (e instanceof ApiError && e.status === 404) noPass = true;
+      else findingsFailed = e.message;
+    });
     return () => {
       ctrl.abort();
       clearFrame();
@@ -64,6 +75,7 @@
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
   const open = $derived((gaps?.gaps ?? []).filter((g) => g.status?.state !== 'closed'));
+  const ready = $derived(findings?.state === 'ready' ? findings : null);
   const size = $derived.by(() => {
     const a = mesh?.bbox_min;
     const b = mesh?.bbox_max;
@@ -132,8 +144,31 @@
               </li>
             {/each}
           </ol>
-        {:else}
-          <p class="note">{gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
+        {/if}
+        {#if findingsFailed}
+          <p class="note">The findings of the full pass did not load: {findingsFailed}</p>
+        {:else if findings?.state === 'computing'}
+          <p class="note" role="status">Reading the full pass and its photographs for findings. A large set takes a few minutes.</p>
+        {/if}
+        {#if ready && (ready.measured.length || ready.possible.length)}
+          <p class="note">From the full pass{open.length ? ', apart from the gaps above' : ''}:</p>
+          {#if ready.measured.length}
+            <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
+          {:else}
+            <p class="note">No measured finding.</p>
+          {/if}
+          {#if ready.possible.length}
+            <h4>{POSSIBLE_TITLE}</h4>
+            <ul class="findings">{#each ready.possible as f (f.id)}{@render finding(f)}{/each}</ul>
+          {/if}
+        {:else if !open.length && (ready || noPass)}
+          <p class="note">{ready ? 'No findings from the full pass.' : gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
+        {/if}
+        {#if ready?.not_computed.length}
+          <details class="note">
+            <summary>Not assessed ({ready.not_computed.length})</summary>
+            <ul class="limits">{#each ready.not_computed as n (n.what)}<li>{n.what}: {n.why}</li>{/each}</ul>
+          </details>
         {/if}
       </article>
 
@@ -161,6 +196,15 @@
   {/if}
 </Page>
 
+{#snippet finding(f: Finding)}
+  <li>
+    <b>{f.title}</b>
+    {#if f.instruction}<span>{f.instruction}</span>{/if}
+    <span class="faint">{f.because}</span>
+    <ul class="evidence">{#each f.evidence as e, i (i)}<li>{evidenceLine(e)}</li>{/each}</ul>
+  </li>
+{/snippet}
+
 <style>
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }
   .doc { font-family: var(--serif); font-size: var(--fs-lg); line-height: 1.6; display: grid; gap: var(--sp-3); min-width: 0; }
@@ -183,6 +227,12 @@
     background: var(--kind); color: var(--pin-text); font: 600 var(--fs-xs)/18px var(--mono); text-align: center;
   }
   .gaps b { font-weight: 500; }
+  .findings { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
+  .findings > li { display: grid; gap: 2px; max-width: 64ch; overflow-wrap: anywhere; }
+  .findings b { font-weight: 500; }
+  .evidence { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); font-family: var(--ui); font-size: var(--fs-sm); color: var(--text-dim); }
+  .doc h4 { font-family: var(--ui); margin-top: var(--sp-3); font-size: var(--fs-md); font-weight: 500; }
+  details summary { cursor: pointer; }
   .stamps { display: grid; gap: var(--sp-3); position: sticky; top: var(--sp-4); }
   .raw { padding: var(--sp-4); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); overflow-x: auto; }
   .raw .kv dd { text-align: left; }

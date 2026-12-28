@@ -84,6 +84,7 @@ from recon.service import (
     client_json,
     develop_api,
     downloads,
+    findings_view,
     holdings,
     home_files,
     import_api,
@@ -4802,6 +4803,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         open_root=lambda: store.root,
     )
 
+    coaching = agent_view.Coaching()
+    findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
     agent_view.add_routes(
         api,
         auth=auth,
@@ -4813,6 +4816,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         runtimes=runtimes,
         workflows=workflows,
         links=links,
+        coaching=coaching,
     )
 
     api.include_router(protected)

@@ -56,8 +56,10 @@ A project's photographs in one grid (§surfaces/library).
   does a preview built afterwards. Restore
   takes the mark off, and Undo follows each change.
 - **Details:** one photograph larger, what its file says, its run, whether each of its files
-  arrived whole, and why it needs attention. A pane beside the grid; a sheet from the bottom below
-  900 px.
+  arrived whole, and why it needs attention. Where a finding of the latest full pass names the
+  photograph, the pane says so (soft, dark, blown out, a covered corner, not confirmed); what was
+  not measured is marked "possible cause, not measured". A pane beside the grid; a sheet from the
+  bottom below 900 px.
 - **Act on a selection:** reject, restore, open in Develop, set as the project's picture, select
   the whole run.
 - **Trash:** "Delete rejected" and "Delete this run" move photographs to the project's trash; each
@@ -88,6 +90,24 @@ A project is protected from its menu on Projects (**Protect**, **Switch protecti
 disabled for the project, its runs, rejected photographs, trash batches and set-aside files, and
 "Protected: switch protection off first" says why. Deleting its catalog with the files names the
 protected projects and is disabled.
+
+## The full pass's findings
+
+What the pass's own figures say of the capture, worked out by the coach's rules with no model
+(`GET /projects/{id}/findings`), the first time a page asks. Until it is ready the page says that
+the pass and its photographs are being read.
+
+- **Measured** findings are shown plainly, with their evidence. A hypothesis or an estimate is shown
+  only in the report, under "Possible causes (not measured)", after the measured ones. A finding
+  whose facts could not be had is not shown; the report lists what was not assessed.
+- **Live page, "Next capture":** only for a project with no live preview, at most three measured
+  findings, each with its instruction and one line of evidence, and a link to the report. A project
+  with a preview shows the preview's advice alone. A pass that is out of date is said to be.
+- **Report, "What to shoot next":** every finding in full. Open gaps of a preview stay above them;
+  "No open gaps" gives way to the findings.
+- **Library, details:** the findings that name the photograph. A finding lists at most 50
+  photographs.
+- A size given by hand since the pass takes back the findings that say the model has none.
 
 ## Live view
 
@@ -466,6 +486,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.13, 2026-12-28.** The full pass's findings, without the coach: in the Live page's "Next
+  capture" panel where there is no preview, in the report's "What to shoot next", and per
+  photograph in the Library's details.
 - **v0.12, 2026-12-28.** Render nodes: the pipeline as counts, what needs attention, a table with
   sorting and filters and one node's detail; the "Rented render nodes" setting.
 - **v0.11, 2026-12-26.** Protected projects; **Add** beside a found catalog folder; a share link that
