@@ -106,7 +106,8 @@ def test_a_set_that_fits_is_made_as_asked(tmp_path, monkeypatch):
     assert _flag(cmds, "DensifyPointCloud", "--max-resolution") == [None]
     assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == [None]
     assert _flag(cmds, "TextureMesh", "--decimate") == [None]
-    assert "mesh_dense_stats" not in made
+    said = json.loads(made["mesh_dense_stats"].read_text())
+    assert set(said) == {"plan", "steps"}  # nothing given up, nothing to warn of
 
 
 def test_a_mesh_too_large_to_texture_is_reduced_and_says_so(tmp_path, monkeypatch):
@@ -181,13 +182,14 @@ def test_a_killed_step_is_named(tmp_path, monkeypatch, step):
 def test_each_steps_peak_is_recorded(tmp_path, monkeypatch):
     made, _ = _run(tmp_path, monkeypatch, 22, photos=3, peaks={"TextureMesh": 21_800_000_000})
     said = json.loads(made["mesh_dense_stats"].read_text())
-    assert said == {"step_peak_bytes": {"TextureMesh": 21_800_000_000}}
+    assert said["step_peak_bytes"] == {"TextureMesh": 21_800_000_000}
+    assert set(said) == {"plan", "steps", "step_peak_bytes"}
 
 
 def test_a_killed_container_says_what_it_held(tmp_path, monkeypatch):
     monkeypatch.setattr(external, "_FIRST_SAMPLE_S", 0.01)
     monkeypatch.setattr(external, "_container_bytes", lambda name: 21_800_000_000)
-    monkeypatch.setattr(external, "_remove_container", lambda name: None)
+    monkeypatch.setattr(external, "_docker", _docker({"inspect": "true 137\n"}))
     with pytest.raises(memory.StageMemoryError, match=r"seen holding 21\.8 GB"):
         external.run(
             [sys.executable, "-c", "import time, sys; time.sleep(0.3); sys.exit(137)"],

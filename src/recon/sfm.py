@@ -804,7 +804,9 @@ def _matching_options(
         if not guided and asked == "required":
             raise memory.StageMemoryError(
                 f"sfm/colmap cannot match guided within {allowed_gb:.1f} GB: it takes a node with"
-                " more memory"
+                " more memory",
+                step="sfm/colmap",
+                limit_bytes=allowed_gb * 1e9,
             )
     matching.guided_matching = guided > 0
     matching.num_threads = threads = guided or threads
@@ -1689,7 +1691,11 @@ def build_from_images(
         if need > allowed_gb:
             raise memory.StageMemoryError(
                 f"sfm/colmap needs {need:.1f} GB to match guided and this node may use"
-                f" {allowed_gb:.1f} GB"
+                f" {allowed_gb:.1f} GB",
+                step="sfm/colmap",
+                limit_bytes=allowed_gb * 1e9,
+                refused_before_start=True,
+                need_gb=need,
             )
     pycolmap.set_random_seed(SEED)
     folder = out / "images"

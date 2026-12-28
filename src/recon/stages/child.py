@@ -212,6 +212,7 @@ def run(
     callers: never from a task. `measured` is given the those bytes at each look, its containers'
     peak added (recon.stages.external); the limit does not count the containers."""
     spec = workdir / _SPEC
+    before = external.oom_kills()
     result = workdir / _RESULT
     result.unlink(missing_ok=True)
     noted = workdir / CONTAINERS
@@ -244,7 +245,12 @@ def run(
             external.remove_noted(noted)
         with contextlib.suppress(OSError):
             proc.stdin.close()
-    return _outcome(proc.returncode, result)
+    killed_for_memory = proc.returncode == -9 and external.counted_a_kill(before)
+    return _outcome(proc.returncode, result, killed_for_memory, _bytes(memory_gb))
+
+
+def _bytes(gb: float | None) -> int | None:
+    return None if gb is None else int(gb * 1e9)
 
 
 class _Gauge:
@@ -270,7 +276,7 @@ class _Gauge:
             measured(used + _noted_bytes(peak))
         if memory_gb is not None and (why := self._over(used, memory_gb)):
             _kill_tree(proc)
-            raise StageMemoryError(why)
+            raise StageMemoryError(why, limit_bytes=_bytes(memory_gb), oom_confirmed=True)
         if not processes and not self.unmeasured:
             self.unmeasured = True
             log.warning("process memory cannot be read here: the stage has no memory limit")
@@ -347,24 +353,60 @@ def _said(result: Path) -> dict:
     return said
 
 
-def _outcome(code: int, result: Path) -> dict[str, Path]:
+def _facts(said: object) -> dict:
+    """The fields of the child's StageMemoryError, read as something from outside."""
+    said = said if isinstance(said, dict) else {}
+    number = {
+        name: said.get(name)
+        for name in ("limit_bytes", "need_gb")
+        if type(said.get(name)) in (int, float) and 0 < said[name] < 2**62
+    }
+    step = said.get("step")
+    return number | {
+        "step": step[:64] if isinstance(step, str) else None,
+        "oom_confirmed": said.get("oom_confirmed") is True,
+        "refused_before_start": said.get("refused_before_start") is True,
+    }
+
+
+def _raised(kind: object, error: str, memory: object, limit_bytes: int | None) -> Exception | None:
+    """The stage's own error again, where the agent tells it apart from any other."""
+    message = error.removeprefix(f"{kind}: ")[:_MAX_ERROR_CHARS]
+    if kind == MemoryError.__name__:  # Python's own: an allocation failed
+        return StageMemoryError(message, limit_bytes=limit_bytes, oom_confirmed=True)
+    if kind == StageMemoryError.__name__:
+        return StageMemoryError(message, **_facts(memory))
+    if kind == external.StageKilledError.__name__:
+        return external.StageKilledError(message)
+    return None
+
+
+def _outcome(
+    code: int, result: Path, out_of_memory: bool = False, limit_bytes: int | None = None
+) -> dict[str, Path]:
+    """`out_of_memory`: the kernel counted a kill while the child ran."""
     if code < 0:
         try:
             name = signal.Signals(-code).name
         except ValueError:
             name = str(-code)
-        if name == "SIGKILL":
+        if name == "SIGKILL" and out_of_memory:
             raise StageMemoryError(
-                "the system killed the stage (SIGKILL), most likely because the node ran out of"
-                " memory"
+                "the system killed the stage (SIGKILL): it ran out of memory",
+                limit_bytes=limit_bytes,
+                oom_confirmed=True,
+            )
+        if name == "SIGKILL":
+            raise external.StageKilledError(
+                "the stage process was killed (SIGKILL); the cause is not known"
             )
         raise StageError(f"the stage process crashed with {name}")
     try:
         said = _said(result)
         if isinstance(error := said.get("error"), str):
             kind = said.get("kind")
-            if kind in (StageMemoryError.__name__, MemoryError.__name__):
-                raise StageMemoryError(error.removeprefix(f"{kind}: ")[:_MAX_ERROR_CHARS])
+            if raised := _raised(kind, error, said.get("memory"), limit_bytes):
+                raise raised
             raise StageError(error[:_MAX_ERROR_CHARS])
         outputs = said.get("outputs")
         if not isinstance(outputs, dict) or not all(isinstance(v, str) for v in outputs.values()):
@@ -422,6 +464,8 @@ def main(argv: list[str]) -> int:
         log.exception("stage %s failed", spec.get("stage"))
         kind = type(exc).__name__
         said, code = {"error": f"{kind}: {exc}"[:_MAX_ERROR_CHARS], "kind": kind}, 1
+        if isinstance(exc, StageMemoryError):
+            said["memory"] = exc.facts()
     part = workdir / f"{_RESULT}.part"
     part.write_text(json.dumps(said))
     os.replace(part, workdir / _RESULT)

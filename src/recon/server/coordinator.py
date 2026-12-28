@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS deletions (
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # A Studio's login, over the row `t` of tokens. One from before roles is a Studio's until it
 # registers an agent.
@@ -148,6 +148,12 @@ _DIED = (RESTARTED, LAPSED)
 _REFUSED = "refused it: "
 # How an attempt ended that the node stopped for memory: recon.stages.child.StageMemoryError.
 _STARVED = "failed: StageMemoryError: "
+# After a kill for memory another node is tried only with this many times the limit the step died
+# under (ADR-0020). A choice, not a measurement: above the 1/0.85 planning margin and the 8%
+# run-to-run spread seen on 2026-12-28.
+ROOMIER = 1.25
+# The most of a node's own record of its steps that is kept with an attempt.
+_MAX_DETAIL_BYTES = 64 * 1024
 # The refusal of a node whose disk was full, and how long it is remembered: a disk is freed.
 _NO_ROOM = "no room on its disk"
 _NO_ROOM_S = 600.0
@@ -236,6 +242,42 @@ def _login(row: sqlite3.Row, current_sha256: str | None) -> dict[str, Any]:
     }
 
 
+class _MemoryFailure(NamedTuple):
+    """One attempt that ran out of memory, or was refused for it. What an older node did not say
+    is None, and it is then taken to have been a kill."""
+
+    node: str
+    step: str | None
+    limit_bytes: int | None
+    oom_confirmed: bool | None
+    refused_before_start: bool | None
+    need_gb: float | None
+    allowance_gb: float | None  # what the node was allowed when it failed
+
+    @property
+    def kill(self) -> bool:
+        return not self.refused_before_start and self.oom_confirmed is not False
+
+    def answered_by(self, memory_gb: float | None) -> bool:
+        """Whether a node of this allowance may be given the task after this failure."""
+        if not self.kill:
+            return self.need_gb is None or memory_gb is None or memory_gb >= self.need_gb
+        if self.limit_bytes is None:  # one other node may try; a second kill ends the task
+            return True
+        return (
+            memory_gb is not None
+            and memory_gb * 1e9 >= ROOMIER * self.limit_bytes
+            and (self.allowance_gb is None or memory_gb > self.allowance_gb)
+        )
+
+    def needed_gb(self) -> float | None:
+        """The allowance a node would need."""
+        found = [self.need_gb] if self.need_gb else []
+        if self.kill and self.limit_bytes:
+            found.append(ROOMIER * self.limit_bytes / 1e9)
+        return round(max(found), 1) if found else None
+
+
 class _Node(NamedTuple):
     """What placing a task asks of a registration, parsed once a look."""
 
@@ -305,7 +347,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                       "need_gb REAL", "targets TEXT", "photos INTEGER", "long_side INTEGER",
                       "extra INTEGER DEFAULT 0", "held_since REAL", "held_for TEXT",
                       "note TEXT", "stranded_since REAL"),
-            "attempts": ("machine TEXT", "because TEXT"),
+            "attempts": ("machine TEXT", "because TEXT", "detail TEXT"),
             "usage": ("machine TEXT", "photos INTEGER", "long_side INTEGER"),
             "jobs": ("inventory TEXT", "member_id TEXT", "warnings TEXT"),
             "members": ("weight REAL DEFAULT 1", "max_running_jobs INTEGER", "max_stored_gb REAL",
@@ -758,7 +800,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and (node.drops or task["member_id"] == OWNER)
             and not self._left_for_roomier(task, node)
             and not (
-                task["task_id"] in tried and self._passed_over(task, node.name, node.registered_at)
+                task["task_id"] in tried
+                and (self._passed_over(task, node) or self._waits_for_roomiest(task, node))
             )
         )
 
@@ -772,10 +815,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         asked = stage.memory_gb(task["photos"], task["long_side"] or 0)
         if asked <= node.memory_gb:
             return False
-        short = self._starved(task)
         return any(
             a["name"] != node.name
-            and a["name"] not in short
             and a["memory_gb"] is not None
             and a["memory_gb"] >= asked
             and self._could_take(task, a)
@@ -938,8 +979,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         stage = task["stage"]
         need = task["need_gb"]
         roomy = [a for a in backed if a["memory_gb"] is None or need <= a["memory_gb"]]
-        if roomy and (short := self._starved(task)):
-            roomy = [a for a in roomy if a["name"] not in short]
+        if roomy and (failed := self._memory_failures(task["task_id"])):
+            short = {f.node for f in failed}
+            roomy = [a for a in roomy if not self._barred(task, a["name"], a["memory_gb"])]
             if not roomy:
                 return (
                     f"waiting: {stage} ran out of memory on {', '.join(sorted(short))}, and no"
@@ -1606,15 +1648,72 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and (agent["memory_gb"] is None or task["need_gb"] <= agent["memory_gb"])
             and (task["member_id"] == OWNER or self._info(agent).drops)
             and not self._refusal(task, agent["name"], agent["registered_at"])
+            and not self._barred(task, agent["name"], agent["memory_gb"])
         )
 
-    def _starved(self, task: sqlite3.Row) -> set[str]:
-        """The nodes that stopped the task for memory."""
-        rows = self._db.execute(
-            "SELECT node FROM attempts WHERE task_id=? AND substr(ending, 1, ?)=?",
-            (task["task_id"], len(_STARVED), _STARVED),
-        ).fetchall()
-        return {r["node"] for r in rows}
+    def _memory_failures(self, task_id: str) -> list[_MemoryFailure]:
+        """The attempts at the task that ran out of memory, in order."""
+        found = []
+        for row in self._db.execute(
+            "SELECT node, detail FROM attempts WHERE task_id=? AND substr(ending, 1, ?)=?"
+            " ORDER BY rowid",
+            (task_id, len(_STARVED), _STARVED),
+        ):
+            said = json.loads(row["detail"] or "{}").get("memory") or {}
+            found.append(
+                _MemoryFailure(row["node"], *(said.get(n) for n in _MemoryFailure._fields[1:]))
+            )
+        return found
+
+    def _barred(self, task: sqlite3.Row, name: str, memory_gb: float | None) -> bool:
+        """Whether memory failures keep the task from the node of this name and allowance
+        (ADR-0020).
+
+        A memory failure is a confirmed out-of-memory kill of a step, or the stage's own refusal
+        before it starts. The node it happened on is not given that task again. After a kill, the
+        task goes to another node only if that node's allowance is at least `ROOMIER` times the
+        limit the killed step ran under; a node of the same or a smaller allowance is passed over,
+        since it plans with the same constants and would fail the same way. While such a node is
+        live, the roomiest one is preferred (`_waits_for_roomiest`). After the first kill, where
+        no live node is roomier and the stage can plan tighter (`Stage.plans_tighter`), the task
+        goes back to the same node once, to be planned tighter. A second kill, on any node and
+        under any plan, ends the task whatever nodes remain: two agreeing is the stage's estimate
+        being wrong, not the machine. A refusal before start costs seconds, so it spends no
+        attempt and does not count toward the two; it excludes its node, with no tighter retry,
+        and every node whose allowance is below the need it stated. With no eligible node the task
+        fails at once and states the step, the limit it died under and the allowance a node would
+        need. A node with an unknown allowance counts as not roomier. When the limit is not known
+        (an older node), one other node may try, then the task ends.
+
+        A refusal by a stage that had already started (ReconstructMesh, after the densifying) is
+        not a kill: it spends its attempt, and excludes its node and those below its need."""
+        failed = self._memory_failures(task["task_id"])
+        if not failed:
+            return False
+        kills = sum(f.kill for f in failed)
+        if kills >= 2:
+            return True
+        if mine := [f for f in failed if f.node == name]:
+            return not (
+                STAGES[task["stage"]].plans_tighter
+                and all(f.kill for f in mine)
+                and not self._another_takes(task, {name})
+            )
+        return not all(f.answered_by(memory_gb) for f in failed)
+
+    def _waits_for_roomiest(self, task: sqlite3.Row, node: _Node) -> bool:
+        """Whether a task that ran out of memory is kept for a live node with a larger allowance
+        than this one's."""
+        if not self._memory_failures(task["task_id"]):
+            return False
+        mine = node.memory_gb or 0
+        return any(
+            a["name"] != node.name
+            and (a["memory_gb"] or 0) > mine
+            and self._could_take(task, a)
+            and not self._passed_over(task, self._info(a))
+            for a in self._node_rows()
+        )
 
     def _stage_failures(self, task_id: str) -> dict[str, str]:
         """By node, what the stage failed with there, where that may be the node's doing."""
@@ -1641,29 +1740,26 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
     def _another_takes(self, task: sqlite3.Row, but: set[str]) -> bool:
         return any(a["name"] not in but and self._could_take(task, a) for a in self._node_rows())
 
-    def _passed_over(self, task: sqlite3.Row, name: str, registered_at: float) -> bool:
-        """Whether the node is not to be given the task now: it refused it, it ran short of memory
-        in it, or it died in it and another node can take it (for good after twice, else for
-        RETRY_GRACE_S)."""
-        if self._refusal(task, name, registered_at):
+    def _passed_over(self, task: sqlite3.Row, node: _Node) -> bool:
+        """Whether the node is not to be given the task now: it refused it, memory failures keep
+        the task from it (`_barred`), or it failed or died in it and another node can take it
+        (for good after twice, else for RETRY_GRACE_S)."""
+        name = node.name
+        if self._refusal(task, name, node.registered_at):
             return True
-        failed = self._stage_failures(task["task_id"])
-        if name in failed and self._another_takes(task, set(failed) | self._starved(task)):
+        if self._barred(task, name, node.memory_gb):
             return True
-        if self._transfer_failed(task["task_id"], name) and self._another_takes(
-            task, {name} | self._starved(task)
-        ):
+        short = {f.node for f in self._memory_failures(task["task_id"])}
+        failed = set(self._stage_failures(task["task_id"])) - short
+        if name in failed and self._another_takes(task, failed):
             return True
-        deaths, starved = self._deaths(task), self._starved(task)
-        if name in starved:  # a stage sizes itself to the node, so it would run short again
+        if self._transfer_failed(task["task_id"], name) and self._another_takes(task, {name}):
             return True
+        deaths = self._deaths(task)
         if name not in deaths:
             return False
         others = any(
-            a["name"] != name
-            and a["name"] not in starved
-            and len(deaths.get(a["name"], ())) < 2
-            and self._could_take(task, a)
+            a["name"] != name and len(deaths.get(a["name"], ())) < 2 and self._could_take(task, a)
             for a in self._node_rows()
         )
         if not others:
@@ -1794,6 +1890,13 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             holders = [*json.loads(row["holders"] or "[]"), agent_id]
             # The key is taken again: a task queued before an update is made by the new code.
             key = stage.cache_key(inputs, params)
+            if stage.plans_tighter and any(
+                f.kill and f.node == agent["name"] for f in self._memory_failures(row["task_id"])
+            ):
+                # Told at the lease and not stored. No key: a result made with less than was
+                # asked for is never reused as the asked one.
+                params, key = params | {"tighter_plan": True}, None
+                because = "again, with a tighter plan: it ran out of memory here"
             self._db.execute(
                 "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?,"
                 " attempts=attempts+1, holders=?, cache_key=?, held_since=NULL, held_for=NULL"
@@ -2148,23 +2251,25 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         caller_sha256: str | None = None,
         not_this_node: bool = False,
         peak_bytes: int | None = None,
+        memory: dict | None = None,
+        steps: list[dict] | None = None,
     ) -> None:
         """A failure of the stage ends the job; a `retryable` one (the network, the node) puts
         the task back until its attempts are spent. A node that restarted has a new agent id:
         it may give back what `caller_sha256`'s earlier registration holds. `not_this_node`: the
-        node would not start it, which spends no attempt and keeps the task from that node. With
-        a StageMemoryError it did start: the attempt is spent and that node is not given the task
-        again. Another node that can run it gets it while attempts remain; with none, the task
-        fails at once."""
+        node would not start it, which spends no attempt and keeps the task from that node. A
+        StageMemoryError goes by the rule of `_barred`; `memory` holds its facts and `steps` what
+        the stage recorded of its steps, both kept with the attempt (an older node sends
+        neither)."""
         with self._lock, self._db:
             if retryable and caller_sha256:
                 agent_id = self._earlier_self(task_id, agent_id, caller_sha256)
             row = self._mine(task_id, agent_id, token_sha256)
             self._require_held(row, agent_id)
             ending = error if error == RESTARTED else f"failed: {error}"[:_ENDING_CHARS]
-            if ending.startswith(_STARVED):
+            starved = ending.startswith(_STARVED)
+            if starved:
                 not_this_node = False
-                retryable, error = self._after_starving(row, agent_id, error)
             if error == HANDED_BACK:
                 ending, not_this_node, retryable = "cancelled", False, True
                 self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))
@@ -2172,17 +2277,19 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if not_this_node:
                 ending = f"{_REFUSED}{error}"[:_ENDING_CHARS]
                 self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))
-            judged = ending != "cancelled" and not (
-                retryable or not_this_node or ending.startswith(_STARVED)
-            )
+            judged = ending != "cancelled" and not (retryable or not_this_node or starved)
             if judged and (again := self._elsewhere(row, agent_id, error)):
                 retryable, error = True, again[1]
                 if not again[0]:
                     retryable = False
             self._end_attempt(task_id, ending, peak=peak_bytes)
             node = self._db.execute(
-                "SELECT name FROM agents WHERE agent_id=?", (agent_id,)
+                "SELECT name, memory_gb FROM agents WHERE agent_id=?", (agent_id,)
             ).fetchone()
+            self._keep_detail(task_id, node, memory if starved else None, steps, starved)
+            if starved:
+                retryable, error = self._after_starving(row, error)
+                row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             log.info(
                 "task %s %s %s on %s: %s",
                 task_id, row["stage"], "refused" if not_this_node else "failed",
@@ -2197,24 +2304,69 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             else:
                 self._fail(row, error)
 
-    def _after_starving(self, row: sqlite3.Row, agent_id: str, error: str) -> tuple[bool, str]:
-        """Whether another node is to try a task that ran out of memory, and what the job says
-        should it end here. Called before the attempt is ended."""
-        name = self._db.execute("SELECT name FROM agents WHERE agent_id=?", (agent_id,)).fetchone()[
-            "name"
-        ]
-        earlier = self._starved(row) - {name}
-        another = self._another_takes(row, earlier | {name})
-        if another and row["attempts"] < self.max_attempts:
+    def _keep_detail(
+        self,
+        task_id: str,
+        node: sqlite3.Row | None,
+        memory: dict | None,
+        steps: list[dict] | None,
+        starved: bool,
+    ) -> None:
+        """What a failed attempt's node said beyond its message, on the attempt."""
+        detail: dict[str, Any] = {}
+        if starved:
+            detail["memory"] = (memory or {}) | {"allowance_gb": node and node["memory_gb"]}
+        if steps and len(json.dumps(steps)) <= _MAX_DETAIL_BYTES:
+            detail["steps"] = steps
+        if detail:
+            self._db.execute(
+                "UPDATE attempts SET detail=? WHERE rowid="
+                "(SELECT MAX(rowid) FROM attempts WHERE task_id=?)",
+                (json.dumps(detail), task_id),
+            )
+
+    def _after_starving(self, row: sqlite3.Row, error: str) -> tuple[bool, str]:
+        """Whether a task whose latest attempt ran out of memory is tried again (`_barred`), and
+        what the job says should it end here. A refusal before start gives its attempt back."""
+        failed = self._memory_failures(row["task_id"])
+        last, kills = failed[-1], [f for f in failed if f.kill]
+        attempts = row["attempts"]
+        if last.refused_before_start:
+            attempts -= 1
+            self._db.execute(
+                "UPDATE tasks SET attempts=? WHERE task_id=?", (attempts, row["task_id"])
+            )
+        another = any(self._could_take(row, a) for a in self._node_rows())
+        if another and attempts < self.max_attempts:
             return True, error
         need = self._db.execute(
             "SELECT need_gb FROM tasks WHERE task_id=?", (row["task_id"],)
         ).fetchone()["need_gb"]
-        said = f"failed on {name}: {error}"
+        said = f"failed on {last.node}: {error}"
+        earlier = sorted({f.node for f in failed[:-1]} - {last.node})
+        if last.kill and len(kills) >= 2:
+            if earlier:
+                said += (
+                    f"; it had also run out of memory on {', '.join(earlier)}: two nodes"
+                    " agreeing means the stage's estimate is wrong, not the machine"
+                )
+            else:
+                said += (
+                    "; it ran out of memory there twice, the second time with a tighter plan:"
+                    " the stage's estimate is wrong, not the machine"
+                )
+            return False, said
         if earlier:
-            said += f"; it had also run out of memory on {', '.join(sorted(earlier))}"
+            said += f"; it had also run out of memory on {', '.join(earlier)}"
         said += "; no attempt is left" if another else "; no other node can run this step"
-        if need:
+        if needed := last.needed_gb():
+            said += f", which needs at least {needed:g} GB"
+            if last.kill and last.limit_bytes:
+                said += (
+                    f" ({last.step or row['stage']} was killed for memory under a limit of"
+                    f" {last.limit_bytes / 1e9:.1f} GB)"
+                )
+        elif need:
             said += f", which needs at least {need:g} GB"
         return False, said
 

@@ -214,11 +214,24 @@ class CompleteBody(MeasuredBody):
     outputs: dict[str, str | OutputBody]
 
 
+class MemoryBody(BaseModel):
+    """The facts of a StageMemoryError; a field a node does not send is not known."""
+
+    step: str | None = Field(default=None, max_length=64)
+    limit_bytes: int | None = Field(default=None, gt=0, le=_MAX_BYTES)
+    oom_confirmed: bool | None = None
+    refused_before_start: bool | None = None
+    need_gb: float | None = Field(default=None, gt=0, le=1e9, allow_inf_nan=False)
+
+
 class FailBody(MeasuredBody):
     error: str
     retryable: bool = False
     # The node would not start it (over its own limit): another node's, and no attempt spent.
     not_this_node: bool = False
+    memory: MemoryBody | None = None
+    # What the stage recorded of each step it ran (ADR-0020).
+    steps: list[dict[str, Any]] | None = Field(default=None, max_length=32)
 
 
 class ShareBody(BaseModel):
@@ -1223,6 +1236,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 sha,
                 body.not_this_node,
                 body.peak_rss_bytes,
+                body.memory.model_dump() if body.memory else None,
+                body.steps,
             )
         )
         return {"ok": True}

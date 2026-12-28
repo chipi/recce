@@ -504,6 +504,9 @@ def _dense_reduced(inputs: dict[str, Path]) -> dict:
     apart = said.get("min_point_distance")
     if type(apart) in (int, float) and 0 < apart < 1000:
         used["min_point_distance"] = apart
+    plan = said.get("plan")
+    if isinstance(plan, dict) and plan.get("after_out_of_memory") is True:
+        used["after_out_of_memory"] = True
     return used
 
 
@@ -513,8 +516,9 @@ def _say_dense_reduced(inputs: dict[str, Path], limits: list[str], working: dict
     asked = used.pop("asked_max_resolution", None)
     faces = (used["asked_triangles"], used["triangles"]) if "triangles" in used else None
     used.pop("asked_triangles", None)
+    again = used.pop("after_out_of_memory", False)
     fewer = "min_point_distance" in used
-    limits.append(memory.dense_reduced(used.get("max_resolution"), asked, fewer, faces))
+    limits.append(memory.dense_reduced(used.get("max_resolution"), asked, fewer, faces, again))
     if "mesh_dense" in working:
         working["mesh_dense"] = working["mesh_dense"] | used
 

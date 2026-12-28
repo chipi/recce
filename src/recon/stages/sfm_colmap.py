@@ -186,7 +186,11 @@ def _fitting(images: list[Path]) -> dict:
             )
             raise memory.StageMemoryError(
                 f"sfm/colmap needs {memory.sfm_gb(len(images), pixels, 1):.1f} GB at"
-                f" {long_side} px and this node may use {allowed:.1f} GB: {advice} memory"
+                f" {long_side} px and this node may use {allowed:.1f} GB: {advice} memory",
+                step="sfm/colmap",
+                limit_bytes=allowed * 1e9,
+                refused_before_start=True,
+                need_gb=memory.sfm_gb(len(images), pixels, 1),
             )
         if fit < threads:
             log.info("%d of %d threads: the most %.1f GB holds", fit, threads, allowed)

@@ -37,6 +37,9 @@ SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
 SFM_BASE_GB = 1.4
 SFM_PER_PHOTO_GB = 0.01
 USABLE = 0.85
+# The share mesh/openmvs fills on the one retry after a kill, on the same node (ADR-0020). A
+# choice, not a measurement.
+USABLE_TIGHT = 0.70
 ASPECT = 0.75  # 4:3, the squarest the cameras here take
 
 # A richly textured photograph has this many keypoints per feature asked for.
@@ -78,7 +81,31 @@ SPLAT_STEPS = 15_000
 
 
 class StageMemoryError(Exception):
-    """The stage outgrew the memory it may use here: a roomier node may finish it."""
+    """A confirmed out-of-memory kill of a step, or a stage's own refusal to start one: a roomier
+    node may finish it (ADR-0020). The fields go to the server with the failure."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step: str | None = None,
+        limit_bytes: float | None = None,
+        oom_confirmed: bool = False,
+        refused_before_start: bool = False,
+        need_gb: float | None = None,
+        peak_bytes: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.step = step
+        self.limit_bytes = int(limit_bytes) if limit_bytes else None
+        self.oom_confirmed = oom_confirmed
+        self.refused_before_start = refused_before_start
+        self.need_gb = round(need_gb, 2) if need_gb else None
+        self.peak_bytes = peak_bytes
+
+    def facts(self) -> dict:
+        names = ("step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb")
+        return {name: getattr(self, name) for name in names}
 
 
 def _sfm_fixed_gb(photos: int) -> float:
@@ -236,15 +263,23 @@ def dense_side_that_fits(
 
 
 def dense_reduced(
-    side: int | None, asked: int | None, fewer: bool, faces: tuple[int, int] | None = None
+    side: int | None,
+    asked: int | None,
+    fewer: bool,
+    faces: tuple[int, int] | None = None,
+    again: bool = False,
 ) -> str:
-    """`faces`: the mesh's before and after it was reduced."""
+    """`faces`: the mesh's before and after it was reduced. `again`: made with the tighter plan
+    after a kill."""
     made = [f"at a reduced size ({side:,} px in place of {asked:,})"] if side else []
     made += ["from fewer points"] if fewer else []
     said = [f"made {' and '.join(made)}"] if made else []
     if faces:
         said.append(f"reduced from {faces[0] / 1e6:.1f} to {faces[1] / 1e6:.1f} million triangles")
-    return f"The dense mesh was {' and '.join(said)} to fit this node's memory."
+    after = ", after the first attempt ran out of memory" if again else ""
+    if not said:
+        return f"The dense mesh was made with a tighter memory plan{after}."
+    return f"The dense mesh was {' and '.join(said)} to fit this node's memory{after}."
 
 
 def mesh_openmvs(photos: int, long_side: int, params: Mapping) -> float:

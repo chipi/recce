@@ -15,6 +15,7 @@ _NODE_TYPES = (
     "PermissionError",
     "MemoryError",
     "StageMemoryError",
+    "StageKilledError",
 )
 _NODE_WORDS = (
     # The disk and the operating system: ENOSPC, EDQUOT, EROFS, EIO, ENOMEM, EMFILE, ENFILE.
@@ -51,8 +52,13 @@ def classify(error: str) -> str:
 
 def blames_the_stage(ending: str) -> str | None:
     """What an attempt's ending says the stage failed with, where that counts against the node:
-    not the network's failures, and not the input's."""
+    not the network's failures, not the input's, and not a kill nothing accounts for, which the
+    same node tries again (ADR-0020)."""
     error = ending.removeprefix("failed: ")
-    if error == ending or error.startswith("TransferError") or classify(error) == "input":
+    if (
+        error == ending
+        or error.startswith(("TransferError", "StageKilledError"))
+        or classify(error) == "input"
+    ):
         return None
     return error
