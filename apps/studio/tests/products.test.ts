@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { distinct, productStep, progressText, readBytes, type Product } from '../src/lib/products.ts';
+import { distinct, productStep, progressText, readBytes, toDraw, type Product } from '../src/lib/products.ts';
 
 const product = (kind: string) => ({ kind, path: `rec/${kind}` }) as Product;
 const splatAndMesh = [product('splat'), product('mesh')];
@@ -65,4 +65,29 @@ test('one file under two product names is offered and loaded once', () => {
   assert.equal(productStep(shown, null, 'rec/mesh_dense').load, null);
   // Without the file it stands for, it is all there is.
   assert.deepEqual(distinct([listed[1]]).map((p) => p.kind), ['mesh']);
+});
+
+const dense = { kind: 'mesh_dense', path: 'rec/mesh_dense.glb', view_path: 'rec/mesh_dense_view.glb', bytes: 461_000_000 };
+
+test('a mesh is drawn from its viewing copy until the full one is asked for', () => {
+  const light = toDraw(dense, null);
+  assert.equal(light.path, dense.view_path);
+  assert.deepEqual(light.detail, { light: dense.view_path, full: dense.path, bytes: dense.bytes });
+  assert.equal(toDraw(dense, 'mesh_dense').path, dense.path);
+  assert.equal(toDraw(dense, 'mesh').path, dense.view_path);
+});
+
+test('a product without a copy, and a thinned cloud, have no full detail to ask for', () => {
+  assert.deepEqual(toDraw({ kind: 'mesh_dense', path: 'rec/m' }, 'mesh_dense'), { kind: 'mesh_dense', path: 'rec/m' });
+  assert.deepEqual(toDraw({ kind: 'points', path: 'rec/p', view_path: 'rec/pv' }, 'points'), { kind: 'points', path: 'rec/pv' });
+});
+
+test('asking for the other detail loads it, and the product stays the one drawn', () => {
+  const full = productStep([toDraw(dense, 'mesh_dense')], 'mesh_dense', dense.view_path);
+  assert.equal(full.drawn, 'mesh_dense');
+  assert.equal(full.load?.path, dense.path);
+  assert.equal(productStep([toDraw(dense, 'mesh_dense')], 'mesh_dense', dense.path).load, null);
+  const back = productStep([toDraw(dense, null)], 'mesh_dense', dense.path);
+  assert.equal(back.drawn, 'mesh_dense');
+  assert.equal(back.load?.path, dense.view_path);
 });

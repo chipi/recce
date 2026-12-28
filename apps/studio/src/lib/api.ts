@@ -726,7 +726,7 @@ export interface Datasheet {
   /** Of a full pass. */
   outcome?: Outcome | null;
   scale?: { state?: string; statement?: string; reason?: string; gps?: { usable?: boolean } };
-  products?: { kind: string; file?: string; path?: string; view_path?: string; same_as?: string }[];
+  products?: { kind: string; file?: string; path?: string; view_path?: string; bytes?: number; same_as?: string }[];
   /** `poses` names whose the mesh was fused at; null when the pass placed the photographs itself. */
   mesh?: { poses?: string | null };
   /** The extras the pass tried to make and lost. */

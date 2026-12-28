@@ -57,12 +57,17 @@ def among(photos: list[dict], says_camera: Callable[[dict], bool]) -> list[dict]
     known = [p for p in stills if "intrinsics" in p["record"]]
     rest = [p for p in stills if "intrinsics" not in p["record"]]
     sizes = {_size(p) for p in known}
-    # No file is opened where no photograph could be one.
-    if not known or all(_size(p) in sizes for p in rest):
+    # No file is opened where no photograph could be one: each has the size of one with camera
+    # data, or they are all one size among themselves and none has intrinsics to stand against.
+    if all(_size(p) in sizes for p in rest) or (not known and len({_size(p) for p in rest}) < 2):
         return []
+    # A camera's file that states a focal length and no 35 mm equivalent gets no intrinsics at
+    # import (a drone's 77 photographs, 2026-12-28): what the file names counts as camera data.
     without = []
     for p in rest:
         (known if says_camera(p) else without).append(p)
+    if not known:
+        return []
     sizes = {_size(p) for p in known}
     strays = [p for p in without if _size(p) not in sizes]
     return strays if len(strays) * ONE_FOR_EVERY <= len(known) else []

@@ -98,6 +98,9 @@ What the scene (§surfaces/live) shows follows what the project has.
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
   on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
   the entry is off and a note says why.
+- A large dense mesh is drawn from its viewing copy. **Viewing copy · Full detail (461 MB)** says
+  which is on screen and loads the other; choosing another product starts with its copy again. A
+  mesh without a copy has no such control.
 - A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
   splat's frame.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface

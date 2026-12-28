@@ -8,7 +8,7 @@
   import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
   import { scaleBar } from '../stats.ts';
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
-  import { distinct, productStep, progressText, type Product } from '../products.ts';
+  import { distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import type { NodesView } from '../api.ts';
   import { nodesOf } from '../servers.ts';
@@ -193,19 +193,22 @@
       ? distinct(
           (['mesh_textured', 'mesh_dense', 'points', 'splat', 'mesh'] as const)
             .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
-            .filter((p): p is { kind: string; path: string; view_path?: string; same_as?: string } => !!p)
+            .filter((p): p is { kind: string; path: string; view_path?: string; bytes?: number; same_as?: string } => !!p)
         )
-          // The browser draws the thinned copy of a large cloud; the file stays the product.
-          .map((p) => ({ kind: p.kind, path: p.view_path ?? p.path }))
+          // The browser draws the lighter copy of a large cloud or mesh; the file stays the product.
+          .map((p) => toDraw(p, fullKind))
       : []
   );
   const productNames: Record<string, string> = { mesh_textured: 'textured mesh', mesh_dense: 'dense mesh', points: 'dense points', splat: 'splat', mesh: 'plain mesh' };
   let chosenProduct = $state<string | null>(null);
+  // The mesh asked for in full detail; another product starts with its viewing copy again.
+  let fullKind = $state<string | null>(null);
   let drawnPath = $state<string | null>(null);
   let failedPath = $state<string | null>(null);
   let loading = $state.raw<{ product: Product; abort: AbortController; received: number; total: number | null; drawing: boolean } | null>(null);
   const step = $derived(productStep(products, chosenProduct, drawnPath));
   const shownProduct = $derived(step.drawn);
+  const detail = $derived(products.find((p) => p.kind === shownProduct)?.detail);
   $effect(() => {
     store.overSplat = shownProduct === 'splat' || shownProduct === 'points';
   });
@@ -252,7 +255,13 @@
     }
   }
   function showProduct(kind: string) {
+    if (kind !== chosenProduct) fullKind = null;
     chosenProduct = kind;
+    failedPath = null;
+  }
+  function showDetail(full: boolean) {
+    chosenProduct = shownProduct;
+    fullKind = full ? shownProduct : null;
     failedPath = null;
   }
   onMount(() => () => loading?.abort.abort());
@@ -405,6 +414,13 @@
               <button class="add" disabled={!!a.reason || jobRuns} aria-expanded={asking?.step === a.step} onclick={() => ask(a)} title={a.reason ?? (jobRuns ? 'A job is running' : a.confirm)}><Icon of={Plus} />{a.label}</button>
             {/if}
           {/each}
+        </div>
+      {/if}
+      {#if detail}
+        <!-- Pressed is what is on screen, not what was asked for and is still on its way. -->
+        <div class="seg" role="group" aria-label="Mesh detail">
+          <button aria-pressed={drawnPath === detail.light} disabled={loading?.drawing} onclick={() => showDetail(false)} title="The lighter copy of this mesh, made for viewing">Viewing copy</button>
+          <button aria-pressed={drawnPath === detail.full} disabled={loading?.drawing} onclick={() => showDetail(true)} title="Load the mesh as it was built">Full detail{detail.bytes ? ` (${Math.round(detail.bytes / 1e6)} MB)` : ''}</button>
         </div>
       {/if}
       <div class="seg" role="group" aria-label="Measure">

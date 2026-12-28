@@ -137,6 +137,25 @@ def test_a_second_camera_with_a_manual_lens_is_untouched(client, project, app, t
     assert "strays" not in detail(client, project)
 
 
+def named_shots(n: int = 12) -> dict[str, bytes]:
+    """Photographs that name their camera and state no 35 mm equivalent: an import gives them no
+    intrinsics."""
+    return {f"n{i:02d}.jpg": with_make((i * 7, i, i), (60, 40)) for i in range(n)}
+
+
+def test_a_stray_among_photographs_without_a_35mm_equivalent_is_left_out(
+    client, project, app, tmp_path
+):
+    """Aukerman's 77 Sony photographs state a focal length and no 35 mm equivalent, so none had
+    intrinsics, nothing was there to compare with, and the publisher's overview picture stayed in
+    (seen in a browser on a fresh import, 2026-12-28)."""
+    bring(client, project, tmp_path, named_shots() | {"overview.png": jpeg_bytes((9, 90, 9), ODD)})
+    assert listed(client, project)["overview.png"]["left_out"] == "no_camera_data"
+    assert len(sent(app, project)["working_images"]) == 12
+    (one,) = detail(client, project)["strays"]["left_out"]
+    assert one["name"] == "overview.png"
+
+
 def test_two_among_two_hundred_are_strays_and_thirty_are_not():
     def photo(i: int, size, data: bool) -> dict:
         record = {"intrinsics": {}} if data else {}

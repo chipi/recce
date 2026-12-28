@@ -18,7 +18,7 @@ from pathlib import Path
 
 from recon import pointcloud
 from recon.project import Project, library
-from recon.service import renditions
+from recon.service import phone_copies, renditions
 from recon.stages import STAGES
 
 # The catalogue's product steps: the stage that makes each, and the product names it yields.
@@ -51,6 +51,8 @@ NO_SIZE = (0, 0, 0)
 # The step a pass's product came from, by the datasheet's kind.
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
+MESH_VIEW_FILE = "mesh_dense_view.glb"
+_VIEWS = {"points": VIEW_FILE, "mesh_dense": MESH_VIEW_FILE}
 MADE_WITH = "made_with.json"
 
 
@@ -333,6 +335,21 @@ def add_points(folder: Path, sheet: dict) -> None:
     sheet["products"] = [*(sheet.get("products") or []), product]
 
 
+def add_mesh_view(folder: Path, sheet: dict) -> bool:
+    """The copy of the dense mesh in `folder` that the browser draws, named in its product; True
+    when one was made."""
+    product = next(
+        (p for p in sheet.get("products") or [] if p.get("kind") == "mesh_dense"), None
+    )  # fmt: skip
+    full = folder / "products" / "mesh_dense.glb"
+    if product is None or product.get("view_file") or not full.is_file():
+        return False
+    if not phone_copies.view_mesh(full, folder / "products" / MESH_VIEW_FILE):
+        return False
+    product["view_file"] = f"products/{MESH_VIEW_FILE}"
+    return True
+
+
 def link_or_copy(src: Path, dst: Path) -> None:
     try:
         os.link(src, dst)
@@ -361,7 +378,12 @@ def carry_over(previous: Path, folder: Path, sheet: dict) -> dict[str, str]:
         if kind not in ("mesh_textured", "mesh_dense", "splat", "points") or kind in have:
             continue
         suffix = "glb" if kind.startswith("mesh") else "ply"
-        names = [f"{kind}.{suffix}"] + ([VIEW_FILE] if product.get("view_file") else [])
+        view = _VIEWS.get(kind) if product.get("view_file") else None
+        if view == MESH_VIEW_FILE and not (previous / "products" / view).is_file():
+            # The mesh is carried without it, and the copy is made again.
+            product = {k: v for k, v in product.items() if k != "view_file"}
+            view = None
+        names = [f"{kind}.{suffix}"] + ([view] if view else [])
         if not all((previous / "products" / n).is_file() for n in names):
             continue
         for name in names:

@@ -10,7 +10,10 @@ nothing is written into a catalog that is being moved.
 
 The mesh is clustered on a grid, its positions quantised
 (KHR_mesh_quantization) and its textures re-encoded; the cloud is thinned; the splat keeps the
-gaussians that cover the most and drops the view-dependent colour the viewer does not draw."""
+gaussians that cover the most and drops the view-dependent colour the viewer does not draw.
+
+The same clustering makes the dense mesh's viewing copy for the Studio's own viewer (`view_mesh`),
+kept with the pass's products."""
 
 from __future__ import annotations
 
@@ -49,6 +52,15 @@ SPLATS = 400_000
 _MEMORY_GB = 6.0
 _TIME_S = 600.0
 _JPEG_QUALITY = 85
+# The dense mesh's viewing copy, which the Studio's own viewer draws.
+VIEW_BYTES = 40_000_000
+VIEW_FACES = 1_500_000
+# Attempts in turn, until one is within VIEW_BYTES: (share of VIEW_FACES, texture side).
+_VIEW_TRIES = (
+    *((share, 4096) for share in (1.0, 0.8, 0.65)),
+    *((share, 2048) for share in (0.65, 0.5, 0.4, 0.3)),
+    (0.2, 1536),
+)
 # Children at once, whatever asks for them.
 _MAKERS_AT_ONCE = 2
 # A copy that was asked for and not asked about again for this long is no longer wanted.
@@ -99,7 +111,7 @@ def _parts(src: Path) -> list[dict]:
         v = trimesh.transform_points(geometry.vertices, transform)
         if src.suffix.lower() == ".ply":  # z up, unlike glTF
             v = np.column_stack([v[:, 0], v[:, 2], -v[:, 1]])
-        part = {"v": np.asarray(v, np.float64), "f": np.asarray(faces, np.int64)}
+        part = {"v": np.asarray(v, np.float64), "f": np.asarray(faces, np.int32)}
         visual = geometry.visual
         image = None
         if visual.kind == "texture" and visual.uv is not None:
@@ -108,7 +120,8 @@ def _parts(src: Path) -> list[dict]:
         if image is not None:
             uv = np.asarray(visual.uv, np.float64)
             # trimesh counts v from the bottom, glTF from the top.
-            part |= {"uv": np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]), "image": image}
+            uv = np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]).astype(np.float32)
+            part |= {"uv": uv, "image": image}
         elif visual.kind == "vertex":
             part["colour"] = np.asarray(visual.vertex_colors, np.float64)
         out.append(part)
@@ -137,8 +150,10 @@ def _clustered(part: dict, target: int) -> dict:
     v, f = part["v"], part["f"]
     if len(f) <= target:
         return part
-    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
-    area = float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()) / 2
+    area = 0.0
+    for at in range(0, len(f), 1_000_000):
+        a, b, c = (v[f[at : at + 1_000_000, i]] for i in range(3))
+        area += float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()) / 2
     cell = max(np.sqrt(2 * area / target), 1e-9)
     for attempt in range(16):
         cid = _cells(v, cell)
@@ -280,18 +295,20 @@ def _glb(parts: list[dict], side: int, jpegs: dict) -> bytes:
     )
 
 
-def light_mesh(src: Path, dst: Path) -> None:
+def light_mesh(src: Path, dst: Path, tries: tuple = (), limit: int = 0) -> None:
+    """A phone's copy of the mesh, unless `tries` and `limit` say another."""
     parts = _parts(src)
     faces = sum(len(p["f"]) for p in parts)
     jpegs: dict = {}
-    done: dict[int, list[dict]] = {}
-    for target, side in _MESH_TRIES:
-        if target not in done:
-            done[target] = [
-                _clustered(p, max(1, round(target * len(p["f"]) / faces))) for p in parts
-            ]
-        data = _glb(done[target], side, jpegs)
-        if len(data) <= MESH_BYTES:
+    held, done = 0, []
+    for target, side in tries or _MESH_TRIES:
+        # One clustering is held at a time: of a large mesh each is hundreds of megabytes.
+        if target != held:
+            done = []
+            done = [_clustered(p, max(1, round(target * len(p["f"]) / faces))) for p in parts]
+            held = target
+        data = _glb(done, side, jpegs)
+        if len(data) <= (limit or MESH_BYTES):
             break
     dst.write_bytes(data)
 
@@ -358,8 +375,13 @@ _SUFFIX = {"mesh": ".glb", "points": ".ply", "splat": ".ply"}
 def make(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     """The child's entry (`child.run`)."""
     src = inputs["src"]
-    out = workdir / f"light{_SUFFIX[params['kind']]}"
-    _MAKERS[params["kind"]](src, out)
+    if params["kind"] == "view":
+        out = workdir / "view.glb"
+        tries = tuple((max(1, int(params["faces"] * s)), side) for s, side in _VIEW_TRIES)
+        light_mesh(src, out, tries, params["bytes"])
+    else:
+        out = workdir / f"light{_SUFFIX[params['kind']]}"
+        _MAKERS[params["kind"]](src, out)
     return {"out": out}
 
 
@@ -473,6 +495,53 @@ def _sweep_staging() -> None:
             shutil.rmtree(folder, ignore_errors=True)
         except OSError:
             pass
+
+
+def _glb_faces(path: Path) -> int:
+    """The triangles a GLB says it holds, from its JSON chunk alone."""
+    with path.open("rb") as fh:
+        magic, _, _, length, kind = struct.unpack("<4sIII4s", fh.read(20))
+        if magic != b"glTF" or kind != b"JSON":
+            raise ValueError("not a GLB")
+        doc = json.loads(fh.read(length))
+    return sum(
+        doc["accessors"][p.get("indices", p["attributes"]["POSITION"])]["count"] // 3
+        for mesh in doc["meshes"]
+        for p in mesh["primitives"]
+        if p.get("mode", 4) == 4
+    )
+
+
+def view_mesh(full: Path, view: Path) -> bool:
+    """Write to `view` a lighter copy of the GLB at `full`, in a limited child; False, and nothing
+    written, when `full` is light enough already or no copy can be made. Never raises."""
+    work = None
+    try:
+        size = full.stat().st_size
+        if size <= VIEW_BYTES and _glb_faces(full) <= VIEW_FACES:
+            return False
+        work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
+        with _slots:
+            made = child.run(
+                "phone-copy",
+                {"src": full},
+                {"kind": "view", "faces": VIEW_FACES, "bytes": VIEW_BYTES},
+                work,
+                memory_gb=_MEMORY_GB,
+                time_s=_TIME_S,
+                entry="recon.service.phone_copies:make",
+            )["out"]
+        if made.stat().st_size >= size:
+            return False
+        shutil.move(made, view)
+    except Exception as exc:  # whatever it is, not the pass's failure
+        log.warning("no viewing copy of %s: %s", full.name, exc)
+        view.unlink(missing_ok=True)
+        return False
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+    return True
 
 
 def _named(rec: Path, product: str, source: Path) -> str:

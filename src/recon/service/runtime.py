@@ -42,13 +42,25 @@ def split_event(event: dict) -> tuple[str, dict]:
 PREVIEW_ERROR = "preview_error"
 
 
+def _say_full_size(rec: Path, product: dict) -> None:
+    """What the full detail of a mesh costs to load, said beside its viewing copy."""
+    mesh = str(product.get("kind", "")).startswith("mesh")
+    if mesh and product.get("view_path") and product.get("path"):
+        product["bytes"] = (rec / str(product["file"])).stat().st_size
+
+
 def _stands_in(mesh: Path, products: list[dict]) -> dict:
     """`same_as` for the mesh of a pass without depth: the datasheet lists no fused mesh, and the
-    file is the dense one's (recon.service.fullpass), so a viewer loads the two once."""
+    file is the dense one's (recon.service.fullpass), so a viewer loads the two once. The dense
+    mesh's viewing copy is then this one's too."""
     dense = mesh.with_name("mesh_dense.glb")
-    listed = any(p.get("kind") == "mesh_dense" and p.get("path") for p in products)
-    same = listed and mesh.suffix == dense.suffix and mesh.stat().st_size == dense.stat().st_size
-    return {"same_as": "mesh_dense"} if same else {}
+    listed = next(
+        (p for p in products if p.get("kind") == "mesh_dense" and p.get("path")), None
+    )  # fmt: skip
+    if not listed or mesh.suffix != dense.suffix or mesh.stat().st_size != dense.stat().st_size:
+        return {}
+    view = {k: listed[k] for k in ("view_file", "view_path", "bytes") if k in listed}
+    return {"same_as": "mesh_dense"} | view
 
 
 class ProjectRuntime:
@@ -590,6 +602,7 @@ class ProjectRuntime:
                     target = rec / str(product[key])
                     if target.is_file():
                         product[path] = self.project.layout.logical(target)
+                _say_full_size(rec, product)
             if not any(p.get("kind") == "mesh" and p.get("path") for p in products):
                 for mesh in sorted((rec / "products").glob("mesh.*")):
                     rel = self.project.layout.logical(mesh)

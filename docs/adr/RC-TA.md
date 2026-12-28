@@ -171,7 +171,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference`; a full pass's carries `outcome`, also where it was stored before outcomes. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference`; a full pass's carries `outcome`, also where it was stored before outcomes. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
@@ -422,7 +422,9 @@ holes and remove thin walls. What the model is fit for comes from the datasheet,
 | `points` | At most 500,000 points, every n-th, without normals |
 | `splat` | At most 400,000 gaussians, those with the largest opacity times size; the view-dependent colour, which the viewer does not draw, is left out |
 
-The original is loaded only when the person asks, with its size said.
+The original is loaded only when the person asks, with its size said; for a dense mesh that has
+a [viewing copy](#the-point-cloud-and-the-extras), as for a thinned cloud, the original offered
+here is that copy.
 
 #### Signing a browser in
 
@@ -1037,6 +1039,18 @@ block `points` (`count`, `bytes`, `colours`, `normals`, `unit` and `frame` as th
 `products/points_view.ply`, every n-th point without normals, which the browser draws (the
 product's `view_file`, served as `view_path`). The `points` format of the model export writes the
 full file y up, like the other PLY, in the [archive's one unit](#print-export).
+
+**The dense mesh's viewing copy.** A dense mesh above 40 MB or 1,500,000 triangles gets
+`products/mesh_dense_view.glb`, which the browser draws (the product's `view_file`, served as
+`view_path`, with `bytes`, the full file's size). It is at most about 40 MB and 1,500,000 triangles:
+clustered on a grid as a [phone's light copy](#a-phones-results-page) is, positions quantised,
+textures JPEG of at most 4096 px, colour per vertex kept where the mesh has no texture. Holes can
+close and thin walls go; a mesh of many small texture charts ends well under the triangle limit,
+and a point picked on the copy is on its simplified surface. The Studio makes it as it stores the
+pass, after what the last pass had is carried over, in a limited child (6 GB, 600 s); the pass waits
+for it, and a failure leaves the pass without a copy. The `mesh` product that is the same file says
+the same `view_file`. A pass stored without a copy gets none until its dense mesh is carried into a
+later pass. No export, share or measurement of the files reads the copy.
 
 **Extras are not waited for.** As it posts the job, the Studio reads `GET /nodes`. A splat, or a
 dense mesh where a fused mesh remains, is left out of the job, with its settings and targets, when

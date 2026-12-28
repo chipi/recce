@@ -3,6 +3,7 @@
 // Every setter is idempotent: the caller pushes the whole current value and the scene works out
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
+import { fitDistance, trimmedBox } from './sceneFit.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -702,8 +703,7 @@ export class StudioScene {
     this.grid.visible = gridShown(this.layers.grid, this.floorKnown, this.splat !== null);
   }
 
-  /** Frames the model once there is something to see; later calls only refit when asked. */
-  /** The model's extent without its stray fragments: per axis, the middle 90% of its vertices. */
+  /** The model's extent without its stray fragments: per axis, the middle of its vertices. */
   private modelBox(): THREE.Box3 | null {
     const root = this.mesh ?? this.surface;
     if (!root) return null;
@@ -720,17 +720,31 @@ export class StudioScene {
         xs.push(v.x); ys.push(v.y); zs.push(v.z);
       }
     });
-    if (xs.length < 8) return null;
-    const q = (a: number[], f: number) => a.sort((p, r) => p - r)[Math.floor(f * (a.length - 1))];
-    return new THREE.Box3(
-      new THREE.Vector3(q(xs, 0.05), q(ys, 0.05), q(zs, 0.05)),
-      new THREE.Vector3(q(xs, 0.95), q(ys, 0.95), q(zs, 0.95))
-    );
+    const got = trimmedBox(xs, ys, zs);
+    return got && new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
   }
 
+  /** The matched points' extent while no model is drawn, without the few that lie far off: with
+   * them a model that was still loading was drawn as a speck. */
+  private cloudBox(): THREE.Box3 | null {
+    const pos = this.posAttr.array as Float32Array;
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+    const step = Math.max(1, Math.floor(this.count / 20000));
+    for (let i = 0; i < this.count; i += step) {
+      xs.push(pos[i * 3]); ys.push(pos[i * 3 + 1]); zs.push(pos[i * 3 + 2]);
+    }
+    const got = trimmedBox(xs, ys, zs);
+    if (!got) return null;
+    const box = new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
+    // Where the photographs were taken from is part of the picture, and has no far strays.
+    for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
+    return box;
+  }
+
+  /** Frames the model once there is something to see; later calls only refit when asked. */
   fit(force = false) {
     if (this.fitted && !force) return;
-    let box = this.modelBox();
+    let box = this.modelBox() ?? this.cloudBox();
     if (!box) {
       box = new THREE.Box3();
       for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
@@ -741,12 +755,19 @@ export class StudioScene {
     this.level();
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
-    // Far enough that the box's sphere fills about 85% of the narrower side of the view.
-    const vfov = (this.camera.fov * Math.PI) / 180;
-    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
-    const d = r / Math.sin(Math.min(vfov, hfov) / 2) / 0.85 * 0.62;
+    const from = new THREE.Vector3(0.9, -1.3, 1.2).normalize();
+    const d = Math.max(
+      0.3,
+      fitDistance(
+        { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] },
+        from.toArray() as [number, number, number],
+        this.camera.up.toArray() as [number, number, number],
+        (this.camera.fov * Math.PI) / 180,
+        this.camera.aspect
+      )
+    );
     this.controls.target.copy(centre);
-    this.camera.position.copy(centre).add(new THREE.Vector3(0.9, -1.3, 1.2).normalize().multiplyScalar(d));
+    this.camera.position.copy(centre).add(from.multiplyScalar(d));
     this.camera.near = r / 500;
     this.camera.far = r * 100;
     this.camera.updateProjectionMatrix();

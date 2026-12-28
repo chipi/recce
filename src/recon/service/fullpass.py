@@ -939,8 +939,8 @@ def _describe(
     result: dict,
     failed: list[dict],
 ) -> bool:
-    """The point cloud, what the last pass already had and what this one went without, into
-    the pass and its datasheet; True when the datasheet changed."""
+    """The point cloud, what the last pass already had, the dense mesh's viewing copy and what
+    this one went without, into the pass and its datasheet; True when the datasheet changed."""
     base = Path("recce") / "reconstructions" / folder.name / "products"
     changed = False
     if sha := outputs.get("points_ply"):
@@ -971,6 +971,8 @@ def _describe(
         for kind, name in extras_mod.carry_over(was, folder, datasheet).items():
             result[kind] = (base / name).as_posix()
             changed = True
+    # After the carry-over: a mesh carried from a pass that had no copy gets one here.
+    changed |= extras_mod.add_mesh_view(folder, datasheet)
     if failed:
         datasheet["failed"] = [{"step": f["step"], "error": f["error"]} for f in failed]
         said = [f"{f['said']}: it failed: {f['error'].rstrip('.')}." for f in failed]

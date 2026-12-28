@@ -18,6 +18,7 @@ FILES = {
     "runs/run-1/ledger.json": "catalog",
     "recce/reconstructions/rec-1/products/mesh.ply": "results",
     "recce/reconstructions/rec-1/products/points_view.ply": "results",
+    "recce/reconstructions/rec-1/products/mesh_dense_view.glb": "results",
     "recce/reconstructions/rec-1/database.db": "results",
     "recce/renditions/abc-1600/run-1/000001.jpg": "caches",
     "recce/thumbs/run-1/000001.jpg": "caches",

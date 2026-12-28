@@ -6,6 +6,20 @@ export interface Product {
   path: string;
   /** The kind whose file this one repeats: a pass without depth names its dense mesh twice. */
   same_as?: string;
+  /** A mesh with a viewing copy: both files, and the size of the full one. */
+  detail?: { light: string; full: string; bytes?: number };
+}
+
+/** The file to load of a product: its viewing copy, or the full one for the kind asked in full.
+    A cloud's copy has no full form in the view. */
+export function toDraw(
+  p: { kind: string; path: string; view_path?: string; bytes?: number },
+  fullKind: string | null
+): Product {
+  const light = p.view_path ?? p.path;
+  if (!p.view_path || !p.kind.startsWith('mesh')) return { kind: p.kind, path: light };
+  const detail = { light, full: p.path, bytes: p.bytes };
+  return { kind: p.kind, path: fullKind === p.kind ? p.path : light, detail };
 }
 
 /** The products with a file of their own: one that repeats another's is not offered or loaded. */
@@ -16,10 +30,11 @@ export const distinct = <T extends { kind: string; same_as?: string }>(products:
     measured on it, and it is something to look at while a large splat downloads. */
 export function productStep(products: Product[], chosen: string | null, drawnPath: string | null) {
   const of = (kind: string | null) => products.find((p) => p.kind === kind);
-  const drawn = products.find((p) => p.path === drawnPath) ?? null;
+  const holds = (p: Product) => p.path === drawnPath || p.detail?.light === drawnPath || p.detail?.full === drawnPath;
+  const drawn = products.find(holds) ?? null;
   const wanted = of(chosen) ?? products[0] ?? null;
   const first = of('mesh_textured') ?? of('mesh') ?? wanted;
-  const load = !drawn ? first : wanted === drawn ? null : wanted;
+  const load = !drawn ? first : wanted === drawn && drawn.path === drawnPath ? null : wanted;
   return { drawn: drawn?.kind ?? null, wanted, load };
 }
 
