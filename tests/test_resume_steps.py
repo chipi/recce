@@ -3,6 +3,7 @@
 
 import json
 import shutil
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -134,9 +135,39 @@ def test_a_model_that_brings_its_own_marks_is_not_believed(tmp_path, monkeypatch
     keeps = STAGES["mesh/openmvs"].keeps
     shutil.copytree(first / keeps, tmp_path / "src" / Path(keeps))
     (tmp_path / "sfm.tar").unlink()
-    import tarfile
 
     with tarfile.open(tmp_path / "sfm.tar", "w") as t:
         t.add(tmp_path / "src" / "undistorted", arcname="undistorted")
     programs, _, _, _ = _run(tmp_path, monkeypatch, "b")
     assert programs.ran == STEPS
+
+
+@pytest.mark.parametrize("prefix", ["", "undistorted/../"], ids=["top level", "climbing"])
+def test_a_model_cannot_bring_the_runners_own_marks(tmp_path, monkeypatch, prefix):
+    """The runner puts kept steps and their note beside the model; a tar must not."""
+    _, first, _, _ = _run(tmp_path, monkeypatch, "a")
+    kept = first / STAGES["mesh/openmvs"].keeps
+    note = tmp_path / "note.json"
+    note.write_text("{}")
+    with tarfile.open(tmp_path / "sfm.tar", "a") as t:
+        t.add(kept, arcname=f"{prefix}{external.RESUME_DIR}")
+        t.add(note, arcname=f"{prefix}recce-resume.json")
+
+    programs, work, _, _ = _run(tmp_path, monkeypatch, "b")
+
+    assert programs.ran == STEPS
+    assert not (work / "recce-resume.json").exists()
+
+
+def test_a_link_in_a_model_is_not_followed(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "a")
+    link = tarfile.TarInfo("undistorted/aside")
+    link.type, link.linkname = tarfile.SYMTYPE, ".."
+    mark = tarfile.TarInfo("undistorted/aside/recce-resume.json")
+    with tarfile.open(tmp_path / "sfm.tar", "a") as t:
+        t.addfile(link)
+        t.addfile(mark)
+
+    _, work, _, _ = _run(tmp_path, monkeypatch, "b")
+
+    assert not (work / "recce-resume.json").exists()

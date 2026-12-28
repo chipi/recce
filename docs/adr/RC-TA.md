@@ -1552,7 +1552,8 @@ starts no second job, and leaves the pass failed when the server's job is delete
 no longer linked. A cancel or a delete by the person, and the start of a later pass in the project,
 send the server a cancel for the lapsed job, so it is never brought back; where the server does not
 answer, the cancel is sent at the next look and the job is not followed meanwhile. A done task's result is reused by cache key
-(input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse.
+(input hashes, parameters, stage version); `recon server cache --clear [--stage S]` stops the reuse
+and forgets [remembered memory failures](#where-a-task-goes-again).
 A stored result whose blobs are gone or of another size is not reused, and a result is reused only
 for the member whose job made it. A job with `params.from_scratch: true` takes no stored result at any
 stage, and its datasheet says so in `provenance.made_by.from_scratch`; its results are stored under
@@ -1669,7 +1670,8 @@ parameter lists `extras` in the `features` of `GET /health`; an older one answer
 
 **No node has the memory.** When every registered node, live or not, that could be given a stage has
 less memory than it needs, an extra is skipped at once. Another stage stays queued, and
-`GET /jobs/{job_id}` says `"blocked": true` with `blocked_reason`, on the job and on the stage.
+`GET /jobs/{job_id}` says `"blocked": true` with `blocked_reason`, on the job and on the stage,
+unless a [remembered memory failure](#where-a-task-goes-again) is why: such a stage fails.
 
 #### Usage and the queue
 
@@ -1838,12 +1840,17 @@ given that task again.
 - A node with an unknown allowance is not roomier. Where the limit is not known (a failure from an
   older node), one other node may try, then the task ends.
 
-A memory failure is also remembered by cache key for 14 days, in the server's `meta` table, without
+A memory failure is also remembered by member and cache key for 14 days, in the server's `meta` table, without
 the refusals before start ([ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md)). A later
 task with that key goes by the rules above: the node is not given it unchanged, a roomier live node
 is preferred, the tighter plan is used where the stage plans tighter, and the earlier kills do not
-count toward the two. A node's entries are cleared when it registers with a larger allowance. Where
-no registered node may take such a task, it is shown as blocked.
+count toward the two. A node's entries are cleared when it registers with a larger allowance.
+
+Where no registered node may take such a task because of what is remembered, it fails, and its
+error states the node, the memory it had, the date, and that a node with more memory or a pass from
+scratch is the way forward; [what fails a job](#extras) is as for any failed stage. A registered node
+that could take it and is off is still waited for. A job with `params.from_scratch` ignores what is
+remembered, and `recon server cache --clear [--stage S]` forgets it.
 
 With no eligible node the task fails at once and its error states the step, the limit it died under
 and the allowance a node needs. Where an eligible node goes away before it takes the task, the task
@@ -2670,7 +2677,7 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.
 - **2026-12-28.** A retry resumes from the finished `mesh/openmvs` steps a node keeps; a memory
-  failure is remembered by cache key; a reduced mesh or an unguided solve is reused only while no
+  failure is remembered by member and cache key; a reduced mesh or an unguided solve is reused only while no
   live node can do better; a node probes its tools again (ADR-0023; schema 12 and protocol 2 stay).
 - **2026-12-28.** A project's passes: `GET /projects/{id}/passes`, and `?reconstruction=` on the
   datasheet, the pass's cameras and the findings, to read an earlier pass (no schema, protocol or

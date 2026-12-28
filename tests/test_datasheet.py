@@ -354,3 +354,18 @@ def test_one_failed_re_fit_changes_no_words(tmp_path, failed):
     sheet = _sheet_with(tmp_path, {"images": 12, "focal": focal})
     said = " ".join(sheet["limits"])
     assert "do not show how long" in said and "could not be completed" not in said
+
+
+@pytest.mark.parametrize("said", ["[1, 2]", '"faces"', "7", "null", "not json"])
+def test_dense_statistics_that_are_no_object_do_not_fail_the_sheet(tmp_path, said):
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    stats = tmp_path / "stats.json"
+    stats.write_text(said)
+
+    out = datasheet.run(
+        {"mesh_dense_glb": glb, "mesh_dense_stats": stats}, {"counts": {"photos": 3}}, tmp_path
+    )
+
+    sheet = json.loads(out["datasheet"].read_text())
+    assert not any("dense mesh was made with" in line for line in sheet["limits"])
