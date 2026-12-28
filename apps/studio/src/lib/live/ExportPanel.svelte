@@ -7,6 +7,7 @@
   import Segmented from '../ui/Segmented.svelte';
   import { RATIOS, parseRatio, trueSize } from '../trueSize.ts';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
 
   let { store }: { store: ProjectStore } = $props();
@@ -76,7 +77,7 @@
           <label class="opt"><input type="checkbox" checked={formats.includes(f.id)} onchange={() => toggle(f.id)} /> <b>{f.label}</b> <span class="faint">{f.note}</span></label>
         {/each}
         {#if hasCloud}
-          <label class="opt"><input type="checkbox" checked={formats.includes('points')} onchange={() => toggle('points')} /> <b>Point cloud PLY</b> <span class="faint">every dense point, in the model's units</span></label>
+          <label class="opt"><input type="checkbox" checked={formats.includes('points')} onchange={() => toggle('points')} /> <ProductIcon name="points" size={14} /><b>Point cloud PLY</b> <span class="faint">every dense point, in the model's units</span></label>
           {#if cloud && !printing}
             <label class="opt"><input type="checkbox" disabled={!known} checked={trueMode} onchange={() => (mode = trueMode ? 'fit' : 'true')} /> Points in millimetres at scale 1:N</label>
             {#if !known}<p class="note">{NO_SIZE}</p>{/if}
@@ -133,7 +134,7 @@
       {#if busy && printing}<p class="note">Preparing a print takes about a minute.</p>{/if}
     </form>
   {:else}
-    <p class="note first">The model as OBJ, GLB or PLY, or prepared for a 3D printer as STL or 3MF.</p>
+    <p class="note first"><span class="of"><ProductIcon name="mesh" size={14} /></span>The model as OBJ, GLB or PLY, or prepared for a 3D printer as STL or 3MF.</p>
     <div class="acts"><button class="btn" onclick={() => (open = true)} disabled={!store.fullMeshPath}><Icon of={DownloadSimple} />Export the model</button></div>
   {/if}
   {#if report?.print}
@@ -149,11 +150,13 @@
 
 <style>
   .note.first { margin-bottom: var(--sp-3); }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .note { margin-top: var(--sp-2); overflow-wrap: anywhere; }
   .form { display: grid; gap: var(--sp-3); }
   fieldset { border: 1px solid var(--border); border-radius: var(--r-2); padding: var(--sp-3); display: grid; gap: var(--sp-2); min-width: 0; }
   legend { font-size: 12px; color: var(--text-dim); padding: 0 var(--sp-1); }
   .opt { display: flex; gap: var(--sp-2); align-items: baseline; font-size: 13px; flex-wrap: wrap; }
+  .opt :global(.ic) { align-self: center; }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
   .err { color: var(--error-ink); }
 </style>

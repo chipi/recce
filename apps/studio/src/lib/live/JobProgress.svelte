@@ -5,6 +5,7 @@
   import { saysWaiting } from '../usage.ts';
   import { waitingFor } from '../pass.ts';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
   import CircleDashed from 'phosphor-svelte/lib/CircleDashedIcon';
@@ -51,7 +52,7 @@
         {const held = $derived(st.state === 'queued' && saysWaiting(st.reason))}
         <li class={st.state === 'waiting for a node' || held ? 'blocked' : st.state}>
           <span class={['ic', st.state === 'running' && 'spin']}><Icon of={held ? Hourglass : icon(st.state)} on={st.state === 'done' || st.state === 'failed'} /></span>
-          <span>{STAGE_NAMES[st.stage] ?? st.stage}</span>
+          <span class="made"><span class="ic"><ProductIcon name={st.stage} size={14} on={st.state === 'done'} /></span><span class="name">{STAGE_NAMES[st.stage] ?? st.stage}</span></span>
           <span class="mono faint">{st.state}{st.attempts > 1 && !saysAttempt(st.reason) ? `, try ${st.attempts}` : ''}</span>
           {#if st.reason && !st.blocked}<span class="why">{st.reason}</span>{/if}
           {#if st.assigned_because}<span class="why">Node chosen: {st.assigned_because}</span>{/if}
@@ -92,6 +93,8 @@
   .why { grid-column: 2 / -1; overflow-wrap: anywhere; }
   .warned { color: var(--warn-ink); overflow-wrap: anywhere; }
   .ic { display: inline-flex; }
+  .made { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+  .name { min-width: 0; overflow-wrap: anywhere; }
   .stop { justify-self: start; }
   .spin { animation: spin 1.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

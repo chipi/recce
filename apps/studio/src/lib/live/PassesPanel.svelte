@@ -7,15 +7,7 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import Icon from '../Icon.svelte';
-  import Cube from 'phosphor-svelte/lib/CubeIcon';
-  import CubeFocus from 'phosphor-svelte/lib/CubeFocusIcon';
-  import Mountains from 'phosphor-svelte/lib/MountainsIcon';
-  import Sparkle from 'phosphor-svelte/lib/SparkleIcon';
-  import type { ProductStep } from '../placement.ts';
-
-  // One picture a kind of product; filled where the pass made it.
-  const PICTURE: Record<ProductStep, typeof Cube> = { fused: Cube, textured: CubeFocus, dense: Mountains, splat: Sparkle };
+  import ProductIcon from '../ProductIcon.svelte';
 
   let { info, store }: { info: ProjectInfo; store: ProjectStore } = $props();
   const rows = $derived(info.passes ?? []);
@@ -61,7 +53,7 @@
     {/if}
     <span class="products">
       {#each productChips(r.products) as c (c.step)}
-        <span class={['product', c.tone]} title={c.title}><Icon of={PICTURE[c.step]} size={18} on={c.tone === 'ok'} /><span>{c.label}</span>{#if c.tone === 'err'}<em>failed</em>{:else if c.tone === 'dim'}<em>not made here</em>{/if}</span>
+        <span class={['product', c.tone]} title={c.title}><ProductIcon name={c.step} size={18} on={c.tone === 'ok'} /><span>{c.label}</span>{#if c.tone === 'err'}<em>failed</em>{:else if c.tone === 'dim'}<em>not made here</em>{/if}</span>
       {:else}
         <span class="product dim"><span>No product</span></span>
       {/each}

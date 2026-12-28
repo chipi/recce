@@ -70,7 +70,10 @@ export function pipelineCells(nodes: WarnedNode[], queue: QueuedTask[]): Pipelin
 export const isBehind = (n: WarnedNode, studioBuild: string | null) =>
   !!n.behind?.length || !!(studioBuild && n.machine.build && n.machine.build !== studioBuild);
 
-export type Attention = { id: string; name: string; tone: 'bad' | 'warn'; reasons: string[] };
+/** `behind`: the stages the reason that starts with `BEHIND` names. */
+export type Attention = { id: string; name: string; tone: 'bad' | 'warn'; reasons: string[]; behind: string[] };
+
+export const BEHIND = 'Older than the server for: ';
 
 export function attention(nodes: WarnedNode[], studioBuild: string | null, canPair: boolean): Attention[] {
   const out: Attention[] = [];
@@ -79,7 +82,7 @@ export function attention(nodes: WarnedNode[], studioBuild: string | null, canPa
     if (n.state === 'offline') reasons.push(`Offline: last seen ${agoWords(n.last_seen_s)}`);
     if (n.state === 'paused') reasons.push('Paused');
     if (n.marked_down) reasons.push(n.marked_down.words);
-    if (n.behind?.length) reasons.push(`Older than the server for: ${n.behind.join(', ')}`);
+    if (n.behind?.length) reasons.push(`${BEHIND}${n.behind.join(', ')}`);
     if (studioBuild && n.machine.build && n.machine.build !== studioBuild) reasons.push(`Build ${n.machine.build}, this Studio ships ${studioBuild}`);
     if (n.holds && n.holds.disk_free_bytes < DISK_LOW_BYTES) reasons.push(`Disk nearly full: ${formatBytes(n.holds.disk_free_bytes)} free`);
     if (n.holds?.results) reasons.push(`${many(n.holds.results, 'result')} waiting that could not be sent`);
@@ -87,7 +90,7 @@ export function attention(nodes: WarnedNode[], studioBuild: string | null, canPa
     if (n.warning) reasons.push(n.warning);
     if (n.keep_note) reasons.push(`Keeps results longer than the server takes them: ${n.keep_note}`);
     if (n.role === null && canPair) reasons.push('Paired before roles: run the install line again to renew its pairing');
-    if (reasons.length) out.push({ id: n.id, name: n.name, tone: n.state === 'offline' || n.marked_down ? 'bad' : 'warn', reasons });
+    if (reasons.length) out.push({ id: n.id, name: n.name, tone: n.state === 'offline' || n.marked_down ? 'bad' : 'warn', reasons, behind: n.behind ?? [] });
   }
   return out.sort((a, b) => Number(b.tone === 'bad') - Number(a.tone === 'bad') || a.name.localeCompare(b.name));
 }

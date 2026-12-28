@@ -18,6 +18,7 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import { Measurer } from '../measurer.svelte.ts';
   import MeasureLayer from './MeasureLayer.svelte';
   import Ruler from 'phosphor-svelte/lib/RulerIcon';
@@ -407,15 +408,15 @@
     <div class="viewtools">
       {@render tools?.()}
       {#if products.length > 1 || offered.length}
-        <div class="seg" role="group" aria-label="Product shown">
+        <div class="seg products" role="group" aria-label="Product shown">
           {#each products as p (p.kind)}
-            <button aria-pressed={shownProduct === p.kind} disabled={loading?.drawing} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product">{productLabels[p.kind] ?? p.kind}</button>
+            <button aria-pressed={shownProduct === p.kind} disabled={loading?.drawing} onclick={() => showProduct(p.kind)} title="Show the {productLabels[p.kind]?.toLowerCase()} product"><ProductIcon name={p.kind} size={14} on={shownProduct === p.kind} />{productLabels[p.kind] ?? p.kind}</button>
           {/each}
           {#each offered as a (a.step)}
             {#if jobRuns && adding?.job === job?.id && adding?.step === a.step}
-              <a class="add" href={`/projects/${store.id}/jobs`} title="See the job">{a.label} {Math.round((job?.progress ?? 0) * 100)}%</a>
+              <a class="add" href={`/projects/${store.id}/jobs`} title="See the job"><ProductIcon name={a.product} size={14} />{a.label} {Math.round((job?.progress ?? 0) * 100)}%</a>
             {:else}
-              <button class="add" disabled={!!a.reason || jobRuns} aria-expanded={asking?.step === a.step} onclick={() => ask(a)} title={a.reason ?? (jobRuns ? 'A job is running' : a.confirm)}><Icon of={Plus} />{a.label}</button>
+              <button class="add" disabled={!!a.reason || jobRuns} aria-expanded={asking?.step === a.step} onclick={() => ask(a)} title={a.reason ?? (jobRuns ? 'A job is running' : a.confirm)}><Icon of={Plus} /><i class={['of', a.failed && 'lost']}><ProductIcon name={a.product} size={14} /></i>{a.label}</button>
             {/if}
           {/each}
         </div>
@@ -466,16 +467,16 @@
       <p class="why">{#if note.pass}<a href={withPass(`/projects/${store.id}`, note.pass)}>{note.text}</a>{:else}{note.text}{/if}</p>
     {/each}
     {#each offered.filter((a) => a.failed) as a (a.step)}
-      <p class="why">{a.failed}</p>
+      <p class="why"><i class="of lost"><ProductIcon name={a.product} size={14} /></i>{a.failed}</p>
     {/each}
     {#each offered.filter((a) => a.reason) as a (a.step)}
-      <p class="why">{a.label}: {a.reason}</p>
+      <p class="why"><i class="of refused"><ProductIcon name={a.product} size={14} /></i>{a.label}: {a.reason}</p>
     {/each}
     {#if redone && jobRuns && adding?.job === job?.id}
       <p class="why">The pass was out of date: all of it is made again.</p>
     {/if}
     {#if loading && scene}
-      <p class="loading" role="status">{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
+      <p class="loading" role="status"><i class="of busy"><ProductIcon name={loading.product.kind} size={14} /></i>{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
     {/if}
     {#if caption && coverage}
       <div class="caption" aria-live="polite">
@@ -546,8 +547,14 @@
   .seg button[aria-pressed='true'] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: var(--seg-shadow); }
   .seg button:hover:not(:disabled) { color: var(--text); background: var(--bg-raised); box-shadow: var(--seg-shadow); }
   .seg button:disabled { opacity: .5; cursor: default; }
+  .seg.products { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
   .seg .add { white-space: nowrap; }
-  .seg a.add { height: 24px; display: inline-flex; align-items: center; padding: 0 var(--sp-3); color: var(--accent); }
+  .of { display: inline-flex; vertical-align: -2px; }
+  .why .of, .loading .of { margin-right: var(--sp-1); }
+  .of.lost { color: var(--error-ink); }
+  .of.refused { color: var(--text-faint); }
+  .of.busy { color: var(--accent-ink); }
+  .seg a.add { height: 24px; display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-3); color: var(--accent); }
   .ask, .why { align-self: flex-end; margin: 0; max-width: min(100%, 360px); padding: var(--sp-2) var(--sp-3); background: var(--bg-label); border: 1px solid var(--border); border-radius: var(--r-2); font-size: var(--fs-sm); pointer-events: auto; }
   .why { color: var(--text-dim); }
   .ask { display: grid; gap: var(--sp-2); }

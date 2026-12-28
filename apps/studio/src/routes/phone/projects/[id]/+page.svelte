@@ -18,9 +18,6 @@
     type Offer, type PhoneSummary, type ProductId
   } from '#lib/phone/results.ts';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
-  import Cube from 'phosphor-svelte/lib/CubeIcon';
-  import DotsNine from 'phosphor-svelte/lib/DotsNineIcon';
-  import Sparkle from 'phosphor-svelte/lib/SparkleIcon';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
   import CaretUp from 'phosphor-svelte/lib/CaretUpIcon';
   import CaretDown from 'phosphor-svelte/lib/CaretDownIcon';
@@ -30,9 +27,9 @@
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
   import XCircle from 'phosphor-svelte/lib/XCircleIcon';
   import Question from 'phosphor-svelte/lib/QuestionIcon';
+  import ProductIcon from '#lib/ProductIcon.svelte';
 
   const id = $derived(page.params.id ?? '');
-  const icons = { mesh: Cube, points: DotsNine, splat: Sparkle } as const;
   const word = { pass: 'Ready', fail: 'Not ready', unknown: 'Not known' } as const;
   const verdicts = { pass: CheckCircle, fail: XCircle, unknown: Question } as const;
 
@@ -173,7 +170,7 @@
           <div class="seg" role="group" aria-label="Product shown">
             {#each products as p (p.id)}
               <button aria-pressed={(wanted ?? shown) === p.id} class={[p.state !== 'ready' && 'off']} onclick={() => load(p)}>
-                <Icon of={p.state === 'failed' ? Warning : icons[p.id]} on={(wanted ?? shown) === p.id} />{p.label}{p.state === 'running' ? ' …' : ''}
+                {#if p.state === 'failed'}<Icon of={Warning} on={(wanted ?? shown) === p.id} />{/if}<span class={['of', p.state === 'failed' && 'lost']}><ProductIcon name={p.id} on={(wanted ?? shown) === p.id} /></span>{p.label}{p.state === 'running' ? ' …' : ''}
               </button>
             {/each}
           </div>
@@ -270,6 +267,8 @@
   .seg button { min-height: 40px; padding: 0 var(--sp-3); border-radius: 10px; color: var(--text-dim); white-space: nowrap; }
   .seg button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-ink); }
   .seg button.off { opacity: .6; }
+  .of { display: inline-flex; }
+  .of.lost { color: var(--error-ink); }
   .fit { min-height: 44px; padding: 0 var(--sp-3); border: 1px solid var(--border); border-radius: 12px; background: var(--bg-field); margin-left: auto; }
   .line { justify-content: space-between; min-height: 44px; }
   .line span { display: grid; gap: 2px; }

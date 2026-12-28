@@ -11,6 +11,7 @@
   import Segmented from '../ui/Segmented.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import Eye from 'phosphor-svelte/lib/EyeIcon';
   import EyeSlash from 'phosphor-svelte/lib/EyeSlashIcon';
 
@@ -72,7 +73,7 @@
 <Panel title="Layers" meta={store.pass ? (store.ownPass ? 'Full pass' : 'Preview') : ''}>
   {#each rows as r (r.key)}
     <button class={['row', !isOn(r.key) && 'off']} onclick={() => (layers = { ...layers, [r.key]: !isOn(r.key) })} aria-pressed={isOn(r.key)}>
-      <span class="sw" style:background={r.swatch}></span><span class="label">{r.label}</span>
+      <span class="sw" style:background={r.swatch}></span>{#if r.key === 'surface' && fullMesh}<ProductIcon name="mesh" size={14} on={isOn(r.key)} />{/if}<span class="label">{r.label}</span>
       {#if r.count}<span class="sub end">{r.count}</span>{/if}
       <span class={['eye', !r.count && 'push']}><Icon of={isOn(r.key) ? Eye : EyeSlash} /></span>
     </button>
@@ -122,7 +123,7 @@
       <dt>Placed</dt><dd class="num">{res.placed}</dd>
       {#if res.received > res.placed + res.unplaced.length}<dt>Not in the pass</dt><dd class="num">{res.received - res.placed - res.unplaced.length}</dd>{/if}
       <dt>Reprojection error, mean</dt><dd class="num">{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
-      {#if store.passTriangles}<dt>Mesh triangles</dt><dd class="num" title={store.passTriangles.toLocaleString()}>{shortCount(store.passTriangles)}</dd>{/if}
+      {#if store.passTriangles}<dt><span class="of"><ProductIcon name="mesh" size={14} /></span>Mesh triangles</dt><dd class="num" title={store.passTriangles.toLocaleString()}>{shortCount(store.passTriangles)}</dd>{/if}
     {:else}
       {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd class="num">{res.byDevice}</dd>{/if}
       <dt>Confirmed by the images</dt><dd class="num">{res.confirmed}</dd>
@@ -169,6 +170,7 @@
 <style>
   /* The label column gives way, never the number. */
   .kv dd.num { white-space: nowrap; min-width: max-content; }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .row {
     display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); min-height: 28px; padding: 0 var(--sp-2);
     margin: 0 calc(var(--sp-2) * -1); border: 0; background: transparent; border-radius: var(--r-2); cursor: pointer;

@@ -4,6 +4,7 @@
   import { formatBytes } from './catalogs.ts';
   import { stateWords } from './workflows.ts';
   import type { WarnedNode } from './usage.ts';
+  import ProductIcon from './ProductIcon.svelte';
 
   let {
     nodes,
@@ -37,6 +38,7 @@
     <option value="">Any state</option>
     {#each Object.entries(stateWords) as [id, words] (id)}<option value={id}>{words}</option>{/each}
   </select>
+  {#if filter.stage}<ProductIcon name={filter.stage} on />{/if}
   <select class="input" aria-label="Offers stage" bind:value={filter.stage}>
     <option value="">Offers any stage</option>
     {#each PIPELINE as p (p.stage)}<option value={p.stage}>Offers: {p.name}</option>{/each}
@@ -63,10 +65,10 @@
         <tr data-node={n.id} tabindex="0" class={[selected === n.id && 'sel']} aria-current={selected === n.id ? 'true' : undefined} onclick={() => onselect(n.id, false)} onkeydown={(e) => keys(e, n.id)}>
           <th scope="row"><span class={['dot', n.state]} aria-hidden="true"></span>{n.name}</th>
           <td>{stateWords[n.state]}</td>
-          <td class={['doing', !n.task && 'faint']}>{doingWords(n) || '—'}</td>
+          <td class={['doing', !n.task && 'faint']}>{#if n.task}<span class="now"><ProductIcon name={n.task.stage} size={14} /></span>{/if}{doingWords(n) || '—'}</td>
           <td>
             <span class="squares" role="img" aria-label={squaresWords(n)}>
-              {#each squares(n) as s (s.stage)}<i class={s.kind} title={s.title}></i>{/each}
+              {#each squares(n) as s (s.stage)}<i class={s.kind} title={s.title}><ProductIcon name={s.stage} size={14} /></i>{/each}
             </span>
           </td>
           <td class="r" title={n.machine.memory_total_gb ? `allowed of ${n.machine.memory_total_gb} GB` : 'allowed'}>{n.memory_gb ?? '?'} GB</td>
@@ -81,7 +83,8 @@
   </table>
 </div>
 <p class="legend">
-  <span>Stages, left to right: {PIPELINE.map((p) => p.name).join(' · ')}.</span>
+  <span>Stages, left to right:</span>
+  {#each PIPELINE as p (p.stage)}<span class="key"><ProductIcon name={p.stage} size={14} />{p.name}</span>{/each}
   <span><i class="offers"></i>offers</span><span><i class="running"></i>running now</span><span><i class="behind"></i>older than the server</span><span><i class="none"></i>not offered</span>
 </p>
 
@@ -113,10 +116,16 @@
   .dot.paused { background: var(--warn); }
   .dot.offline { background: var(--error); }
   .squares { display: inline-flex; gap: 3px; }
-  .squares i, .legend i { display: inline-block; width: 12px; height: 12px; border-radius: var(--r-1); border: 1px solid var(--border-strong); }
-  i.offers { background: var(--text-faint); border-color: var(--text-faint); }
-  i.running { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-  i.behind { border: 2px solid var(--warn); }
+  .squares i { display: inline-flex; padding: 1px; border-radius: var(--r-1); color: var(--text-dim); }
+  .squares i.none { color: var(--border-strong); }
+  .squares i.running { color: var(--accent-ink); background: var(--accent-soft); }
+  .squares i.behind { color: var(--warn-ink); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: var(--r-1); background: var(--border-strong); }
+  .legend i.offers { background: var(--text-dim); }
+  .legend i.running { background: var(--accent-ink); }
+  .legend i.behind { background: var(--warn-ink); }
+  .key { display: inline-flex; align-items: center; gap: var(--sp-1); }
+  .now { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; color: var(--accent-ink); }
   .tag { font-family: var(--mono); font-size: var(--fs-xs); color: var(--warn-ink); border: 1px solid var(--warn-ink); border-radius: var(--r-1); padding: 0 var(--sp-1); }
   .legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-dim); }
   .legend i { margin-right: var(--sp-1); vertical-align: -1px; }
