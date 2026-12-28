@@ -181,3 +181,18 @@ def test_the_stage_takes_the_evidence_from_its_document(tmp_path, monkeypatch, s
         sfm_colmap.run(inputs, {}, tmp_path)
 
     assert seen["preview"] == taken
+
+
+@pytest.mark.parametrize(
+    "share", [None, "0.7", True, 0, -1, float("inf"), float("nan"), 1e9, [0.7]]
+)
+def test_the_evidence_is_only_what_the_stage_reads(share):
+    said = PLACED | {"focal_share": share, "junk": "x" * 1000}
+
+    assert sfm_colmap._evidence({"evidence": said}) == {
+        k: PLACED[k] for k in ("placed", "photos", "model")
+    }
+
+
+def test_extra_keys_of_the_evidence_are_dropped():
+    assert sfm_colmap._evidence({"evidence": PLACED | {"junk": {"a": 1}}}) == PLACED

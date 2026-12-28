@@ -156,7 +156,7 @@ ROOMIER = 1.25
 # for ever: the OpenMVS image, a driver or the machine's other load changes without the stage's
 # version changing, and a kill may have had a passing cause.
 STARVED_KEPT_S = 14 * 86400.0
-# The `meta` rows that hold them: this, then the cache key.
+# The `meta` rows that hold them: this, then the member and the cache key.
 _STARVED_META = "starved:"
 # The statistics of a dense mesh made smaller than asked (ADR-0019) hold one of these.
 _REDUCED_KEYS = ("depth_side", "min_point_distance", "faces")
@@ -327,6 +327,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         self._lock = threading.RLock()
         # A task's cache key from its inputs and parameters, by task: read once, not every look.
         self._keys: dict[str, str] = {}
+        # Whether a job is from scratch, by job: its spec is large and never changes in this.
+        self._scratch: dict[str, bool] = {}
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._refuse_a_newer_schema()
@@ -836,6 +838,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and a["memory_gb"] is not None
             and a["memory_gb"] >= asked
             and self._could_take(task, a)
+            # Else each is left to the other: it may have failed there.
+            and not self._passed_over(task, self._info(a))
             for a in self._node_rows()
         )
 
@@ -1800,25 +1804,35 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         )
         return [r["key"] for r in rows]
 
+    def _starved_key(self, task: sqlite3.Row) -> str:
+        """By member as a stored result is reused: one member's failure says nothing to another,
+        who has made no attempt."""
+        return f"{_STARVED_META}{task['member_id']}:{self._cache_key_of(task['task_id'])}"
+
     def _remembered(self, task: sqlite3.Row) -> list[_MemoryFailure]:
-        """What ran out of memory, and where, for a task with this cache key."""
+        """What ran out of memory, and where, for this member's tasks with this cache key;
+        nothing for a job from scratch, which is how a new attempt is asked for."""
         if not self._starved_keys():
             return []
-        key = _STARVED_META + self._cache_key_of(task["task_id"])
-        return [
-            _MemoryFailure(*(e.get(name) for name in _MemoryFailure._fields))
-            for e in self._starved_rows(key)
-        ]
+        entries = self._starved_rows(self._starved_key(task))
+        if not entries:
+            return []
+        job_id = task["job_id"]
+        if job_id not in self._scratch:
+            self._scratch[job_id] = bool(self._spec(job_id).get("from_scratch"))
+        if self._scratch[job_id]:
+            return []
+        return [_MemoryFailure(*(e.get(name) for name in _MemoryFailure._fields)) for e in entries]
 
     def _remember_starved(self, row: sqlite3.Row) -> None:
-        """Keep the task's latest memory failure by its cache key. Not a refusal before start,
-        which costs the next task seconds."""
+        """Keep the task's latest memory failure by its member and cache key. Not a refusal before
+        start, which costs the next task seconds."""
         failure = self._memory_failures(row["task_id"])[-1]
         if failure.refused_before_start:
             return
-        key = _STARVED_META + self._cache_key_of(row["task_id"])
+        key = self._starved_key(row)
         tight = STAGES[row["stage"]].plans_tighter and row["cache_key"] is None
-        entry = failure._asdict() | {"tight": tight, "at": self._clock()}
+        entry = failure._asdict() | {"tight": tight, "at": self._clock(), "stage": row["stage"]}
         kept = [
             e for e in self._starved_rows(key)
             if (e["node"], e["tight"]) != (failure.node, tight)
@@ -2233,8 +2247,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             )
             if stage == "sfm/colmap":  # the dense tasks given up with it are made with its result
                 self._db.execute(
-                    "DELETE FROM tasks WHERE job_id=? AND state='failed' AND task_id!=?",
-                    (job_id, task_id),
+                    "DELETE FROM tasks WHERE job_id=? AND state='failed' AND stage IN (?,?)",
+                    (job_id, *DENSE_PRODUCTS.values()),
                 )
         agent = self._db.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
         self._continue_attempt(row, agent, "it came back after its lease had lapsed")
@@ -2593,8 +2607,12 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         return row["agent_id"] if row else agent_id
 
     def clear_cache(self, stage: str | None = None) -> int:
-        """Forget which stored results may be reused; the jobs that made them keep them."""
+        """Forget which stored results may be reused (the jobs that made them keep them), and
+        what ran out of memory where."""
         with self._lock, self._db:
+            for key in self._starved_keys():
+                if stage is None or any(e.get("stage") == stage for e in self._starved_rows(key)):
+                    self._db.execute("DELETE FROM meta WHERE key=?", (key,))
             return self._db.execute(
                 "UPDATE tasks SET cache_key=NULL WHERE state='done' AND cache_key IS NOT NULL"
                 " AND (? IS NULL OR stage=?)",
@@ -2703,10 +2721,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             self._add_datasheet(job_id)
 
     def _skip_hopeless(self) -> None:
-        """An extra no registered node has the memory for is not waited for."""
-        rows = self._db.execute(
-            f"SELECT {_QUEUE_COLUMNS} FROM tasks WHERE state='queued' AND extra=1"  # noqa: S608
-        ).fetchall()
+        """An extra no registered node has the memory for is not waited for. Nor is any task that
+        no registered node may take because of a remembered memory failure: nothing would end its
+        job."""
+        if self._starved_keys():
+            rows = self._queued()
+        else:
+            rows = self._db.execute(
+                f"SELECT {_QUEUE_COLUMNS} FROM tasks WHERE state='queued' AND extra=1"  # noqa: S608
+            ).fetchall()
         if not rows:
             return
         nodes = self._node_rows()
@@ -2714,8 +2737,26 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             now = self._db.execute(
                 "SELECT state FROM tasks WHERE task_id=?", (row["task_id"],)
             ).fetchone()
-            if now["state"] == "queued" and (why := self._too_big(row, nodes)):
-                self._fail(row, f"skipped: {why.removeprefix('waiting: ')}")
+            if now["state"] != "queued" or not (row["extra"] or self._remembered(row)):
+                continue
+            if why := self._too_big(row, nodes):
+                why = why.removeprefix("waiting: ")
+                self._fail(row, f"skipped: {why}" if row["extra"] else self._given_up(row, why))
+
+    def _given_up(self, task: sqlite3.Row, why: str) -> str:
+        """What a job says of a task that remembered failures keep from every node: where it ran
+        out, of how much, when, and what helps."""
+        ran_out = {}
+        for entry in self._starved_rows(self._starved_key(task)):
+            limit = entry.get("limit_bytes")
+            gb = limit / 1e9 if limit else entry.get("allowance_gb")
+            of = f" with {gb:.1f} GB" if gb else ""
+            day = time.strftime("%Y-%m-%d", time.gmtime(entry["at"]))
+            ran_out[entry["node"]] = f"{entry['node']}{of} on {day}"
+        return (
+            f"{why} (it ran out on {', '.join(ran_out.values())}). Pair a node with more memory,"
+            " or make the pass from scratch to try again."
+        )
 
     def _advance(self, row: sqlite3.Row, outputs: dict[str, str]) -> None:
         """The recipe's next step: mesh/tsdf feeds mesh/textured, which feeds datasheet/full, which

@@ -505,7 +505,12 @@ def _dense_reduced(inputs: dict[str, Path]) -> dict:
     stage's statistics, which come from another node."""
     if "mesh_dense_glb" not in inputs or "mesh_dense_stats" not in inputs:
         return {}
-    said = json.loads(inputs["mesh_dense_stats"].read_text())
+    try:
+        said = json.loads(inputs["mesh_dense_stats"].read_text())
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(said, dict):
+        return {}
 
     def pair(name: str) -> tuple[int, int] | None:
         found = said.get(name), said.get(f"asked_{name}")

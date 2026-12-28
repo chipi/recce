@@ -452,3 +452,29 @@ def test_a_node_that_holds_no_size_is_not_given_the_dense_mesh(server):
     small = _dense_node(server, "nuc", 4)
     _dense_task(server)
     assert _lease(server, small) is None
+
+
+def test_a_failed_dense_mesh_goes_to_the_smaller_node_when_the_roomier_one_failed_it(server, clock):
+    small, big = _dense_node(server, "x3", 24), _dense_node(server, "dgx", 128)
+    _dense_task(server)
+    assert _lease(server, small) is None
+    headers, agent = big
+    task = _lease(server, big)
+    body = {"agent_id": agent, "error": "RuntimeError: OpenMVS TextureMesh failed (1): boom"}
+    r = server.post(f"{B}/tasks/{task['task_id']}/fail", json=body, headers=headers)
+    assert r.status_code == 200
+    assert _lease(server, big) is None
+    assert _lease(server, small)["task_id"] == task["task_id"]
+
+
+def test_a_dense_mesh_two_deaths_on_the_roomier_node_leave_to_the_smaller_one(server, clock):
+    small, big = _dense_node(server, "x3", 24), _dense_node(server, "dgx", 128)
+    _dense_task(server)
+    _restart_in(server, big, _lease(server, big))
+    clock.now += 61
+    assert _lease(server, small) is None  # one death: the roomier node is still waited for
+    task = _lease(server, big)
+    _restart_in(server, big, task)
+    clock.now += 61
+    assert _lease(server, big) is None
+    assert _lease(server, small)["task_id"] == task["task_id"]

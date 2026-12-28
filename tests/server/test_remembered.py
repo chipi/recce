@@ -4,8 +4,12 @@ match guided (ADR-0023)."""
 
 import hashlib
 import json
+import time
 
+import pytest
+import scene
 from test_closing import _ask, _sfm_fleet, _sfm_job, _sfm_task
+from test_release_review import EVERY, Worker
 from test_retry_elsewhere import _dense_node, _dense_task, _kill_in, _lease, _node, _state
 
 from recon.server.coordinator import STARVED_KEPT_S
@@ -51,13 +55,17 @@ def _killed_twice(server, node):
     return job
 
 
-def test_a_new_pass_is_not_given_unchanged_to_the_node_that_was_killed(server):
+def test_a_new_pass_is_not_given_unchanged_to_the_node_that_was_killed(server, clock):
     x3 = _dense_node(server, "x3", 24)
     _killed_twice(server, x3)
     job = _dense_task(server)
     assert _lease(server, x3) is None
     state = _state(server, job)
-    assert state["blocked"] and "ran out of memory on x3" in state["blocked_reason"]
+    assert state["state"] == "failed" and not state.get("blocked")
+    today = time.strftime("%Y-%m-%d", time.gmtime(clock()))
+    said = ("ran out of memory on x3", "23.6 GB", today, "more memory", "from scratch")
+    for part in said:
+        assert part in state["error"]
 
 
 def test_a_new_pass_gets_the_tighter_plan_where_no_node_is_roomier(server):
@@ -104,7 +112,8 @@ def test_other_inputs_are_not_affected(server):
     _killed_twice(server, x3)
     coord = server.app.state.coordinator
     job = _dense_task(server)
-    coord._add_task(job, 1, "mesh/openmvs", {}, {"resolution_level": 2})
+    coord._db.execute("DELETE FROM tasks WHERE job_id=?", (job,))
+    coord._add_task(job, 0, "mesh/openmvs", {}, {"resolution_level": 2})
     coord._db.commit()
     task = _lease(server, x3)
     assert task["params"] == {"resolution_level": 2}
@@ -114,9 +123,11 @@ def test_a_node_that_comes_back_with_a_larger_allowance_is_given_it_again(server
     x3 = _dense_node(server, "x3", 24)
     _killed_twice(server, x3)
     same = _dense_node(server, "x3", 24)
-    job = _dense_task(server)
+    refused = _dense_task(server)
     assert _lease(server, same) is None
+    assert _state(server, refused)["state"] == "failed"
     more = _dense_node(server, "x3", 25)
+    job = _dense_task(server)
     task = _lease(server, more)
     assert task and "tighter_plan" not in task["params"]
     assert _task_of(server, job)["state"] == "leased"
@@ -145,6 +156,88 @@ def test_the_lease_says_that_a_pass_is_from_scratch(server):
     server.app.state.coordinator.cancel_job(job)
     _dense_task(server)
     assert "from_scratch" not in _lease(server, _dense_node(server, "dgx", 128))
+
+
+def _from_scratch(server, job):
+    server.app.state.coordinator._db.execute(
+        "UPDATE jobs SET spec=json_set(spec, '$.from_scratch', json('true')) WHERE job_id=?", (job,)
+    )
+
+
+def test_a_camera_solve_of_photographs_alone_does_not_wait_for_a_node_that_ran_out(server):
+    node = Worker(server.app, name="x3", memory_gb=24, stages=list(EVERY))
+    body = scene.upload_scene(server)
+    body["inputs"]["working_images"] = body["inputs"].pop("depth")
+    del body["inputs"]["confidence"]
+    body["params"] = {"products": ["mesh_dense"]}
+    first = server.post(f"{B}/jobs", json=body).json()["job_id"]
+    assert node.fail(node.lease(), "StageMemoryError: the system killed it").status_code == 200
+    assert _state(server, first)["state"] == "failed"
+    again = server.post(f"{B}/jobs", json=body).json()["job_id"]
+    assert node.lease() is None
+    state = _state(server, again)
+    assert state["state"] == "failed", state
+    assert "sfm/colmap" in state["error"] and "ran out of memory on x3" in state["error"]
+
+
+def test_a_pass_without_its_dense_mesh_goes_on_where_no_node_may_take_it(server):
+    x3 = _dense_node(server, "x3", 24)
+    _killed_twice(server, x3)
+    job = _dense_pass(server)
+    assert _lease(server, x3) is None
+    assert _task_of(server, job)["state"] == "failed"
+    assert "ran out of memory on x3" in _task_of(server, job)["error"]
+
+
+def test_a_roomier_node_that_is_off_is_waited_for(server, clock):
+    x3 = _dense_node(server, "x3", 24)
+    _killed_twice(server, x3)
+    _dense_node(server, "dgx", 128)
+    clock.now += 200
+    job = _dense_task(server)
+    assert _lease(server, x3) is None
+    assert _state(server, job)["state"] != "failed"
+    assert _task_of(server, job)["state"] == "queued"
+
+
+def test_a_pass_from_scratch_makes_a_new_attempt_and_its_kill_is_remembered(server, clock):
+    x3 = _dense_node(server, "x3", 24)
+    _killed_twice(server, x3)
+    clock.now += STARVED_KEPT_S - 86400
+    x3 = _dense_node(server, "x3", 24)
+    job = _dense_task(server)
+    _from_scratch(server, job)
+    task = _lease(server, x3)
+    assert task and "tighter_plan" not in task["params"]
+    _kill_in(server, x3, task)
+    server.app.state.coordinator.cancel_job(job)
+    clock.now += 2 * 86400  # the first two kills are forgotten, this one is not
+    x3 = _dense_node(server, "x3", 24)
+    _dense_task(server)
+    assert _lease(server, x3)["params"]["tighter_plan"] is True
+
+
+def test_one_members_failure_does_not_bar_anothers_task(server):
+    node = Worker(server.app, name="x3", memory_gb=24, stages=["mesh/openmvs"])
+    x3 = ({"Authorization": node.client.headers["Authorization"]}, node.agent)
+    _killed_twice(server, x3)
+    job = _dense_task(server)
+    server.app.state.coordinator._db.execute(
+        "UPDATE tasks SET member_id='m-other' WHERE job_id=?", (job,)
+    )
+    task = _lease(server, x3)
+    assert task and "tighter_plan" not in task["params"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "forgotten"), [(None, True), ("mesh/openmvs", True), ("sfm/colmap", False)]
+)
+def test_clearing_the_cache_forgets_memory_failures(server, stage, forgotten):
+    x3 = _dense_node(server, "x3", 24)
+    _killed_twice(server, x3)
+    server.app.state.coordinator.clear_cache(stage)
+    _dense_task(server)
+    assert (_lease(server, x3) is not None) is forgotten
 
 
 # a reduced result

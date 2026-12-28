@@ -30,7 +30,7 @@ import logging
 import os
 import shutil
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PIL import Image
 
@@ -59,6 +59,9 @@ MAX_TAR_MEMBERS = 4 * limits.PHOTOGRAPHS
 
 # The most sparse points the Studio is sent to draw.
 MAX_CAMERA_POINTS = 20_000
+
+# Over the long side; no lens of a photograph is longer (a 600 mm equivalent is about 17).
+MAX_FOCAL_SHARE = 100.0
 
 # A capture is not wider than this; a number past it is no position.
 MAX_OFFSET_M = 1e6
@@ -242,12 +245,18 @@ def _judge(result: dict, given: int) -> None:
 
 def _evidence(document: dict) -> dict | None:
     """What the live preview found, as the document says it (ADR-0021): it comes from outside, so
-    one that is not whole is none."""
+    one that is not whole is none, and nothing but what is read here passes."""
     said = document.get("evidence")
     if not isinstance(said, dict):
         return None
     counts = all(type(said.get(k)) is int and said[k] >= 0 for k in ("placed", "photos"))
-    return said if counts and isinstance(said.get("model"), str) else None
+    if not counts or not isinstance(said.get("model"), str):
+        return None
+    found = {k: said[k] for k in ("placed", "photos", "model")}
+    share = said.get("focal_share")
+    if type(share) in (int, float) and 0 < share <= MAX_FOCAL_SHARE:
+        found["focal_share"] = share
+    return found
 
 
 def _compare_preview(result: dict, preview: dict | None, registered: int) -> None:
@@ -368,16 +377,24 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
 
 
 def unpack(tar: Path, into: Path) -> Path:
-    """The undistorted folder from an `sfm_tar`."""
+    """The undistorted folder from an `sfm_tar`. Nothing else it may hold is written: `into` is
+    the task's folder, where the node keeps its own marks (recce-resume)."""
     with tarfile.open(tar) as t:
-        total = 0
+        total, own = 0, []
         for count, member in enumerate(t, 1):
             total += member.size
             if count > MAX_TAR_MEMBERS:
                 raise limits.LimitError(f"the model holds over {MAX_TAR_MEMBERS} files")
             if total > MAX_TAR_BYTES:
                 raise limits.LimitError(f"the model unpacks to over {MAX_TAR_BYTES} bytes")
-        t.extractall(into, filter="data")
+            parts = PurePosixPath(member.name).parts
+            # No link: a later member would be written through it.
+            if parts[:1] == ("undistorted",) and ".." not in parts:
+                if member.isfile() or member.isdir():
+                    own.append(member)
+                    continue
+            log.warning("left out of the model: %r", member.name[:200])
+        t.extractall(into, members=own, filter="data")
     model = into / "undistorted"
     # The dense programs decode these; their sizes are read here first.
     for folder in ("images", "images_look"):

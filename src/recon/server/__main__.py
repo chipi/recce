@@ -222,7 +222,12 @@ def pair_code(argv: list[str]) -> int:
 
 def cache(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="recon server cache")
-    p.add_argument("--clear", action="store_true", required=True, help="stop reusing results")
+    p.add_argument(
+        "--clear",
+        action="store_true",
+        required=True,
+        help="stop reusing results and forget memory failures",
+    )
     p.add_argument("--stage", choices=sorted(STAGES), help="of this stage only")
     p.add_argument("--dir", type=Path, help="server data dir (default $RECCE_SERVER_DIR)")
     args = p.parse_args(argv)

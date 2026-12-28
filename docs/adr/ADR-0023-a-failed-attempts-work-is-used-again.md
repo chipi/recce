@@ -42,7 +42,7 @@ Decided 2026-12-28.
   is wanted for another task.
 - It only saves time. A cache hit needs the stored result's blobs, never a node's kept work.
 
-**A memory failure is remembered** by cache key for 14 days (`STARVED_KEPT_S`): the node, the step,
+**A memory failure is remembered** by member and cache key for 14 days (`STARVED_KEPT_S`): the node, the step,
 the limit, and whether the plan was the tighter one. Refusals before start are not kept: they cost
 seconds. A new task with that key goes by ADR-0020's rule: that node is not given it unchanged, a
 roomier node is preferred, and the tighter plan is used where the stage plans tighter. The earlier
@@ -50,6 +50,11 @@ kills do not count toward the two that end a task. A node's entries are cleared 
 with a larger allowance. 14 days is a choice: the image, a driver or the machine's other load
 changes without the stage's version changing. The entries are rows of the server's `meta` table, so
 the database keeps schema 12.
+
+**A remembered failure does not leave a task waiting** (ADR-0022's rule for a failed stage then
+applies). A queued task that no registered node may take because of one fails and states the node,
+memory, date and way forward; a node that could take it and is off is still waited for. A pass from
+scratch ignores what is remembered; `recon server cache --clear [--stage S]` forgets it.
 
 **A lesser result is reused only while no live node can do better.**
 
@@ -87,8 +92,8 @@ finds the tool, it does not register again, so it is not given the task again.
 - A node holds up to 20 GB more, outside its cache's cap. The server is told (`holds.resume`,
   `holds.resume_bytes`); the Studio does not show it.
 - A node that fails for a passing cause is kept from that key for 14 days, unless it registers with
-  more memory. A node that ran out under both plans, and is the only one, leaves the new task
-  waiting, marked blocked, until another node is paired.
+  more memory. Where a node ran out under both plans and is the only one, the new task fails at
+  once; a pass from scratch tries it again.
 - A kept step made by an OpenMVS image that was rebuilt in the meantime is still used.
 - The mesh of a pass may be made again, at full cost, when a roomier node joins.
 - `mesh/openmvs` stays version 5: a reused step ran the same command on the same inputs, so the

@@ -195,3 +195,22 @@ def test_cancelling_after_the_late_result_time_changes_nothing(app, studio, cloc
     clock.now += 25 * 3600
 
     assert studio.post(f"{B}/jobs/{job}/cancel").json()["state"] == "failed"
+
+
+def test_a_late_camera_solve_keeps_the_failures_that_are_not_made_from_it(app, studio, clock):
+    node = Worker(app)
+    job = _dense_job(studio, {"products": DENSE}).json()["job_id"]
+    while (task := node.lease())["stage"] != "sfm/colmap":
+        step = node.fail if task["stage"] == "mesh/textured" else node.complete
+        assert step(task).status_code == 200
+    for _ in range(2):
+        clock.now += 61
+        task = node.lease()
+    clock.now += 61
+    assert _stage(_state(studio, job), "sfm/colmap")["state"] == "failed"
+
+    assert node.complete(task).status_code == 200
+
+    state = _state(studio, job)
+    assert "no GPU today" in _stage(state, "mesh/textured")["error"]
+    assert _stage(state, "mesh/openmvs")["state"] in ("queued", "running")

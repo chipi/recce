@@ -60,6 +60,8 @@ shown before had; the entry and the pass's limits say that the previous pass has
   only until the datasheet is begun, not for the whole late-result window.
 - A fusion or a texture that the job went on without takes no late result.
 - A rerun whose products fail becomes the pass shown, though the one before had more.
-- A stage that no live node has the memory for, and that is no extra, is still waited for as
-  `blocked`.
+- A stage that no registered node has the memory for, and that is no extra, is still waited for as
+  `blocked`. One that no registered node may take because of a remembered memory failure
+  ([ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md)) is not waited for: it fails, and
+  the pass goes on without it where it can.
 - No schema, protocol or stage version changes.
