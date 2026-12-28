@@ -8,7 +8,7 @@
   import type { ThumbLoader } from './thumbs.ts';
   import Icon from '../Icon.svelte';
   import Prohibit from 'phosphor-svelte/lib/ProhibitIcon';
-  import Cube from 'phosphor-svelte/lib/CubeIcon';
+  import Depth from 'phosphor-svelte/lib/StackIcon';
   import PauseCircle from 'phosphor-svelte/lib/PauseCircleIcon';
   import WarningOctagon from 'phosphor-svelte/lib/WarningOctagonIcon';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
@@ -133,7 +133,7 @@
             <span class="row">
               {#if p.raw}<span class="badge word" title="RAW">RAW</span>{/if}
               {#if p.placed === false}<span class="badge warn" title="Not placed by the full pass"><Icon of={MapPinLine} size={14} on /></span>{/if}
-              {#if p.has_depth}<span class="badge" title="Has depth"><Icon of={Cube} size={14} /></span>{/if}
+              {#if p.has_depth}<span class="badge" title="Has depth"><Icon of={Depth} size={14} /></span>{/if}
               {#if p.attention}<span class={['badge', heldOnly(p) ? 'warn' : 'err']} title={p.attention}><Icon of={heldOnly(p) ? PauseCircle : WarningOctagon} size={14} on /></span>{/if}
             </span>
             {#if p.attention}<span class={['why', !heldOnly(p) && 'err']}>{p.attention}</span>{/if}

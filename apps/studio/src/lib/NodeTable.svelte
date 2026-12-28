@@ -68,7 +68,7 @@
           <td class={['doing', !n.task && 'faint']}>{#if n.task}<span class="now"><ProductIcon name={n.task.stage} size={14} /></span>{/if}{doingWords(n) || '—'}</td>
           <td>
             <span class="squares" role="img" aria-label={squaresWords(n)}>
-              {#each squares(n) as s (s.stage)}<i class={s.kind} title={s.title}><ProductIcon name={s.stage} size={14} /></i>{/each}
+              {#each squares(n) as s (s.stage)}<i class={s.kind} title={s.title}><ProductIcon name={s.stage} size={16} on={s.kind === 'running'} /></i>{/each}
             </span>
           </td>
           <td class="r" title={n.machine.memory_total_gb ? `allowed of ${n.machine.memory_total_gb} GB` : 'allowed'}>{n.memory_gb ?? '?'} GB</td>
@@ -115,13 +115,13 @@
   .dot.busy { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .dot.paused { background: var(--warn); }
   .dot.offline { background: var(--error); }
-  .squares { display: inline-flex; gap: 3px; }
-  .squares i { display: inline-flex; padding: 1px; border-radius: var(--r-1); color: var(--text-dim); }
-  .squares i.none { color: var(--border-strong); }
+  .squares { display: inline-flex; gap: var(--sp-1); }
+  .squares i { display: inline-flex; padding: 2px; border-radius: var(--r-1); color: var(--text); }
+  .squares i.none { color: var(--border-strong); opacity: .55; }
   .squares i.running { color: var(--accent-ink); background: var(--accent-soft); }
   .squares i.behind { color: var(--warn-ink); }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: var(--r-1); background: var(--border-strong); }
-  .legend i.offers { background: var(--text-dim); }
+  .legend i.offers { background: var(--text); }
   .legend i.running { background: var(--accent-ink); }
   .legend i.behind { background: var(--warn-ink); }
   .key { display: inline-flex; align-items: center; gap: var(--sp-1); }
