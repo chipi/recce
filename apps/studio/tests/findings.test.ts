@@ -18,19 +18,22 @@ const ready: ReadyFindings = {
   reconstruction: 'rec-a',
   state: 'ready',
   measured: [finding('photographs-not-placed'), finding('blurred-photographs'), finding('one-height', { weak: null }), finding('fourth')],
+  unchecked: [finding('dark-photographs')],
   possible: [finding('shutter-too-slow')],
-  not_computed: []
+  not_computed: [],
+  rerun: null
 };
 
-test('the short list is the first three measured findings, never a possible cause', () => {
+test('the short list is the first three findings shown by default, never one not yet checked or a possible cause', () => {
   assert.deepEqual(topFindings(ready).map((f) => f.id), ['photographs-not-placed', 'blurred-photographs', 'one-height']);
   assert.deepEqual(topFindings({ ...ready, measured: [] }), []);
+  assert.ok(!topFindings(ready, 99).some((f) => f.id === 'dark-photographs' || f.id === 'shutter-too-slow'));
 });
 
 test("a photograph's weaknesses are those of the findings that name it, measured first", () => {
   assert.deepEqual(
-    weaknesses(ready, 'run-a', '1.jpg').map((w) => [w.id, w.measured]),
-    [['photographs-not-placed', true], ['blurred-photographs', true], ['fourth', true], ['shutter-too-slow', false]]
+    weaknesses(ready, 'run-a', '1.jpg').map((w) => [w.id, w.measured, w.checked]),
+    [['photographs-not-placed', true, true], ['blurred-photographs', true, true], ['fourth', true, true], ['dark-photographs', true, false], ['shutter-too-slow', false, false]]
   );
   assert.ok(!weaknesses(ready, 'run-a', '1.jpg', true).some((w) => w.id === 'photographs-not-placed'));
   assert.deepEqual(weaknesses(ready, 'run-b', '1.jpg'), []);

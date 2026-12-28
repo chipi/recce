@@ -11,6 +11,7 @@ Studio's own: ids, states, kinds and times."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -187,9 +188,17 @@ class Coaching:
         self._lock = threading.Lock()
         self._running: dict[str, Future] = {}
 
-    def of(self, folder: Path, runs_of: Callable[[], object]) -> dict | None:
-        """The analysis of the reconstruction in `folder`, or None while it is being computed."""
-        kept = folder / f"coach-{COACH_VERSION}.json"
+    def of(self, folder: Path, runs_of: Callable[[], object], photos: list[str]) -> dict | None:
+        """The analysis of the reconstruction in `folder`, or None while it is being computed.
+
+        The kept copy is named by the coach's version and by what was read: the reconstruction,
+        its datasheet and the project's `photos`. A copy of anything else is left where it is."""
+        try:
+            sheet = hashlib.sha256((folder / "datasheet.json").read_bytes()).hexdigest()
+        except OSError:
+            sheet = ""
+        read = json.dumps([folder.name, sheet, sorted(photos)]).encode()
+        kept = folder / f"coach-{COACH_VERSION}-{hashlib.sha256(read).hexdigest()[:16]}.json"
         key = str(kept)
         with contextlib.suppress(OSError, ValueError):
             found = json.loads(kept.read_bytes())
@@ -228,6 +237,10 @@ def runs_of(project: Project) -> object:
     from recon.coach.facts import ProjectRuns
 
     return ProjectRuns(project.runs_dir, project.layout.root("originals") / "runs")
+
+
+def photo_ids(project: Project) -> list[str]:
+    return [f"{p['run']}/{p['id']}" for p in project.photos()]
 
 
 def _page(total: int, cursor: int, got: int) -> dict:
@@ -606,7 +619,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
 
         head = {"about": about(project, "full", folder.name)}
         try:
-            found = coaching.of(folder, lambda: runs_of(project))
+            found = coaching.of(folder, lambda: runs_of(project), photo_ids(project))
         except Exception as exc:  # whatever a damaged file raises: the answer names no path
             log.warning("the coach failed on %s", folder.name, exc_info=True)
             raise HTTPException(500, "the analysis of this pass failed") from exc

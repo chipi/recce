@@ -59,8 +59,9 @@ built.
 
 **Shown without the coach.** The Studio shows the facts and findings of the latest full pass on its
 own, with no model (`GET /projects/{id}/findings`, [RC-IA](../uxs/RC-IA.md#the-full-passs-findings)):
-what is measured as measured, the rest as possible causes. The coach reads the same findings: both
-come from one analysis and its kept copy.
+the measured findings of a named list as measured, the other measured ones as not yet checked on
+real sets, and the rest as possible causes. The coach reads the same findings: both come from one
+analysis and its kept copy.
 
 **Callers.** `src/recon/service/auth.py` lists each route with its caller in `ROUTES`: `public`,
 `phone` (either token) or `owner`; a route not listed is the owner's. `service/gate.py` enforces it
