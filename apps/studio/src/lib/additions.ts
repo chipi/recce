@@ -8,6 +8,8 @@ export type AdditionStep = 'fused' | 'dense' | 'splat';
 export interface Addition {
   step: AdditionStep;
   label: string;
+  /** The product the label names, for its picture. */
+  product: string;
   /** Why it cannot be started, or null. */
   reason: string | null;
   /** What the person is asked to confirm. */
@@ -56,7 +58,8 @@ export function additions(
         : step === 'fused'
           ? "Fuse the mesh from the phone's depth and texture it"
           : 'Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it';
-    const addition: Addition = { step, label, reason: nodes && !able.length ? refused : null, confirm: what + where };
+    const product = lost?.step ?? (step === 'dense' ? 'points' : step);
+    const addition: Addition = { step, label, product, reason: nodes && !able.length ? refused : null, confirm: what + where };
     if (lost) {
       const name = lost.step === 'textured' ? 'textured mesh' : step === 'dense' ? 'dense mesh' : label.toLowerCase();
       addition.label = `Make the ${name} again`;

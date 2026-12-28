@@ -17,6 +17,7 @@
   import StampCard from '#lib/ui/Stamp.svelte';
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
+  import ProductIcon from '#lib/ProductIcon.svelte';
   import { productsLine } from '#lib/placement.ts';
   import { withPass } from '#lib/passes.ts';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
@@ -90,7 +91,7 @@
 
 <Page title="Quality report" lede="What this reconstruction is, what it is fit for and what it does not know. Every line comes from the reconstruction's datasheet.">
   {#snippet actions()}
-    {#if sheet}<button class="btn" onclick={() => (raw = !raw)} aria-pressed={raw}><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>{/if}
+    {#if sheet}<button class="btn" onclick={() => (raw = !raw)} aria-pressed={raw}><ProductIcon name="datasheet" on={raw} /><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>{/if}
   {/snippet}
 
   {#if error}
@@ -132,7 +133,7 @@
             <dt>Photographs joined</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>
             {#if typeof (reg.pieces ?? reg.components) === 'number'}<dt>Pieces</dt><dd>{reg.pieces ?? reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
           {/if}
-          {#if mesh?.triangles}<dt>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
+          {#if mesh?.triangles}<dt><span class="of"><ProductIcon name="mesh" /></span>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
           {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}
           {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{factor === null ? 'model units' : 'm'}</span></dd>{/if}
           {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
@@ -221,6 +222,7 @@
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }
   .doc { font-family: var(--serif); font-size: var(--fs-lg); line-height: 1.6; display: grid; gap: var(--sp-3); min-width: 0; }
   .doc .kv { font-family: var(--ui); font-size: var(--fs-md); }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .why { font-family: var(--ui); font-size: var(--fs-md); overflow-wrap: anywhere; }
   .why.warn { color: var(--warn-ink); }
   .why.err { color: var(--error-ink); }

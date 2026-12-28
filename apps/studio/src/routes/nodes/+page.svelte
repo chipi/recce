@@ -3,7 +3,8 @@
   import { onMount } from 'svelte';
   import { api, type NodesView } from '#lib/api.ts';
   import { actionsFor, groups } from '#lib/servers.ts';
-  import { attention } from '#lib/nodeTable.ts';
+  import { attention, BEHIND } from '#lib/nodeTable.ts';
+  import ProductIcon from '#lib/ProductIcon.svelte';
   import type { WarnedNode } from '#lib/usage.ts';
   import NodeGroup from '#lib/NodeGroup.svelte';
   import LinkServer from '#lib/LinkServer.svelte';
@@ -65,7 +66,7 @@
           {#each needs as a (a.server + a.id)}
             <li>
               <button type="button" class={[a.tone]} onclick={() => (pick = { server: a.server, id: a.id, n: (pick?.n ?? 0) + 1 })}>
-                <b>{a.name}{served.length > 1 ? ` · ${a.label}` : ''}</b><span title={a.reasons.join('; ')}>{a.reasons.join('; ')}</span>
+                <b>{a.name}{served.length > 1 ? ` · ${a.label}` : ''}</b><span title={a.reasons.join('; ')}>{#each a.reasons as r, i (i)}{i ? '; ' : ''}{#if r.startsWith(BEHIND)}{#each a.behind as st (st)}<i class="behind"><ProductIcon name={st} size={14} /></i>{/each}{/if}{r}{/each}</span>
               </button>
             </li>
           {/each}
@@ -108,6 +109,7 @@
   .attn button:hover { background: var(--bg-hover); }
   .attn button.bad { border-left-color: var(--error); }
   .attn b { font-weight: 500; white-space: nowrap; }
+  .attn .behind { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; color: var(--warn-ink); }
   /* One line each: the node's detail, a press away, says it in full. */
   .attn span { flex: 1; min-width: 0; color: var(--text-dim); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

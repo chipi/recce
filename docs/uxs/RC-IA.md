@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.16 · 2026-12-28
+> Status · v0.17 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -483,7 +483,10 @@ Rules every surface follows for its controls (owner, 2026-12-24). The components
 
 Words are kept few: an icon stands before a label where it helps recognition (the colour and tone
 controls of Develop, the steps of a workflow), a phase or kind of thing has its own colour, and a
-hint goes in the control's title, not in a sentence beside it.
+hint goes in the control's title, not in a sentence beside it. Each product and each stage that
+makes one has one picture, used wherever it is named, beside its words
+(`apps/studio/src/lib/productIcons.ts`); it takes a state's colour only where the place shows a
+state, and the fill weight where the product is made or selected.
 
 ## State persistence
 
@@ -538,6 +541,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.17, 2026-12-29.** One picture for each product and each stage that makes one, wherever the
+  Studio names it.
 - **v0.16, 2026-12-28.** The passes of a project: their list on the Live page, an earlier pass opened
   read-only under a strip, the previous pass's line as a link, and two compared by their figures.
 - **v0.15, 2026-12-28.** A pass with a failed product: its mark beside the cameras' badge, what

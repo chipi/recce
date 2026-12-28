@@ -20,6 +20,7 @@
   import Users from 'phosphor-svelte/lib/UsersIcon';
   import UserPlus from 'phosphor-svelte/lib/UserPlusIcon';
   import Queue from 'phosphor-svelte/lib/QueueIcon';
+  import ProductIcon from './ProductIcon.svelte';
   import Panel from './ui/Panel.svelte';
   import Banner from './ui/Banner.svelte';
 
@@ -148,7 +149,7 @@
             {#each group.queue as StandingTask[] as q (q.job_id + q.stage)}
               {const why = $derived(q.reason ?? q.standing)}
               <tr class={[why && 'explained']}>
-                <td class="mono">{q.stage}</td><td class="mono">{q.job_id}</td><td data-label="waiting">{agoWords(q.waiting_s).replace(' ago', '')}</td>
+                <td class="mono"><span class={['of', !q.can_run.length && 'unable']}><ProductIcon name={q.stage} size={14} /></span>{q.stage}</td><td class="mono">{q.job_id}</td><td data-label="waiting">{agoWords(q.waiting_s).replace(' ago', '')}</td>
                 <td data-label="needs">{q.need_gb} GB</td><td class={[!q.can_run.length && 'err']} data-label="can run:">{q.can_run.join(', ') || (q.reason ? 'it waits' : 'no node: it waits')}</td>
               </tr>
               {#if why}<tr><td colspan="5" class="why">{why}</td></tr>{/if}
@@ -210,6 +211,8 @@
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
   .queue tr.explained td { border-bottom: 0; }
   .queue td.why { color: var(--text-dim); overflow-wrap: anywhere; }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
+  .of.unable { color: var(--warn-ink); }
   .queue { width: 100%; border-collapse: collapse; font-size: 13px; }
   .queue th, .queue td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
   .cmd { background: var(--bg-field); padding: var(--sp-3); border-radius: var(--r-2); overflow-x: auto; font-size: 12px; white-space: pre; }

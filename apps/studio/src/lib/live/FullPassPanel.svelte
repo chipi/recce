@@ -7,6 +7,7 @@
   import Panel from '../ui/Panel.svelte';
   import JobProgress from './JobProgress.svelte';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
 
   let {
@@ -123,7 +124,7 @@
           <p class="note">These photographs carry no depth (an action camera, a DSLR): the model is built from the photographs alone, and its size is unknown until markers or a known distance set it.</p>
         {/if}
         {#each makes as p (p.id)}
-          <p class={['made', missing(p.id).length > 0 && 'off']}><b>{p.label}</b> <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span></p>
+          <p class={['made', missing(p.id).length > 0 && 'off']}><ProductIcon name={p.id === 'mesh' ? (on('texture') ? 'textured' : 'fused') : p.id} /><b>{p.label}</b> <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span></p>
         {:else}
           <p class="note">{steps === null ? 'The workflow decides the products.' : 'This workflow makes no product from these photographs: switch one on in Workflows.'}</p>
         {/each}
@@ -150,6 +151,7 @@
   .products { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); min-width: 0; }
   .made { margin: 0; font-size: 13px; }
   .made.off { color: var(--error-ink); }
+  .made :global(.ic) { margin-right: var(--sp-1); vertical-align: -3px; }
   .products legend { font-size: 12px; color: var(--text-dim); margin-bottom: var(--sp-1); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
   .acts .btn { flex: 1 1 auto; }

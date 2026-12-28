@@ -5,6 +5,7 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Icon from '../Icon.svelte';
+  import ProductIcon from '../ProductIcon.svelte';
   import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
 
   let { store }: { store: ProjectStore } = $props();
@@ -36,7 +37,7 @@
     </div>
     <p class="note">{who || 'Anyone with the link sees the model and its About card.'}</p>
   {:else}
-    <p class="note first">A share needs a finished full pass: it publishes that mesh and its About card on the Recce server.</p>
+    <p class="note first"><span class="of"><ProductIcon name="mesh" size={14} /></span>A share needs a finished full pass: it publishes that mesh and its About card on the Recce server.</p>
     <div class="acts"><button class="btn" onclick={make} disabled={busy || !store.fullMeshPath}><Icon of={ShareNetwork} />Make a share link</button></div>
   {/if}
   {#if error}<p class="note err">{error}</p>{/if}
@@ -47,6 +48,7 @@
   .share { display: flex; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-2); }
   .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note.first { margin-bottom: var(--sp-3); }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .note { margin-top: var(--sp-2); }
   .acts { display: flex; }
   .acts .btn { flex: 1; }

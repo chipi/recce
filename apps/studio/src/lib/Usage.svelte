@@ -4,6 +4,7 @@
   import { formatBytes } from './catalogs.ts';
   import { byMember, durationWords, monthWords, type MemberUse } from './usage.ts';
   import { usageApi } from './usageApi.ts';
+  import ProductIcon from './ProductIcon.svelte';
 
   let { server }: { server: string } = $props();
 
@@ -42,7 +43,7 @@
             <tr><th colspan="5" scope="rowgroup">{monthWords(month.month)}</th></tr>
             {#each month.stages as s (s.stage)}
               <tr>
-                <td class="mono stage">{s.stage}</td><td>{durationWords(s.wall_s)}</td><td>{s.attempts}</td>
+                <td class="mono stage">{#if s.stage}<span class="of"><ProductIcon name={s.stage} size={14} /></span>{/if}{s.stage}</td><td>{durationWords(s.wall_s)}</td><td>{s.attempts}</td>
                 <td>{formatBytes(s.input_bytes)}</td><td>{formatBytes(s.output_bytes)}</td>
               </tr>
             {/each}
@@ -65,6 +66,7 @@
   th:first-child, td:first-child { text-align: left; }
   thead th { color: var(--text-dim); font-weight: 500; }
   .stage { overflow-wrap: anywhere; }
+  .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .note { color: var(--text-dim); font-size: var(--fs-sm); font-weight: 400; }
   .err { color: var(--error-ink); }
 </style>

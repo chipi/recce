@@ -12,6 +12,7 @@
   import Segmented from '#lib/ui/Segmented.svelte';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import Icon from '#lib/Icon.svelte';
+  import ProductIcon from '#lib/ProductIcon.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
   import Lock from 'phosphor-svelte/lib/LockSimpleIcon';
 
@@ -312,7 +313,7 @@
                 {const state = $derived(draft[s.id])}
                 <div class={['card', step.id === s.id && 'sel', !state.on && 'off']}>
                   <button class="pick" aria-current={step.id === s.id ? 'true' : undefined} onclick={() => (selected = s.id)}>
-                    <b>{s.name}</b>
+                    <b>{#if s.stage}<ProductIcon name={s.stage} on={step.id === s.id} />{/if}<span>{s.name}</span></b>
                     <span class="sub">{s.sub}</span>
                     {#if !s.built}<span class="sub">not built yet</span>{/if}
                     {#if nodeStep(s)}
@@ -357,7 +358,7 @@
       <section class="detail" style:--pc={tint(step.phase)} aria-label="The chosen step">
         <div class="about">
           <p class="kind">{phaseName(step.phase)} · {step.kind === 'always' ? 'Always runs' : 'Optional step'}{step.built ? '' : ' · Not built yet'}</p>
-          <h2>{step.name}</h2>
+          <h2 class="named">{#if step.stage}<ProductIcon name={step.stage} size={18} on />{/if}<span>{step.name}</span></h2>
           <p class="note">{step.sub}</p>
         </div>
         <div class="fields">
@@ -476,7 +477,9 @@
   .card.off .sub, .card.off .targets { color: var(--text-faint); }
   .card.sel { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 12%, var(--bg-raised)); }
   .pick { flex: 1; min-width: 0; display: grid; align-content: center; gap: 2px; text-align: left; padding: var(--sp-2) var(--sp-3); border: 0; background: transparent; cursor: pointer; overflow-wrap: anywhere; }
-  .pick b { font-weight: 600; }
+  .pick b { font-weight: 600; display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+  .pick b span, .named span { min-width: 0; }
+  .named { display: flex; align-items: center; gap: var(--sp-2); }
   .sub { font-size: var(--fs-xs); color: var(--text-dim); }
   .targets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-dim); }
   .target { display: inline-flex; align-items: center; gap: var(--sp-1); }

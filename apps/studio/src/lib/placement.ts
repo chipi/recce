@@ -58,6 +58,8 @@ const READY: Record<ProductStep, string> = { ...PRODUCT, dense: 'dense mesh and 
 const lost = (states: ProductState[]) => states.filter((s) => s.state === 'failed' || (s.state === 'carried' && !!s.error));
 const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`;
 
+export const failedSteps = (states: ProductState[] | undefined) => lost(states ?? []).map((s) => s.step);
+
 /** The mark beside the cameras' badge; null when no product failed. */
 export function failedMark(states: ProductState[] | undefined) {
   const n = lost(states ?? []).length;

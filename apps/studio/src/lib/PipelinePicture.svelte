@@ -1,6 +1,7 @@
 <script lang="ts">
   // One server's full pass as cells in order: how many nodes can take each stage now.
   import type { PipelineCell } from './nodeTable.ts';
+  import ProductIcon from './ProductIcon.svelte';
 
   /** `own`: the queue holds only this member's tasks. */
   let { cells, own }: { cells: PipelineCell[]; own: boolean } = $props();
@@ -13,7 +14,7 @@
   <li class="fixed"><b>Preview</b><span class="line">This Studio, live</span></li>
   {#each cells as c (c.stage)}
     <li class={[c.kind]} title="{c.what}. For: {c.product}.{c.runners.length ? ` Now: ${c.runners.join(', ')}.` : ''}">
-      <b>{c.name}</b>
+      <b class="stage"><ProductIcon name={c.stage} />{c.name}</b>
       <span class="mono faint id">{c.stage}</span>
       <span class="bar" aria-hidden="true">
         <i class="busy" style:width={width(c.busy, c)}></i>
@@ -35,6 +36,10 @@
   .pipe li.fixed { background: transparent; border-style: dashed; }
   .pipe li.gap { border-color: var(--error); }
   .pipe li.full { border-color: var(--warn); }
+  .stage { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+  li.gap .stage :global(.ic) { color: var(--error-ink); }
+  li.full .stage :global(.ic) { color: var(--warn-ink); }
+  li.busy .stage :global(.ic) { color: var(--accent-ink); }
   .id { font-size: var(--fs-xs); }
   .bar { display: flex; height: 6px; margin-top: auto; border-radius: var(--r-pill); overflow: hidden; background: var(--bg-field); }
   .bar i { display: block; }
