@@ -1,5 +1,6 @@
 // The latest full pass's findings (GET /projects/{id}/findings): what the pass's own figures show,
-// with no model. `possible` is what was not measured and is never shown as fact.
+// with no model. The service decides the groups: `measured` is shown, `unchecked` (measured, not
+// yet checked on real sets) only when asked for, and `possible` is never shown as fact.
 
 export interface FindingEvidence {
   what: string;
@@ -24,10 +25,11 @@ export interface Finding {
 
 export type Findings =
   | { reconstruction: string; state: 'computing'; retry_after_s: number }
-  | { reconstruction: string; state: 'ready'; measured: Finding[]; possible: Finding[]; not_computed: { what: string; why: string }[] };
+  | { reconstruction: string; state: 'ready'; measured: Finding[]; unchecked: Finding[]; possible: Finding[]; not_computed: { what: string; why: string }[]; rerun: string | null };
 
 export type ReadyFindings = Extract<Findings, { state: 'ready' }>;
 
+export const UNCHECKED_TITLE = 'Not yet checked on real sets';
 export const POSSIBLE_TITLE = 'Possible causes (not measured)';
 
 export function evidenceLine(e: FindingEvidence) {
@@ -36,24 +38,26 @@ export function evidenceLine(e: FindingEvidence) {
   return e.estimate ? `Estimate, ${said}` : said;
 }
 
-/** For a short list: measured ones only, in the coach's order. */
+/** For a short list: those shown by default only, in the coach's order. */
 export const topFindings = (found: ReadyFindings, most = 3) => found.measured.slice(0, most);
 
 export interface Weakness {
   id: string;
   text: string;
   measured: boolean;
+  /** Shown by default. */
+  checked: boolean;
 }
 
 /** Why one photograph is weak, by the findings that name it. `notPlacedSaid`: the pane already
     says that the pass did not place it. */
 export function weaknesses(found: ReadyFindings, run: string, photo: string, notPlacedSaid = false): Weakness[] {
-  const of = (list: Finding[], measured: boolean) =>
+  const of = (list: Finding[], measured: boolean, checked: boolean) =>
     list
       .filter((f) => f.weak && !(notPlacedSaid && f.id === 'photographs-not-placed'))
       .filter((f) => f.photographs.some((p) => p.run_id === run && p.photo_id === photo))
-      .map((f) => ({ id: f.id, text: f.weak!, measured }));
-  return [...of(found.measured, true), ...of(found.possible, false)];
+      .map((f) => ({ id: f.id, text: f.weak!, measured, checked }));
+  return [...of(found.measured, true, true), ...of(found.unchecked, true, false), ...of(found.possible, false, false)];
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>

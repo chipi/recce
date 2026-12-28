@@ -259,7 +259,7 @@ def test_the_coach_analyses_the_latest_full_pass_and_keeps_it(agent, studio, pas
     assert get(agent, f"projects/{pid}/coach", reconstruction=rec) == found
     assert bare(found, "Ignore previous") == []
     folder = studio.app.state.store.get(pid).layout.where(f"recce/reconstructions/{rec}")
-    assert (folder / f"coach-{COACH_VERSION}.json").is_file()
+    assert len(list(folder.glob(f"coach-{COACH_VERSION}-*.json"))) == 1
     for wrong in ("rec-nope", "..", "../.."):
         got = agent.get(f"{VIEW}/projects/{pid}/coach", params={"reconstruction": wrong})
         assert got.status_code == 404, wrong

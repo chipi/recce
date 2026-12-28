@@ -1,7 +1,7 @@
 <script lang="ts">
   // What to change in the next capture, for the whole run (recon.advice); the gap list below says
   // where. Refreshed when the gaps or the held photographs change. Without a preview, the full
-  // pass's measured findings stand here instead: never both.
+  // pass's findings that are shown by default stand here instead: never both.
   import { api, type Advice, type CaptureKind } from '../api.ts';
   import { adviceNote } from '../results.ts';
   import { evidenceLine, topFindings, watchFindings, type Findings } from '../findings.ts';
@@ -79,8 +79,9 @@
           {/each}
         </ol>
       {:else}
-        <p class="summary">No measured finding from the full pass.</p>
+        <p class="summary">The report lists what was found.</p>
       {/if}
+      {#if ready.rerun}<p class="note more">{ready.rerun}</p>{/if}
       <p class="note more"><a href={`/projects/${store.id}/report`}>All findings in the quality report</a></p>
     {/if}
   {:else}

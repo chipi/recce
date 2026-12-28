@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.12 · 2026-12-28
+> Status · v0.14 · 2026-12-28
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -97,16 +97,29 @@ What the pass's own figures say of the capture, worked out by the coach's rules 
 (`GET /projects/{id}/findings`), the first time a page asks. Until it is ready the page says that
 the pass and its photographs are being read.
 
-- **Measured** findings are shown plainly, with their evidence. A hypothesis or an estimate is shown
-  only in the report, under "Possible causes (not measured)", after the measured ones. A finding
-  whose facts could not be had is not shown; the report lists what was not assessed.
-- **Live page, "Next capture":** only for a project with no live preview, at most three measured
-  findings, each with its instruction and one line of evidence, and a link to the report. A project
-  with a preview shows the preview's advice alone. A pass that is out of date is said to be.
-- **Report, "What to shoot next":** every finding in full. Open gaps of a preview stay above them;
-  "No open gaps" gives way to the findings.
-- **Library, details:** the findings that name the photograph. A finding lists at most 50
-  photographs.
+The service puts each finding in a group, and the page only draws the groups. A finding shown by
+default costs more when false than it gains when true, so the measured findings shown are a named
+list (`SHOWN_BY_DEFAULT` in `recon.service.findings_view`): photographs not placed, photographs left
+out, pieces, too few photographs, and size (unknown, or not checked, from GPS included). A finding
+is added after it has been looked at on real sets; the commit that adds it records by whom.
+
+- **Measured** findings on the list are shown plainly, with their evidence.
+- **"Not yet checked on real sets"** holds the other measured findings, closed until opened.
+- A hypothesis or an estimate stands under "Possible causes (not measured)". A finding whose facts
+  could not be had is not shown; the report lists what was not assessed and why, in plain words.
+- **A focal-length finding of an older camera solve** (`sfm/colmap` before 19, or a pass that does
+  not record its version) is left out. One line stands in its place: "This pass was made with an
+  older camera solve: run it again to see whether its focal length is determined."
+- **Live page, "Next capture":** only for a project with no live preview, at most three findings from
+  the list, each with its instruction and one line of evidence, and a link to the report. With none
+  of them it says "The report lists what was found" and links there. It never shows an unchecked
+  finding or a possible cause. A project with a preview shows the preview's advice alone. A pass
+  that is out of date is said to be.
+- **Report, "What to shoot next":** every group: the listed findings in full, then the unchecked
+  ones, then the possible causes. Open gaps of a preview stay above them; "No open gaps" gives way
+  to the findings.
+- **Library, details:** the findings that name the photograph, the unchecked ones closed until
+  opened. A finding lists at most 50 photographs.
 - A size given by hand since the pass takes back the findings that say the model has none.
 
 ## Live view
@@ -486,6 +499,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.14, 2026-12-28.** The findings shown by default are a named list; the other measured ones
+  stand under "Not yet checked on real sets"; a focal-length finding of an older camera solve is
+  left out and says so; what was not assessed is in plain words.
 - **v0.13, 2026-12-28.** The full pass's findings, without the coach: in the Live page's "Next
   capture" panel where there is no preview, in the report's "What to shoot next", and per
   photograph in the Library's details.

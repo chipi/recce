@@ -3,7 +3,7 @@
   import { api } from '../api.ts';
   import { count, exposureLine, formatBytes, heldOnly, keyOf, type LibraryRun, type PhotoDetail, type PhotoRow } from '../library.ts';
   import { plain } from '../errors.ts';
-  import { watchFindings, weaknesses, type ReadyFindings } from '../findings.ts';
+  import { UNCHECKED_TITLE, watchFindings, weaknesses, type ReadyFindings } from '../findings.ts';
   import { when } from '../stats.ts';
   import Icon from '../Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
@@ -96,7 +96,13 @@
   <h3>{row.name}</h3>
   {#if row.attention}<p class={['note', 'why', heldOnly(row) ? 'warn' : 'err']}><Icon of={Warning} on /><span>{row.attention}</span></p>{/if}
   {#if row.placed === false}<p class="note warn">Not placed by the full pass{row.said ? `: ${row.said}` : ''}</p>{/if}
-  {#each weak as w (w.id)}<p class="note warn">{w.text}{w.measured ? '' : ' (possible cause, not measured)'}</p>{/each}
+  {#each weak.filter((w) => w.checked || !w.measured) as w (w.id)}<p class="note warn">{w.text}{w.measured ? '' : ' (possible cause, not measured)'}</p>{/each}
+  {#if weak.some((w) => w.measured && !w.checked)}
+    <details class="note">
+      <summary>{UNCHECKED_TITLE}</summary>
+      {#each weak.filter((w) => w.measured && !w.checked) as w (w.id)}<p>{w.text}</p>{/each}
+    </details>
+  {/if}
   {#if row.relaxed}<p class="note warn">Placed with relaxed thresholds; its position is less certain.</p>{/if}
   {#if error}<p class="note err">{error}</p>{/if}
   {#if row.left_out && row.flag !== 'rejected'}
@@ -129,6 +135,7 @@
 </div>
 
 <style>
+  details summary { cursor: pointer; }
   .detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); align-content: start; }
   .nav { display: flex; justify-content: space-between; align-items: center; }
   .nav button:disabled { opacity: .4; cursor: default; }

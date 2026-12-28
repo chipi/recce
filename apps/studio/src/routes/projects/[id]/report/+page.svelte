@@ -10,7 +10,7 @@
   import type { Scale } from '#lib/measure.ts';
   import { flat, fromGps, isMetric, scaleShort, when } from '#lib/stats.ts';
   import { gapLabel, gapVar } from '#lib/model.ts';
-  import { evidenceLine, POSSIBLE_TITLE, watchFindings, type Finding, type Findings } from '#lib/findings.ts';
+  import { evidenceLine, POSSIBLE_TITLE, UNCHECKED_TITLE, watchFindings, type Finding, type Findings } from '#lib/findings.ts';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
   import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -150,18 +150,25 @@
         {:else if findings?.state === 'computing'}
           <p class="note" role="status">Reading the full pass and its photographs for findings. A large set takes a few minutes.</p>
         {/if}
-        {#if ready && (ready.measured.length || ready.possible.length)}
+        {#if ready?.rerun}<p class="note">{ready.rerun}</p>{/if}
+        {#if ready && (ready.measured.length || ready.unchecked.length || ready.possible.length)}
           <p class="note">From the full pass{open.length ? ', apart from the gaps above' : ''}:</p>
           {#if ready.measured.length}
             <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
           {:else}
-            <p class="note">No measured finding.</p>
+            <p class="note">Nothing checked on real sets was found.</p>
+          {/if}
+          {#if ready.unchecked.length}
+            <details class="unchecked">
+              <summary>{UNCHECKED_TITLE} ({ready.unchecked.length})</summary>
+              <ul class="findings">{#each ready.unchecked as f (f.id)}{@render finding(f)}{/each}</ul>
+            </details>
           {/if}
           {#if ready.possible.length}
             <h4>{POSSIBLE_TITLE}</h4>
             <ul class="findings">{#each ready.possible as f (f.id)}{@render finding(f)}{/each}</ul>
           {/if}
-        {:else if !open.length && (ready || noPass)}
+        {:else if !open.length && !ready?.rerun && (ready || noPass)}
           <p class="note">{ready ? 'No findings from the full pass.' : gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
         {/if}
         {#if ready?.not_computed.length}
@@ -233,6 +240,8 @@
   .evidence { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); font-family: var(--ui); font-size: var(--fs-sm); color: var(--text-dim); }
   .doc h4 { font-family: var(--ui); margin-top: var(--sp-3); font-size: var(--fs-md); font-weight: 500; }
   details summary { cursor: pointer; }
+  .unchecked > summary { font-family: var(--ui); font-size: var(--fs-md); font-weight: 500; }
+  .unchecked > ul { margin-top: var(--sp-3); }
   .stamps { display: grid; gap: var(--sp-3); position: sticky; top: var(--sp-4); }
   .raw { padding: var(--sp-4); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); overflow-x: auto; }
   .raw .kv dd { text-align: left; }
