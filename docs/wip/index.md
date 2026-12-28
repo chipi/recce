@@ -21,4 +21,5 @@ interface and the capture-set amendments. The live API contracts of the build pl
 - [Visual ideas](visual-ideas.md)
 - [Research, UX inspiration (2026-11-24)](research-ux-inspiration-2026-11-24.md)
 - [Plan: version 2 (2026-12-26)](v2-plan-2026-12-26.md)
+- [Review: the pipeline and the render node (2026-12-28)](review-pipeline-and-nodes-2026-12-28.md)
 - [Plan: version 3, rough (2026-12-26)](v3-plan-2026-12-26.md)
