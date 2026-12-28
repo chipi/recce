@@ -17,6 +17,7 @@
   import StampCard from '#lib/ui/Stamp.svelte';
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
+  import { productsLine } from '#lib/placement.ts';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const info = projectInfo();
@@ -74,6 +75,7 @@
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
+  const made = $derived(productsLine(sheet?.product_states, reg));
   const open = $derived((gaps?.gaps ?? []).filter((g) => g.status?.state !== 'closed'));
   const ready = $derived(findings?.state === 'ready' ? findings : null);
   const size = $derived.by(() => {
@@ -106,8 +108,9 @@
       <article class="doc">
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
         <h2>{scaleShort(scaleState, fromGps(sized, sheet))}</h2>
-        <OutcomeBadge outcome={sheet.outcome} />
+        <OutcomeBadge outcome={sheet.outcome} products={sheet.product_states} />
         {#if sheet.outcome?.state === 'partial'}<p class={['why', sheet.outcome.poor ? 'err' : 'warn']}>{sheet.outcome.reasons.join('; ')}</p>{/if}
+        {#if made}<p class="why warn">{made}</p>{/if}
         {#if statement}<p class="lead">{statement}</p>{/if}
         <PlacementLine project={info.id} registration={reg} outcome={sheet.outcome} />
 

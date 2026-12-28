@@ -110,10 +110,13 @@ def test_a_job_without_its_datasheets_base_is_not_reopened(app, studio, clock, s
     job = _dense_job(studio, {"products": DENSE}).json()["job_id"]
     task = _lease_until(node, stage)
     _lapse_out(node, task, studio, job, clock)
-    assert _state(studio, job)["state"] == "failed"
     db = app.state.coordinator._db
+    with db:  # as the server before the upgrade left it: the job failed, the rest cancelled
+        db.execute("UPDATE jobs SET state='failed', error=?", (f"{stage}: lease lapsed 3 times",))
+        db.execute("DELETE FROM tasks WHERE stage='datasheet/full'")
+        db.execute("UPDATE tasks SET state='cancelled' WHERE state IN ('queued', 'leased')")
     outputs = json.loads(db.execute("SELECT outputs FROM jobs").fetchone()["outputs"])
-    del outputs["_datasheet"]  # as the server before the upgrade left it
+    del outputs["_datasheet"]
     with db:
         db.execute("UPDATE jobs SET outputs=?", (json.dumps(outputs),))
     who = {"agent_id": node.agent}

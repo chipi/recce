@@ -3,7 +3,7 @@
 import type { RenderNode } from './api.ts';
 import { offers } from './workflows.ts';
 
-export type AdditionStep = 'dense' | 'splat';
+export type AdditionStep = 'fused' | 'dense' | 'splat';
 
 export interface Addition {
   step: AdditionStep;
@@ -21,7 +21,9 @@ export interface Failed {
   error: string;
 }
 
-const MADE: { step: AdditionStep; kind: string; label: string; stage: string; refused: string }[] = [
+// The mesh fused from depth is no addition: it is offered only after it failed.
+const MADE: { step: AdditionStep; kind: string | null; label: string; stage: string; refused: string }[] = [
+  { step: 'fused', kind: null, label: 'Mesh', stage: 'mesh/tsdf', refused: 'No render node here can fuse a mesh from depth' },
   { step: 'dense', kind: 'points', label: 'Points', stage: 'mesh/openmvs', refused: 'No render node here can build a point cloud' },
   { step: 'splat', kind: 'splat', label: 'Splat', stage: 'splat/brush', refused: 'No render node here can train a splat' }
 ];
@@ -36,7 +38,11 @@ export function additions(
   solved: boolean,
   failed: Failed[] = []
 ): Addition[] {
-  return MADE.filter((m) => !kinds.includes(m.kind)).map(({ step, label, stage, refused }) => {
+  return MADE.flatMap(({ step, kind, label, stage, refused }) => {
+    // A texture is made by the same addition as the mesh it is laid on.
+    const lost = failed.find((f) => f.step === step) ?? (step === 'fused' ? failed.find((f) => f.step === 'textured') : undefined);
+    // A product that is shown and failed all the same is an earlier pass's.
+    if (!lost && (kind === null || kinds.includes(kind))) return [];
     const only = named[step];
     const able = (nodes ?? []).filter(
       (n) => offers(n, stage) && (n.state === 'idle' || n.state === 'busy') && (!only || only.includes(n.name))
@@ -47,13 +53,15 @@ export function additions(
         ? solved
           ? "Train a splat from this pass's cameras"
           : 'Solve the cameras from the photographs, then train a splat'
-        : 'Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it';
+        : step === 'fused'
+          ? "Fuse the mesh from the phone's depth and texture it"
+          : 'Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it';
     const addition: Addition = { step, label, reason: nodes && !able.length ? refused : null, confirm: what + where };
-    const lost = failed.find((f) => f.step === step);
     if (lost) {
-      addition.label = `Try again: ${label.toLowerCase()}`;
-      addition.failed = `${label} failed: ${lost.error}`;
+      const name = lost.step === 'textured' ? 'textured mesh' : step === 'dense' ? 'dense mesh' : label.toLowerCase();
+      addition.label = `Make the ${name} again`;
+      addition.failed = `${name[0].toUpperCase()}${name.slice(1)} failed: ${lost.error}`;
     }
-    return addition;
+    return [addition];
   });
 }

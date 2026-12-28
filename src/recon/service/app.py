@@ -4146,6 +4146,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         products_mod.remember(project, job_id, server={"id": link["id"]})
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
+        if adding.get("had_pass"):
+            products_mod.remember(project, job_id, add=add)
         if notes := [*([gone] if gone else []), *adding.get("dropped", [])]:
             products_mod.remember(project, job_id, notes=notes)
             project.set_job_warnings(job_id, notes)
@@ -4209,10 +4211,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         steps = [*add, *held]
         if previous is None:
             return {"steps": steps, "redo": False}
+        had = {"had_pass": True}
         if why := products_mod.why_stale(project, sheet, previous, params):
             dropped = products_mod.not_kept(sheet, steps, why, resolved, view or {}, **of)
-            return {"steps": steps, "redo": True, "dropped": dropped}
-        return {
+            return had | {"steps": steps, "redo": True, "dropped": dropped}
+        return had | {
             "steps": steps,
             "redo": False,
             "snapshot": products_mod.kept_snapshot(previous),
@@ -4228,7 +4231,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return {}
         rec = project.job(job["job_id"])["result"].get("reconstruction")
         folder = project.reconstruction(rec) if isinstance(rec, str) else None
-        return {"outcome": placement.outcome(folder)}
+        return placement.passed(folder)
 
     @protected.get("/projects/{project_id}/jobs")
     def jobs(project_id: str) -> list[dict]:

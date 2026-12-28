@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.14 · 2026-12-28
+> Status · v0.15 · 2026-12-28
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -176,6 +176,21 @@ with a focal length it cannot check, marked poor under 65%
 among its limits, and a failed pass is a failed job with its reason. The 80% of the line and the
 mark is the Studio's and the phone app's own constant, which is to follow the engine; neither
 shows the outcome as such.
+
+## A pass with a failed product
+
+A pass delivers what succeeded ([ADR-0022](../adr/ADR-0022-a-pass-delivers-what-succeeded.md)). The
+badge ("Partial result", "Poor result") stays the cameras'. A failed product has its own
+warning-toned mark beside it, "1 product failed".
+
+- **Jobs:** the job is done, with the badge and the mark, one warning line per failed product with
+  its reason, what is ready ("Splat is ready.") and what the previous pass has that this one lacks.
+- **Live page:** the products that exist are in the view's control. A failed one is named with its
+  reason and offered as "Make the dense mesh again", "Make the splat again", "Make the mesh again"
+  or "Make the textured mesh again". A pass with no product says "No surface was made" and shows its
+  cameras and matched points. An addition that fails leaves the view as it was; its job says why.
+- **Report:** under the headline, "Cameras solved, 226 of 228. Dense mesh failed: ... Splat is
+  ready."; "What it does not know" names each missing product and why.
 
 ## The phone app
 
@@ -499,6 +514,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.15, 2026-12-28.** A pass with a failed product: its mark beside the cameras' badge, what
+  Jobs, the Live page and the report say of it, and making one product again.
 - **v0.14, 2026-12-28.** The findings shown by default are a named list; the other measured ones
   stand under "Not yet checked on real sets"; a focal-length finding of an older camera solve is
   left out and says so; what was not assessed is in plain words.

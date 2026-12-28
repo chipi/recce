@@ -1,14 +1,19 @@
 <script lang="ts">
-  import { outcomeBadge, type Outcome } from './placement.ts';
+  import { failedMark, outcomeBadge, type Outcome, type ProductState } from './placement.ts';
   import Icon from './Icon.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
 
-  let { outcome }: { outcome: Outcome | null | undefined } = $props();
+  let { outcome, products }: { outcome: Outcome | null | undefined; products?: ProductState[] } = $props();
   const badge = $derived(outcomeBadge(outcome));
+  // Beside the badge, which is of the cameras: what became of the products is its own mark.
+  const failed = $derived(failedMark(products));
 </script>
 
 {#if badge}
   <span class={['outcome', badge.tone]} title={badge.title}><Icon of={Warning} size={12} on />{badge.text}</span>
+{/if}
+{#if failed}
+  <span class="outcome warn"><Icon of={Warning} size={12} on />{failed}</span>
 {/if}
 
 <style>

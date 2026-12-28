@@ -107,12 +107,12 @@ def _lapse_out(node, task, studio, job, clock):
             assert node.lease()["task_id"] == task["task_id"]
 
 
-def test_the_stages_a_lapse_cancelled_are_queued_again(app, studio, clock):
+def test_a_lapsed_dense_mesh_is_taken_late_while_the_datasheet_is_not_begun(app, studio, clock):
     node = Worker(app)
     job = _dense_job(studio, {"products": DENSE, "extras": ["splat/brush"]}).json()["job_id"]
     task = _lease_until(node, "mesh/openmvs")
     _lapse_out(node, task, studio, job, clock)
-    assert _state(studio, job)["state"] == "failed"
+    assert _state(studio, job)["state"] == "running"
 
     assert node.complete(task).status_code == 200
     node.run()
