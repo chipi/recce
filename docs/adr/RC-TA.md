@@ -2251,7 +2251,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
 | §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. The server (2026-12-25): the same, pinned by nodes, Studios and the installer. Mutual TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
-| §stack/rental | Rented pools | OpenTofu declarations in `infra/` | RC-04 §3.3 | Planned |
+| §stack/rental | Rented pools | OpenTofu declarations in `infra/`; adapters per provider proposed in [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Partial (2026-12-27): `recon mcp` with the read tools and agent logins; no acting tool |
 | §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check, and `node --test` for the Studio UI and the desktop app), strict mkdocs build, `scripts/check_docs.sh`. Every test runs without `TMPDIR`, `TEMP` and `TMP` (`tests/conftest.py`), and `tests/test_system_temp.py` fails engine code that uses the system's temporary folder | AGENTS.md | Built |
 
@@ -2295,6 +2295,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | ADR (pending) | A recorded session of a real agent on a real project |
 | [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | ADR (pending) | Owner captures |
 | [RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | ADR (pending) | Both underwater sets and two sets in air through a full pass |
+| [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.1 | ADR (pending) | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
 
 ### ADRs
 

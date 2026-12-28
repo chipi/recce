@@ -4,6 +4,7 @@
 > TA anchor · [RC-TA §components/render-agent](../adr/RC-TA.md) · §stack/rental · §constraints/C6
 > Related · [RC-04 §3.3](../photogrammetry/concept/RC-04-technical-architecture.md) · [GPU rental spec](../reference/gpu-rental-p7.md) · [RFC-0005](RFC-0005-when-renting-pays.md)
 > Closes into · ADR (pending)
+> See also · [RFC-0027](RFC-0027-rented-render-nodes.md) (2026-12-28) takes over how a rented machine is started, stopped and paid for; this RFC keeps the provider comparison of its date and the question of how a rented agent reaches a server at home.
 > Why this is an RFC · Providers differ in price, reach and what they allow, and how a rented agent reaches a server at home is a security decision with four plausible routes.
 
 ## The question

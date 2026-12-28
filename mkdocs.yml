@@ -135,6 +135,7 @@ nav:
           - "RFC-0024 AI pathways": rfc/RFC-0024-ai-pathways.md
           - "RFC-0025 Findings record and field notebook": rfc/RFC-0025-findings-record-and-field-notebook.md
           - "RFC-0026 Lens, port and the trial": rfc/RFC-0026-lens-port-and-the-trial.md
+          - "RFC-0027 Rented render nodes": rfc/RFC-0027-rented-render-nodes.md
   - Live lidar scouting:
       - live-lidar/concept/index.md
       - LL-01 Vision: live-lidar/concept/LL-01-vision.md
