@@ -152,6 +152,18 @@ _STARVED = "failed: StageMemoryError: "
 # under (ADR-0020). A choice, not a measurement: above the 1/0.85 planning margin and the 8%
 # run-to-run spread seen on 2026-12-28.
 ROOMIER = 1.25
+# How long a memory failure is remembered for later tasks with its cache key (ADR-0023). Not
+# for ever: the OpenMVS image, a driver or the machine's other load changes without the stage's
+# version changing, and a kill may have had a passing cause.
+STARVED_KEPT_S = 14 * 86400.0
+# The `meta` rows that hold them: this, then the cache key.
+_STARVED_META = "starved:"
+# The statistics of a dense mesh made smaller than asked (ADR-0019) hold one of these.
+_REDUCED_KEYS = ("depth_side", "min_point_distance", "faces")
+_REUSED_FASTER = (
+    "An earlier camera solve of these photographs is reused: it was made with the faster, less"
+    " complete matching, and no reachable node can do the thorough one"
+)
 # The most of a node's own record of its steps that is kept with an attempt.
 _MAX_DETAIL_BYTES = 64 * 1024
 # The refusal of a node whose disk was full, and how long it is remembered: a disk is freed.
@@ -253,6 +265,7 @@ class _MemoryFailure(NamedTuple):
     refused_before_start: bool | None
     need_gb: float | None
     allowance_gb: float | None  # what the node was allowed when it failed
+    tight: bool | None = None  # it ran under the tighter plan
 
     @property
     def kill(self) -> bool:
@@ -312,6 +325,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         self.lease_s = lease_s
         self.max_attempts = max_attempts
         self._lock = threading.RLock()
+        # A task's cache key from its inputs and parameters, by task: read once, not every look.
+        self._keys: dict[str, str] = {}
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._refuse_a_newer_schema()
@@ -622,6 +637,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                     (*said, agent_id, name, token_sha256),
                 )
             self._adopt_history(name, machine or {})
+            self._forget_starved(name, memory_gb)
             if known:
                 self._collapse_registrations(token_sha256)
         return agent_id
@@ -800,7 +816,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and (node.drops or task["member_id"] == OWNER)
             and not self._left_for_roomier(task, node)
             and not (
-                task["task_id"] in tried
+                (task["task_id"] in tried or self._remembered(task))
                 and (self._passed_over(task, node) or self._waits_for_roomiest(task, node))
             )
         )
@@ -894,7 +910,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         differ in nothing placement asks about share one answer in `known`."""
         key = (
             task["stage"], task["targets"], task["need_gb"], task["photos"], task["long_side"],
-            task["member_id"] == OWNER, task["task_id"] if task["task_id"] in tried else None,
+            task["member_id"] == OWNER,
+            task["task_id"] if task["task_id"] in tried or self._remembered(task) else None,
         )  # fmt: skip
         if key not in known:
             known[key] = self._why_blocked(task, agents)
@@ -968,7 +985,10 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if stage in json.loads(a["stages"]) and self._targeted(task, a["name"])
         ]  # fmt: skip
         if not able or any(
-            a["memory_gb"] is None or task["need_gb"] <= a["memory_gb"] for a in able
+            (a["memory_gb"] is None or task["need_gb"] <= a["memory_gb"])
+            # Nor is one that an earlier task with this cache key ran out of memory on.
+            and not (self._remembered(task) and self._barred(task, a["name"], a["memory_gb"]))
+            for a in able
         ):
             return None
         return self._unfit(task, able)
@@ -979,7 +999,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         stage = task["stage"]
         need = task["need_gb"]
         roomy = [a for a in backed if a["memory_gb"] is None or need <= a["memory_gb"]]
-        if roomy and (failed := self._memory_failures(task["task_id"])):
+        if roomy and (failed := self._known_failures(task)):
             short = {f.node for f in failed}
             roomy = [a for a in roomy if not self._barred(task, a["name"], a["memory_gb"])]
             if not roomy:
@@ -1193,21 +1213,24 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         ).fetchone()
         member_id = job["member_id"]
         spec = json.loads(job["spec"])
-        note = None
+        note, hit = None, None
+        stored = not spec.get("from_scratch")
         if stage == "sfm/colmap" and "guided" not in params:
             guided, note = self._matching(spec, member_id, params)
+            # The choice follows which nodes are on, and is in the cache key: a thorough result
+            # is taken whatever the choice. A faster one is a reduced result, taken only while
+            # the choice is "off", that is while no reachable node can do the thorough matching.
+            thorough = params | {"guided": "required"}
+            if stored and (hit := self._stored(stage, inputs, thorough, member_id)[0]):
+                guided, note = "required", None
             params = params | {"guided": guided}
         placed = self._placement(spec, stage, params)
         task_id = _new_id("tsk")
         key = STAGES[stage].cache_key(inputs, params)
-        stored = self._db.execute(
-            "SELECT outputs, sizes, produced_by FROM tasks WHERE cache_key=? AND state='done'"
-            " AND member_id=? ORDER BY created_at DESC",
-            (key, member_id),
-        )
-        hit = None
-        if not spec.get("from_scratch"):
-            hit = next((row for row in stored if self._whole(STAGES[stage], row)), None)
+        if stored and not hit:
+            hit, said = self._stored(stage, inputs, params, member_id, spec)
+            # `note` is set here only where the server chose the faster matching.
+            note = (_REUSED_FASTER if hit and note else said) or note
         self._db.execute(
             "INSERT INTO tasks (task_id, job_id, seq, stage, inputs, params, state, outputs,"
             " sizes, created_at, cache_key, produced_by, member_id, need_gb, targets, photos,"
@@ -1222,6 +1245,78 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         if hit:
             row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             self._advance(row, json.loads(hit["outputs"]))
+
+    def _stored(
+        self, stage: str, inputs: dict, params: dict, member_id: str, spec: dict | None = None
+    ) -> tuple[sqlite3.Row | None, str | None]:
+        """The member's latest result for this cache key that may be served, and what the job
+        says of it.
+
+        A result made with less than was asked, to fit its node, is served only while no live
+        node could make the asked one; otherwise the task runs again there, and its result, being
+        later, is the one served from then on. A result made from such an input is reduced too
+        and is to be marked so; no stage makes one from a dense mesh today, and the datasheet's
+        key holds the mesh's statistics.
+
+        A hit needs every blob (`_whole`): what a node keeps of a failed task's steps only saves
+        time, and no stored result depends on it."""
+        rows = self._db.execute(
+            "SELECT outputs, sizes, produced_by FROM tasks WHERE cache_key=? AND state='done'"
+            " AND member_id=? ORDER BY created_at DESC",
+            (STAGES[stage].cache_key(inputs, params), member_id),
+        ).fetchall()
+        for row in rows:
+            if not self._whole(STAGES[stage], row):
+                continue
+            if stage != "mesh/openmvs" or spec is None or not self._reduced(row):
+                return row, None
+            counts = spec.get("counts") or {}
+            asked = STAGES[stage].memory_gb(
+                counts.get("photos", 0), spec.get("long_side", 0), params
+            )
+            if not self._makes_asked(spec, stage, asked, row, member_id):
+                return row, (
+                    "The stored dense mesh is reused although it was reduced to fit a node: no"
+                    f" live node has the {asked:g} GB the asked size needs"
+                )
+        return None, None
+
+    def _reduced(self, row: sqlite3.Row) -> bool:
+        """Whether the stored dense mesh's statistics say it was made smaller than asked."""
+        if not self._blob_read:
+            return False
+        try:
+            sha = json.loads(row["outputs"])["mesh_dense_stats"]
+            if (self._blob_size(sha) or 0) > _MAX_STATS_BYTES:
+                return False
+            said = json.loads(self._blob_read(sha))
+            return any(name in said for name in _REDUCED_KEYS)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return False
+
+    def _makes_asked(
+        self, spec: dict, stage: str, asked: float, row: sqlite3.Row, member_id: str
+    ) -> bool:
+        """Whether a live node holds the asked size and is roomier than the one that reduced it:
+        where one that held it still reduced, the estimate was short, and it is not asked again."""
+        made_on = json.loads(row["produced_by"] or "{}").get("memory_gb") or 0
+        targets = spec.get("targets", {}).get(stage)
+        for agent in self._node_rows():
+            node = self._info(agent)
+            if (
+                not agent["paused"]
+                and self._live(agent)
+                and stage in node.stages
+                and stage not in node.behind
+                and node.backends & set(STAGES[stage].backends)
+                and (targets is None or node.name in targets)
+                and (node.drops or member_id == OWNER)
+                and node.memory_gb is not None
+                and node.memory_gb >= asked
+                and node.memory_gb > made_on
+            ):
+                return True
+        return False
 
     def _matching(self, spec: dict, member_id: str, params: dict) -> tuple[str, str | None]:
         """Whether a model is made with guided matching, decided here and not by whichever node
@@ -1288,6 +1383,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             " agent_id=NULL, holders='[]' WHERE task_id=? AND state='queued'",
             (json.dumps(params), placed[0], key, _UNREACHABLE, row["task_id"]),
         )
+        self._keys.pop(row["task_id"], None)
         log.info("task %s: no reachable node for guided matching: made without", row["task_id"])
 
     def _whole(self, stage: Stage, row: sqlite3.Row) -> bool:
@@ -1669,6 +1765,81 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             )
         return found
 
+    def _known_failures(self, task: sqlite3.Row) -> list[_MemoryFailure]:
+        """The task's own memory failures and those of earlier tasks with its cache key."""
+        return self._memory_failures(task["task_id"]) + self._remembered(task)
+
+    def _cache_key_of(self, task_id: str) -> str:
+        """The key of the task's inputs and parameters as stored: not of a tighter plan."""
+        if task_id not in self._keys:
+            row = self._db.execute(
+                "SELECT stage, inputs, params FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            self._keys[task_id] = STAGES[row["stage"]].cache_key(
+                json.loads(row["inputs"]), json.loads(row["params"])
+            )
+        return self._keys[task_id]
+
+    def _starved_rows(self, key: str) -> list[dict]:
+        """What is remembered under a `meta` key, without what has expired."""
+        row = self._db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        edge = self._clock() - STARVED_KEPT_S
+        return [] if row is None else [e for e in json.loads(row["value"]) if e["at"] > edge]
+
+    def _keep_starved(self, key: str, entries: list[dict]) -> None:
+        if entries:
+            self._db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, json.dumps(entries)))
+        else:
+            self._db.execute("DELETE FROM meta WHERE key=?", (key,))
+
+    def _starved_keys(self) -> list[str]:
+        # A range of the primary key: nothing else is read where nothing is remembered.
+        rows = self._db.execute(
+            "SELECT key FROM meta WHERE key>? AND key<?",
+            (_STARVED_META, _STARVED_META[:-1] + ";"),
+        )
+        return [r["key"] for r in rows]
+
+    def _remembered(self, task: sqlite3.Row) -> list[_MemoryFailure]:
+        """What ran out of memory, and where, for a task with this cache key."""
+        if not self._starved_keys():
+            return []
+        key = _STARVED_META + self._cache_key_of(task["task_id"])
+        return [
+            _MemoryFailure(*(e.get(name) for name in _MemoryFailure._fields))
+            for e in self._starved_rows(key)
+        ]
+
+    def _remember_starved(self, row: sqlite3.Row) -> None:
+        """Keep the task's latest memory failure by its cache key. Not a refusal before start,
+        which costs the next task seconds."""
+        failure = self._memory_failures(row["task_id"])[-1]
+        if failure.refused_before_start:
+            return
+        key = _STARVED_META + self._cache_key_of(row["task_id"])
+        tight = STAGES[row["stage"]].plans_tighter and row["cache_key"] is None
+        entry = failure._asdict() | {"tight": tight, "at": self._clock()}
+        kept = [
+            e for e in self._starved_rows(key)
+            if (e["node"], e["tight"]) != (failure.node, tight)
+        ]  # fmt: skip
+        self._keep_starved(key, [*kept, entry])
+
+    def _forget_starved(self, name: str, memory_gb: float | None) -> None:
+        """A node that registers with a larger allowance than it failed under may try again."""
+        for key in self._starved_keys():
+            entries = self._starved_rows(key)
+            kept = [
+                e for e in entries
+                if not (
+                    e["node"] == name
+                    and memory_gb is not None
+                    and e["allowance_gb"] is not None
+                    and memory_gb > e["allowance_gb"]
+                )
+            ]  # fmt: skip
+            self._keep_starved(key, kept)
+
     def _barred(self, task: sqlite3.Row, name: str, memory_gb: float | None) -> bool:
         """Whether memory failures keep the task from the node of this name and allowance
         (ADR-0020).
@@ -1690,25 +1861,29 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         (an older node), one other node may try, then the task ends.
 
         A refusal by a stage that had already started (ReconstructMesh, after the densifying) is
-        not a kill: it spends its attempt, and excludes its node and those below its need."""
-        failed = self._memory_failures(task["task_id"])
-        if not failed:
+        not a kill: it spends its attempt, and excludes its node and those below its need.
+
+        The failures of earlier tasks with the same cache key count here too (`_remembered`,
+        ADR-0023), except toward the two kills."""
+        every = self._known_failures(task)
+        if not every:
             return False
-        kills = sum(f.kill for f in failed)
-        if kills >= 2:
+        # Only this task's own two kills end it: an earlier one's leave a roomier node open.
+        if sum(f.kill for f in self._memory_failures(task["task_id"])) >= 2:
             return True
-        if mine := [f for f in failed if f.node == name]:
+        if mine := [f for f in every if f.node == name]:
             return not (
                 STAGES[task["stage"]].plans_tighter
-                and all(f.kill for f in mine)
-                and not self._another_takes(task, {name})
+                and all(f.kill and not f.tight for f in mine)
+                # Not the others that failed: none takes it unchanged, and each would ask back.
+                and not self._another_takes(task, {f.node for f in every})
             )
-        return not all(f.answered_by(memory_gb) for f in failed)
+        return not all(f.answered_by(memory_gb) for f in every)
 
     def _waits_for_roomiest(self, task: sqlite3.Row, node: _Node) -> bool:
         """Whether a task that ran out of memory is kept for a live node with a larger allowance
         than this one's."""
-        if not self._memory_failures(task["task_id"]):
+        if not self._known_failures(task):
             return False
         mine = node.memory_gb or 0
         return any(
@@ -1894,8 +2069,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             holders = [*json.loads(row["holders"] or "[]"), agent_id]
             # The key is taken again: a task queued before an update is made by the new code.
             key = stage.cache_key(inputs, params)
+            # What the node keeps its finished steps under, whatever this attempt adds.
+            resume_key = key
+            from_scratch = bool(self._spec(row["job_id"]).get("from_scratch"))
             if stage.plans_tighter and any(
-                f.kill and f.node == agent["name"] for f in self._memory_failures(row["task_id"])
+                f.kill and f.node == agent["name"] for f in self._known_failures(row)
             ):
                 # Told at the lease and not stored. No key: a result made with less than was
                 # asked for is never reused as the asked one.
@@ -1936,6 +2114,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 "params": params,
                 "lease_s": self.lease_s,
                 "cache_key": key,
+                "resume_key": resume_key,
+                # The node then takes no steps another task had done.
+                **({"from_scratch": True} if from_scratch else {}),
                 "version": stage.version,
                 "need_gb": row["need_gb"],  # the agent holds it to its own limit
                 # So that a node with no room for them refuses before it fetches.
@@ -2226,24 +2407,28 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 "UPDATE tasks SET state='done', outputs=?, sizes=?, lease_expires=NULL,"
                 " error=NULL, produced_by=? WHERE task_id=?",
                 (json.dumps(outputs), json.dumps(self._sizes(outputs)),
-                 self._producer(agent_id, row["stage"]), task_id),
+                 self._producer(agent_id, row["stage"], json.loads(row["params"])), task_id),
             )  # fmt: skip
             self._end_attempt(task_id, "done", peak=peak_bytes)
             name = json.loads(self._producer(agent_id, row["stage"]))["node"]
             log.info("task %s %s done on %s", task_id, row["stage"], name)
             self._advance(row, outputs)
 
-    def _producer(self, agent_id: str, stage: str) -> str:
+    def _producer(self, agent_id: str, stage: str, params: dict | None = None) -> str:
+        """What a result was made by, to judge it by later. The device a camera solve's matching
+        ran on is in its statistics."""
         agent = self._db.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
         machine = json.loads(agent["machine"] or "{}")
-        return json.dumps(
-            {
-                "node": agent["name"],
-                "build": machine.get("build"),
-                "recce": machine.get("version"),
-                "stage_version": json.loads(agent["versions"] or "{}").get(stage),
-            }
-        )
+        made = {
+            "node": agent["name"],
+            "build": machine.get("build"),
+            "recce": machine.get("version"),
+            "stage_version": json.loads(agent["versions"] or "{}").get(stage),
+            "memory_gb": agent["memory_gb"],
+        }
+        if params and "guided" in params:
+            made["matching"] = params["guided"]
+        return json.dumps(made)
 
     def fail(
         self,
@@ -2291,6 +2476,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 "SELECT name, memory_gb FROM agents WHERE agent_id=?", (agent_id,)
             ).fetchone()
             self._keep_detail(task_id, node, memory if starved else None, steps, starved)
+            if starved and node:
+                self._remember_starved(row)
             if starved:
                 retryable, error = self._after_starving(row, error)
                 row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()

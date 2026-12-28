@@ -110,6 +110,7 @@ nav:
       - ADR-0019 The dense mesh fits itself to the node: adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node.md
       - ADR-0020 A memory failure takes evidence, and another node only if it is roomier: adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md
       - ADR-0021 The preview is evidence for the full pass: adr/ADR-0021-the-preview-is-evidence-for-the-full-pass.md
+      - ADR-0023 A retry resumes and a memory failure is remembered: adr/ADR-0023-a-failed-attempts-work-is-used-again.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

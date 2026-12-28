@@ -23,7 +23,7 @@ from .sfm_colmap import unpack, use_look
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     exe = tool_path("brush")
     if exe is None:
-        raise RuntimeError("Brush is not installed on this node")
+        raise external.ToolMissingError("Brush is not installed on this node")
     model = unpack(inputs["sfm_tar"], workdir)
     use_look(model)
     long_side = 0

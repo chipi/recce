@@ -1800,6 +1800,13 @@ given that task again.
 - A node with an unknown allowance is not roomier. Where the limit is not known (a failure from an
   older node), one other node may try, then the task ends.
 
+A memory failure is also remembered by cache key for 14 days, in the server's `meta` table, without
+the refusals before start ([ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md)). A later
+task with that key goes by the rules above: the node is not given it unchanged, a roomier live node
+is preferred, the tighter plan is used where the stage plans tighter, and the earlier kills do not
+count toward the two. A node's entries are cleared when it registers with a larger allowance. Where
+no registered node may take such a task, it is shown as blocked.
+
 With no eligible node the task fails at once and its error states the step, the limit it died under
 and the allowance a node needs. Where an eligible node goes away before it takes the task, the task
 goes by these rules as if that node were not there, or waits and says so.
@@ -1846,7 +1853,18 @@ or `free now; no other node would finish it clearly sooner`.
 | A result the server will not take yet | The node keeps it under `results/` for its `keep_results_h` (24 hours unless set otherwise), over restarts, and offers it again. `POST /tasks/{task_id}/claim` `{"agent_id"}` takes the task back: `200`, `409` while another node holds it, `410` when nobody wants it. No attempt is counted |
 | The server restarts, or its clock jumps | Every lease starts again at its full length |
 | A node is stopped | It hands its task back: no attempt, no mark |
+| A stage finds its tool gone (`ToolMissingError`) | The node hands the task back as one it would not start (no attempt), probes its tools and registers what it can still run. It also probes every 10 minutes while idle |
 | A node is updated while it has work | The installer writes `agent.drain` beside `agent.toml`, which has the agent take no more work, and waits, at most 6 hours, while `recon agent busy` exits `3`: a task runs, a lease request is unanswered (`recce-leasing-<pid>`, written before the request and before the marker is read again) or a result under `results/` is not sent yet. `--now` installs at once: a running task starts over, and a kept result is offered after the new pairing. The marker is removed however the installer ends, and the agent removes one older than 6 hours. An agent from before the marker goes on taking work, so with a queue the installer gets in only between two tasks; one from before the lease flag is given 2 seconds to make its task's folder |
+
+A stored result is found by its cache key and served only when every blob of it is there. A lesser
+one is served only while no live node can do better
+([ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md)): a dense mesh whose statistics say it
+was reduced, while no live node has the memory for the asked size and more than the node that
+reduced it; an unguided camera solve that the server chose, while no reachable node can match guided.
+The task's note says when one is reused. A guided solve is served whatever the server's choice. A
+result made from a reduced input is itself marked reduced; no stage makes one from the dense mesh
+today. A result's `produced_by` holds the node, its build, the stage's version, its memory allowance
+and, for `sfm/colmap`, the matching.
 
 A node keeps one row in `agents`, however often it registers. `owner.key` in the data folder
 (mode 600) is sent as `X-Recce-Owner` for a pairing code of either role and for `/local/logins`;
@@ -1857,10 +1875,12 @@ The server decides `guided` of an `sfm/colmap` task that names none: `required` 
 node that may run it, has the memory guided matching needs and is reachable (not paused, heard
 from within 180 s), else `off`, and the stage of `GET /jobs/{job_id}` then carries a `note`. While
 the task is queued, one that no reachable node has been able to take for 5 minutes
-(`--guided-wait-s`) becomes `off`, with its need and cache key. A job's `params` may name `port`,
+(`--guided-wait-s`) becomes `off`, with its need and cache key. A stored guided solve is taken
+before the choice is applied; the choice is part of the cache key. A job's `params` may name `port`,
 `lens` and `guided`; a named `guided` is never changed, and the waiting reason names the nodes. `POST /pair/reserve` `{"code"}` keeps a node's code until an
 hour after it was made. `DELETE /jobs/{job_id}` (the job's member or the server's owner) answers
-`{"job_id", "freed_bytes"}`. A lease answer carries `input_sizes`. `recon server backup` copies the
+`{"job_id", "freed_bytes"}`. A lease answer carries `input_sizes`, `resume_key` (the task's cache key without the tighter plan,
+under which a node keeps finished steps) and, for a pass from scratch, `from_scratch`. `recon server backup` copies the
 database, keys and certificate. `server.log` is rotated at 10 MB and holds no token, code, share id
 or path.
 
@@ -1869,9 +1889,10 @@ or path.
 A node says what it holds in its ordinary polls: `holds` on `POST /tasks/lease` and on a heartbeat,
 `{"cache_bytes", "cache_cap_bytes", "cache_entries", "results", "results_bytes",
 "results_oldest_s", "leftover_tasks", "disk_free_bytes", "running", "limits": {"keep_results_h",
-"cache_max_gb", "cache_max_days", "memory_gb", "threads"}, "diagnosis", "diagnosis_bytes"}`, measured
-at most every 5 minutes and after a command; the last two count the folders kept of failed solves
-and are null from a node that does not say. The server keeps the latest and `GET /nodes` gives it to the owner's Studio with
+"cache_max_gb", "cache_max_days", "memory_gb", "threads"}, "diagnosis", "diagnosis_bytes",
+"resume", "resume_bytes"}`, measured at most every 5 minutes and after a command; the last four count
+the folders kept of failed solves and of [finished steps](#steps-kept-for-a-retry), and are null from
+a node that does not say. The server keeps the latest and `GET /nodes` gives it to the owner's Studio with
 `age_s`, `takes_commands`, `commands` and, where the node keeps results longer than the server takes
 them, `keep_note`. A member sees none of these.
 
@@ -1884,7 +1905,7 @@ ended as not run. Only a build that registers `machine.housekeeping` is sent any
 
 - `clear_cache` removes every cached input no running task holds.
 - `reset` also removes task folders no agent is in, what [failed solves](#a-solve-that-fails)
-  left in `diagnosis/`, and results the server will never take. A
+  left in `diagnosis/`, the steps kept in `resume/`, and results the server will never take. A
   result it can still take is offered first and kept when it cannot be handed in. It waits for the
   running task, unless sent with `stop_task`, which cancels that task's job first.
 - `set_limits` writes `keep_results_h` (1 to 336), `cache_max_gb` (0 to the room on the node's
@@ -2053,6 +2074,7 @@ class Stage:
     outputs: tuple[str, ...] = ()  # all of these
     optional: tuple[str, ...] = ()  # any of these, nothing else
     params: Mapping[str, Param] = field(default_factory=dict)  # type and range
+    keeps: str = ""  # the folder, in the task's, of steps a retry need not run again
 ```
 
 The build plan placed this interface in `src/recon/agent/stages.py` and typed `Stage` as the
@@ -2270,6 +2292,21 @@ distance, or faces, as known when it started), `limit_bytes`, `peak_bytes` (null
 measured), `seconds` and `ended` (`ok`, `failed`, `oom`, `killed`). A failed attempt sends the same
 records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md)).
 
+##### Steps kept for a retry
+
+[ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md). `mesh/openmvs` keeps
+`undistorted/mvs`. After each finished step it writes `recce-done-<n>-<program>.json` there: the
+arguments, without the model's path, and the files the step made with their sizes. A step is skipped
+when the mark has the same arguments and the files are unchanged; from the first step that runs, all
+later ones run. Each step record says `reused`.
+
+After a failure, a kill or a stop, a node moves the folder to `resume/<resume_key>/` with the input
+hashes, stage, version and task, without depth maps and logs; also what an agent that died in the
+task left. A later attempt takes it when inputs, stage and version match; a pass from scratch only
+what its own task did. It is removed when the task succeeds, after 72 hours, above 20 GB in all
+(oldest first), on `reset`, and when the disk is wanted for a task. A member's task keeps and takes
+nothing. It only saves time: no cache hit depends on it.
+
 `sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
 size that would. The measured figures behind it (2026-12-24, pycolmap 4.2.1, 6 synthetic
@@ -2283,7 +2320,8 @@ measured, and the other stages' coefficients are rough and measured at one size 
 before it names a file, and that input names and outputs stay in the task's folder. It keeps
 downloaded blobs up to `--cache-max-gb` (20 by default), dropping the least recently used and never
 the current task's. What failed solves left in [`diagnosis/`](#a-solve-that-fails) has its own
-2 GB, outside `--cache-max-gb`, and is not in the counts a node reports. When it starts to work it removes the task folders and half downloads that an
+2 GB, outside `--cache-max-gb`, and is not in the counts a node reports. The
+[steps kept for a retry](#steps-kept-for-a-retry) are outside it too. When it starts to work it removes the task folders and half downloads that an
 earlier run of its own left (a folder that names no process only after 7 days), and reports the
 task in such a folder. The OpenMVS container runs with `--network none`, `--cap-drop ALL`,
 `--security-opt no-new-privileges`, as the agent's user, with the model read-only and one working
@@ -2399,6 +2437,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node; its retry rule superseded by ADR-0020 |
 | [ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) | A memory failure takes evidence, and another node only if it is roomier | Accepted; built, not yet run on a node |
 | [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
+| [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
 
@@ -2587,3 +2626,6 @@ ADR (no RFC) once the first build confirms it:
   `sfm/colmap` 21, `datasheet/full` 24).
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.
+- **2026-12-28.** A retry resumes from the finished `mesh/openmvs` steps a node keeps; a memory
+  failure is remembered by cache key; a reduced mesh or an unguided solve is reused only while no
+  live node can do better; a node probes its tools again (ADR-0023; schema 12 and protocol 2 stay).

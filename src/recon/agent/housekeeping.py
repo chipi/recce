@@ -3,7 +3,9 @@
 Everything is inside the node's data folder (its `cache` setting): downloaded inputs in `blobs/`,
 results not yet handed in under `results/`, a folder for each task, and under `diagnosis/` what a
 failed task left to find out why (the owner's own tasks only), for `DIAGNOSIS_KEPT_H` hours and up
-to `DIAGNOSIS_MAX_BYTES` in all. Removal never follows a
+to `DIAGNOSIS_MAX_BYTES` in all. Under `resume/<cache key>/` are the steps a failed task had done,
+for a retry (the owner's own tasks only), for `RESUME_KEPT_H` hours and up to `RESUME_MAX_BYTES`
+in all. They only save time: no stored result depends on them. Removal never follows a
 symbolic link: a link is removed as a link, and a `blobs/` or `results/` that is itself a link
 out of the data folder is left alone, with what it leads to.
 """
@@ -18,12 +20,27 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from ..safe import is_sha256, resolve_within
+from ..stages.external import DONE_PREFIX
+from ..stages.external import RESUME_DIR as TASK_RESUME_DIR
+
 DIAGNOSIS_DIR = "diagnosis"
 _DATABASE = "database.db"
 DIAGNOSIS_KEPT_H = 72
 DIAGNOSIS_MAX_BYTES = 2 * 10**9
 # The newest folder is kept past that, with its matching database, up to this.
 DIAGNOSIS_ONE_MAX_BYTES = 8 * 10**9
+# The steps a failed task had done (ADR-0023).
+RESUME_DIR = "resume"
+# Long enough for a retry or a new pass the next day, as for what is kept for diagnosis.
+RESUME_KEPT_H = 72
+# Not measured: a dense cloud of 20 million points with its mesh is a few GB without depth maps.
+RESUME_MAX_BYTES = 20 * 10**9
+# In a task's folder, what its step folder is kept under and was made from.
+WORK_NOTE = "recce-resume.json"
+_WORK, _RECORD = "work", "record.json"
+# Read by the step that writes them alone, and large.
+_NOT_KEPT = (".dmap", ".log")
 
 
 def kept_note(task_id: str) -> str:
@@ -105,9 +122,13 @@ def prune_diagnosis(data: Path, room: int | None = None, newest: int | None = No
     is within `room` bytes; the newest folder alone may take `newest`."""
     room = DIAGNOSIS_MAX_BYTES if room is None else room
     newest = DIAGNOSIS_ONE_MAX_BYTES if newest is None else newest
-    edge = time.time() - DIAGNOSIS_KEPT_H * 3600
+    _prune(data, data / DIAGNOSIS_DIR, DIAGNOSIS_KEPT_H, room, newest)
+
+
+def _prune(data: Path, folder: Path, hours: float, room: int, newest: int) -> None:
+    edge = time.time() - hours * 3600
     found = []
-    for path in entries(owned(data, data / DIAGNOSIS_DIR)):
+    for path in entries(owned(data, folder)):
         try:
             found.append((path.lstat().st_mtime, path.name, path))
         except OSError:
@@ -144,6 +165,79 @@ def keep_diagnosis(data: Path, source: Path, task_id: str) -> int | None:
     return total
 
 
+def prune_work(data: Path, room: int | None = None, but: str = "") -> None:
+    """Remove kept steps past their time, then the oldest until the rest is within `room` bytes;
+    `room` 0 removes all but the folder of the key `but`."""
+    room = RESUME_MAX_BYTES if room is None else room
+    root = owned(data, data / RESUME_DIR)
+    if not but:
+        _prune(data, root, RESUME_KEPT_H, room, room)
+        return
+    for path in entries(root):
+        if path.name != but:
+            remove(data, path)
+
+
+def drop_work(data: Path, key: str) -> None:
+    if is_sha256(key):
+        remove(data, owned(data, data / RESUME_DIR) / key)
+
+
+def keep_work(data: Path, task_folder: Path) -> int | None:
+    """Move the finished steps of a task that did not end well to `resume/<key>/`, with what they
+    were made from (the task's WORK_NOTE); their bytes, or None when there is nothing to keep."""
+    note = task_folder / WORK_NOTE
+    if note.is_symlink() or not note.is_file():
+        return None
+    said = json.loads(note.read_bytes())
+    key = said["key"]
+    if not is_sha256(key):
+        return None
+    # The stage's own place for them; where it failed before taking them up, the one given.
+    for name in (said["keeps"], TASK_RESUME_DIR):
+        source = resolve_within(task_folder, name)
+        if source.is_dir() and any(p.name.startswith(DONE_PREFIX) for p in entries(source)):
+            break
+    else:
+        return None
+    for path in entries(source):
+        if path.is_symlink() or path.suffix in _NOT_KEPT:
+            remove(data, path)
+    size = size_of(source)
+    drop_work(data, key)
+    if size > RESUME_MAX_BYTES:
+        return None
+    root = owned(data, data / RESUME_DIR)
+    root.mkdir(exist_ok=True)
+    target = root / key
+    target.mkdir()
+    (target / _RECORD).write_text(json.dumps(said))
+    os.replace(source, target / _WORK)
+    os.utime(target)  # its time starts now
+    prune_work(data)
+    return size
+
+
+def take_work(data: Path, said: dict, into: Path, own_only: bool = False) -> bool:
+    """Move the steps kept under `said["key"]` to `into`, when they were made from what `said`
+    names; kept steps of anything else are discarded. `own_only`: a pass from scratch takes only
+    what its own task (`said["task"]`) had done."""
+    kept = owned(data, data / RESUME_DIR) / said["key"]
+    if kept.is_symlink() or not kept.is_dir():
+        return False
+    try:
+        record = json.loads((kept / _RECORD).read_bytes())
+        same = not own_only or record["task"] == said["task"]
+        same = same and record | {"task": said["task"]} == said
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        same = False
+    same = same and (kept / _WORK).is_dir() and not (kept / _WORK).is_symlink()
+    if same:
+        os.replace(kept / _WORK, into)
+    remove(data, kept)
+    return same
+
+
 def measure(
     data: Path, blobs: Path, results: Path, record_name: str, leftovers: Iterable[Path]
 ) -> dict:
@@ -167,7 +261,10 @@ def measure(
         age = max(time.time() - made, 0.0)
         oldest = age if oldest is None else max(oldest, age)
     diagnosis = entries(data / DIAGNOSIS_DIR)
+    work = entries(data / RESUME_DIR)
     return {
+        "resume": len(work),
+        "resume_bytes": sum(map(size_of, work)),
         "diagnosis": len(diagnosis),
         "diagnosis_bytes": sum(map(size_of, diagnosis)),
         "cache_bytes": cache_bytes,

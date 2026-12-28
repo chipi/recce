@@ -331,6 +331,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     _judge(result, len(images))
     _compare_preview(result, preview, result.get("registered", result.get("images")))
     result["sift"] = sift
+    # What the matching ran on, kept with the result beside `matching`'s mode (ADR-0023).
+    result["device"] = "gpu" if compute.current().gpu else "cpu"
     result.setdefault("guarded", 0)
     if sift == "thorough" and compute.current().gpu:
         result["sift_on_cpu"] = True

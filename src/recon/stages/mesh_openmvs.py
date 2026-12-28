@@ -8,7 +8,9 @@ frame (the GLB is that frame turned y up, as glTF asks). Each OpenMVS step has i
 memory (recon.stages.memory), and where one has a lever the stage gives up detail to fit the node:
 smaller depth maps for DensifyPointCloud, points further apart for ReconstructMesh, fewer triangles
 for TextureMesh. `mesh_dense_stats` says what was given up and what each step needed. A failure
-names the OpenMVS step, and every step's drivers, limit, peak and time are recorded. After a kill
+names the OpenMVS step, and every step's drivers, limit, peak and time are recorded. Each finished
+step leaves a mark of its arguments and outputs in the step folder, which the node keeps after a
+failure: a retry skips the steps whose arguments and outputs are the same (ADR-0023). After a kill
 for memory the server may ask for a tighter plan (`tighter_plan`, ADR-0020). OpenMVS runs as
 programs on PATH or from the node's container image (`recce/openmvs:develop`), never imported
 (docs/LICENSING.md). The desk took about 5 minutes on the X3 (overnight plan, phase 4): sharp where
@@ -226,19 +228,92 @@ def _stats(given_up: dict, steps: list[dict], again: bool) -> dict:
     return said | {"steps": steps} | ({"step_peak_bytes": peaks} if peaks else {})
 
 
+# Not part of what a step is reused for: depth maps are read by DensifyPointCloud alone, and each
+# run names its log anew.
+_SCRATCH = (".dmap", ".log")
+
+
+def _files(folder: Path) -> dict[str, tuple[int, int]]:
+    """The step folder's files as name -> (size, time written)."""
+    found = {}
+    for path in folder.iterdir():
+        if path.is_file() and not path.is_symlink() and path.suffix not in _SCRATCH:
+            stat = path.stat()
+            found[path.name] = (stat.st_size, stat.st_mtime_ns)
+    return found
+
+
+def _done(mark: Path, command: list[str]) -> set[str] | None:
+    """The files of a finished step, when it ran this command and they are all as it left them."""
+    try:
+        said = json.loads(mark.read_bytes())
+        files = said["files"]
+        if said["args"] != command or not files:
+            return None
+        for name, size in files.items():
+            path = mark.parent / name
+            if Path(name).name != name or path.is_symlink() or path.stat().st_size != size:
+                return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return {mark.name, *files}
+
+
+def _clear(folder: Path, but: set[str]) -> None:
+    """What a killed step, or one that is to run again, left: OpenMVS would take it up."""
+    for path in folder.iterdir():
+        if path.name in but:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+class _Marks:
+    """The marks of the steps done in `folder`. A step is skipped where its mark was made by the
+    same arguments (`w`, the model's path, is left out of them: a native node's differs by task)
+    and its files are as they were. From the first step that runs, all later ones run."""
+
+    def __init__(self, folder: Path, w: str) -> None:
+        self.folder, self.w = folder, w
+        self.number, self.kept, self.running = 0, set(), False
+        self.mark, self.command, self.before = folder, [], {}
+
+    def reuses(self, program: str, args: tuple[str, ...]) -> bool:
+        """Whether the next step is done already; if not, the folder is made ready for it."""
+        self.number += 1
+        self.mark = self.folder / f"{external.DONE_PREFIX}{self.number}-{program}.json"
+        w = self.w
+        self.command = [
+            f"{{w}}{a[len(w) :]}" if a == w or a.startswith(f"{w}/") else a for a in args
+        ]  # fmt: skip
+        if not self.running:
+            if files := _done(self.mark, self.command):
+                self.kept.update(files)
+                return True
+            self.running = True
+            _clear(self.folder, self.kept)
+        self.mark.unlink(missing_ok=True)
+        self.before = _files(self.folder)
+        return False
+
+    def finished(self) -> None:
+        made = {n: s[0] for n, s in _files(self.folder).items() if self.before.get(n) != s}
+        if made:
+            self.mark.write_text(json.dumps({"args": self.command, "files": made}))
+
+
 def _stepper(
-    prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float
+    prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float, w: str
 ) -> Callable[..., None]:
     """Runs one OpenMVS program in `folder` under `limit` bytes. Each run is recorded in `steps`,
     and in `noted` as it goes, so that a step that is killed leaves what was known of it. A
-    failure names the program."""
+    failure names the program. A step an earlier attempt finished is skipped (`_Marks`)."""
     bin_ = f"{_IMAGE_BIN}/" if prefix else ""
+    marks = _Marks(folder, w)
 
     def step(program: str, *args: str, drivers: dict | None = None) -> None:
-        cmd, container = [*prefix, bin_ + program, *args], None
-        if prefix:  # named, so that a cancelled task can remove it
-            container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"
-            cmd[2:2] = ["--name", container]
         record = {
             "step": program,
             "drivers": drivers or {},
@@ -246,7 +321,18 @@ def _stepper(
             "peak_bytes": None,
             "seconds": None,
             "ended": "running",
+            "reused": False,
         }
+        if marks.reuses(program, args):
+            record.update(reused=True, ended="ok", seconds=0.0)
+            steps.append(record)
+            external.write_steps(noted, steps)
+            log.info("OpenMVS %s: done by an earlier attempt, not run again", program)
+            return
+        cmd, container = [*prefix, bin_ + program, *args], None
+        if prefix:  # named, so that a cancelled task can remove it
+            container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"
+            cmd[2:2] = ["--name", container]
         steps.append(record)
         external.write_steps(noted, steps)
         began = time.monotonic()
@@ -272,6 +358,9 @@ def _stepper(
             raise external.StageKilledError(f"OpenMVS {program}: {exc}") from exc
         peak = getattr(done, "peak_bytes", 0)
         ended("ok" if done.returncode == 0 else "failed", peak)
+        # 125 is Docker's own: it could not start the container, as when the image is gone.
+        if prefix and done.returncode == 125 and tool_path("openmvs") is None:
+            raise external.ToolMissingError("OpenMVS is not installed on this node")
         if done.returncode != 0:
             tail = (done.stderr or done.stdout or "")[-1500:]
             raise RuntimeError(
@@ -279,6 +368,7 @@ def _stepper(
             )
         if peak:
             log.info("OpenMVS %s: its container held %.1f GB at its peak", program, peak / 1e9)
+        marks.finished()
 
     return step
 
@@ -288,7 +378,7 @@ def _runner(model: Path) -> tuple[list[str], str]:
     if shutil.which("DensifyPointCloud"):
         return [], str(model)
     if tool_path("openmvs") is None:
-        raise RuntimeError("OpenMVS is not installed on this node")
+        raise external.ToolMissingError("OpenMVS is not installed on this node")
     uid = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "0:0"
     # A container runs in Docker's own cgroup, outside the agent service's systemd caps, so the
     # owner's limits are passed to Docker itself (RFC-0020).
@@ -315,6 +405,10 @@ def _runner(model: Path) -> tuple[list[str], str]:
 
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     model = unpack(inputs["sfm_tar"], workdir)
+    # Only the agent's own kept steps are believed: never a mark the model's tar brought.
+    shutil.rmtree(model / "mvs", ignore_errors=True)
+    if (kept := workdir / external.RESUME_DIR).is_dir():
+        kept.rename(model / "mvs")
     (model / "mvs").mkdir(exist_ok=True)
     prefix, w = _runner(model)
     mvs = f"{w}/mvs"
@@ -328,7 +422,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     photo_sizes, most = _sizes(model), _limit_bytes()
     if prefix:  # what the container was in fact given
         most = float(prefix[prefix.index("--memory") + 1][:-1]) if "--memory" in prefix else 0.0
-    step = _stepper(prefix, model / "mvs", workdir, steps, most)
+    step = _stepper(prefix, model / "mvs", workdir, steps, most, w)
     # Every fit is made to USABLE of the limit; the retry after a kill fills less (ADR-0020).
     again = params.get("tighter_plan") is True
     limit = most / 1e9 * (memory.USABLE_TIGHT / memory.USABLE if again else 1.0)

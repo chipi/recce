@@ -37,6 +37,10 @@ _CGROUP_OF_SELF = Path("/proc/self/cgroup")
 STEPS_FILE = "recce-steps.json"
 _MAX_STEPS_BYTES = 64 * 1024
 _MAX_STEPS = 32
+# In a task's folder, the step folder an earlier attempt left, for the stage to take up (ADR-0023).
+RESUME_DIR = "recce-resume"
+# A step's mark of completion, beside its output: the start of its name.
+DONE_PREFIX = "recce-done-"
 _FIRST_SAMPLE_S, _SAMPLE_S = 1.0, 5.0
 _UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4,
           "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3, "TIB": 1024**4}  # fmt: skip
@@ -49,6 +53,11 @@ _stop: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("
 
 class StoppedError(Exception):
     """The task was taken away: cancelled, or its lease lost."""
+
+
+class ToolMissingError(RuntimeError):
+    """A program or image the node registered with is not there: the node's doing, not the
+    task's. It looks at its tools again (ADR-0023)."""
 
 
 class StageKilledError(Exception):
