@@ -10,6 +10,8 @@ import { results, sourceLabel, type Source } from './results.ts';
 
 export class ProjectStore {
   readonly id: string;
+  /** An earlier pass that is being read, by name; null: what the project shows. */
+  readonly named: string | null = null;
   s = $state(emptyState());
   /** Not reactive: large. `pointsTick` says when it changed. */
   readonly points: PointBuffer = emptyPoints();
@@ -77,7 +79,8 @@ export class ProjectStore {
       },
       this.pass?.photographs ?? null,
       this.chosenSource,
-      Math.max(0, this.s.received - this.receivedAtPass)
+      Math.max(0, this.s.received - this.receivedAtPass),
+      this.named !== null
     )
   );
   readonly sourceLabel = $derived(sourceLabel(this.results.source, this.pass?.photographs?.made_at));
@@ -107,8 +110,9 @@ export class ProjectStore {
   private syncAgain = false;
   private everConnected = false;
 
-  constructor(id: string) {
+  constructor(id: string, named: string | null = null) {
     this.id = id;
+    this.named = named;
   }
 
   /** Subscribes first, so no event falls between the stream and the snapshot. */
@@ -174,9 +178,9 @@ export class ProjectStore {
     let sheet: Datasheet | null = null;
     let pass: PassView | null = null;
     try {
-      sheet = await api.datasheet(this.id, this.ctrl.signal);
+      sheet = await api.datasheet(this.id, this.ctrl.signal, this.named);
       // Both together, so that the pass's mesh is never drawn among the preview's cameras.
-      if (sheet.kind === 'full') pass = await api.passCameras(this.id, this.ctrl.signal).catch(() => null);
+      if (sheet.kind === 'full') pass = await api.passCameras(this.id, this.ctrl.signal, this.named).catch(() => null);
     } catch (e) {
       // 404 is "none yet". Anything else is not: what was shown stays, and the failure is said.
       if (!(e instanceof ApiError && e.status === 404)) {
@@ -192,7 +196,7 @@ export class ProjectStore {
   }
 
   async loadScale() {
-    this.scale = await api.scale(this.id, this.ctrl.signal).catch(() => null);
+    this.scale = await api.scale(this.id, this.ctrl.signal, this.named).catch(() => null);
   }
 
   private apply(e: Sequenced) {

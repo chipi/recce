@@ -4,6 +4,7 @@
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
+import type { PassRow } from './passes.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
@@ -319,6 +320,9 @@ const moveInit = (kind: LocationKind, to: Target | null, check: boolean): Reques
   method: kind === 'catalog' ? 'PATCH' : 'PUT',
   body: JSON.stringify({ to, check })
 });
+
+/** The query by which a reading route is told which pass. */
+const ofPass = (pass: string | null) => (pass ? `?reconstruction=${encodeURIComponent(pass)}` : '');
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(init.headers as Record<string, string>) };
@@ -893,8 +897,10 @@ export const api = {
   createProject: (name: string, workflow?: { id: string }) => request<{ id: string }>('/projects', json({ name, workflow })),
   preview: (id: string, signal?: AbortSignal) => request<Snapshot>(`/projects/${id}/preview`, { signal }),
   gaps: (id: string, signal?: AbortSignal) => request<GapsDoc>(`/projects/${id}/gaps`, { signal }),
-  datasheet: (id: string, signal?: AbortSignal) => request<Datasheet>(`/projects/${id}/datasheet`, { signal }),
-  scale: (id: string, signal?: AbortSignal) => request<Scale>(`/projects/${id}/scale`, { signal }),
+  // `pass` names an earlier pass to read; without it, the newest.
+  datasheet: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Datasheet>(`/projects/${id}/datasheet${ofPass(pass)}`, { signal }),
+  scale: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Scale>(`/projects/${id}/scale${ofPass(pass)}`, { signal }),
+  passes: (id: string, signal?: AbortSignal) => request<PassRow[]>(`/projects/${id}/passes`, { signal }),
   setScaleTrust: (id: string, reconstruction: string, trust: 'model' | 'reference') =>
     request<Scale>(`/projects/${id}/scale`, { method: 'PUT', body: JSON.stringify({ reconstruction, trust }) }),
   measurements: (id: string, signal?: AbortSignal) => request<{ measurements: Measurement[] }>(`/projects/${id}/measurements`, { signal }),
@@ -919,7 +925,7 @@ export const api = {
     }
   ) => request<{ id: string }>(`/projects/${id}/scale-reference`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteReference: (id: string, rid: string) => send(`/projects/${id}/scale-references/${enc(rid)}`, { method: 'DELETE' }),
-  passCameras: (id: string, signal?: AbortSignal) => request<PassView>(`/projects/${id}/full-pass/cameras`, { signal }),
+  passCameras: (id: string, signal?: AbortSignal, pass: string | null = null) => request<PassView>(`/projects/${id}/full-pass/cameras${ofPass(pass)}`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
   servers: (signal?: AbortSignal) => request<{ servers: LinkedServer[] }>('/servers', { signal }),
@@ -962,7 +968,7 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
-  findings: (id: string, signal?: AbortSignal) => request<Findings>(`/projects/${id}/findings`, { signal }),
+  findings: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Findings>(`/projects/${id}/findings${ofPass(pass)}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, products?: string[]) =>
     request<{ job_id: string }>(`/projects/${id}/full-pass`, json(products ? { products } : {})),

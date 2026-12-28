@@ -82,7 +82,9 @@
 
 {#if res.pass !== 'none'}
   <Panel title="Numbers from">
-    {#if store.noPreview && full}
+    {#if store.named && full}
+      <p class="note source">{store.sourceLabel}</p>
+    {:else if store.noPreview && full}
       <p class="note source">{store.sourceLabel}. This project has no live preview.</p>
       {#if res.note}<p class="note">{res.note}</p>{/if}
     {:else if res.pass === 'current'}
@@ -146,7 +148,7 @@
 
 {#if res.unplaced.length}
   <Panel title="Not placed" meta={String(res.unplaced.length)}>
-    {#if full}
+    {#if full && !store.named}
       <p class="note source"><a href={`/projects/${store.id}/library?show=unplaced`}>Show them in the Library</a></p>
     {/if}
     <ul class="held">

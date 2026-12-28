@@ -10,7 +10,8 @@
   import JobProgress from '#lib/live/JobProgress.svelte';
   import JobInventory from '#lib/JobInventory.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
-  import { earlierLines, failedMark, readyLine, unsaid } from '#lib/placement.ts';
+  import { earlierNotes, failedMark, readyLine, unsaid } from '#lib/placement.ts';
+  import { withPass } from '#lib/passes.ts';
   import ProjectOnServer from '#lib/ProjectOnServer.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -138,7 +139,9 @@
             <OutcomeBadge outcome={j.outcome} products={j.product_states} />
             {#if more.length}<p class="note">{more.join('; ')}</p>{/if}
             {#if ready}<p class="note">{ready}</p>{/if}
-            {#each earlierLines(j.product_states) as line (line)}<p class="note">{line}</p>{/each}
+            {#each earlierNotes(j.product_states) as note (note.text)}
+              <p class="note">{#if note.pass}<a href={withPass(`/projects/${info.id}`, note.pass)}>{note.text}</a>{:else}{note.text}{/if}</p>
+            {/each}
           </div>
         {/if}
         {#if j.job_id}<JobInventory project={info.id} job={j.job_id} state={j.state} />{/if}

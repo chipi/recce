@@ -4,6 +4,7 @@
   // pass's findings that are shown by default stand here instead: never both.
   import { api, type Advice, type CaptureKind } from '../api.ts';
   import { adviceNote } from '../results.ts';
+  import { withPass } from '../passes.ts';
   import { evidenceLine, topFindings, watchFindings, type Findings } from '../findings.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
@@ -34,7 +35,7 @@
     const ctrl = new AbortController();
     findings = null;
     findingsFailed = '';
-    watchFindings(() => api.findings(store.id, ctrl.signal), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
+    watchFindings(() => api.findings(store.id, ctrl.signal, store.named), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
       if (!ctrl.signal.aborted) findingsFailed = e.message;
     });
     return () => ctrl.abort();
@@ -82,7 +83,7 @@
         <p class="summary">The report lists what was found.</p>
       {/if}
       {#if ready.rerun}<p class="note more">{ready.rerun}</p>{/if}
-      <p class="note more"><a href={`/projects/${store.id}/report`}>All findings in the quality report</a></p>
+      <p class="note more"><a href={withPass(`/projects/${store.id}/report`, store.named)}>All findings in the quality report</a></p>
     {/if}
   {:else}
   {#if from}<p class="note">{from}</p>{/if}

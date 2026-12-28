@@ -209,6 +209,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
 | `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"], "from_scratch"?}` | `{"job_id", "redo"?}`; `from_scratch` computes every stage again and [takes no earlier result](#contractsserver-api), `422` with `add`, `409` for a server without the `from_scratch` feature; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; the Studio's own token only |
+| `GET /projects/{id}/passes` | | the Studio's own token; every finished full pass, newest first, `[{"id", "made_at", "shown", "workflow": {"id", "version", "name"}, "settings", "outcome", "placed", "total", "products", "bytes", "scale", "focal", "points"}]`: `shown` marks the newest; `workflow` is the job's and null where no job records it; `settings` holds those of `made_with.json` that differ from the workflow catalogue's defaults, null for a pass that keeps none; `products` as `product_states`, and for a pass without them only what it made, as `made`; `bytes` counts the pass's folder, so a carried file counts in each pass that links it; `scale`, `focal` and `points` are the datasheet's own, null where it says nothing ([which pass a route reads](#which-pass-a-route-reads)) |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings", "outcome"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
 | `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
@@ -1088,8 +1089,22 @@ through `add`.
 `state`: `made`, `failed`, `carried` (linked from the pass added to; with `error` where this job
 failed to make it), `skipped` (the Studio left it out before asking) or `not asked`. An entry whose
 product the pass shown before had and this one lacks has `previous`, that pass's reconstruction id,
-and the `limits` say so; the Studio has no page that opens an older pass. The
+and the `limits` say so; the Studio opens that pass ([which pass a route reads](#which-pass-a-route-reads)). The
 [outcome](#the-outcome-of-a-pass) is of the cameras alone and does not change with the products.
+
+#### Which pass a route reads
+
+A project shows its newest finished full pass; earlier ones stay on disk and can be read. `GET
+/projects/{id}/datasheet`, `/full-pass/cameras` and `/findings` take `?reconstruction=<id>`, and
+`/scale` takes it as it always has. One function of the Studio's service
+(`recon.service.passes.folder_of`) resolves it for the first three: without a name the newest, with
+one that pass, and `404` "no such full pass of this project" for anything that is not a finished
+full pass in the project's own catalog with its folder there. The name only selects a catalog row;
+no path is made from it. A named pass is never answered with the preview's datasheet. A paired phone
+is answered `403` when it names a pass on the datasheet or the cameras: what the phone, a share, an
+export and the project's card follow is the newest, and their routes take no name. In
+`full-pass/cameras` of a named pass `photographs` holds the project's photographs as they are now
+against that pass.
 
 **Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
 What the last pass holds is asked for again where a node offers it, and linked over from the last
@@ -2653,3 +2668,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** A retry resumes from the finished `mesh/openmvs` steps a node keeps; a memory
   failure is remembered by cache key; a reduced mesh or an unguided solve is reused only while no
   live node can do better; a node probes its tools again (ADR-0023; schema 12 and protocol 2 stay).
+- **2026-12-28.** A project's passes: `GET /projects/{id}/passes`, and `?reconstruction=` on the
+  datasheet, the pass's cameras and the findings, to read an earlier pass (no schema, protocol or
+  stage version changes).

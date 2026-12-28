@@ -95,6 +95,7 @@ from recon.service import (
     login,
     measure_api,
     pass_cameras,
+    passes,
     pending,
     phone_address,
     phone_copies,
@@ -3804,21 +3805,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, f"kind must be one of {list(advice_mod.KINDS)}")
         return runtime(project_of(project_id)).advice(kind)
 
+    def named_pass(request: Request, project: Project, rec: str | None) -> Path | None:
+        """`passes.folder_of`, for the routes a phone reads too: it follows the newest alone."""
+        if rec is not None and phone_of(request) is not None:
+            raise HTTPException(403, "only the Studio itself opens an earlier pass")
+        return passes.folder_of(project, rec)
+
     @protected.get("/projects/{project_id}/datasheet")
-    def datasheet(request: Request, project_id: str) -> dict:
+    def datasheet(request: Request, project_id: str, reconstruction: str | None = None) -> dict:
         rt = runtime(project_of(project_id))
-        sheet = rt.full_datasheet()
+        folder = named_pass(request, rt.project, reconstruction)
+        sheet = rt.full_datasheet(folder)
         kind = "full" if sheet else "preview"
-        sheet = sheet or rt.preview_datasheet()
+        # A named pass without a datasheet is not answered with the preview's.
+        sheet = sheet or (None if reconstruction else rt.preview_datasheet())
         if not sheet:
             raise HTTPException(404, "no datasheet yet")
         scales = measure_api.Scales(rt.project, rt.snapshot)
-        rec = scales.current()[kind] or measure.PREVIEW
+        rec = reconstruction or scales.current()[kind] or measure.PREVIEW
         shown = measure_api.presented(sheet, scales.effective(rec))
         if kind == "full" and (found := placement.stated(sheet)):
             shown["outcome"] = found
         if kind == "full" and phone_of(request) is None:
-            if job := products_mod.job_of_pass(rt.project):
+            if job := products_mod.job_of_pass(rt.project, folder):
                 shown["job"] = job
         frame = shown.get("frame")
         if phone_of(request) is not None and isinstance(frame, dict):
@@ -3827,11 +3836,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return shown
 
     @protected.get("/projects/{project_id}/full-pass/cameras")
-    def full_pass_cameras(project_id: str) -> dict:
-        """The latest full pass's cameras and points, in its frame, and the preview's frame
-        mapped onto it."""
+    def full_pass_cameras(
+        request: Request, project_id: str, reconstruction: str | None = None
+    ) -> dict:
+        """The latest full pass's cameras and points, or the named one's, in its frame, and the
+        preview's frame mapped onto it."""
         project = project_of(project_id)
-        rec = project.latest_reconstruction("full", status="done")
+        rec = named_pass(request, project, reconstruction)
         if rec is not None:
             project.layout.require("results")
         if rec is None or not (rec / "datasheet.json").is_file():
@@ -3857,7 +3868,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "from_preview": pass_cameras.from_preview(
                 runtime(project).snapshot()["cameras"], found["cameras"], own
             ),
-            "photographs": placement.standing(project),
+            "photographs": placement.standing(project, rec),
         }
 
     def event_stream(source: EventBus, key: str, token: str | None) -> StreamingResponse:
@@ -4808,6 +4819,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     coaching = agent_view.Coaching()
     findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
+    passes.add_routes(protected, owner=owner, project_of=project_of, workflows=workflows)
     agent_view.add_routes(
         api,
         auth=auth,

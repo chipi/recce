@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException
 from recon.coach.actions import ACTIONS
 from recon.project import Project
 from recon.project.layout import LocationError
-from recon.service import agent_view, measure_api, products
+from recon.service import agent_view, measure_api, passes, products
 
 log = logging.getLogger("recon.service")
 
@@ -251,9 +251,9 @@ def add_routes(
     coaching: agent_view.Coaching,
 ) -> None:
     @api.get("/projects/{project_id}/findings", dependencies=owner)
-    def findings(project_id: str) -> dict:
+    def findings(project_id: str, reconstruction: str | None = None) -> dict:
         project = project_of(project_id)
-        folder = project.latest_reconstruction("full", status="done")
+        folder = passes.folder_of(project, reconstruction)
         if folder is None or not (folder / "datasheet.json").is_file():
             raise HTTPException(404, "no finished full pass yet")
         try:
