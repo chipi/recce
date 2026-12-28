@@ -191,8 +191,16 @@ def test_a_lost_lease_stops_the_stage(folder, tmp_path, name):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-def test_a_stage_the_system_killed_is_short_of_memory(folder):
+def test_a_stage_the_system_killed_is_short_of_memory(folder, monkeypatch):
+    monkeypatch.setattr(external, "counted_a_kill", lambda before: True)
     with pytest.raises(child.StageMemoryError, match=r"SIGKILL.*ran out of memory"):
+        _run(folder, "killed", {"signal": "SIGKILL"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_stage_killed_with_no_evidence_is_not_called_out_of_memory(folder, monkeypatch):
+    monkeypatch.setattr(external, "counted_a_kill", lambda before: False)
+    with pytest.raises(external.StageKilledError, match="the cause is not known"):
         _run(folder, "killed", {"signal": "SIGKILL"})
 
 
@@ -346,7 +354,7 @@ def test_an_agent_can_run_a_stage_in_its_own_process(tmp_path, monkeypatch):
 def test_a_killed_stage_has_its_containers_removed_by_the_agent(folder, monkeypatch):
     removed = []
     monkeypatch.setattr(external, "_remove_container", removed.append)
-    with pytest.raises(child.StageMemoryError):
+    with pytest.raises(external.StageKilledError):
         _run(folder, "dies_with_a_container")
     assert removed == ["recce-openmvs-0123456789ab"]
 

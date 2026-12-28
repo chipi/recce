@@ -84,7 +84,7 @@ def test_the_exported_cloud_is_y_up_and_sized_when_asked(tmp_path):
 
 
 def test_openmvs_returns_its_dense_cloud_in_the_mesh_s_frame(tmp_path, monkeypatch):
-    assert STAGES["mesh/openmvs"].version == "4"
+    assert STAGES["mesh/openmvs"].version == "5"
     assert STAGES["mesh/openmvs"].output_problems({"mesh_dense_glb"}) is None
     assert STAGES["mesh/openmvs"].output_problems({"mesh_dense_glb", "points_ply"}) is None
 
@@ -108,7 +108,7 @@ def test_openmvs_returns_its_dense_cloud_in_the_mesh_s_frame(tmp_path, monkeypat
     monkeypatch.setattr(mesh_openmvs.external, "run", openmvs)
     (tmp_path / "work").mkdir()
     made = mesh_openmvs.run({"sfm_tar": tar}, {}, tmp_path / "work")
-    assert set(made) == {"mesh_dense_glb", "points_ply"}
+    assert set(made) == {"mesh_dense_glb", "points_ply", "mesh_dense_stats"}
     mesh = trimesh.load(made["mesh_dense_glb"], force="mesh")
     turned = trimesh.transform_points(positions(read(made["points_ply"])), ZUP_TO_YUP)
     assert np.allclose(sorted(map(tuple, turned)), sorted(map(tuple, mesh.vertices)))

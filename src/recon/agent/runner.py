@@ -259,6 +259,8 @@ class Agent:
         self._held: set[str] = set()  # the running task's inputs
         self._running = False
         self._outcomes: list[dict] = []
+        self._steps: list[dict] = []  # what its stage recorded of its steps
+        self._stage = ""
         self._kept_note = ""  # what the running task's failure says is kept of it
         self._saying = threading.Lock()
         self._measured_at = float("-inf")
@@ -595,6 +597,7 @@ class Agent:
         )
         beat.start()
         self._peak = 0
+        self._steps, self._stage = [], task["stage"]
         self._kept_note = ""
         self._running = True
         try:
@@ -618,6 +621,7 @@ class Agent:
             log.error("task %s failed: %s", task["task_id"], traceback.format_exc())
             self._report_failure(task["task_id"], exc)
         finally:
+            self._steps = []  # this task's alone: not for a later report
             stop.set()
             beat.join(timeout=5)
             self._running, self._measured_at = False, float("-inf")
@@ -640,6 +644,18 @@ class Agent:
     def _note_memory(self, used: int) -> None:
         self._peak = max(self._peak, used)
 
+    def _note_failed_step(self, exc: Exception, steps: list[dict]) -> None:
+        """What the stage recorded of its steps. A kill of the whole stage leaves the one it was
+        in "running": that is the step, and its limit."""
+        self._steps = steps
+        last = steps[-1] if steps else {}
+        if last.get("ended") != "running":
+            return
+        short = isinstance(exc, stage_child.StageMemoryError)
+        last["ended"] = "oom" if short else "killed"
+        if short and exc.step is None and isinstance(last.get("step"), str):
+            exc.step = last["step"]
+
     def _check_version(self, task: dict) -> None:
         stage = STAGES.get(task["stage"])
         if stage is not None and task.get("version") != stage.version:
@@ -657,7 +673,8 @@ class Agent:
 
     def _report_failure(self, task_id: str, exc: Exception) -> None:
         refused = isinstance(exc, NotThisNodeError)
-        elsewhere = refused or isinstance(exc, stage_child.StageMemoryError)
+        short = isinstance(exc, stage_child.StageMemoryError)
+        elsewhere = refused or short
         # A StageError already reads "<Type>: <message>" of what the stage raised.
         as_said = refused or isinstance(exc, stage_child.StageError)
         error = str(exc) if as_said else f"{type(exc).__name__}: {exc}"
@@ -665,9 +682,15 @@ class Agent:
             "agent_id": self.agent_id,
             "error": error + self._kept_note,
             # The stage's own exception is a real failure; the network and the node are not.
-            "retryable": elsewhere or isinstance(exc, TransferError | httpx.HTTPError),
+            "retryable": elsewhere
+            or isinstance(exc, external.StageKilledError | TransferError | httpx.HTTPError),
             "not_this_node": elsewhere,
         } | self._measured()
+        # A server from before ADR-0020 ignores these.
+        if short:
+            body["memory"] = exc.facts() | {"step": exc.step or self._stage}
+        if self._steps:
+            body["steps"] = self._steps
         for delay in (*RETRY_DELAYS, None):
             try:
                 self.client.post(f"{API}/tasks/{task_id}/fail", json=body)
@@ -730,7 +753,8 @@ class Agent:
                 external.check()
                 try:
                     produced = self._run_stage(stage, inputs, task["params"], folder, stop)
-                except Exception:
+                except Exception as exc:
+                    self._note_failed_step(exc, external.read_steps(folder))
                     self._keep_diagnosis(task, folder)
                     raise
                 external.check()

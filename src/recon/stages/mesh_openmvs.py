@@ -7,8 +7,9 @@ OpenMVS left one, `points_ply`: the dense point cloud the mesh was built from, z
 frame (the GLB is that frame turned y up, as glTF asks). Each OpenMVS step has its own need in
 memory (recon.stages.memory), and where one has a lever the stage gives up detail to fit the node:
 smaller depth maps for DensifyPointCloud, points further apart for ReconstructMesh, fewer triangles
-for TextureMesh. `mesh_dense_stats` says what was given up and each step's container peak. A failure
-names the OpenMVS step. OpenMVS runs as
+for TextureMesh. `mesh_dense_stats` says what was given up and what each step needed. A failure
+names the OpenMVS step, and every step's drivers, limit, peak and time are recorded. After a kill
+for memory the server may ask for a tighter plan (`tighter_plan`, ADR-0020). OpenMVS runs as
 programs on PATH or from the node's container image (`recce/openmvs:develop`), never imported
 (docs/LICENSING.md). The desk took about 5 minutes on the X3 (overnight plan, phase 4): sharp where
 photographs agree, holes on blank surfaces.
@@ -23,6 +24,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -83,11 +85,16 @@ def _sizes(model: Path) -> list[tuple[int, int]]:
 
 
 def _too_big(sizes: list[tuple[int, int]], floor: int, limit: float) -> Exception:
+    """`limit`: what the plan may fill, GB."""
     pixels = sum(floor * floor * min(w, h) / max(w, h) for w, h in sizes)
     need = memory.openmvs_gb(pixels, distance=memory.RECONSTRUCT_AT_DISTANCE[-1][0])
     return memory.StageMemoryError(
         f"OpenMVS DensifyPointCloud: mesh/openmvs needs {need:.1f} GB for {len(sizes)} photographs"
-        f" at the smallest depth size it makes ({floor} px) and may use {limit:.1f} GB here"
+        f" at the smallest depth size it makes ({floor} px) and may use {limit:.1f} GB here",
+        step="DensifyPointCloud",
+        limit_bytes=limit * 1e9,
+        refused_before_start=True,
+        need_gb=need,
     )
 
 
@@ -98,6 +105,15 @@ def _count(ply: Path, element: str) -> int:
     with ply.open("rb") as f:
         found = re.search(rb"element %s (\d{1,12})\s" % element.encode(), f.read(4096))
     return int(found[1]) if found else 0
+
+
+def _depth_pixels(sizes: list, settings: dict, cap: int | None) -> int:
+    """The pixels of all the depth maps, their long sides held to `cap`."""
+    found = 0.0
+    for w, h in sizes:
+        side = memory.dense_side(max(w, h), settings)
+        found += min(side, cap or side) ** 2 * min(w, h) / max(w, h)
+    return int(found)
 
 
 def _densify(
@@ -117,7 +133,14 @@ def _densify(
     # the cap alone makes it smaller.
     held = side if reduced else cap
     capped = [] if held is None else ["--max-resolution", str(int(held))]
-    step("DensifyPointCloud", f"{mvs}/scene.mvs", "--resolution-level", level, *capped, "-w", mvs)
+    drivers = {
+        "photos": len(sizes),
+        "depth_pixels": _depth_pixels(sizes, settings, side if reduced else None),
+    }
+    step(
+        "DensifyPointCloud", f"{mvs}/scene.mvs", "--resolution-level", level, *capped, "-w", mvs,
+        drivers=drivers,
+    )  # fmt: skip
     return {"depth_side": side, "asked_depth_side": asked} if reduced else {}
 
 
@@ -132,10 +155,16 @@ def _reconstruct(step: Callable[..., None], folder: Path, mvs: str, limit: float
         need = memory.reconstruct_gb(points, widest) / memory.USABLE
         raise memory.StageMemoryError(
             f"OpenMVS ReconstructMesh: {points:,} dense points need about {need:.1f} GB even"
-            f" {widest:g} px apart, and it may use {limit:.1f} GB here"
+            f" {widest:g} px apart, and it may use {limit:.1f} GB here",
+            step="ReconstructMesh",
+            limit_bytes=limit * 1e9,
+            need_gb=need,
         )
     apart = [] if distance == default else ["--min-point-distance", f"{distance:g}"]
-    step("ReconstructMesh", f"{mvs}/scene_dense.mvs", *apart, "-w", mvs)
+    step(
+        "ReconstructMesh", f"{mvs}/scene_dense.mvs", *apart, "-w", mvs,
+        drivers={"dense_points": points, "min_point_distance": distance},
+    )  # fmt: skip
     return {"min_point_distance": distance} if apart else {}
 
 
@@ -161,7 +190,11 @@ def _check_pictures(sizes: list[tuple[int, int]], limit: float) -> None:
         raise memory.StageMemoryError(
             f"OpenMVS TextureMesh: mesh/openmvs needs {need:.1f} GB to texture {len(sizes)}"
             f" photographs even at {memory.TEXTURE_MIN_FACES:,} triangles, and may use"
-            f" {limit:.1f} GB here"
+            f" {limit:.1f} GB here",
+            step="TextureMesh",
+            limit_bytes=limit * 1e9,
+            refused_before_start=True,
+            need_gb=need,
         )
 
 
@@ -177,40 +210,74 @@ def _fewer_faces(
     return args, {"asked_faces": faces, "faces": after}
 
 
-def _stats(given_up: dict, peaks: dict[str, int]) -> dict:
-    """`mesh_dense_stats`: what was given up, in words too, and each step's container peak."""
+def _stats(given_up: dict, steps: list[dict], again: bool) -> dict:
+    """`mesh_dense_stats`: the plan, what was given up, in words too, and what every step needed.
+    `again`: the tighter plan after a kill, which is said even where nothing was given up."""
     said = dict(given_up)
-    if said:
+    if said or again:
         fewer = "min_point_distance" in said
         side, asked = said.get("depth_side"), said.get("asked_depth_side")
         faces = (said["asked_faces"], said["faces"]) if "faces" in said else None
-        said["warning"] = memory.dense_reduced(side, asked, fewer, faces)
+        said["warning"] = memory.dense_reduced(side, asked, fewer, faces, again)
         log.warning("%s", said["warning"])
-    return said | ({"step_peak_bytes": peaks} if peaks else {})
+    peaks = {s["step"]: s["peak_bytes"] for s in steps if s["peak_bytes"]}
+    share = memory.USABLE_TIGHT if again else memory.USABLE
+    said["plan"] = {"usable_share": share, "after_out_of_memory": again}
+    return said | {"steps": steps} | ({"step_peak_bytes": peaks} if peaks else {})
 
 
-def _stepper(prefix: list[str], folder: Path, peaks: dict[str, int]) -> Callable[..., None]:
-    """Runs one OpenMVS program in `folder`. A failure names it, and its container's peak goes
-    into `peaks`."""
+def _stepper(
+    prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float
+) -> Callable[..., None]:
+    """Runs one OpenMVS program in `folder` under `limit` bytes. Each run is recorded in `steps`,
+    and in `noted` as it goes, so that a step that is killed leaves what was known of it. A
+    failure names the program."""
     bin_ = f"{_IMAGE_BIN}/" if prefix else ""
 
-    def step(program: str, *args: str) -> None:
+    def step(program: str, *args: str, drivers: dict | None = None) -> None:
         cmd, container = [*prefix, bin_ + program, *args], None
         if prefix:  # named, so that a cancelled task can remove it
             container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"
             cmd[2:2] = ["--name", container]
+        record = {
+            "step": program,
+            "drivers": drivers or {},
+            "limit_bytes": int(limit) or None,
+            "peak_bytes": None,
+            "seconds": None,
+            "ended": "running",
+        }
+        steps.append(record)
+        external.write_steps(noted, steps)
+        began = time.monotonic()
+
+        def ended(how: str, peak: int) -> None:
+            seconds = round(time.monotonic() - began, 1)
+            record.update(ended=how, peak_bytes=peak or None, seconds=seconds)
+            external.write_steps(noted, steps)
+
         try:
             done = external.run(cmd, folder, container)
         except memory.StageMemoryError as exc:
-            raise memory.StageMemoryError(f"OpenMVS {program}: {exc}") from exc
+            ended("oom", exc.peak_bytes)
+            raise memory.StageMemoryError(
+                f"OpenMVS {program}: {exc}",
+                step=program,
+                limit_bytes=limit,
+                oom_confirmed=exc.oom_confirmed,
+                peak_bytes=exc.peak_bytes,
+            ) from exc
+        except external.StageKilledError as exc:
+            ended("killed", exc.peak_bytes)
+            raise external.StageKilledError(f"OpenMVS {program}: {exc}") from exc
         peak = getattr(done, "peak_bytes", 0)
+        ended("ok" if done.returncode == 0 else "failed", peak)
         if done.returncode != 0:
             tail = (done.stderr or done.stdout or "")[-1500:]
             raise RuntimeError(
                 f"OpenMVS {program} failed ({done.returncode}){external.held_said(peak)}: {tail}"
             )
         if peak:
-            peaks[program] = peak
             log.info("OpenMVS %s: its container held %.1f GB at its peak", program, peak / 1e9)
 
     return step
@@ -232,7 +299,7 @@ def _runner(model: Path) -> tuple[list[str], str]:
     if os.environ.get("RECCE_THREADS"):
         limits += ["--cpus", os.environ["RECCE_THREADS"]]
     prefix = [
-        "docker", "run", "--rm", "--user", uid, *limits,
+        "docker", "run", "--user", uid, *limits,
         # The programs decode another machine's photographs: no network, no privileges to gain,
         # and only the working folder writable.
         "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -257,23 +324,34 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         shutil.rmtree(model / "sparse")
         shutil.copytree(model / "sparse_txt", model / "sparse")
 
-    peaks: dict[str, int] = {}
-    step = _stepper(prefix, model / "mvs", peaks)
-    photo_sizes, limit = _sizes(model), _limit_bytes() / 1e9
+    steps: list[dict] = []
+    photo_sizes, most = _sizes(model), _limit_bytes()
+    if prefix:  # what the container was in fact given
+        most = float(prefix[prefix.index("--memory") + 1][:-1]) if "--memory" in prefix else 0.0
+    step = _stepper(prefix, model / "mvs", workdir, steps, most)
+    # Every fit is made to USABLE of the limit; the retry after a kill fills less (ADR-0020).
+    again = params.get("tighter_plan") is True
+    limit = most / 1e9 * (memory.USABLE_TIGHT / memory.USABLE if again else 1.0)
+    pictures = sum(w * h for w, h in photo_sizes)
     _check_pictures(photo_sizes, limit)
-    step("InterfaceCOLMAP", "-i", w, "-o", f"{mvs}/scene.mvs", "--image-folder", f"{w}/images")
+    step(
+        "InterfaceCOLMAP", "-i", w, "-o", f"{mvs}/scene.mvs", "--image-folder", f"{w}/images",
+        drivers={"photos": len(photo_sizes), "picture_pixels": pictures},
+    )  # fmt: skip
     said = _densify(step, mvs, photo_sizes, settings, limit)
     said |= _reconstruct(step, model / "mvs", mvs, limit)
+    faces = _count(model / "mvs" / "scene_dense_mesh.ply", "face")
     smaller, fewer_faces = _fewer_faces(step, model / "mvs", mvs, photo_sizes, limit)
     said |= fewer_faces
     use_look(model)
+    textured = {"faces": fewer_faces.get("faces", faces), "picture_pixels": pictures}
     step(
         "TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/scene_dense_mesh.ply",
         "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", *smaller, "-w", mvs,
+        drivers=textured,
     )  # fmt: skip
-    if stats := _stats(said, peaks):
-        made["mesh_dense_stats"] = workdir / "mesh_dense.json"
-        made["mesh_dense_stats"].write_text(json.dumps(stats))
+    made["mesh_dense_stats"] = workdir / "mesh_dense.json"
+    made["mesh_dense_stats"].write_text(json.dumps(_stats(said, steps, again)))
     # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")
     out = workdir / "mesh_dense.glb"

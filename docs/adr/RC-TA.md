@@ -1474,7 +1474,7 @@ node's. Another member's task is leased only to a `node` token.
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (11), and an older server refuses a
+line), then the Studios. The database records a schema number (12), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
 `from_scratch`, `positions`.
@@ -1489,10 +1489,10 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}`; `machine.drops_members_files` says the agent [deletes members' files](#members-files-on-nodes) | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` (`cache_key` is null on [the tighter retry](#where-a-task-goes-again)) or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a lease not held (a cancelled task among them), before anything about its blobs; `400` for an output the node neither sent while it held the task nor was given as its input; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
-| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job, or for an [extra](#extras) the stage alone; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; `409` when the lease is lost |
+| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?, "memory"?: {"step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb"}, "steps"?: [...]}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job, or for an [extra](#extras) the stage alone; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; a `StageMemoryError` goes by [the rule for memory](#where-a-task-goes-again), with `memory` for its facts (a field or the object not sent is not known) and `steps` for [the stage's record of its steps](#the-dense-meshs-memory), both kept with the attempt (`attempts.detail`, schema 12); `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
 | `POST /nodes/{node_id}/commands` | `{"kind": "clear_cache", "reset" or "set_limits", "params"?, "stop_task"?}` | `{"id", "kind", "cancelled_job"}`; the owner's Studio only; `409` for a node whose build takes no commands, a full queue, an unknown kind or limits out of bounds |
@@ -1779,12 +1779,29 @@ Nodes are told apart here by name. A node has died in a task when its attempt en
 | It died in it once, and another node can take it | For 60 s (`RETRY_GRACE_S`) from that death |
 | It died in it twice or more, and another node can take it | While such a node exists |
 | It died in it, and no other node can take it | No wait: it may have it at once |
-| It stopped the stage for memory (`StageMemoryError`) | Never again; the attempt is spent |
+| It ran out of memory there (`StageMemoryError`) | Never again, but for the one tighter retry below |
 
-A task that ran out of memory goes to another node that can take it while attempts remain. With none,
-it fails at once and its error names the need
-([ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md)). Where that other node goes away
-before it takes the task, the task waits and says so.
+A memory failure is a confirmed out-of-memory kill of a step, or the stage's own refusal before it
+starts ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md), which supersedes ADR-0019's retry rule). The node it happened on is not
+given that task again.
+
+- After a kill, the task goes to another node only if that node's allowance is at least 1.25 times
+  the limit the killed step ran under, and more than the failed node's. While such a node is live,
+  the roomiest one is preferred. 1.25 is a choice, not a measurement.
+- After the first kill, where no live node is roomier and the stage can plan tighter
+  (`mesh/openmvs`), the task goes back to the same node once. The lease carries `tighter_plan`,
+  which is not stored, and the task has no cache key, so the result is never reused as the asked
+  one. The stage fills 0.70 of the limit in place of 0.85 (a choice, not a measurement).
+- A second kill, on any node and under any plan, ends the task.
+- A refusal before start spends no attempt and does not count toward the two. It excludes its node
+  and every node whose allowance is below the need it states.
+- A refusal by a stage that had already run spends its attempt and excludes the same nodes.
+- A node with an unknown allowance is not roomier. Where the limit is not known (a failure from an
+  older node), one other node may try, then the task ends.
+
+With no eligible node the task fails at once and its error states the step, the limit it died under
+and the allowance a node needs. Where an eligible node goes away before it takes the task, the task
+goes by these rules as if that node were not there, or waits and says so.
 
 A stage that can reduce its own size (`mesh/openmvs`) is leased by the least it can be made with. A
 node that would reduce it is not given it while another, live and able to take it, has the memory
@@ -1909,8 +1926,9 @@ The agent watches it and reports what ended it:
 | The child | The agent reports |
 |---|---|
 | Holds more resident memory than the node has for it | `StageMemoryError: the stage used X GB and may use Y GB here: it was stopped`, with `retryable` and `not_this_node` |
-| Is killed by the system (`SIGKILL`) | `StageMemoryError: the system killed the stage (SIGKILL), most likely because the node ran out of memory`, the same way |
-| Has a program it started killed (return code -9, or 137 from a container) | `StageMemoryError: the system killed <program> (exit N), most likely because the node ran out of memory`, the same way |
+| Is killed by the system (`SIGKILL`), and its cgroup counted an `oom_kill` | `StageMemoryError: the system killed the stage (SIGKILL): it ran out of memory`, the same way |
+| Has a container Docker says was killed for memory (`State.OOMKilled`), or a program killed (-9 or 137) with an `oom_kill` counted | `StageMemoryError: the system killed <program> (exit N): it ran out of memory`, the same way |
+| Is killed, or has a program or container killed, with no such evidence | `StageKilledError: ...` (`killed from outside`, or `the cause is not known`), `retryable` only: [the same node may try again](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) |
 | Raises `StageMemoryError` or `MemoryError` (`sfm/colmap` when one extraction thread does not fit) | The same way |
 | Runs past the stage's time limit | `StageTimeoutError: the stage ran past its limit of N s and was stopped`; not retried |
 | Raises | `<Type>: <message>` as the stage raised it |
@@ -1923,8 +1941,9 @@ service's `MemoryHigh`. The OpenMVS container is outside this sum and keeps Dock
 is always set: what the agent allows the stage (the owner's cap), and never more than the machine's
 memory less 2 GB or a tenth of it, less the stage's own peak. The
 container's memory is looked at while it runs (its cgroup's `memory.peak`, else `docker stats`) and
-added to the `peak_rss_bytes` the node reports; where neither reads, nothing is added. A step of
-OpenMVS that fails or is killed is named in the error. The
+added to the `peak_rss_bytes` the node reports; where neither reads, nothing is added. A container
+runs without `--rm`: when it ends it is asked why, then removed, also after an error or a
+cancellation. A step of OpenMVS that fails or is killed is named in the error. The
 time limits are 6 hours for a stage, 12 for `mesh/openmvs` and `splat/brush`, 24 for `sfm/colmap`.
 A stop (a lost lease, a cancelled job) or a time limit asks a child with programs running to stop
 and kills it and what it started after 20 s; a memory stop kills at once. The agent removes the
@@ -2045,9 +2064,9 @@ and the agent (execution).
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
 | `sfm/colmap` | 20 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
-| `mesh/openmvs` | 4 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
+| `mesh/openmvs` | 5 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384; `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 22 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 23 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2219,8 +2238,14 @@ The figures are from one set of 226 photographs on 2026-12-28.
 | `TextureMesh` | 0.5 GB, 9.4 bytes a picture pixel of all the photographs, 1,600 bytes a face; before the mesh exists, 0.032 faces a depth pixel | The faces (`--decimate`, a placeholder), to no fewer than 1,000,000 |
 
 The server leases by the largest of these at 640 px, 6 px and 1,000,000 faces, and prefers a node
-that holds the asked size. What was given up, and each step's container peak, are in `mesh_dense_stats`; what was given
-up is also in the job's `warning` and a datasheet limit.
+that holds the asked size. What was given up is in `mesh_dense_stats`, the job's `warning` and a
+datasheet limit. Each step fills 0.85 of the container's limit, and 0.70 on the retry after a kill.
+
+`mesh_dense_stats` also holds `plan` (`usable_share`, `after_out_of_memory`) and `steps`: for every
+step that ran, `step`, `drivers` (photographs, picture pixels, depth pixels, dense points and point
+distance, or faces, as known when it started), `limit_bytes`, `peak_bytes` (null where not
+measured), `seconds` and `ended` (`ok`, `failed`, `oom`, `killed`). A failed attempt sends the same
+records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md)).
 
 `sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
@@ -2347,7 +2372,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md) | A photograph that joins on few points is placed again | Accepted; built |
 | [ADR-0017](ADR-0017-the-focal-test-keeps-points-of-every-photograph.md) | The focal test keeps points of every photograph; a cropped picture's focal length is read against the whole frame | Accepted; built |
 | [ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) | A lens setting wins; a guessed lens type that does not place is tried as the other | Accepted; built |
-| [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node |
+| [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node; its retry rule superseded by ADR-0020 |
+| [ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) | A memory failure takes evidence, and another node only if it is roomier | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
 
@@ -2527,5 +2553,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** `mesh/openmvs` gives each OpenMVS step its own memory need, fits the depth
   size and point distance to the node, names the step that failed and records each step's peak; a task that ran out of memory is not given to
   that node again (ADR-0019, `mesh/openmvs` 4, `datasheet/full` 22).
+- **2026-12-28.** A memory failure takes evidence (Docker's verdict, the cgroup's count); another
+  node tries only if roomier, the same node once with a tighter plan; every OpenMVS step is recorded
+  (ADR-0020, `mesh/openmvs` 5, `datasheet/full` 23, schema 12; the protocol stays 2).
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.

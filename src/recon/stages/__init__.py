@@ -95,6 +95,8 @@ class Stage:
     params: Mapping[str, Param] = field(default_factory=dict)
     # Past this the stage is taken to be stuck and is stopped (recon.stages.child).
     time_limit_s: float = 6 * 3600
+    # It takes `tighter_plan`: the server may give it back to the node that killed it (ADR-0020).
+    plans_tighter: bool = False
 
     def check_params(self, params: Mapping[str, object]) -> None:
         for name, value in params.items():
@@ -273,7 +275,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "4",
+            "5",
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
@@ -282,7 +284,12 @@ STAGES: dict[str, Stage] = {
             time_limit_s=12 * 3600,
             outputs=("mesh_dense_glb",),
             optional=("points_ply", "mesh_dense_stats"),
-            params={"resolution_level": Param(int, 0, 6), "max_resolution": _MAX_RESOLUTION},
+            params={
+                "resolution_level": Param(int, 0, 6),
+                "max_resolution": _MAX_RESOLUTION,
+                "tighter_plan": Param(bool, by_server=True),
+            },
+            plans_tighter=True,
         ),
         Stage(
             "splat/brush",
@@ -300,7 +307,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "22",
+            "23",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on

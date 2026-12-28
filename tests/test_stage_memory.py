@@ -18,6 +18,9 @@ STAGE_MODULE = """
     from recon.stages import external
 
     def stand_in(inputs, params, workdir):
+        if counts := params.get("oom_kills"):  # what the cgroup's counter says, in order
+            said = iter(counts)
+            external.oom_kills = lambda: next(said)
         done = external.run([sys.executable, "-c", params["program"]], workdir)
         if done.returncode != 0:
             raise RuntimeError(f"the program failed ({done.returncode})")
@@ -36,7 +39,18 @@ def test_a_program_the_system_killed_is_short_of_memory(tmp_path, monkeypatch, p
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     with pytest.raises(child.StageMemoryError, match="ran out of memory"):
         child.run(
-            "splat/brush", {}, {"program": program}, tmp_path,
+            "splat/brush", {}, {"program": program, "oom_kills": [0, 1]}, tmp_path,
+            memory_gb=None, time_s=60, entry="fake_oom:stand_in",
+        )  # fmt: skip
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_program_killed_with_no_evidence_is_the_nodes_fault(tmp_path, monkeypatch):
+    (tmp_path / "fake_oom.py").write_text(textwrap.dedent(STAGE_MODULE))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    with pytest.raises(external.StageKilledError, match="the cause is not known"):
+        child.run(
+            "splat/brush", {}, {"program": "raise SystemExit(137)"}, tmp_path,
             memory_gb=None, time_s=60, entry="fake_oom:stand_in",
         )  # fmt: skip
 
