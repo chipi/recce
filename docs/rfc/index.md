@@ -38,8 +38,8 @@ Step 0), a module's own build, or the desktop app's first signed build.
 | [RFC-0024](RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | A recorded session of a real agent on a real project |
 | [RFC-0025](RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | Owner captures |
 | [RFC-0026](RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | Both underwater sets and two sets in air through a full pass |
-| [RFC-0027](RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.1 | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
-| [RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.1 | A failed product, a resumed dense retry and a focal-test change shown on real sets through the Studio |
+| [RFC-0027](RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.2 | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
+| [RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.2 | A mesh retried on another node without densifying, a focal-test change without matching and a colour change without a solve, on real sets through the Studio |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on

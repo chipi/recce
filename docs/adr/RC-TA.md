@@ -2348,8 +2348,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0024](../rfc/RFC-0024-ai-pathways.md) | AI pathways | Draft v0.4 | ADR (pending) | A recorded session of a real agent on a real project |
 | [RFC-0025](../rfc/RFC-0025-findings-record-and-field-notebook.md) | The project's findings record, and the field notebook | Draft v0.2 | ADR (pending) | Owner captures |
 | [RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | ADR (pending) | Both underwater sets and two sets in air through a full pass |
-| [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.1 | ADR (pending) | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
-| [RFC-0028](../rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.1 | ADR (pending) | A failed product, a resumed dense retry and a focal-test change shown on real sets through the Studio |
+| [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.2 | ADR (pending) | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
+| [RFC-0028](../rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.2 | ADR (pending) | A mesh retried on another node without densifying, a focal-test change without matching and a colour change without a solve, on real sets through the Studio |
 
 ### ADRs
 

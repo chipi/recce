@@ -1,8 +1,8 @@
 # RFC-0027: Rented render nodes: pools, budgets and how a machine is started
 
-> Status · Draft v0.1 · 2026-12-28
+> Status · Draft v0.2 · 2026-12-28 · revised after an independent review
 > TA anchor · [RC-TA §components/render-agent](../adr/RC-TA.md) · §stack/rental · §constraints/C6
-> Related · [RFC-0004](RFC-0004-rented-agents.md) · [RFC-0005](RFC-0005-when-renting-pays.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [RFC-0021](RFC-0021-shared-render-capacity.md) · [run a server](../reference/run-a-server.md) · [GPU rental spec](../reference/gpu-rental-p7.md) · [v2 plan](../wip/v2-plan-2026-12-26.md#notes-from-the-owner-on-2026-12-28-recorded-as-backlog)
+> Related · [RFC-0004](RFC-0004-rented-agents.md) · [RFC-0005](RFC-0005-when-renting-pays.md) · [RFC-0020](RFC-0020-render-agents-anywhere.md) · [RFC-0021](RFC-0021-shared-render-capacity.md) · [RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md) · [ADR-0020](../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) · [run a server](../reference/run-a-server.md) · [GPU rental spec](../reference/gpu-rental-p7.md) · [v2 plan](../wip/v2-plan-2026-12-26.md#notes-from-the-owner-on-2026-12-28-recorded-as-backlog)
 > Closes into · ADR (pending)
 > Why this is an RFC · It decides where keys are kept, how money is spent and what data leaves the house; it adds a dependency and an external program; and it changes what a node is, from a machine the person keeps to one that is thrown away.
 
@@ -21,9 +21,9 @@ rented machines work?
 ([RC-04 §3.3](../photogrammetry/concept/RC-04-technical-architecture.md)). So provisioning is:
 start a stock Linux machine with one boot line. No SSH, no firewall rule on the node.
 
-The other side of that property: the rented machine must reach the home side. It takes its build
-from the Studio and its work from the Recce server. A Studio and a server behind a home router are
-not reachable from a cloud without a route (section C).
+The other side of that property: the rented machine must reach the home side. It takes its build and
+its work from the Recce server. A server behind a home router is not reachable from a cloud without a
+route (section C).
 
 ### What this takes over from earlier RFCs
 
@@ -31,7 +31,7 @@ not reachable from a cloud without a route (section C).
 |---|---|
 | [RFC-0004](RFC-0004-rented-agents.md): OpenTofu is chosen; which provider comes first | Keeps OpenTofu for breadth; proposes one direct adapter as the first proof, before it |
 | RFC-0004: the pairing key is single use and expires with the job | Proposes how (section C) and how the login ends (section D) |
-| RFC-0004: how a rented agent reaches a server at home | Stays in RFC-0004. This RFC depends on the answer, and adds that the Studio must be reachable too |
+| RFC-0004: how a rented agent reaches a server at home | Stays in RFC-0004. This RFC depends on the answer |
 | [RFC-0005](RFC-0005-when-renting-pays.md): when renting pays | Unchanged. Section E records the cost that RFC-0005 needs |
 | §constraints/C6: renting a GPU needs a human's go each time | Kept. A queue that starts machines by itself changes C6 (open question) |
 
@@ -42,26 +42,33 @@ The code is described as of this date.
 | What | Where | Today |
 |---|---|---|
 | Pairing | Render nodes page, `recon agent pair` | By hand: one line with a one-time code |
-| Installer | `scripts/install-agent.sh`, served by a Studio (a server serves the script too) | Linux x86-64 and ARM64, macOS on Apple silicon. Fetches a standalone Python and every wheel, checked by hash, then pairs and installs a service |
+| Installer | `scripts/install-agent.sh`. The server serves it and the agent build at `/install/agent.sh` and `/install/agent/` where it holds a build (`add_routes` in `service/install.py`, called in `server/app.py`); a Studio serves the same routes. That a server installed by the server installer holds a build is not verified | Linux x86-64 and ARM64, macOS on Apple silicon. Fetches a standalone Python and every wheel, checked by hash, then pairs and installs a service |
 | Node download | [Run a server](../reference/run-a-server.md) | 219 to 365 MB |
 | Needs | the same page | Linux with glibc 2.34 or newer, `curl`, `tar`; no root |
 | Service | `recon agent install` | A systemd user unit, or launchd on a Mac |
-| Pairing code | `src/recon/server/` | One code in force at a time (plus one stored by `recon server pair-code`), single use, 300 s; the installer reserves it, which keeps it up to one hour from when it was made |
+| Pairing code | `server/config.py`, `server/members.py` | One code in force at a time (plus one stored by `recon server pair-code`), single use, 300 s (`pairing_ttl_s`); the installer reserves it, which keeps it up to one hour from when it was made (`RESERVED_S`) |
 | A node's login | [RC-TA](../adr/RC-TA.md), contract 3 | A token that lasts until the node is unpaired |
 | Node limits | [RFC-0020](RFC-0020-render-agents-anywhere.md) | Memory, threads, GPU, stages, cache size and age; drain before an update |
-| A lost node | [RC-TA](../adr/RC-TA.md) | Its 60 s lease lapses and the task is offered again |
+| A lost node | `_reap` in `server/coordinator.py` | Its 60 s lease lapses and the task is offered again. The lapse spends one of 3 attempts (`max_attempts`), and the last one fails the task |
+| Tool probe | `probe` in `agent/capabilities.py`, `agent/__main__.py` | Once, when the agent starts. Checking again is being built (ADR-0023) |
+| Placement | `lease` in the coordinator | Blind to price. A job can name its nodes (`targets`, by node name) |
+| Node history and "marked down" | `machine_of` in `server/scores.py` | Keyed by an id the node keeps in its settings, else its host name or its node name |
 | Dense mesh tool | `mesh/openmvs` | OpenMVS (AGPL) as an external process: programs on `PATH`, or a Docker image on the node |
 | `stays_home` | `project.json` | Written; no placement rule reads it (§constraints/C6) |
-| Render nodes page for owned nodes | Studio | **Being built on 2026-12-28**, outside this RFC: the pipeline picture, the attention list, the table with sorting and filtering, one node's detail on demand |
+| Render nodes page for owned nodes | Studio | Built: the pipeline picture, the attention list, the table with sorting and filtering, one node's detail ([RC-IA](../uxs/RC-IA.md)) |
+| The setting "Rented render nodes" | `service/studio_settings.py` | Built, off by default. On, the page shows one pool, the paired nodes; no cloud account or rental service is built |
 
 A node needs: Linux x86-64 or ARM64, memory and disk for its stages, optionally an NVIDIA GPU, and
 Docker (or the programs on `PATH`) for the dense mesh.
 
-**The tools are not reproducible from the repository.** The Dockerfile of the dense-mesh tool exists
-only in a cache folder on one node. On 2026-12-28 a Docker clean-up on that machine removed the
-image, and three passes failed until it was rebuilt (35 minutes). A machine that is thrown away
-after each use cannot depend on a file that only one machine has
-([v2 plan](../wip/v2-plan-2026-12-26.md#render-nodes-what-delivery-still-lacks)).
+**The tool's recipe is in the repository; a machine has no place to get the image.**
+
+- `infra/openmvs/Dockerfile`, built by `scripts/build-openmvs-image.sh`, pins the source commit.
+- The image is 30.6 GB as built, because it keeps the build tree (measured on a node, 2026-12-28).
+- The build takes about 35 minutes on 24 cores.
+
+A machine that is thrown away after each use can neither wait for that build nor copy the image from
+one particular machine. Section H gives the routes.
 
 ## Evidence
 
@@ -306,30 +313,38 @@ it comes after the sweep and the budget.
 
 ### C. The boot line and the pairing code
 
+**The server is the one source of the install.** The machine fetches the script, the build and the
+tool image from the server it then works for.
+
 ```sh
 #!/bin/sh
 shutdown -h +240    # a dead-man limit; ends the bill only where the provider makes it (AWS)
-curl -fsSL --insecure --pinnedpubkey 'sha256//<studio pin>' https://<studio>:8710/install/agent.sh \
-  | sh -s -- <server> <pairing code> --pin sha256/<server pin>
+curl -fsSL --insecure --pinnedpubkey 'sha256//<server pin>' https://<server>:<port>/install/agent.sh \
+  | sh -s -- <server> <pairing code> --pin sha256/<server pin> --name <node name>
 ```
 
 This is a sketch. It is not run, and section H lists what the installer lacks for it.
 
 - **The code is one-time and short-lived**, and lasts long enough for a slow GPU boot. Today's
-  300 s can run out before a slow machine reaches the installer.
+  300 s, and the hour a reservation gives, are measured against that at the hand run.
 - **One code per machine.** Starting several machines needs several codes in force at once; the
   server holds one today.
 - **User data is readable on the machine and kept by the provider. No cloud credential goes into
   it.** The code pairs a node and nothing else.
+- **A rented node is named by Recce** (`--name`: the pool and a number), since `targets` names nodes.
+  Its history and "marked down" are keyed by an id each new machine makes afresh, so a new machine
+  starts with neither. Whether the machines of a pool share one identity is open.
 - **"It worked" is the node pairing.** No pairing within the pool's start timeout: delete the machine.
-- **The route.** The machine reaches the Studio (to install) and the server (to work) over the
-  person's VPN, a tunnel to a relay, or an opened port, as RFC-0004 lists. A VPN join adds a second
-  short-lived key to the boot line. Which route works inside a container or a Higgsfield box is nv.
+- **The route.** The machine reaches the server over the person's VPN, a tunnel to a relay, or an
+  opened port, as RFC-0004 lists. A VPN join adds a second short-lived key to the boot line. Which
+  route works inside a container or a Higgsfield box is nv.
 
 ### D. Stopping is deleting, and it is verified
 
 1. Drain: the node takes no more work.
-2. Wait for its task, up to a limit; after it, the task goes back to the queue.
+2. Wait for its task, up to a limit, and **until the server has the result** (the agent keeps a
+   finished result and sends it again until the server takes it). After the limit, the task goes
+   back to the queue.
 3. Delete through the provider.
 4. Read until the provider no longer lists it. Only then is it **gone**.
 5. Unpair the node, which ends its login.
@@ -349,6 +364,21 @@ This is a sketch. It is not run, and section H lists what the installer lacks fo
   one Studio does not take another's machine for an orphan.
 - **An orphan is shown, never silently kept**, with its price and a delete button.
 - The provider's own guard is set wherever one exists.
+
+**A rented node never holds the only copy.** Its inputs come from the server, and it is drained
+until the server has its results. A work folder kept for a resume (ADR-0023) is lost with the
+machine, by design: the next attempt starts from the server's copies.
+
+### Interruption is not the task's failure
+
+A spot or preemptible machine can be taken away. Today the lapsed lease spends one of 3 attempts, so
+three interruptions fail a pass, and
+[ADR-0020](../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) retries an
+unexplained kill on the same node, which a deleted machine cannot do.
+
+*Recommended:* **a provider's interruption is not the task's failure and spends no attempt.** The
+controller learns it from the provider and tells the server; a lapse alone does not show it. Whether
+interruptions count toward a higher limit of their own is open.
 
 **The controller is the Studio**, since the credentials are on its machine (section F). A closed or
 sleeping Studio is no timer: no idle stop, no budget, no sweep. The Studio says so before it quits
@@ -400,6 +430,9 @@ Each pool states what it may receive:
 - A rented node takes only its owner's jobs, not members' ([RFC-0021](RFC-0021-shared-render-capacity.md)).
 - **Marketplace hosts are third parties** (Vast.ai): the photographs go to a stranger's machine. The
   pool says so in words.
+- **"May receive" is judged for each task**, its intermediates included
+  ([RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md)): a matching database, a dense scene
+  and undistorted pictures are as private as the photographs they come from.
 - **A rented node's cache is wiped at stop.** Deleting the machine and its disks does this. On
   Higgsfield the cache and the node's token stay out of `/workspace`, which survives a stop.
 
@@ -407,16 +440,32 @@ Each pool states what it may receive:
 
 | Needed | State |
 |---|---|
-| The OpenMVS Dockerfile and its build step in the repository, with the label the clean-up skips | Not there |
+| The OpenMVS Dockerfile and its build step in the repository | There. The image carries `org.recce.tool` and `org.recce.openmvs.commit`; a clean-up's own label is added with `--label` |
+| Where a machine gets the image | Not there: the routes below |
 | A node container image for container services, with the dense-mesh tool built in (the stage runs programs on `PATH`) | Not built |
 | The installer under a boot script: as root, with no login session | **Open check.** By reading the code: it uses `$HOME`; it starts a systemd *user* service, and a `systemctl` that fails is not reported, so the script can end with "Done" and no agent running |
 | The installer in a container with no systemd | **Open check.** By reading the code, its last step calls `systemctl` and fails where there is none. `recon agent run` runs the agent without a service |
 | The node build uses a rented GPU (CUDA libraries in the build) | Not checked |
-| Spot interruption | Handled as a node going offline is today: the lease lapses and the task is offered again |
+| Spot interruption | Section D |
+
+**Where the image comes from** *(recommended, awaiting the owner's decision)*:
+
+| Route | What it is | Verdict |
+|---|---|---|
+| A slim image served by the server | A second build stage keeps the programs and their libraries only (size not measured). The server serves it to the nodes paired with it, and the node installer loads it. Local and rented nodes take the same route | **Recommended** |
+| Build from the recipe on each machine | No new code on the server. About 35 minutes on 24 cores of paid time for each new machine | Fallback |
+| A public registry | The fastest pull | Not chosen: the project would distribute an AGPL program ([LICENSING](../LICENSING.md)) |
+
+Whether serving the image to a member's node counts as distributing it is not verified.
+
+**Programs on `PATH`** (a container service) carry no label, so no result can say which build made
+it. It is the same open question as in
+[RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md), section E.
 
 ### I. The setting that turns rented nodes on
 
-One setting in the Studio enables cloud accounts and rental services. **It is off by default.**
+One setting in the Studio enables cloud accounts and rental services. **It is off by default.** The
+switch and the row of pools exist; what follows is what they gain.
 
 It holds what they need: which accounts and services, their credentials or profiles (section F), a
 recipe folder, and the route a rented machine takes home (section C).
@@ -463,16 +512,31 @@ A UX spec comes later.
 
 | Step | Holds | Proves |
 |---|---|---|
-| 0 | The node's tools reproducible from the repository; the installer under a boot script | A fresh machine becomes a working node with nothing copied by hand |
-| 1 | The setting (section I), and the first proof on **Hetzner Cloud**, a CPU node, started by hand, on a public set: start, install, pair, camera solving and the dense mesh, delete, verify gone, sweep by label, show cost | The whole loop with no provider guard, the route home, the time from start to paired, and a page that shows nothing rented while the setting is off |
-| 2 | The idle stop, the timer for the lifetime, the budget, "may receive" | Money and data stay within what the person set, over a restart |
-| 3 | The second cloud adapter, AWS with `boto3`, on a GPU machine | The provider's own guard (terminate on shutdown), and GPU work |
-| 4 | The rental-VM adapter, Lambda first | The interface holds for a GPU rental service |
-| 5 | The container adapter with the node image | It holds for a service with no VM and no Docker |
-| 6 | The recipe route with OpenTofu | A new provider is a template, not code |
-| 7 | The rest of section J | A person does all of it without a terminal |
+| 0 | A **level 0 run on a hand-made machine**, before any adapter code: the boot line, pasted | What a fresh machine lacks |
+| 1 | The image route; the installer under a boot script | A fresh machine becomes a working node with nothing copied by hand |
+| 2 | The first proof on **Hetzner Cloud**, a CPU node, started by hand, on a public set: start, install, pair, camera solving and the dense mesh, delete, verify gone, sweep by label, show cost | The whole loop with no provider guard, the route home, the time from start to paired, and a page that shows nothing rented while the setting is off |
+| 3 | The idle stop, the timer for the lifetime, the budget, "may receive", the interruption rule | Money and data stay within what the person set, over a restart |
+| 4 | The second cloud adapter, AWS with `boto3`, on a GPU machine | The provider's own guard (terminate on shutdown), and GPU work |
+| 5 | The rental-VM adapter, Lambda first | The interface holds for a GPU rental service |
+| 6 | The container adapter with the node image | It holds for a service with no VM and no Docker |
+| 7 | The recipe route with OpenTofu | A new provider is a template, not code |
+| 8 | The rest of section J | A person does all of it without a terminal |
 
-No private project goes to a rented node before step 2.
+No private project goes to a rented node before step 3.
+
+The proof names its node with `targets`, because placement is blind to price and would not choose
+it, or keep work off it, on its own.
+
+### Conditions before the Hetzner proof runs
+
+- [ ] The level 0 run on a hand-made machine is done.
+- [ ] The network key is one-use, ephemeral, tagged and expires within the hour.
+- [ ] A test from the rented machine shows that it reaches the server's port and nothing else on the
+  owner's network. The access rule behind it is a change to shared state and needs the owner's go.
+- [ ] The image route is decided.
+- [ ] The set is a public one.
+- [ ] A written procedure lists and deletes machines by label by hand, for when the Studio dies.
+- [ ] The time from start to paired is recorded, and set against the pairing code's 300 s.
 
 ## Alternatives considered
 
@@ -494,8 +558,8 @@ No private project goes to a rented node before step 2.
   Third-party plugins (Lambda, Vast.ai) rest on one maintainer each.
 - OpenTofu adds a binary, downloads at first use, and state that, if lost, orphans machines.
 - A budget kept by Recce is an estimate and stops with the Studio.
-- A new machine downloads 219 to 365 MB and its inputs each time, and the home uplink carries the
-  inputs. Both cost paid minutes.
+- A new machine downloads 219 to 365 MB of node build, the tool image and its inputs each time, and
+  the home uplink carries them where the server is at home. All cost paid minutes.
 - A dead-man timer ends a long job along with a forgotten machine.
 
 ## Open questions
@@ -504,13 +568,17 @@ No private project goes to a rented node before step 2.
 |---|---|
 | Do machines start by the queue, or only by hand? (C6) | The owner decides; leaning: by hand first |
 | Is the default "may receive" public sets only? | The owner decides; leaning: yes |
-| How is a set marked public? | A field on the project; design at step 2 |
+| How is a set marked public? | A field on the project; design at step 3 |
 | Where is the Hetzner token kept? | Proposal: the system keychain of the Studio's machine; never in a project, an archive or a Recce server. The owner confirms |
-| Is there an AWS account with GPU quota? | The owner says; quota is requested before step 3 |
+| Is there an AWS account with GPU quota? | The owner says; quota is requested before step 4 |
 | Is a short paid trial on a Higgsfield box wanted, to answer Docker, the route home and the price of a credit? | The owner decides; the trial records all three |
 | Who holds the delete credential when the Studio is closed? Some rented machines cannot end their own bill | The owner decides: accept the gap, keep the Studio open, or a narrow delete key on the server, which changes section F |
-| Which route from a rented machine to the server, for people in general? The server is on a private network today; the Studio need not be reached, since the server serves the install script too | Open. Four routes: the machine joins the person's private network with a one-time key; the server gets a public address; a tunnel service gives it a public name; the server itself runs in the cloud. The first proof uses the first (the owner's decision below). Recce does not require or promote one private-network product, so the general answer is thought through when the proof is done |
-| How long does a pairing code of a rented node live? | Measured start-to-installer times at step 1 |
+| Which route from a rented machine to the server, for people in general? The server is on a private network today; the Studio need not be reached, since the server is the source of the install | Open. Four routes: the machine joins the person's private network with a one-time key; the server gets a public address; a tunnel service gives it a public name; the server itself runs in the cloud. The first proof uses the first (the owner's decision below). Recce does not require or promote one private-network product, so the general answer is thought through when the proof is done |
+| How long does a pairing code of a rented node live? | Measured start-to-installer times at steps 0 and 2 |
+| Where does a machine get the dense-mesh image? | The owner decides; recommended: a slim image served by the server (section H) |
+| Do provider interruptions count toward a higher limit of attempts? | The owner decides; designed with the interruption rule |
+| Do the machines of a pool share one identity for history and "marked down"? | Design at step 3 |
+| What is the build identity of programs on `PATH`? | With RFC-0028 |
 | Does the sweep delete an orphan by itself once it is past the pool's lifetime? | The owner decides; leaning: show it, delete on a press |
 
 ## Closing evidence
@@ -532,6 +600,14 @@ Closing gate: items 1 to 5 on real machines. RC-P7 may share the rental.
 
 ADRs: pools, the setting and what each pool may receive; provisioning (levels, the adapter shapes,
 OpenTofu); stopping, budgets and keys. RFC-0004 keeps the route from a rented machine home.
+
+## Changelog
+
+- **v0.2, 2026-12-28.** Revised after an independent review: the tracked tool recipe and the three
+  routes for the image; the server as the one source of the install; the interruption rule; no only
+  copy on a rented node; naming, placement and "may receive" for each task; a level 0 run first and
+  conditions for the Hetzner proof.
+- **v0.1, 2026-12-28.** First version.
 
 ## Decided by the owner
 
