@@ -120,7 +120,15 @@ def send_all(client, project, files: dict[str, bytes], query="") -> tuple[str, d
 
 
 def holds(root: Path, data: bytes) -> list[Path]:
-    return [p for p in root.rglob("*") if p.is_file() and p.read_bytes() == data]
+    found = []
+    for p in root.rglob("*"):
+        try:
+            # A file gone between the listing and the reading (SQLite's side files) holds nothing.
+            if p.is_file() and p.read_bytes() == data:
+                found.append(p)
+        except FileNotFoundError:
+            continue
+    return found
 
 
 def a_video(tmp_path, seed=1) -> bytes:

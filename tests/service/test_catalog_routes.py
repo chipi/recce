@@ -490,7 +490,9 @@ def test_a_catalog_with_a_run_still_open_stays(client, project, run, default, tm
     assert refused.status_code == 409 and "still open" in refused.json()["detail"]
     assert (tmp_path / "projects").is_dir() and len(listing(client)["catalogs"]) == 2
     assert client.post(f"{API}/projects/{project}/runs/{run}/end", json={}).status_code == 200
-    assert client.delete(url + query).status_code == 200
+    removed = client.delete(url + query)
+    # The reason is said: CI once had a 409 here and its log kept only the number (2026-12-28).
+    assert removed.status_code == 200, removed.text
 
 
 def test_a_run_left_open_before_a_restart_holds_its_catalog(
