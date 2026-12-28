@@ -343,3 +343,15 @@ def test_a_heic_photograph_is_read(tmp_path):
     path.write_bytes(HEIC)
     for upright in (False, True):
         assert photo.read(path, upright=upright).shape == (48, 64, 3)
+
+
+def test_cost_takes_the_server_job_the_pass_recorded(tmp_path):
+    usage = tmp_path / "usage.json"
+    usage.write_text(json.dumps([_row("job-ffff", "sfm/colmap", wall=7.0)]))
+    rec = _write(tmp_path / "rec-a")
+    (rec / "made_with.json").write_text(json.dumps({"job": {"server_job": "job-ffff"}}))
+    cost = measure.measure(rec, tmp_path / "out", usage=usage)["cost"]
+    assert cost["job_id"] == "job-ffff" and cost["total_seconds"] == 7.0
+    assert cost["job_id_from"] == "made_with.job.server_job"
+    named = measure.measure(rec, tmp_path / "out2", usage=usage, job_id="job-1234")["cost"]
+    assert (named["job_id"], named["job_id_from"]) == ("job-1234", "--job-id")

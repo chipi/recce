@@ -3815,6 +3815,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         shown = measure_api.presented(sheet, scales.effective(rec))
         if kind == "full" and (found := placement.stated(sheet)):
             shown["outcome"] = found
+        if kind == "full" and phone_of(request) is None:
+            if job := products_mod.job_of_pass(rt.project):
+                shown["job"] = job
         frame = shown.get("frame")
         if phone_of(request) is not None and isinstance(frame, dict):
             # Where the capture was, on a map: not for a paired phone.
@@ -4138,6 +4141,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
         _record_from_scratch(project, job_id, body)
+        products_mod.remember(project, job_id, server={"id": link["id"]})
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
         if notes := [*([gone] if gone else []), *adding.get("dropped", [])]:

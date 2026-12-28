@@ -740,3 +740,26 @@ def test_cancelling_a_finished_or_unknown_job(fclient, filled, fake):
     assert cancel(fclient, filled, job_id).json() == {"job_id": job_id, "state": "done"}
     assert fake.cancels == 0
     assert cancel(fclient, filled, "job-nope").status_code == 404
+
+
+def test_a_stored_pass_records_the_jobs_and_the_server_that_made_it(fclient, filled, tmp_path):
+    job_id = start(fclient, filled)
+    assert wait_for(fclient, filled, job_id)["state"] == "done"
+
+    (path,) = tmp_path.rglob("reconstructions/rec-*/made_with.json")
+    (servers_file,) = tmp_path.rglob("servers.json")
+    (linked,) = json.loads(servers_file.read_text())["servers"]
+    expected = {
+        "studio_job": job_id,
+        "server_job": "sj-1",
+        "server": {"id": linked["id"]},
+    }
+    made = json.loads(path.read_text())
+    assert made["job"] == expected and "versions" in made
+    assert SERVER_TOKEN not in path.read_text()
+    assert fclient.get(f"{API}/projects/{filled}/datasheet").json()["job"] == expected
+
+    del made["job"]  # a pass stored before this was recorded
+    path.write_text(json.dumps(made))
+    got = fclient.get(f"{API}/projects/{filled}/datasheet")
+    assert got.status_code == 200 and "job" not in got.json()

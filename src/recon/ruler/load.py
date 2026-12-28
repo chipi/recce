@@ -134,6 +134,11 @@ class Reconstruction:
         return read_json(path).get("versions") if path.is_file() else None
 
     @property
+    def server_job(self) -> str | None:
+        path = self.folder / "made_with.json"
+        return read_json(path).get("job", {}).get("server_job") if path.is_file() else None
+
+    @property
     def meshes(self) -> list[MeshProduct]:
         """The mesh files there are, the sharpest first; a file that is byte for byte another is
         listed as that one and not measured twice."""

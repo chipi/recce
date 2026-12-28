@@ -307,7 +307,7 @@ def measure(
         "placement": _placed(measured, cameras),
         "repeatability": repeatability(measured, others, runs),
         "scale": scale.scale(measured.sheet, lengths),
-        "cost": cost(measured.sheet, usage, job_id),
+        "cost": cost(measured.sheet, usage, job_id, measured.server_job),
     } | _measure_meshes(measured, cameras, source, runs, frame_of, out, at, list(named), truth)
     card["reference"] = truth.part()
     card = {"summary": summary(card)} | card

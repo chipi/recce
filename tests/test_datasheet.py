@@ -10,6 +10,7 @@ from PIL import Image, ImageFile
 from trimesh.visual.material import PBRMaterial
 from trimesh.visual.texture import TextureVisuals
 
+from recon import pass_outcome
 from recon.capture_set import YUP_TO_ZUP
 from recon.stages import datasheet
 
@@ -299,3 +300,57 @@ def test_video_estimated_up_and_skipped_guided_matching_are_said(tmp_path):
     assert "estimated from how the camera was held (confidence 90%), not measured" in said
     assert "read line by line" in said and "second search for matches" in said
     assert sheet["provenance"]["versions"] == {"pycolmap": "4.2.1"}
+
+
+@pytest.mark.parametrize(
+    "state,sentence,caveat",
+    [
+        (
+            "undetermined",
+            "The photographs' test of the focal length could not be completed, so it is not known"
+            " whether they hold it: depths and heights may be off by tens of percent.",
+            "the test of the focal length could not be completed",
+        ),
+        (
+            "from-prior",
+            "The focal length is taken from the camera's file. The photographs' test of it could"
+            " not be completed, so it is not known whether they hold it: a wrong value there"
+            " changes depths and heights by the same share.",
+            "the focal length is taken from the camera's file; the photographs' test of it could"
+            " not be completed",
+        ),
+    ],
+)
+def test_a_focal_test_that_could_not_be_completed_is_not_called_a_failed_one(
+    tmp_path, state, sentence, caveat
+):
+    focal = {"state": state, "pixels": 900.0, "error_rise": None, "refits_failed": 2}
+    outcome = pass_outcome.judge(12, 12, focal=state)
+    sfm = {"images": 12, "scale": "scaled-by-markers", "focal": focal, "outcome": outcome,
+           "markers": {"markers": 2, "check": 0.004, "bars": 1, "from": "bars",
+                       "metres_per_unit": 0.4}}  # fmt: skip
+    sheet = _sheet_with(tmp_path, sfm, {"counts": {"photos": 12}})
+    said = " ".join(sheet["limits"])
+    assert sentence in sheet["limits"]
+    assert "do not show how long" not in said and "cannot check" not in said
+    assert "not determined" not in said
+    assert sheet["outcome"]["reasons"] == [caveat]
+    if state == "undetermined":
+        assert sheet["scale"]["statement"].endswith("heights and depths may not.")
+
+
+def test_parallel_views_keep_their_advice_when_the_focal_test_could_not_be_completed(tmp_path):
+    focal = {"state": "undetermined", "refits_failed": 2, "parallel_views": True}
+    sheet = _sheet_with(tmp_path, {"images": 12, "focal": focal})
+    assert any(
+        "could not be completed" in line and line.endswith("tilted 20 to 30 degrees.")
+        for line in sheet["limits"]
+    )
+
+
+@pytest.mark.parametrize("failed", [0, 1])
+def test_one_failed_re_fit_changes_no_words(tmp_path, failed):
+    focal = {"state": "undetermined", "refits_failed": failed}
+    sheet = _sheet_with(tmp_path, {"images": 12, "focal": focal})
+    said = " ".join(sheet["limits"])
+    assert "do not show how long" in said and "could not be completed" not in said

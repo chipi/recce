@@ -297,6 +297,26 @@ def keep_snapshot(folder: Path, snapshot: dict) -> None:
     (folder / "snapshot.json").write_text(json.dumps(snapshot))
 
 
+def record_job(project: Project, job_id: str | None, asked: dict) -> None:
+    """Into what the pass was made with, which jobs and which server made it: by these a stored
+    pass is found in the server's usage table."""
+    # Only into an existing record: alone it would read as a pass made with other settings.
+    if job_id is None or "made_with" not in asked:
+        return
+    said = {
+        "studio_job": job_id,
+        "server_job": project.server_job(job_id),
+        "server": asked.get("server"),
+    }
+    asked["made_with"]["job"] = {k: v for k, v in said.items() if v}
+
+
+def job_of_pass(project: Project) -> dict | None:
+    """The `job` of the latest full pass; None for one stored before it was kept."""
+    folder, _ = latest_sheet(project)
+    return document(folder / MADE_WITH).get("job") if folder else None
+
+
 def keep_asked(folder: Path, asked: dict) -> None:
     """What a pass was made with, beside it: what adding to it sends again and compares."""
     if "snapshot" in asked:

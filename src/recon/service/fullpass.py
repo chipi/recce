@@ -1045,6 +1045,7 @@ def _store_outputs(
     mesh = got.get(mesh_name)
     cameras = _cameras(project, client, outputs, datasheet, job_id)
     asked = extras_mod.recall(project, job_id)
+    extras_mod.record_job(project, job_id, asked)
     rec_id, folder = project.new_reconstruction("full", RECIPE)
     products = folder / "products"
     products.mkdir()

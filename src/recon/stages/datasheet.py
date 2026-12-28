@@ -110,12 +110,18 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     return limits
 
 
+def _untested(focal: dict) -> bool:
+    """Neither re-fit of the focal length's test gave a result (ADR-0015)."""
+    return focal.get("refits_failed") == 2
+
+
 def _weakened(statement: str, state: str, focal: dict) -> str:
     """A size along the surface can hold while depths and heights, which follow the focal length,
     do not."""
     if state == "arbitrary" or focal.get("state") != "undetermined":
         return statement
-    return f"{statement} Lengths along the surface may hold; heights and depths do not."
+    rest = "may not" if _untested(focal) else "do not"
+    return f"{statement} Lengths along the surface may hold; heights and depths {rest}."
 
 
 def _underwater(params: dict, sfm: dict) -> bool:
@@ -167,29 +173,52 @@ def _guessed_lens(sfm: dict) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
-    limits = _guessed_lens(sfm)
-    if focal.get("state") == "undetermined":
-        why, add = (
-            (
-                "These photographs all look the same way",
-                "Add photographs tilted 20 to 30 degrees.",
-            )
-            if focal.get("parallel_views")
-            else (
-                "These photographs do not show how long the lens is",
-                "Add photographs that look at the subject from other angles.",
-            )
-        )
-        limits.append(
-            f"{why}, so the focal length and with it depths and heights are not determined: they"
-            f" may be off by tens of percent. {add}"
-        )
-    elif focal.get("state") == "from-prior":
-        limits.append(
+def _focal_limits(focal: dict) -> list[str]:
+    """What is said of a focal length the photographs do not fix."""
+    state, untested = focal.get("state"), _untested(focal)
+    if state == "from-prior":
+        if untested:
+            return [
+                "The focal length is taken from the camera's file. The photographs' test of it"
+                " could not be completed, so it is not known whether they hold it: a wrong value"
+                " there changes depths and heights by the same share."
+            ]
+        return [
             "The focal length is taken from the camera's file, because these photographs cannot"
             " check it: a wrong value there changes depths and heights by the same share."
+        ]
+    if state != "undetermined":
+        return []
+    if untested:
+        advice = (
+            " These photographs all look the same way: add photographs tilted 20 to 30 degrees."
+            if focal.get("parallel_views")
+            else ""
         )
+        return [
+            "The photographs' test of the focal length could not be completed, so it is not known"
+            f" whether they hold it: depths and heights may be off by tens of percent.{advice}"
+        ]
+    why, add = (
+        (
+            "These photographs all look the same way",
+            "Add photographs tilted 20 to 30 degrees.",
+        )
+        if focal.get("parallel_views")
+        else (
+            "These photographs do not show how long the lens is",
+            "Add photographs that look at the subject from other angles.",
+        )
+    )
+    return [
+        f"{why}, so the focal length and with it depths and heights are not determined: they"
+        f" may be off by tens of percent. {add}"
+    ]
+
+
+def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
+    limits = _guessed_lens(sfm)
+    limits += _focal_limits(focal)
     if underwater:
         limits.append(
             "Refraction at the housing's port is not modelled: lengths may be off by a few"
@@ -448,6 +477,8 @@ def _outcome(sheet: dict, sfm: dict) -> None:
     found = sfm.get("outcome") or (pass_outcome.judge(registered, photos) if photos else None)
     if found is None:
         return
+    if _untested(sheet.get("focal") or {}):
+        found = pass_outcome.untested_focal(found)
     sheet["outcome"] = found
     led = sheet["limits"][0].startswith(pass_outcome.PARTIAL_LEAD)
     if found["state"] == pass_outcome.PARTIAL and not led:

@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -220,9 +221,14 @@ def test_a_phone_reads_the_light_copies_made_once_and_kept_with_the_caches(studi
     phone = phone_token(client)
     runs = []
     real = phone_copies.child.run
-    monkeypatch.setattr(
-        phone_copies.child, "run", lambda *a, **k: runs.append(a[2]["kind"]) or real(*a, **k)
-    )
+
+    def run(*a, **k):
+        # This pass's own: a copy another test's pass started may still be under way.
+        if folder in Path(a[1]["src"]).parents:
+            runs.append(a[2]["kind"])
+        return real(*a, **k)
+
+    monkeypatch.setattr(phone_copies.child, "run", run)
 
     before = client.get(f"{API}/projects/{pid}/phone", headers=phone).json()
     assert [p["id"] for p in before["products"]] == ["mesh", "points", "splat"]

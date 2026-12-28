@@ -25,6 +25,20 @@ _CAVEATS = {
         "the focal length is taken from the camera's file; the photographs cannot check it"
     ),
 }
+# The same two where the test itself gave no result, which says nothing of the photographs.
+_UNTESTED = {
+    "undetermined": "the test of the focal length could not be completed",
+    "from-prior": (
+        "the focal length is taken from the camera's file; the photographs' test of it could not"
+        " be completed"
+    ),
+}
+
+
+def untested_focal(outcome: dict) -> dict:
+    """`outcome` with the focal caveat of a test that could not be completed."""
+    reworded = {_CAVEATS[state]: _UNTESTED[state] for state in _CAVEATS}
+    return outcome | {"reasons": [reworded.get(r, r) for r in outcome["reasons"]]}
 
 
 def tiny(registered: int, photos: int) -> bool:

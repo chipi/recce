@@ -30,16 +30,22 @@ def _attempt(row: dict) -> dict:
     } | {k: row[k] for k in _KEPT if k in row}
 
 
-def cost(sheet: dict, usage: Path | None, job_id: str | None) -> dict:
+def cost(sheet: dict, usage: Path | None, job_id: str | None, recorded: str | None) -> dict:
     made_by = ((sheet.get("provenance") or {}).get("made_by") or {}).get("stages")
     nodes = (
         {"value": made_by, "field": "datasheet.provenance.made_by.stages"}
         if made_by
         else not_measured("the datasheet does not state provenance.made_by.stages")
     )
-    job = job_id or job_of(sheet)
+    job = job_id or recorded or job_of(sheet)
     head = {"nodes_of_the_datasheet": nodes, "job_id": job}
-    head["job_id_from"] = "--job-id" if job_id else "datasheet.reconstruction"
+    head["job_id_from"] = (
+        "--job-id"
+        if job_id
+        else "made_with.job.server_job"
+        if recorded
+        else "datasheet.reconstruction"
+    )
     if usage is None:
         return head | not_measured("no --usage given: the Studio's files hold no times")
     if job is None:

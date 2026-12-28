@@ -171,7 +171,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference`; a full pass's carries `outcome`, also where it was stored before outcomes. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
@@ -1087,7 +1087,9 @@ keys changed (`made_with.json` beside its datasheet: each run's develop recipes,
 confidence, working size and camera model, and the versions of `mesh/tsdf` and `sfm/colmap`). An
 extra of the old pass that the new one cannot make is named in the job's `warnings` with the reason.
 What a job was started with is kept in `recce/jobs/<job>.json`, so that a restarted Studio stores it
-the same way.
+the same way. `made_with.json` also has `job` (`studio_job`, `server_job`, `server` with the link's
+`id`; not its label, which for an unnamed link is an address), by which a stored pass is matched to the server's usage rows; `recon ruler`
+reads `server_job` when no job is named. A pass stored before it was kept has none.
 
 #### Measurements and scale
 
@@ -2032,7 +2034,7 @@ and the agent (execution).
 | `sfm/colmap` | 20 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 20 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 21 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2052,7 +2054,8 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   which the test's comparisons leave out; a re-fit that loses more than 5% of the points is not
   used or counted), `parallel_views`, and `port` under
   water. Under an underwater workflow with no
-  `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one.
+  `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one. With
+  `refits_failed` 2 the limit and the `outcome` reason say that the test could not be completed.
 - `scale.statement`: from markers, "Sized from N printed markers, assuming the sheet was printed at
   100% and lies flat; they agree within X%". With an undetermined focal length it adds that lengths
   along the surface may hold and heights and depths do not. `scale.markers` may carry `dropped`.
@@ -2487,3 +2490,7 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** The lens setting is `auto`, `normal` or `fisheye`, and under `auto` a guessed
   lens type that does not place is tried as the other on the matches already made (ADR-0018, `lens`
   in the stats, `sfm/colmap` 20, `datasheet/full` 20).
+- **2026-12-28.** The datasheet words a focal-length test whose two re-fits both gave no sound
+  result (`refits_failed` 2) as not completed, not as photographs that do not hold the focal
+  length (ADR-0015, `datasheet/full` 21). A stored pass's `made_with.json` carries `job`: the
+  Studio's and the server's job ids and the server's id (not its label: an unnamed link's label is its address).
