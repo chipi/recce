@@ -111,6 +111,7 @@ def run(s: settings_mod.Settings) -> None:
         keep_results_h=s.keep_results_h,
         cache_max_days=s.cache_max_days,
         on_limits=_keep_limits,
+        probe=lambda: probe(s.max_memory_gb),
     )
     # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

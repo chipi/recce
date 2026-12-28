@@ -378,6 +378,8 @@ def _raised(kind: object, error: str, memory: object, limit_bytes: int | None) -
         return StageMemoryError(message, **_facts(memory))
     if kind == external.StageKilledError.__name__:
         return external.StageKilledError(message)
+    if kind == external.ToolMissingError.__name__:
+        return external.ToolMissingError(message)
     return None
 
 

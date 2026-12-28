@@ -97,6 +97,8 @@ class Stage:
     time_limit_s: float = 6 * 3600
     # It takes `tighter_plan`: the server may give it back to the node that killed it (ADR-0020).
     plans_tighter: bool = False
+    # The folder, in the task's, of steps a retry need not run again; "": none (ADR-0023).
+    keeps: str = ""
 
     def check_params(self, params: Mapping[str, object]) -> None:
         for name, value in params.items():
@@ -290,6 +292,7 @@ STAGES: dict[str, Stage] = {
                 "tighter_plan": Param(bool, by_server=True),
             },
             plans_tighter=True,
+            keeps="undistorted/mvs",
         ),
         Stage(
             "splat/brush",

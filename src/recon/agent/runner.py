@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -57,6 +58,9 @@ _RESULT_FILE = "result.json"
 DELIVER_EVERY_S = 20.0
 # How often what the node holds is looked at and told to the server.
 MEASURE_EVERY_S = 300.0
+# How often an idle node looks at its tools again. A tool that vanishes is also found by the first
+# stage that needs it; one that appears waits for this. Looking costs a few commands.
+PROBE_EVERY_S = 600.0
 # A drain marker older than the installer waits was left by one that was killed.
 DRAIN_STALE_S = 6 * 3600
 # Answers that say "not now" rather than "never".
@@ -229,6 +233,7 @@ class Agent:
         keep_results_h: int = limits.RESULT_KEPT_H,
         cache_max_days: int = 0,
         on_limits: Callable[[dict], None] | None = None,
+        probe: Callable[[], Machine] | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
@@ -244,6 +249,9 @@ class Agent:
         self.poll_s = poll_s
         self.agent_id: str | None = None
         self.machine = machine
+        # Looks at the machine's tools again (ADR-0023); None: what `machine` said stays.
+        self.probe = probe
+        self._probed_at = time.monotonic()
         self.allowed = allowed or []
         self._abandoned: dict[Path, str] = {}
         self.kept = self.cache.parent / KEPT_DIR
@@ -270,6 +278,7 @@ class Agent:
         until the server has been told."""
         # A container outlives the agent that was killed with it; its name is in the folder.
         external.remove_noted(folder / stage_child.CONTAINERS)
+        self._keep_work(folder)
         marker = folder / TASK_ID_FILE
         try:
             task_id = safe_name(marker.read_text(), what="a task id")
@@ -358,6 +367,7 @@ class Agent:
         self._remove_members_files()
         self._remove_lease_flags()
         self._prune_diagnosis()
+        self._prune_work()
         for folder in self.cache.parent.glob(f"{TASK_PREFIX}*"):
             if folder.is_symlink() or not folder.is_dir():
                 continue
@@ -400,6 +410,46 @@ class Agent:
         except (OSError, housekeeping.OutsideError) as exc:
             log.warning("what failed tasks left could not be cleaned: %s", exc)
 
+    def _prune_work(self, room: int | None = None, but: str = "") -> None:
+        try:
+            housekeeping.prune_work(self.cache.parent, room, but)
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("the steps kept for a retry could not be cleaned: %s", exc)
+
+    def _resume(self, task: dict, stage: Stage, folder: Path) -> str:
+        """Where the stage keeps steps: note what they are made from, and give it those an earlier
+        attempt left. The key, "" where nothing is kept: never for a member's task."""
+        # `resume_key` is the key without what the server added for this attempt.
+        key = task.get("resume_key") or task.get("cache_key")
+        if not (stage.keeps and task.get("keep", True) and is_sha256(key)):
+            return ""
+        note = {
+            "key": key,
+            "inputs": task["inputs"],
+            "keeps": stage.keeps,
+            "stage": stage.name,
+            "version": stage.version,
+            "task": task["task_id"],
+        }
+        try:
+            (folder / housekeeping.WORK_NOTE).write_text(json.dumps(note))
+            into = folder / external.RESUME_DIR
+            own_only = bool(task.get("from_scratch"))
+            if housekeeping.take_work(self.cache.parent, note, into, own_only):
+                log.info("task %s: an earlier attempt's steps are here", task["task_id"])
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("the steps kept for a retry could not be used: %s", exc)
+        return key
+
+    def _keep_work(self, folder: Path) -> None:
+        try:
+            size = housekeeping.keep_work(self.cache.parent, folder)
+        except (OSError, ValueError, KeyError, TypeError, housekeeping.OutsideError) as exc:
+            log.warning("the finished steps could not be kept: %s", exc)
+            return
+        if size is not None:
+            log.info("kept for a retry: the finished steps (%d bytes)", size)
+
     def _keep_diagnosis(self, task: dict, folder: Path) -> None:
         """Keep what a failed task left to find out why. Never a member's: what their task
         brought here is deleted with it."""
@@ -423,7 +473,9 @@ class Agent:
                 where, housekeeping.DIAGNOSIS_MAX_BYTES, housekeeping.DIAGNOSIS_ONE_MAX_BYTES,
             )  # fmt: skip
 
-    def _make_room(self, wanted: dict[str, str], sizes: dict[str, int | None]) -> None:
+    def _make_room(
+        self, wanted: dict[str, str], sizes: dict[str, int | None], resumes: str = ""
+    ) -> None:
         """Before anything is fetched: the cache gives way first, and a disk still too full
         refuses the task, which is then another node's (M2)."""
         if not sizes:  # an older server sends none
@@ -436,6 +488,7 @@ class Agent:
         need = fetch + sum(n or 0 for n in sizes.values()) + ROOM_MARGIN
         if free_bytes(self.cache) < need:
             self._prune_diagnosis(room=0)
+            self._prune_work(room=0, but=resumes)
             self._evict(set(wanted.values()), keep_bytes=0)
         if (free := free_bytes(self.cache)) < need:
             raise NotThisNodeError(
@@ -451,6 +504,25 @@ class Agent:
         if self.allowed:
             names = [n for n in names if n in self.allowed]
         return names
+
+    def probe_again(self) -> bool:
+        """Look at the tools again and, where what the node can run has changed, register that.
+        Its memory allowance is left as it was."""
+        self._probed_at = time.monotonic()
+        if self.probe is None or self.machine is None:
+            return False
+        found, before = self.probe(), self.machine
+        if (found.tools, found.backends) == (before.tools, before.backends):
+            return False
+        log.info("tools are now %s", ", ".join(found.tools) or "none")
+        self.machine = dataclasses.replace(before, tools=found.tools, backends=found.backends)
+        self.agent_id = None  # said again at the next look, should the server not answer now
+        self.register()
+        return True
+
+    def _probe_if_due(self) -> None:
+        if self.probe is not None and time.monotonic() - self._probed_at >= PROBE_EVERY_S:
+            self.probe_again()
 
     def register(self) -> str:
         health = self.client.get(f"{API}/health")
@@ -672,11 +744,13 @@ class Agent:
             raise NotThisNodeError(f"it needs {need:g} GB and the node has {have:g}")
 
     def _report_failure(self, task_id: str, exc: Exception) -> None:
-        refused = isinstance(exc, NotThisNodeError)
+        missing = isinstance(exc, external.ToolMissingError)
+        # A node whose tool is gone hands the task back as one it would not start.
+        refused = missing or isinstance(exc, NotThisNodeError)
         short = isinstance(exc, stage_child.StageMemoryError)
         elsewhere = refused or short
         # A StageError already reads "<Type>: <message>" of what the stage raised.
-        as_said = refused or isinstance(exc, stage_child.StageError)
+        as_said = isinstance(exc, NotThisNodeError | stage_child.StageError)
         error = str(exc) if as_said else f"{type(exc).__name__}: {exc}"
         body = {
             "agent_id": self.agent_id,
@@ -694,6 +768,12 @@ class Agent:
         for delay in (*RETRY_DELAYS, None):
             try:
                 self.client.post(f"{API}/tasks/{task_id}/fail", json=body)
+                # After the report: registering first would leave the task with another agent id.
+                if missing:
+                    try:
+                        self.probe_again()
+                    except (httpx.HTTPError, ServerMismatchError) as exc:
+                        log.warning("could not register what is left: %s", exc)
                 return
             except (httpx.ConnectError, httpx.ConnectTimeout):  # it never arrived
                 if delay is None:
@@ -743,7 +823,8 @@ class Agent:
             # A server from before members' tasks were told apart sends no `keep`.
             self._note_inputs(task["task_id"], set(wanted.values()), task.get("keep", True))
             self._held = set(wanted.values())  # not for a clearing of the cache to take
-            self._make_room(wanted, task.get("input_sizes") or {})
+            resumes = str(task.get("resume_key") or task.get("cache_key") or "")
+            self._make_room(wanted, task.get("input_sizes") or {}, resumes)
             try:
                 inputs = {name: self.fetch(sha) for name, sha in wanted.items()}
             except (httpx.HTTPError, OSError) as exc:
@@ -751,15 +832,24 @@ class Agent:
             try:
                 self._evict(set(wanted.values()))
                 external.check()
+                key = self._resume(task, stage, folder)
                 try:
-                    produced = self._run_stage(stage, inputs, task["params"], folder, stop)
-                except Exception as exc:
-                    self._note_failed_step(exc, external.read_steps(folder))
-                    self._keep_diagnosis(task, folder)
+                    try:
+                        produced = self._run_stage(stage, inputs, task["params"], folder, stop)
+                    except Exception as exc:
+                        self._note_failed_step(exc, external.read_steps(folder))
+                        self._keep_diagnosis(task, folder)
+                        raise
+                    external.check()
+                    found = {name: _within(folder, name, path) for name, path in produced.items()}
+                    kept = self._keep_result(task, found)
+                except BaseException:  # also a stop: the folder goes with this block
+                    self._keep_work(folder)
                     raise
-                external.check()
-                found = {name: _within(folder, name, path) for name, path in produced.items()}
-                return self._keep_result(task, found)
+                if key:
+                    with contextlib.suppress(OSError, housekeeping.OutsideError):
+                        housekeeping.drop_work(self.cache.parent, key)
+                return kept
             finally:
                 self._held = set()
                 self._evict(set())
@@ -902,6 +992,7 @@ class Agent:
             housekeeping.drop_unused(data, self.cache, wanted.__contains__, self.cache_max_days)
         if not self._running:
             self._prune_diagnosis()
+            self._prune_work()
         m = self.machine
         found = housekeeping.measure(
             data, self.cache, self.results, _RESULT_FILE, self._leftovers()
@@ -994,9 +1085,9 @@ class Agent:
         data = self.cache.parent
         results = housekeeping.owned(data, self.results)
         freed = self._clear_cache()
-        left_to_diagnose = housekeeping.owned(data, data / housekeeping.DIAGNOSIS_DIR)
-        for path in housekeeping.entries(left_to_diagnose):
-            freed += housekeeping.remove(data, path)
+        for name in (housekeeping.DIAGNOSIS_DIR, housekeeping.RESUME_DIR):
+            for path in housekeeping.entries(housekeeping.owned(data, data / name)):
+                freed += housekeeping.remove(data, path)
         before = housekeeping.size_of(results)
         for path in housekeeping.entries(results):
             if path.is_symlink():
@@ -1056,6 +1147,7 @@ class Agent:
             try:
                 if self._abandoned:  # before any lease: it may be given the same task again
                     self._report_abandoned()
+                self._probe_if_due()
                 if self.run_once():
                     idle_since = time.monotonic()
                     continue
