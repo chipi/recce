@@ -7,6 +7,15 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Dialog from '../ui/Dialog.svelte';
+  import Icon from '../Icon.svelte';
+  import Cube from 'phosphor-svelte/lib/CubeIcon';
+  import CubeFocus from 'phosphor-svelte/lib/CubeFocusIcon';
+  import Mountains from 'phosphor-svelte/lib/MountainsIcon';
+  import Sparkle from 'phosphor-svelte/lib/SparkleIcon';
+  import type { ProductStep } from '../placement.ts';
+
+  // One picture a kind of product; filled where the pass made it.
+  const PICTURE: Record<ProductStep, typeof Cube> = { fused: Cube, textured: CubeFocus, dense: Mountains, splat: Sparkle };
 
   let { info, store }: { info: ProjectInfo; store: ProjectStore } = $props();
   const rows = $derived(info.passes ?? []);
@@ -44,13 +53,17 @@
       <span class="when">{when.day}<span class="time">{when.time}</span></span>
       {#if r.placed !== null && r.total !== null}<span class="num placed" title="Photographs placed">{r.placed} / {r.total}</span>{/if}
     </span>
-    <span class="chips">
-      {#if r.shown}<span class="chip small ok">Newest</span>{/if}
-      {#if r.outcome?.poor || r.outcome?.state === 'partial'}<span class="chip small warn">{outcomeWords(r.outcome)}</span>{/if}
+    {#if r.shown || r.outcome?.poor || r.outcome?.state === 'partial'}
+      <span class="chips">
+        {#if r.shown}<span class="chip small ok">Newest</span>{/if}
+        {#if r.outcome?.poor || r.outcome?.state === 'partial'}<span class="chip small warn">{outcomeWords(r.outcome)}</span>{/if}
+      </span>
+    {/if}
+    <span class="products">
       {#each productChips(r.products) as c (c.step)}
-        <span class={['chip small', c.tone === 'err' && 'err', c.tone === 'dim' && 'dim']} title={c.title}><span class={['dot', c.tone]}></span>{c.label}</span>
+        <span class={['product', c.tone]} title={c.title}><Icon of={PICTURE[c.step]} size={18} on={c.tone === 'ok'} /><span>{c.label}</span>{#if c.tone === 'err'}<em>failed</em>{:else if c.tone === 'dim'}<em>not made here</em>{/if}</span>
       {:else}
-        <span class="chip small dim">No product</span>
+        <span class="product dim"><span>No product</span></span>
       {/each}
     </span>
     {#each changed as c (c.label)}<span class="changed"><span class="lbl">{c.label}</span>{c.a}<span class="to" aria-label="became">→</span><b>{c.b}</b></span>{/each}
@@ -137,11 +150,19 @@
   .time { margin-left: var(--sp-2); font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-dim); }
   .placed { font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-dim); white-space: nowrap; }
   .chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-width: 0; }
-  .chip.dim { color: var(--text-faint); }
-  .chip .dot { width: 6px; height: 6px; }
-  .dot.ok { color: var(--truth); }
-  .dot.err { color: var(--error); }
-  .dot.dim { color: var(--text-faint); background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
+  /* A product is a small tile: its picture, filled and green where this pass made it. */
+  .products { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-width: 0; }
+  .product {
+    display: inline-flex; align-items: center; gap: var(--sp-2); height: 28px; padding: 0 var(--sp-3) 0 var(--sp-2);
+    border-radius: var(--r-2); border: 1px solid var(--border); background: var(--bg-field); font-size: var(--fs-sm); color: var(--text);
+  }
+  .product :global(.ic) { color: var(--truth-ink); }
+  .product.err { border-color: var(--error); color: var(--text); }
+  .product.err :global(.ic) { color: var(--error-ink); }
+  .product.dim { border-style: dashed; color: var(--text-faint); background: transparent; }
+  .product.dim :global(.ic) { color: var(--text-faint); }
+  .product em { font-style: normal; font-size: var(--fs-xs); color: var(--text-faint); }
+  .product.err em { color: var(--error-ink); }
   .changed { font-size: var(--fs-sm); color: var(--text-dim); overflow-wrap: anywhere; }
   .changed .lbl { margin-right: var(--sp-2); color: var(--text-faint); }
   .changed .to { margin: 0 var(--sp-1); color: var(--text-faint); }
