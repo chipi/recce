@@ -15,17 +15,28 @@ import pytest
 from PIL import Image
 
 from recon import sfm
+from recon.ruler.reference_cameras import align_orientations
 from recon.stages import camera_meta
 
 LONG_SIDE = 1600
 # Camera centre error as a share of the scene's size (the farthest camera pair), median and worst,
-# in percent; rotation error in degrees, median; focal length error in percent, median.
-# Measured 2026-12-26 at 1600 px and 4,000 features (pycolmap 4.2.1, Apple laptop):
-#              centre median  centre max  rotation  focal
-#   pipes (14)      0.11         0.61       0.42     0.27
-#   kicker (31)     0.13         0.48       0.27     0.01
-#   courtyard (38)  0.15         0.55       0.21     0.08
-BOUNDS = {"centre_median": 0.5, "centre_max": 1.5, "rotation_median": 0.6, "focal": 1.0}
+# in percent; rotation error in degrees, median and worst, after the model is turned onto the truth
+# by the orientations alone (as the ruler does: a turn fitted to camera centres that lie almost in
+# a plane tips, and every camera's angle with it); focal length error in percent, median.
+# Measured 2026-12-28 at 1600 px and 4,000 features (pycolmap 4.2.1, Apple laptop), the worst of
+# four runs:
+#              centre median  centre max  rotation median  rotation max  focal
+#   pipes (14)      0.24         0.86          0.26            0.41       0.36
+#   kicker (31)     0.15         0.49          0.11            0.63       0.04
+#   courtyard (38)  0.15         0.58          0.11            0.32       0.09
+# A photograph placed 3.4 degrees wrong passed while only the median was bounded.
+BOUNDS = {
+    "centre_median": 0.5,
+    "centre_max": 1.5,
+    "rotation_median": 0.6,
+    "rotation_max": 2.0,
+    "focal": 1.0,
+}
 
 
 def _truth(root: Path) -> dict[str, tuple[np.ndarray, np.ndarray, float]]:
@@ -83,11 +94,11 @@ def test_a_photo_only_model_is_accurate(data_dir, tmp_path, name):
     off = np.linalg.norm(
         np.array([sim.scale * turn @ c + sim.translation for c in own_c]) - true_c, axis=1
     )
-    angles = []
-    for n in names:
-        mine = found[n].cam_from_world().rotation.matrix() @ turn.T
-        cos = (np.trace(mine @ poses[n][1].T) - 1) / 2
-        angles.append(np.degrees(np.arccos(np.clip(cos, -1, 1))))
+    mine = np.array([found[n].cam_from_world().rotation.matrix().T for n in names])
+    theirs = np.array([poses[n][1].T for n in names])
+    onto = align_orientations(mine, theirs)
+    cos = (np.einsum("nij,nij->n", onto @ mine, theirs) - 1) / 2
+    angles = np.degrees(np.arccos(np.clip(cos, -1, 1)))
     focal_errors = [
         abs(
             rec.cameras[found[n].camera_id].params[0]
@@ -101,6 +112,7 @@ def test_a_photo_only_model_is_accurate(data_dir, tmp_path, name):
         "centre_median": 100 * float(np.median(off)) / size,
         "centre_max": 100 * float(off.max()) / size,
         "rotation_median": float(np.median(angles)),
+        "rotation_max": float(angles.max()),
         "focal": 100 * float(np.median(focal_errors)),
     }
     print(
@@ -108,10 +120,10 @@ def test_a_photo_only_model_is_accurate(data_dir, tmp_path, name):
         f" { {k: round(v, 3) for k, v in measured.items()} }"
     )
     assert len(names) >= 0.9 * len(images)
-    assert got["focal"]["state"] == "determined"
     over = {k: measured[k] for k, bound in BOUNDS.items() if measured[k] >= bound}
-    if over:
+    if over or got["focal"]["state"] != "determined":
         print(_keep(data_dir, tmp_path / "model", name, rec))
+    assert got["focal"]["state"] == "determined"
     for key, bound in BOUNDS.items():
         assert measured[key] < bound, (key, measured[key])
 

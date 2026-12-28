@@ -735,6 +735,18 @@ RELAXED_WORSE_PX = 0.15
 # admitted with (the first round ends with as few as 22 on Kitchen2), and a mean error of its own
 # this far over the first model's at most (the worst of its first round sits 0.7 px over).
 RELAXED_OWN_WORSE_PX = 1.0
+# A photograph that joins so on few points can hold up on them and be wrong: they are triangulated
+# with it, and agree with its pose by construction. One under RELAXED_WEAK_POINTS is placed again
+# from the points that stand without it. ETH3D kicker, 2026-12-28: 22 points and 49 degrees off in
+# 16 of 40 extensions, the next weakest photograph 180 points.
+RELAXED_WEAK_POINTS = 100
+# Placements tried, each from this share of those points, so that no single one decides.
+RELAXED_TRIALS = 20
+RELAXED_TRIAL_SHARE = 0.75
+# How far a placement may land from the model's and still agree: degrees turned, and the camera
+# centre's move as a share of the cameras' extent.
+RELAXED_AGREE_DEG = 5.0
+RELAXED_AGREE_CENTRE = 0.05
 # Every photograph placed by the images alone, whichever round placed it, holds up on its own. On
 # ETH3D kicker a photograph placed 3.4 and 22.7 degrees wrong rested on 13 and 2 points; no other
 # set measured had a photograph under 16, or one more than 0.72 px over its model (2026-12-25).
@@ -1055,12 +1067,128 @@ def _place_again(
     return again, {n: first[n] for n in missing} | refused
 
 
+def _seen_without(
+    rec: pycolmap.Reconstruction, db: pycolmap.Database, pairs: list[tuple[int, int]], image_id: int
+) -> list[tuple[int, int]]:
+    """The keypoints of a photograph that its verified matches tie to a point of `rec` which two
+    other photographs see: each keypoint's index and the point's id."""
+    found = set()
+    for i, j in pairs:
+        other = j if i == image_id else i
+        if not rec.exists_image(other) or not rec.image(other).has_pose:
+            continue
+        points = rec.image(other).points2D
+        for match in db.read_two_view_geometry(i, j).inlier_matches:
+            mine, theirs = match if i == image_id else match[::-1]
+            point = points[int(theirs)]
+            if point.has_point3D():
+                track = rec.points3D[point.point3D_id].track.elements
+                if sum(e.image_id != image_id for e in track) >= 2:
+                    found.add((int(mine), point.point3D_id))
+    return sorted(found)
+
+
+def _onto(rec: pycolmap.Reconstruction, other: pycolmap.Reconstruction) -> pycolmap.Sim3d:
+    """From `rec`'s frame to `other`'s, by the cameras both have: the mapper moves and rescales a
+    model it continues. Two points beside each centre hold the turn where centres lie on a line."""
+    shared = [i for i in rec.reg_image_ids() if other.image(i).has_pose]
+    ends = []
+    for model in (rec, other):
+        poses = [model.image(i).cam_from_world() for i in shared]
+        centres = np.array([model.image(i).projection_center() for i in shared])
+        step = np.sqrt(np.mean(np.sum((centres - centres.mean(axis=0)) ** 2, axis=1)))
+        axes = [np.array([p.rotation.matrix()[k] for p in poses]) for k in (1, 2)]
+        ends.append(np.vstack([centres, *(centres + step * a for a in axes)]))
+    return pycolmap.estimate_sim3d(*ends)
+
+
+def _unconfirmed(
+    rec: pycolmap.Reconstruction,
+    before: pycolmap.Reconstruction,
+    db_path: Path,
+    names: set[str],
+) -> dict[str, tuple[int, float]]:
+    """Those of `names`, which joined `before` to make `rec`, that have few points and that placing
+    again does not bring back to where they are; each one's triangulated points and mean error."""
+    weak = {
+        i: rec.image(i).name
+        for i in rec.reg_image_ids()
+        if rec.image(i).name in names and own_fit(rec, i)[0] < RELAXED_WEAK_POINTS
+    }
+    if not weak:
+        return {}
+    centres = [rec.image(i).projection_center() for i in rec.reg_image_ids()]
+    reach = RELAXED_AGREE_CENTRE * float(np.linalg.norm(np.ptp(centres, axis=0)))
+    moved = _onto(before, rec)
+    refused = {}
+    db = pycolmap.Database.open(db_path)
+    try:
+        ids, counts = db.read_two_view_geometry_num_inliers()
+        pairs = [pycolmap.pair_id_to_image_pair(p) for p, n in zip(ids, counts, strict=True) if n]
+        for image_id, name in sorted(weak.items()):
+            image = rec.image(image_id)
+            mine = [pair for pair in pairs if image_id in pair]
+            # Of the two, the more telling: `before` owes nothing to any photograph that joined,
+            # and a piece that joined is held by its own points, which `before` does not have.
+            early = _seen_without(before, db, mine, image_id)
+            late = _seen_without(rec, db, mine, image_id)
+            if len(early) >= len(late):
+                seen = [(k, moved * before.points3D[p].xyz) for k, p in early]
+            else:
+                seen = [(k, rec.points3D[p].xyz) for k, p in late]
+            keypoints = db.read_keypoints(image_id)
+            agreeing = _placements_agreeing(
+                np.array([keypoints[k, :2] for k, _ in seen], dtype=np.float64),
+                np.array([xyz for _, xyz in seen]),
+                rec.cameras[image.camera_id],
+                image.cam_from_world(),
+                reach,
+            )
+            if agreeing < RELAXED_TRIALS / 2:
+                refused[name] = own_fit(rec, image_id)
+    finally:
+        db.close()
+    return refused
+
+
+def _placements_agreeing(
+    xy: np.ndarray,
+    xyz: np.ndarray,
+    camera: pycolmap.Camera,
+    pose: pycolmap.Rigid3d,
+    reach: float,
+) -> int:
+    """How many of RELAXED_TRIALS placements from a share of these points land at `pose`."""
+    take = int(np.ceil(RELAXED_TRIAL_SHARE * len(xy)))
+    if take < 4:  # three points place a camera, a fourth tells its solutions apart
+        return 0
+    draw = np.random.default_rng(SEED)
+    centre = -pose.rotation.matrix().T @ pose.translation
+    agreeing = 0
+    for trial in range(RELAXED_TRIALS):
+        some = draw.choice(len(xy), take, replace=False)
+        options = pycolmap.AbsolutePoseEstimationOptions()
+        options.ransac.random_seed = SEED + trial
+        found = pycolmap.estimate_and_refine_absolute_pose(xy[some], xyz[some], camera, options)
+        if found is None:
+            continue
+        turn = found["cam_from_world"].rotation.matrix()
+        cos = (np.trace(turn @ pose.rotation.matrix().T) - 1) / 2
+        away = -turn.T @ found["cam_from_world"].translation - centre
+        agreeing += bool(
+            np.degrees(np.arccos(np.clip(cos, -1, 1))) <= RELAXED_AGREE_DEG
+            and np.linalg.norm(away) <= reach
+        )
+    return agreeing
+
+
 def _extend(
     rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
 ) -> tuple[pycolmap.Reconstruction, set[str], dict[str, tuple[int, float]]]:
     """`rec` continued with relaxed registration (the photographs of other pieces that share
     points with it join it), the names that joined so and the names refused because their own fit
-    is poor; `rec` itself when nothing joins or the whole fit gets worse."""
+    is poor or their pose is not confirmed (`_unconfirmed`); `rec` itself when nothing joins or
+    the whole fit gets worse."""
     given, made = out / "extend_from", out / "extended"
     for path in (given, made):
         shutil.rmtree(path, ignore_errors=True)
@@ -1079,6 +1207,12 @@ def _extend(
         return rec, set(), {}
     added = _registered(better) - _registered(rec)
     refused = _take_out(better, added, RELAXED_MIN_INLIERS, mean + RELAXED_OWN_WORSE_PX)
+    # All are judged before any leaves: one that goes takes points with it.
+    unconfirmed = _unconfirmed(better, rec, db_path, added - refused.keys())
+    for image_id in list(better.reg_image_ids()):
+        if better.image(image_id).name in unconfirmed:
+            better.deregister_frame(better.image(image_id).frame_id)
+    refused |= unconfirmed
     if better.num_reg_images() <= rec.num_reg_images():
         return rec, set(), refused
     return better, added - refused.keys(), refused

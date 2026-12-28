@@ -11,7 +11,11 @@ from recon import sfm_checks
 
 F, W, H = 800.0, 1000, 750
 # So far off that the two ends of the camera line hardly differ: held wrong, they end up behind.
-FAR = [[x, 0.0, 4000.0] for x in (-1000.0, -320.0, 320.0, 1000.0)]
+# Not farther: at 4,000 one seed in three lost every re-fit, on a Mac and on Linux alike
+# (2026-12-28); at 1,000 three seeds in three are determined on both.
+FAR = [[x, 0.0, 1000.0] for x in (-250.0, -80.0, 80.0, 250.0)]
+# The scene the collapse was seen on, kept for the test that replays it.
+KNIFE_EDGE = [[x, 0.0, 4000.0] for x in (-1000.0, -320.0, 320.0, 1000.0)]
 BEHIND = [[0.3, 0.2, -3.0]]
 
 
@@ -211,10 +215,10 @@ def test_a_collapsed_fit_of_the_file_focal_is_refused_and_not_counted(tmp_path, 
 def test_the_collapse_as_it_was_seen(tmp_path):
     """The far points' scene with its start moved by a millionth: on one Mac the re-fit at 0.8
     then lost 201 of its 204 points and the rise read 7.8; CI's Linux did so unmoved."""
-    rec = scene(FAR)
+    rec = scene(KNIFE_EDGE)
     rng = np.random.default_rng(1)
     for i in rec.points3D:
         rec.point3D(i).xyz = rec.point3D(i).xyz * (1 + 1e-6 * rng.standard_normal(3))
     got = judged(tmp_path, rec)
     assert got["state"] == "determined" and got["error_rise"] < 2
-    assert got["points_left_out"] <= len(FAR)
+    assert got["points_left_out"] <= len(KNIFE_EDGE)

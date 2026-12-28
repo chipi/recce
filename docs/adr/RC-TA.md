@@ -1006,6 +1006,18 @@ most 1.0 px over the first model's mean. One that does not is taken out, with `w
 those that stay (`<run>/<id>`), a sentence in `limits` counts them, the photograph rows carry
 `relaxed: true`, and `full-pass/cameras` lists them in `photographs.relaxed`.
 
+**Weak relaxed placements**
+([ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md)). Points triangulated
+with a photograph agree with its pose by construction, so a photograph that joins in the second
+round on under 100 triangulated points is also placed again from the points that stand without it:
+those its verified matches reach that two other photographs see, in the model before the round or in
+the one after it, whichever has more. It is placed 20 times, each from three quarters of those points
+with a seed of its own. A placement agrees when it turns at most 5 degrees from the model's pose and
+its centre is at most 5% of the cameras' extent away. Under half agreeing, or under five points to
+place from, the photograph is taken out with `why` `not positioned reliably`. The first round, the
+rerun after the agreement check and the registration of photographs without phone poses do not run
+this test.
+
 When a job ends, the Studio keeps its `warnings` on the job's record and in the project's history,
 and adds a `job_warning` notification for a finished one. They come from another machine: only
 text, printable, at most 20 of at most 500 characters.
@@ -2002,7 +2014,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 17 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 18 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `wide`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 3 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384 |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 19 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2271,6 +2283,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md) | GPS in the photographs' files gives a model its size, up and place | Accepted; built |
 | [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.md) | The focal-length test leaves out points behind a camera | Accepted; built; its retry of a singular covariance and its use of every re-fit superseded by ADR-0015 |
 | [ADR-0015](ADR-0015-a-collapsed-refit-is-not-a-measurement.md) | A collapsed re-fit is not a measurement | Accepted; built |
+| [ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md) | A photograph that joins on few points is placed again | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2434,3 +2447,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-28.** A collapsed re-fit is not a measurement, and a singular covariance is computed
   again without weakly tied photographs and with a stray camera's lens held (ADR-0015,
   `focal.refits_failed`, `sfm/colmap` 17).
+- **2026-12-28.** A photograph that joins the second registration round on few points is placed
+  again from the points that stand without it, and is left out where that does not confirm its pose
+  (ADR-0016, `sfm/colmap` 18).
