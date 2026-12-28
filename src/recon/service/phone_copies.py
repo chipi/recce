@@ -80,7 +80,8 @@ _STAGES = {
     "points": ("mesh/openmvs",),
     "splat": ("splat/brush",),
 }
-_STEPS = {"points": "dense", "splat": "splat"}
+# The pass's steps whose failure leaves a phone's product out: the first that failed is said.
+_STEPS = {"mesh": ("fused", "textured", "dense"), "points": ("dense",), "splat": ("splat",)}
 _PENDING = ("waiting", "waiting for a node", "queued", "running")
 
 
@@ -692,8 +693,8 @@ def _products(project: Project, rec: Path, sheet: dict, job: dict | None) -> lis
         entry = {"id": product, "bytes": None, "full_bytes": None, "path": None}
         if pending & set(_STAGES[product]):
             out.append(entry | {"state": "running"})
-        elif _STEPS.get(product) in failed:
-            out.append(entry | {"state": "failed", "error": failed[_STEPS[product]][:300]})
+        elif step := next((s for s in _STEPS[product] if s in failed), None):
+            out.append(entry | {"state": "failed", "error": failed[step][:300]})
     return out
 
 
@@ -702,7 +703,10 @@ def _warnings(project: Project, sheet: dict) -> list[str]:
     said = []
     for f in sheet.get("failed") or []:
         if isinstance(f, dict):
-            name = "Splat" if f.get("step") == "splat" else "Points"
+            step = f.get("step")
+            name = {"fused": "Mesh", "textured": "Textured mesh", "splat": "Splat"}.get(
+                step, "Points"
+            )
             said.append(f"{name} failed: {str(f.get('error') or '')[:300]}")
     done = next(
         (j for j in project.jobs() if j["kind"] == "full_pass" and j["state"] == "done"), None

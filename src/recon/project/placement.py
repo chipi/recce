@@ -223,5 +223,34 @@ def stated(sheet: dict) -> dict | None:
     return pass_outcome.judge(registered, photos)
 
 
+_PRODUCT_STEPS = ("fused", "textured", "dense", "splat")
+_PRODUCT_STATES = ("made", "failed", "carried", "skipped", "not asked")
+
+
+def passed(folder: Path | None) -> dict:
+    """What a full pass says of itself on a job: the cameras' `outcome`, `registration`, and what
+    became of each product. An older pass says nothing of its products."""
+    if folder is None:
+        return {"outcome": None}
+    sheet = _document(folder / "datasheet.json")
+    listed = sheet.get("product_states")
+    products = [
+        {k: str(v)[:500] for k, v in p.items() if k in ("step", "state", "error", "previous")}
+        for p in (listed if isinstance(listed, list) else [])[:8]
+        if isinstance(p, dict)
+        and p.get("step") in _PRODUCT_STEPS
+        and p.get("state") in _PRODUCT_STATES
+    ]
+    found = sheet.get("registration")
+    registration = {
+        k: found[k]
+        for k in ("photos", "registered")
+        if isinstance(found, dict) and type(found.get(k)) is int
+    }
+    if all(p["state"] in ("made", "not asked") and "error" not in p for p in products):
+        return {"outcome": stated(sheet)}
+    return {"outcome": stated(sheet), "product_states": products, "registration": registration}
+
+
 def outcome(folder: Path | None) -> dict | None:
     return None if folder is None else stated(_document(folder / "datasheet.json"))

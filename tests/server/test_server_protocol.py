@@ -366,7 +366,7 @@ def test_an_unknown_product_is_refused(server):
     assert server.post(f"{B}/jobs", json=body).status_code == 400
 
 
-def test_a_failed_product_cancels_its_sibling_and_hides_the_stash(server, tmp_path, monkeypatch):
+def test_a_failed_product_leaves_its_sibling_and_hides_the_stash(server, tmp_path, monkeypatch):
     import dataclasses
 
     from recon.stages import STAGES
@@ -392,9 +392,9 @@ def test_a_failed_product_cancels_its_sibling_and_hides_the_stash(server, tmp_pa
     while agent.run_once():
         pass
     state = server.get(f"{B}/jobs/{job}").json()
-    assert state["state"] == "failed" and "no GPU today" in state["error"]
     by_stage = {s["stage"]: s["state"] for s in state["stages"]}
-    assert by_stage["mesh/openmvs"] == "failed" and by_stage["splat/brush"] == "cancelled"
+    assert by_stage["mesh/openmvs"] == "failed" and by_stage["splat/brush"] == "done"
+    assert state["state"] == "done", state
     assert "_datasheet" not in state["outputs"]
 
 

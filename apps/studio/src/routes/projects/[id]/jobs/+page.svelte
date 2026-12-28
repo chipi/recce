@@ -10,7 +10,7 @@
   import JobProgress from '#lib/live/JobProgress.svelte';
   import JobInventory from '#lib/JobInventory.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
-  import { unsaid } from '#lib/placement.ts';
+  import { earlierLines, failedMark, readyLine, unsaid } from '#lib/placement.ts';
   import ProjectOnServer from '#lib/ProjectOnServer.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -131,11 +131,14 @@
           warnings={j.warnings}
           oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
         />
-        {#if j.state === 'done' && j.outcome?.state === 'partial'}
+        {#if j.state === 'done' && (j.outcome?.state === 'partial' || failedMark(j.product_states))}
           {const more = $derived(unsaid(j.outcome, [...(j.warnings ?? []), ...(j.stages ?? []).map((s) => s.warning)]))}
+          {const ready = $derived(readyLine(j.product_states))}
           <div class="outcomeline">
-            <OutcomeBadge outcome={j.outcome} />
+            <OutcomeBadge outcome={j.outcome} products={j.product_states} />
             {#if more.length}<p class="note">{more.join('; ')}</p>{/if}
+            {#if ready}<p class="note">{ready}</p>{/if}
+            {#each earlierLines(j.product_states) as line (line)}<p class="note">{line}</p>{/each}
           </div>
         {/if}
         {#if j.job_id}<JobInventory project={info.id} job={j.job_id} state={j.state} />{/if}
@@ -156,7 +159,7 @@
           {/if}
         {/if}
         {#if j.state === 'done'}
-          <p class="note"><a href={`/projects/${info.id}`}>See the mesh in the live view</a> · <a href={`/projects/${info.id}/report`}>Read the report</a></p>
+          <p class="note"><a href={`/projects/${info.id}`}>See what it made in the live view</a> · <a href={`/projects/${info.id}/report`}>Read the report</a></p>
         {:else if j.state === 'failed'}
           <p class="note">Fix what the error names, then start the pass again; the photographs stay where they are.</p>
         {/if}

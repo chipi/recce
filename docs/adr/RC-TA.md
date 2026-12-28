@@ -212,7 +212,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings", "outcome"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
 | `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
-| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; a finished full pass also has `outcome` (as in `GET /projects`, null when its reconstruction cannot be read); `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
+| `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; a finished full pass also has `outcome` (as in `GET /projects`, null when its reconstruction cannot be read), and, where a product of it failed, was carried or skipped, or the pass before had one it lacks, `product_states` (as in the [datasheet](#the-point-cloud-and-the-extras)) and `registration` (`photos`, `registered`); `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
 | `POST /projects/{id}/shares` | `{"kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"url", "share_id", "reach", "reach_words"}`, [who can open the link](#who-can-open-a-share-link); `password` (8 to 256 characters) is required for `protected` and refused for `anonymous`, `expires_in_s` is 1 second to 365 days, anything else is `422`; `502` when the server cannot enforce the lifetime (the share is taken down); to the [share's server](#the-linked-servers); `422` for a body that names a server; the Studio's own token only |
@@ -1073,16 +1073,30 @@ needs about 44 GB for 500 photographs; the largest node here has 24 GB".
 Live page's pass panel as "Waiting: ..." with what it needs and what the nodes allow. A limit the
 server answers with (`409`, `429`, `507`) reaches the job's `error` in the server's own words.
 
-**An extra that fails.** For a server that lists `extras` in `GET /health`, the Studio names the
-job's [extras](#extras) in `params.extras`: the splat beside a mesh, and the dense mesh beside a
-fused one. A job that ends `done` with a failed extra is stored with what there is. The datasheet
-the Studio keeps gains `failed` (`step`, `error`), the job's `warnings` and the `limits` say what
-failed, and the Live page offers "Try again" through `add`.
+**A product that fails.** [Which stage's failure fails a job](#extras) is the server's rule. For a
+server that lists `extras` in `GET /health`, the Studio still names the splat beside a mesh, and the
+dense mesh beside a fused one, so that they are not waited for and an older server survives their
+failure. A job that ends `done` with a failed stage is stored with what there is, and with its
+cameras and datasheet alone where no product was made. The datasheet the Studio keeps gains
+`failed` (`step` of `fused`, `textured`, `dense` or `splat`, and `error`, the stage's own words,
+which name the step and the memory where the stage gives them; they are not separate fields),
+the job's `warnings` and the `limits` say what failed, and the Live page offers to make it again
+through `add`.
+
+**What became of each product.** For a job that names its stages the datasheet also gains
+`product_states`: one entry for each of `fused`, `textured`, `dense` and `splat` with `step` and
+`state`: `made`, `failed`, `carried` (linked from the pass added to; with `error` where this job
+failed to make it), `skipped` (the Studio left it out before asking) or `not asked`. An entry whose
+product the pass shown before had and this one lacks has `previous`, that pass's reconstruction id,
+and the `limits` say so; the Studio has no page that opens an older pass. The
+[outcome](#the-outcome-of-a-pass) is of the cameras alone and does not change with the products.
 
 **Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
 What the last pass holds is asked for again where a node offers it, and linked over from the last
 pass otherwise, when both solved the same cameras; when they differ, the datasheet says the old
-products are not kept. The job is sent the last pass's snapshot (`snapshot.json` beside its
+products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
+pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
+pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
 datasheet), so that stages already done are cache hits: adding a splat to a pass with a dense mesh
 runs `splat/brush` and `datasheet/full` alone. A pass is made again, and the answer says
 `"redo": true`, when photographs were added, deleted or rejected since it, or what feeds its cache
@@ -1493,7 +1507,7 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` (`cache_key` is null on [the tighter retry](#where-a-task-goes-again)) or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
 | `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a lease not held (a cancelled task among them), before anything about its blobs; `400` for an output the node neither sent while it held the task nor was given as its input; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
-| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?, "memory"?: {"step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb"}, "steps"?: [...]}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the job, or for an [extra](#extras) the stage alone; `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; a `StageMemoryError` goes by [the rule for memory](#where-a-task-goes-again), with `memory` for its facts (a field or the object not sent is not known) and `steps` for [the stage's record of its steps](#the-dense-meshs-memory), both kept with the attempt (`attempts.detail`, schema 12); `409` when the lease is lost |
+| `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?, "memory"?: {"step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb"}, "steps"?: [...]}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the stage, and the job with it only [where nothing could be delivered without it](#extras); `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; a `StageMemoryError` goes by [the rule for memory](#where-a-task-goes-again), with `memory` for its facts (a field or the object not sent is not known) and `steps` for [the stage's record of its steps](#the-dense-meshs-memory), both kept with the attempt (`attempts.detail`, schema 12); `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
 | `POST /nodes/{node_id}/pause`, `.../resume` | | `{"node", "paused"}`; the owner's Studio only (`403`) |
 | `POST /nodes/{node_id}/commands` | `{"kind": "clear_cache", "reset" or "set_limits", "params"?, "stop_task"?}` | `{"id", "kind", "cancelled_job"}`; the owner's Studio only; `409` for a node whose build takes no commands, a full queue, an unknown kind or limits out of bounds |
@@ -1503,14 +1517,16 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404`, as is a share the caller does not see in `GET /shares` |
 
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
-again, or fails its job with `lease lapsed 3 times` at the third attempt. A lapsed lease stays the
+again, or fails with `lease lapsed 3 times` at the third attempt, and its job with it where
+[the stage's failure does](#extras). A lapsed lease stays the
 agent's until another is given the task, so a late heartbeat or result counts, and takes the lapse
 out of the history. A task that a lapse failed stays open to its holders for the server's late-result
 window from that lapse (24 hours unless [its owner sets another](#housekeeping-on-a-node)): a heartbeat, a claim or a result from one of them
 takes the task back, the job runs again and the stages the failure cancelled are queued. A cancel
 of such a job, while it is open, makes it `cancelled`; a cancel of any other failed job or of a done
-one changes nothing. A cancelled or deleted job takes no late result, and an [extra](#extras) the job went on without takes one only
-until the datasheet is begun. The Studio follows this: a full pass that lapsed leases alone failed
+one changes nothing. A cancelled or deleted job takes no late result, and a camera model or a dense product
+the job [went on without](#extras) takes one only until the datasheet is begun; a fusion or a
+texture it went on without takes none. The Studio follows this: a full pass that lapsed leases alone failed
 sends no cancel, and for as long as that window (the failed job's `late_result_h`) from when the Studio saw it fail, the Studio asks that job's
 server about it every 30 seconds, at its start and on a catalog switch; when the server's job is
 queued, running or done again, the Studio follows the same job and brings its results home. It
@@ -1619,15 +1635,19 @@ everyone.
 
 #### Extras
 
+**Which failure fails a job** ([ADR-0022](ADR-0022-a-pass-delivers-what-succeeded.md)). A stage ends
+failed when its attempts are spent or its failure is not retried. The job fails with it, and every
+other task of it, queued or leased, is cancelled (a holder's next call is `409`), only for
+`datasheet/full`, for `sfm/colmap` in a job without depth, and for `mesh/tsdf` in a job with no
+`sfm/colmap`. Any other stage is `failed` with its `error`, the job's `warnings` say so, nothing is
+cancelled, and the job goes on to its datasheet and ends `done`. A stage that lacks what it works
+from is `failed` with `not run: there is no fused mesh` or `not run: there is no camera model`.
+
 `params.extras` lists stages of the job that no pass waits for: `mesh/openmvs`, `splat/brush`
-(`422` for another name). `sfm/colmap` counts as one when every dense stage of the job is an extra.
+(`422` for another name). `sfm/colmap` counts as one when every dense stage of the job is an extra
+and the job has a fusion. It decides what is skipped for want of memory, not what a failure does.
 A job's only product is never an extra, and the answer says so in `warnings`. A server that takes the
 parameter lists `extras` in the `features` of `GET /health`; an older one answers it `422`.
-
-An extra that ends failed (its attempts spent, or a failure that is not retried) is `failed` with its
-`error`, the job's `warnings` say so, and the job goes on: the datasheet is made without that product
-and the job ends `done`. A failed stage that is no extra fails the job, and every other task of it,
-queued or leased, is cancelled; a holder's next call is `409`.
 
 **No node has the memory.** When every registered node, live or not, that could be given a stage has
 less memory than it needs, an extra is skipped at once. Another stage stays queued, and
@@ -2437,6 +2457,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node; its retry rule superseded by ADR-0020 |
 | [ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) | A memory failure takes evidence, and another node only if it is roomier | Accepted; built, not yet run on a node |
 | [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
+| [ADR-0022](ADR-0022-a-pass-delivers-what-succeeded.md) | A pass delivers what succeeded; its minimum is the camera solve and the datasheet | Accepted; built, not yet run on a node |
 | [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
@@ -2624,6 +2645,9 @@ ADR (no RFC) once the first build confirms it:
   camera solve takes a small `solve` document in place of the preview's snapshot, and what the
   preview placed decides which lens type a maker-guessed camera is tried as first (ADR-0021,
   `sfm/colmap` 21, `datasheet/full` 24).
+- **2026-12-28.** A pass delivers what succeeded: the server fails a job only where nothing could be
+  delivered, the Studio stores the pass with `product_states`, and an addition that is not made
+  leaves the pass as it was (ADR-0022; no schema, protocol or stage version changes).
 - **2026-12-28.** `GET`, `PUT /studio-settings` and `studio_settings.json`: the Studio's own
   settings, today "Rented render nodes", off by default.
 - **2026-12-28.** A retry resumes from the finished `mesh/openmvs` steps a node keeps; a memory

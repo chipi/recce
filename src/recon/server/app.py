@@ -643,7 +643,9 @@ def _job_settings(params: dict) -> dict:
 
 
 def _mark_extras(spec: dict, wanted: object) -> list[str]:
-    """Put on the job the stages no pass waits for; what to say of those that cannot be."""
+    """Put on the job the stages no pass waits for; what to say of those that cannot be. Such a
+    stage is given up at once when no node could hold it. Which stages' failure the job survives
+    is not the client's to say: the coordinator goes by the stage."""
     dense = list(DENSE_PRODUCTS.values())
     if not isinstance(wanted, list) or not all(s in dense for s in wanted):
         raise HTTPException(422, f"params.extras is a list of {' and '.join(dense)}")
@@ -654,7 +656,7 @@ def _mark_extras(spec: dict, wanted: object) -> list[str]:
     if all(s in found for s in stages if s in dense):
         if "mesh/tsdf" not in stages:
             only = ", ".join(found)
-            return [f"params.extras: {only} is the job's only product, so it is required"]
+            return [f"params.extras: {only} is the job's only product, so it is waited for"]
         found.append("sfm/colmap")  # nothing else needs the camera model
     spec["extras"] = found
     return []

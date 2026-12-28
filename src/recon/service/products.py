@@ -48,6 +48,14 @@ _WHAT = {
 # The job's settings that change what the fusion and the camera model make.
 _SETTINGS = ("min_confidence", "working_size", "camera_model", "sift", "port", "lens")
 NO_SIZE = (0, 0, 0)
+# The products a pass is asked for, one by one: what each is called, the stage that makes it,
+# the output it arrives as and the datasheet's kinds of it.
+PRODUCT_STEPS = {
+    "fused": ("fused mesh", "mesh/tsdf", "mesh", ("mesh",)),
+    "textured": ("textured mesh", "mesh/textured", "mesh_textured", ("mesh_textured",)),
+    "dense": ("dense mesh", "mesh/openmvs", "mesh_dense_glb", ("mesh_dense", "points")),
+    "splat": ("splat", "splat/brush", "splat_ply", ("splat",)),
+}
 # The step a pass's product came from, by the datasheet's kind.
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
@@ -213,6 +221,67 @@ def held_steps(sheet: dict) -> list[str]:
     """The extra steps whose products the pass has."""
     kinds = [p.get("kind") for p in sheet.get("products") or [] if isinstance(p, dict)]
     return sorted({_STEP_OF_KIND[k] for k in kinds if k in _STEP_OF_KIND})
+
+
+def not_run_why(error: str, solve_error: str | None) -> str:
+    """Why a stage failed, as a person reads it: one that was never run for want of the camera
+    model says what became of the model."""
+    why = error.removeprefix("not run: ")
+    if why == "there is no camera model" and solve_error:
+        return f"{why}: {solve_error}"
+    return why
+
+
+def skipped_steps(said: list[str]) -> set[str]:
+    """The steps the Studio left out of a job, from what it said of them (`leave_out`)."""
+    return {
+        _STEP_OF_KIND[product]
+        for product, text in _SKIPPED.items()
+        if any(line.startswith(text.split(":")[0]) for line in said)
+    }
+
+
+def states(
+    stages: list[dict],
+    outputs: dict,
+    carried: dict,
+    failed: list[dict],
+    skipped: set[str],
+    sheet: dict,
+    previous: tuple[str, dict] | None,
+) -> list[dict]:
+    """What became of each product of a pass: `made`, `failed`, `carried` from an older pass,
+    `skipped` (the Studio left it out) or `not asked`. `previous` is the pass shown before this
+    one, by name and datasheet: a product it has and this one lacks says so."""
+    ran = {s.get("stage"): s.get("state") for s in stages}
+    errors = {f["step"]: f["error"] for f in failed}
+    had = set()
+    if previous:
+        had = {p.get("kind") for p in previous[1].get("products") or [] if isinstance(p, dict)}
+    out = []
+    for step, (_, stage, output, kinds) in PRODUCT_STEPS.items():
+        entry: dict = {"step": step}
+        error = errors.get(step)
+        if outputs.get(output):
+            entry["state"] = "made"
+        else:
+            if error is None and ran.get(stage) == "done":
+                # A stage may end well and still have nothing: no photograph to texture with.
+                texture = sheet.get("texture")
+                reason = texture.get("reason") if isinstance(texture, dict) else None
+                error = str(reason or "it came out empty")[:300]
+            if any(kind in carried for kind in kinds):
+                entry["state"] = "carried"
+            elif error is not None:
+                entry["state"] = "failed"
+            else:
+                entry["state"] = "skipped" if step in skipped else "not asked"
+            if error is not None:
+                entry["error"] = error
+            if entry["state"] != "carried" and had & set(kinds):
+                entry["previous"] = previous[0]
+        out.append(entry)
+    return out
 
 
 def _versions() -> dict[str, str]:

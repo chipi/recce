@@ -12,8 +12,10 @@ An extra product no render node can make now is left out of the job, not waited 
 (recon.service.products). The dense point cloud is described in the datasheet here, as the Studio
 stores it: the server hands the datasheet stage no cloud.
 
-An extra that fails on a node does not fail the pass: its product comes home named, with its
-error. A server that says it takes `extras` is told which stages those are.
+A pass delivers what succeeded (ADR-0022): a product that fails on a node comes home named, with
+its error, and the datasheet says of each product what became of it. A server that says it takes
+`extras` is told which stages no pass waits for; an older one fails a job by any other stage. A
+product added to a pass that fails leaves that pass as it is.
 
 A job is followed while the server says it is queued or running, however long that takes. A server
 that does not answer is asked again; after `SILENT_S` the job says it is not followed, and it is
@@ -25,6 +27,7 @@ project keeps the job's inventory. Upload takes the first fifth of the progress 
 server's own progress takes the rest.
 """
 
+import filecmp
 import hashlib
 import io
 import json
@@ -84,12 +87,16 @@ _MOST_WARNINGS = 20
 SILENT_S = 10 * 60
 SILENT_POLL_S = 30
 NOT_FOLLOWED = "not followed: the server does not answer"
-# The stages a pass can do without: the product step each makes, and what is said when it is not.
-_EXTRA_STAGES = {
-    "mesh/openmvs": ("dense", "No dense mesh or point cloud"),
-    "splat/brush": ("splat", "No splat"),
+# What is said of each product a pass goes without.
+_WITHOUT = {
+    "fused": "No fused mesh",
+    "textured": "No textured mesh",
+    "dense": "No dense mesh or point cloud",
+    "splat": "No splat",
 }
 # An output's name and the datasheet's kinds of product it may be.
+# The result's keys of what can be opened.
+_SHOWN = ("mesh", "mesh_textured", "mesh_dense", "splat")
 _PRODUCT_KINDS = {
     "mesh": ("mesh", "mesh_ply"),
     "mesh_dense_glb": ("mesh_dense",),
@@ -781,8 +788,15 @@ def _verdict(
     """What a finished job, done or failed, leaves on the Studio's record of it."""
     _confirm_inputs(project, client, server_job, job_id)
     warnings = job.get("warnings")
-    if said := [f"{f['said']}: it failed: {f['error']}" for f in _failed_extras(job)]:
-        warnings = [*(warnings if isinstance(warnings, list) else []), *said]
+    if failed := _failed_products(job):
+        stages = {extras_mod.PRODUCT_STEPS[f["step"]][1] for f in failed}
+        # The server's own line for the same stage would say it twice.
+        warnings = [
+            w
+            for w in (warnings if isinstance(warnings, list) else [])
+            if not str(w).startswith(tuple(f"{s} did not run" for s in stages))
+        ]
+        warnings += [f"{f['said']}: it failed: {f['error']}" for f in failed]
     _record_warnings(project, job_id, warnings)
 
 
@@ -848,16 +862,25 @@ def follow_job(
         sleep(SILENT_POLL_S if silence.told else poll_interval_s)
 
 
-def _failed_extras(job: dict) -> list[dict]:
-    """The extras of a job that is done all the same: `{step, said, error}`."""
+def _failed_products(job: dict) -> list[dict]:
+    """The products of a job that is done all the same: `{step, said, error}`."""
     if job.get("state") != "done":
         return []
-    found = []
-    for stage in _clean_stages(job.get("stages")) or []:
-        if stage.get("state") == "failed" and (made := _EXTRA_STAGES.get(stage.get("stage"))):
-            error = _said(stage.get("error")) or "no reason given"
-            found.append({"step": made[0], "said": made[1], "error": error})
-    return found
+    stages = _clean_stages(job.get("stages")) or []
+    errors = {
+        s.get("stage"): _said(s.get("error")) or "no reason given"
+        for s in stages
+        if s.get("state") == "failed"
+    }
+    return [
+        {
+            "step": step,
+            "said": _WITHOUT[step],
+            "error": extras_mod.not_run_why(errors[stage], errors.get("sfm/colmap")),
+        }
+        for step, (_, stage, _, _) in extras_mod.PRODUCT_STEPS.items()
+        if stage in errors
+    ]
 
 
 def _said(text: object) -> str:
@@ -979,12 +1002,14 @@ def _describe(
     job_id: str | None,
     asked: dict,
     result: dict,
-    failed: list[dict],
-) -> bool:
+    job: dict,
+    previous_pass: tuple[str, dict] | None,
+) -> None:
     """The point cloud, what the last pass already had, the dense mesh's viewing copy and what
-    this one went without, into the pass and its datasheet; True when the datasheet changed."""
+    became of each product, into the pass and its datasheet."""
     base = Path("recce") / "reconstructions" / folder.name / "products"
-    changed = False
+    failed = _failed_products(job)
+    carried: dict[str, str] = {}
     if sha := outputs.get("points_ply"):
         path = folder / "products" / "points.ply"
         fetch_blob(client, sha, path)
@@ -997,36 +1022,112 @@ def _describe(
             row = inventory.row("points_ply", "product", "verified", sha, bytes=path.stat().st_size)
             _record_job(project, job_id, [row])
             result["points"] = (base / "points.ply").as_posix()
-            changed = True
     if previous := asked.get("previous"):
-        was = project.layout.where(f"recce/reconstructions/{previous}")
-        if extras_mod.moved(was, folder) and extras_mod.held_steps(
-            extras_mod.document(was / "datasheet.json")
-        ):
-            said = (
-                "Products of the last pass that were not made again are not kept: the cameras"
-                " were solved again and differ"
-            )
-            datasheet["limits"] = [*(datasheet.get("limits") or []), f"{said}."]
-            project.log(f"full pass {job_id}: {said}")
-            changed = True
-        for kind, name in extras_mod.carry_over(was, folder, datasheet).items():
-            result[kind] = (base / name).as_posix()
-            changed = True
+        carried = _carry_previous(project, previous, folder, datasheet, job_id, result)
     # After the carry-over: a mesh carried from a pass that had no copy gets one here.
-    changed |= extras_mod.add_mesh_view(folder, datasheet)
+    extras_mod.add_mesh_view(folder, datasheet)
     if failed:
         datasheet["failed"] = [{"step": f["step"], "error": f["error"]} for f in failed]
         said = [f"{f['said']}: it failed: {f['error'].rstrip('.')}." for f in failed]
         datasheet["limits"] = [*(datasheet.get("limits") or []), *said]
-        changed = True
-    changed |= _say_strays(project, job_id, datasheet)
-    if skipped := asked.get("skipped"):
+    skipped = asked.get("skipped") or []
+    _say_products(datasheet, job, outputs, carried, failed, skipped, previous_pass)
+    if failed and not any(k in result for k in _SHOWN):
+        said = "No surface was made: none of the products this pass was asked for came of it."
+        datasheet["limits"] = [*(datasheet.get("limits") or []), said]
+    _say_strays(project, job_id, datasheet)
+    if skipped:
         datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
-        changed = True
-    if _place_on_map(datasheet, asked.get("gps") or {}):
-        changed = True
-    return changed
+    _place_on_map(datasheet, asked.get("gps") or {})
+
+
+def _carry_previous(
+    project: Project,
+    previous: str,
+    folder: Path,
+    datasheet: dict,
+    job_id: str | None,
+    result: dict,
+) -> dict[str, str]:
+    """What the pass added to already had, linked beside what this job made of it."""
+    base = Path("recce") / "reconstructions" / folder.name / "products"
+    was = project.layout.where(f"recce/reconstructions/{previous}")
+    if extras_mod.moved(was, folder) and extras_mod.held_steps(
+        extras_mod.document(was / "datasheet.json")
+    ):
+        why = "solved again and differ" if (folder / "cameras.json").is_file() else "not solved"
+        said = (
+            "Products of the last pass that were not made again are not kept: the cameras"
+            f" were {why}"
+        )
+        datasheet["limits"] = [*(datasheet.get("limits") or []), f"{said}."]
+        project.log(f"full pass {job_id}: {said}")
+    carried = extras_mod.carry_over(was, folder, datasheet)
+    for kind, name in carried.items():
+        result[kind] = (base / name).as_posix()
+    _carry_stand_in(was, folder, carried, result)
+    return carried
+
+
+def _say_products(
+    datasheet: dict,
+    job: dict,
+    outputs: dict,
+    carried: dict,
+    failed: list[dict],
+    skipped: list[str],
+    previous_pass: tuple[str, dict] | None,
+) -> None:
+    """What became of each product, into the datasheet; nothing for a job that names no stages."""
+    if not (stages := _clean_stages(job.get("stages"))):
+        return
+    found = extras_mod.states(
+        stages,
+        outputs,
+        carried,
+        failed,
+        extras_mod.skipped_steps(skipped),
+        datasheet,
+        previous_pass,
+    )
+    datasheet["product_states"] = found
+    for entry in found:
+        name = extras_mod.PRODUCT_STEPS[entry["step"]][0]
+        if entry["state"] == "carried" and "error" in entry:
+            said = f"The {name} shown is an earlier pass's: this pass did not make it."
+        elif "previous" in entry:
+            said = f"The previous pass has a {name}."
+        else:
+            continue
+        datasheet["limits"] = [*(datasheet.get("limits") or []), said]
+
+
+def _carry_stand_in(was: Path, folder: Path, carried: dict, result: dict) -> None:
+    """A pass without depth keeps its dense mesh as its mesh too: so does one that carries it."""
+    old, dense = was / "products" / "mesh.glb", was / "products" / "mesh_dense.glb"
+    if "mesh" in result or "mesh_dense" not in carried or not old.is_file():
+        return
+    if filecmp.cmp(old, dense, shallow=False):
+        extras_mod.link_or_copy(old, folder / "products" / "mesh.glb")
+        result["mesh"] = result["mesh_dense"].replace("mesh_dense.glb", "mesh.glb")
+
+
+def _not_added(asked: dict, job: dict) -> str | None:
+    """Why the job that was to add to a pass made nothing of what was added; None otherwise."""
+    add = asked.get("add") or []
+    errors = {f["step"]: f["error"] for f in _failed_products(job)}
+    skipped = extras_mod.skipped_steps(asked.get("skipped") or [])
+    said = []
+    for step in add:
+        steps = ("fused", "textured") if step == "fused" else (step,)
+        why = next((errors[s] for s in steps if s in errors), None)
+        if why is None and step not in skipped:
+            return None
+        name = extras_mod.PRODUCT_STEPS[step][0]
+        said.append(
+            f"The {name} was not made: {(why or 'no render node can make it').rstrip('.')}."
+        )
+    return f"{' '.join(said)} The pass is as it was." if said else None
 
 
 def _place_on_map(datasheet: dict, said: dict) -> bool:
@@ -1064,14 +1165,32 @@ def _keep(path: Path, data: bytes, mesh: bytes | None, result: dict) -> None:
         path.write_bytes(data)
 
 
+def _shown_pass(project: Project) -> tuple[str, dict] | None:
+    """The pass the project shows until another is stored: its name and datasheet."""
+    folder, sheet = extras_mod.latest_sheet(project)
+    return None if folder is None else (folder.name, sheet)
+
+
+def _asked_of(project: Project, job_id: str | None, job: dict) -> dict:
+    """What the job was started with; ServerError when it was to add to a pass and added
+    nothing, so that the pass stays as it is."""
+    asked = extras_mod.recall(project, job_id)
+    if why := _not_added(asked, job):
+        raise ServerError(why[:1000])
+    return asked
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
     outputs = job.get("outputs") or {}
+    asked = _asked_of(project, job_id, job)
     # Without depth there is no fused mesh: the dense one is the project's mesh.
     mesh_name = "mesh" if outputs.get("mesh") else "mesh_dense_glb"
-    # A pass asked for a splat alone has no mesh of either kind.
-    if not (outputs.get(mesh_name) or outputs.get("splat_ply")) or "datasheet" not in outputs:
+    # A pass asked for a splat alone has no mesh of either kind, and one whose products all failed
+    # has its cameras and its datasheet alone.
+    made = outputs.get(mesh_name) or outputs.get("splat_ply")
+    if "datasheet" not in outputs or not (made or _failed_products(job)):
         raise ServerError("the job finished without a model and a datasheet")
     datasheet_bytes = get_blob(client, outputs["datasheet"])
     try:
@@ -1086,7 +1205,7 @@ def _store_outputs(
     }
     mesh = got.get(mesh_name)
     cameras = _cameras(project, client, outputs, datasheet, job_id)
-    asked = extras_mod.recall(project, job_id)
+    previous_pass = _shown_pass(project)
     extras_mod.record_job(project, job_id, asked)
     rec_id, folder = project.new_reconstruction("full", RECIPE)
     products = folder / "products"
@@ -1109,20 +1228,12 @@ def _store_outputs(
         if outputs.get(key):
             _keep(products / name, got[key], mesh, result)
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
-    described = _describe(
-        project,
-        client,
-        outputs,
-        folder,
-        datasheet,
-        job_id,
-        asked,
-        result,
-        _failed_extras(job),
+    _describe(
+        project, client, outputs, folder, datasheet, job_id, asked, result, job, previous_pass
     )
-    (folder / "datasheet.json").write_bytes(
-        _json_bytes(datasheet) if described else datasheet_bytes
-    )
+    # As it came, where the Studio had nothing to add.
+    same = datasheet == json.loads(datasheet_bytes)
+    (folder / "datasheet.json").write_bytes(datasheet_bytes if same else _json_bytes(datasheet))
     project.set_reconstruction_status(rec_id, "done")
     phone_copies.after_pass(project, folder, datasheet)
     if job_id is not None:

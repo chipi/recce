@@ -1,5 +1,6 @@
 <script lang="ts">
   // Starting the full pass on the Recce server, and following it until its mesh shows.
+  import { failedMark, productsLine } from '../placement.ts';
   import { api, type NodesView } from '../api.ts';
   import { chosenServer } from '../servers.ts';
   import type { ProjectStore } from '../project.svelte.ts';
@@ -102,6 +103,8 @@
     <p class="note"><a href={`/projects/${store.id}/jobs`}>All jobs of this project</a></p>
   {:else if store.fullMeshPath}
     <p class="note">The scene shows the full pass mesh.</p>
+  {:else if failedMark(store.datasheet?.product_states)}
+    <p class="note">{productsLine(store.datasheet?.product_states)}</p>
   {:else if !open}
     <p class="note first">The full pass rebuilds the model from every photograph on the Recce server and returns a mesh and a datasheet.</p>
   {/if}

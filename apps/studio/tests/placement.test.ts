@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { outcomeBadge, placementLine, unsaid, type Outcome } from '../src/lib/placement.ts';
+import { outcomeBadge, placementLine, unsaid, type Outcome, earlierLines, failedMark, productsLine, readyLine, type ProductState } from '../src/lib/placement.ts';
 import { NO_FILTER, filtered, selectOf } from '../src/lib/library.ts';
 
 test('a pass that placed everything, or says no share, says nothing', () => {
@@ -37,4 +37,35 @@ test('the Library narrows to the photographs the pass did not place', () => {
   const only = { ...NO_FILTER, unplaced: true };
   assert.deepEqual(selectOf(only), { status: 'unplaced' });
   assert.equal(filtered(only), true);
+});
+
+test('a failed product is its own mark beside the cameras, and the pass in words', () => {
+  const states: ProductState[] = [
+    { step: 'fused', state: 'not asked' },
+    { step: 'textured', state: 'not asked' },
+    { step: 'dense', state: 'failed', error: 'out of memory in TextureMesh.', previous: 'rec-1' },
+    { step: 'splat', state: 'made' }
+  ];
+  assert.equal(failedMark(states), '1 product failed');
+  assert.equal(readyLine(states), 'Splat is ready.');
+  assert.equal(
+    productsLine(states, { photos: 228, registered: 226 }),
+    'Cameras solved, 226 of 228. Dense mesh failed: out of memory in TextureMesh. Splat is ready.'
+  );
+  assert.deepEqual(earlierLines(states), ['The previous pass has a dense mesh.']);
+  assert.equal(readyLine([states[2], { step: 'splat', state: 'failed', error: 'x' }]), 'No surface was made.');
+  assert.equal(readyLine([{ step: 'dense', state: 'made' }, states[2]]), 'Dense mesh and point cloud are ready.');
+});
+
+test('nothing is said of products that all came, or were skipped', () => {
+  const states: ProductState[] = [{ step: 'dense', state: 'made' }, { step: 'splat', state: 'skipped' }];
+  assert.equal(failedMark(states), null);
+  assert.equal(productsLine(states), null);
+  assert.equal(failedMark(undefined), null);
+});
+
+test('a carried product that failed in this pass is said to be the earlier one', () => {
+  const states: ProductState[] = [{ step: 'splat', state: 'carried', error: 'broke' }];
+  assert.equal(failedMark(states), '1 product failed');
+  assert.deepEqual(earlierLines(states), ["The splat shown is an earlier pass's: this pass did not make it."]);
 });

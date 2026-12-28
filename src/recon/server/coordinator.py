@@ -2219,7 +2219,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 " WHERE job_id=? AND state='cancelled'",
                 (job_id,),
             )
-        else:  # an extra the job went on without: it is waited for again
+        else:  # a product the job went on without: it is waited for again
             said = [
                 w
                 for w in json.loads(job["warnings"] or "[]")
@@ -2606,8 +2606,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             "UPDATE tasks SET state='failed', error=?, lease_expires=NULL WHERE task_id=?",
             (error, row["task_id"]),
         )
-        if row["extra"]:
-            self._go_on_without(row["job_id"], row["stage"], error)
+        if self._can_go_without(row["job_id"], row["stage"]):
+            self._go_on_without(row["task_id"], error)
             return
         job = self._db.execute(
             "SELECT outputs FROM jobs WHERE job_id=?", (row["job_id"],)
@@ -2629,42 +2629,76 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             (row["job_id"],),
         )
 
-    def _go_on_without(self, job_id: str, stage: str, why: str) -> None:
-        """An extra did not come: the job says so and goes on to its datasheet."""
+    def _can_go_without(self, job_id: str, stage: str) -> bool:
+        """Whether the job can still deliver something should this stage fail. It cannot without
+        the datasheet, nor without what the job starts from when nothing else gives cameras or a
+        product: the camera model of photographs alone, the fusion of a depth job that asks for
+        nothing from the photographs."""
+        stages = recipe_stages(self._spec(job_id))
+        if stage == "datasheet/full" or stage not in stages:
+            return False
+        if stage != stages[0]:
+            return True
+        return stage == "mesh/tsdf" and "sfm/colmap" in stages
+
+    def _go_on_without(self, task_id: str, why: str) -> None:
+        """A product did not come: the job says so and goes on to what does not need it, and to
+        its datasheet."""
+        row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        job_id, stage = row["job_id"], row["stage"]
         job = self._db.execute(
-            "SELECT spec, warnings FROM jobs WHERE job_id=?", (job_id,)
+            "SELECT spec, outputs, warnings FROM jobs WHERE job_id=?", (job_id,)
         ).fetchone()
         said = json.loads(job["warnings"] or "[]")
         said.append(f"{stage} did not run, and the job goes on without it: {why}")
         self._db.execute("UPDATE jobs SET warnings=? WHERE job_id=?", (json.dumps(said), job_id))
-        stages = recipe_stages(json.loads(job["spec"]))
+        spec = json.loads(job["spec"])
+        stages = recipe_stages(spec)
+        if stage in ("mesh/tsdf", "mesh/textured"):
+            if stage == "mesh/tsdf" and "mesh/textured" in stages:
+                self._not_run(job_id, stages, "mesh/textured", "there is no fused mesh")
+            self._after_failed_surface(row, spec, json.loads(job["outputs"]))
+            return
         if stage == "sfm/colmap":
             for dense in (s for s in stages if s in DENSE_PRODUCTS.values()):
-                self._add_task(job_id, stages.index(dense), dense, {}, {})
-                self._db.execute(
-                    "UPDATE tasks SET state='failed', outputs=NULL, cache_key=NULL, error=?"
-                    " WHERE job_id=? AND stage=?",
-                    ("not run: there is no camera model", job_id, dense),
-                )
+                self._not_run(job_id, stages, dense, "there is no camera model")
         self._settle_dense(job_id)
 
+    def _not_run(self, job_id: str, stages: tuple[str, ...], stage: str, why: str) -> None:
+        """A stage that lacks what it works from, recorded as failed."""
+        self._add_task(job_id, stages.index(stage), stage, {}, {})
+        self._db.execute(
+            "UPDATE tasks SET state='failed', outputs=NULL, cache_key=NULL, error=?"
+            " WHERE job_id=? AND stage=?",
+            (f"not run: {why}", job_id, stage),
+        )
+
+    def _after_failed_surface(self, row: sqlite3.Row, spec: dict, merged: dict) -> None:
+        """On from a fusion or a texture that failed, as from one that was made, without what it
+        would have made."""
+        task_inputs, task_params = json.loads(row["inputs"]), json.loads(row["params"])
+        poses = task_params.get("poses", FUSION_POSES_DEFAULT)
+        sheet_inputs = {"preview": task_inputs["preview"]} if task_inputs.get("preview") else {}
+        fusion = None
+        if "mesh" in merged:  # the texture failed: the fused mesh is there
+            sheet_inputs |= {"mesh_ply": merged["mesh_ply"], "mesh_glb": merged["mesh"]}
+            fusion = {
+                "poses": poses,
+                "min_confidence": task_params.get("min_confidence", FUSION_MIN_CONFIDENCE_DEFAULT),
+            }
+        sheet_params = {"job_id": row["job_id"], "counts": spec.get("counts", {}), "fusion": fusion}
+        self._after_surface(row["job_id"], spec, merged, sheet_inputs, sheet_params,
+                            task_inputs, poses)  # fmt: skip
+
     def _settle_dense(self, job_id: str) -> None:
-        """The datasheet, once every dense product is made or given up as an extra."""
+        """The datasheet, once every dense product is made or has failed."""
         stages = recipe_stages(self._spec(job_id))
         found = {
-            r["stage"]: r
-            for r in self._db.execute(
-                "SELECT stage, state, extra FROM tasks WHERE job_id=?", (job_id,)
-            )
+            r["stage"]: r["state"]
+            for r in self._db.execute("SELECT stage, state FROM tasks WHERE job_id=?", (job_id,))
         }
         wanted = [s for s in stages if s in DENSE_PRODUCTS.values()]
-        over = all(
-            s in found
-            and (
-                found[s]["state"] == "done" or (found[s]["state"] == "failed" and found[s]["extra"])
-            )
-            for s in wanted
-        )
+        over = all(found.get(s) in ("done", "failed") for s in wanted)
         if over and "datasheet/full" not in found:
             self._add_datasheet(job_id)
 

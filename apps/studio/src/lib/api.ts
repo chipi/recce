@@ -2,7 +2,7 @@
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
 import type { Holds, NodeCommand } from './care.ts';
-import type { Outcome } from './placement.ts';
+import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
@@ -521,6 +521,8 @@ export interface Job {
   job_id?: string;
   /** Of a finished full pass, in the list. */
   outcome?: Outcome | null;
+  product_states?: ProductState[];
+  registration?: { photos?: number; registered?: number };
   kind?: string;
   state: JobState;
   progress: number;
@@ -734,6 +736,7 @@ export interface Datasheet {
   mesh?: { poses?: string | null };
   /** The extras the pass tried to make and lost. */
   failed?: { step: string; error: string }[];
+  product_states?: ProductState[];
   [key: string]: unknown;
 }
 

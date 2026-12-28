@@ -34,9 +34,19 @@ test('a pass without solved cameras says they are solved first; points need the 
 test('a product that failed in the last pass is offered again with its error', () => {
   const [a] = additions(['mesh_textured', 'points'], [x3, mbp], {}, true, [{ step: 'splat', error: 'Brush failed (1)' }]);
   assert.equal(a.step, 'splat');
-  assert.equal(a.label, 'Try again: splat');
+  assert.equal(a.label, 'Make the splat again');
   assert.equal(a.failed, 'Splat failed: Brush failed (1)');
   const [dense] = additions(['mesh_textured', 'splat'], [x3], {}, true, [{ step: 'dense', error: 'no memory' }]);
-  assert.equal(dense.failed, 'Points failed: no memory');
+  assert.equal(dense.failed, 'Dense mesh failed: no memory');
   assert.equal(additions(['points'], [mbp], {}, true)[0].failed, undefined);
+});
+
+test('a failed mesh or texture is made again by one addition; an earlier one shown is offered too', () => {
+  const x = node('x', ['mesh/tsdf']);
+  const [m] = additions(['points', 'splat'], [x], {}, true, [{ step: 'fused', error: 'no memory' }, { step: 'textured', error: 'there is no fused mesh' }]);
+  assert.deepEqual([m.step, m.label, m.failed, m.reason], ['fused', 'Make the mesh again', 'Mesh failed: no memory', null]);
+  const [t] = additions(['mesh', 'points', 'splat'], [x], {}, true, [{ step: 'textured', error: 'broke' }]);
+  assert.deepEqual([t.step, t.label], ['fused', 'Make the textured mesh again']);
+  const [d] = additions(['points', 'mesh_dense', 'splat'], [x3], {}, true, [{ step: 'dense', error: 'no memory' }]);
+  assert.equal(d.label, 'Make the dense mesh again');
 });

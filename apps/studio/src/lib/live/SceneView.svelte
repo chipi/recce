@@ -10,6 +10,7 @@
   import { fitPhoto, splatStands, standCamera } from '../pass.ts';
   import { distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
+  import { earlierLines, failedMark } from '../placement.ts';
   import type { NodesView } from '../api.ts';
   import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
@@ -283,7 +284,7 @@
       void api
         .project(store.id)
         .then((p) => (p.workflow ? api.workflow(p.workflow.id, p.workflow.version) : null))
-        .then((w) => ((runsOn = w?.server ?? null), (named = { dense: w?.steps.dense?.nodes ?? null, splat: w?.steps.splat?.nodes ?? null })))
+        .then((w) => ((runsOn = w?.server ?? null), (named = { fused: w?.steps.fused?.nodes ?? null, dense: w?.steps.dense?.nodes ?? null, splat: w?.steps.splat?.nodes ?? null })))
         .catch(() => (named = {}));
     });
   });
@@ -453,6 +454,12 @@
         </div>
       </div>
     {/if}
+    {#if hasPass && !products.length && failedMark(store.datasheet?.product_states)}
+      <p class="why">No surface was made. The cameras and their points are what this pass has.</p>
+    {/if}
+    {#each hasPass ? earlierLines(store.datasheet?.product_states) : [] as line (line)}
+      <p class="why">{line}</p>
+    {/each}
     {#each offered.filter((a) => a.failed) as a (a.step)}
       <p class="why">{a.failed}</p>
     {/each}

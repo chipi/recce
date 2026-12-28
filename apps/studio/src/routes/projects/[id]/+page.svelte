@@ -1,6 +1,7 @@
 <script lang="ts">
   // The live project (RC-05 section 5): outliner, scene, inspector, timeline and status bar
   // around one ProjectStore. This page owns only the layout, the selection and the sheets.
+  import { failedMark } from '#lib/placement.ts';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, type Camera, type Gap } from '#lib/api.ts';
@@ -122,7 +123,7 @@
         tone: store.metric ? undefined : 'warn',
         title: store.scale?.statement ?? store.datasheet?.scale?.statement ?? s.scaleState
       },
-      { label: 'Showing', value: store.fullMeshPath ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
+      { label: 'Showing', value: store.fullMeshPath || failedMark(store.datasheet?.product_states) ? 'Full pass' : 'Preview', text: true, title: s.runs.length ? `Latest run ${s.runs[s.runs.length - 1]}` : undefined },
       { label: 'Frame', value: s.frameName || 'unknown', title: 'The frame the model is in' },
       store.results.source === 'pass'
         ? { label: 'Placed', value: `${store.results.placed} / ${store.results.received}`, title: `Photographs placed, of those received. ${store.sourceLabel}` }
