@@ -147,6 +147,13 @@ export class StudioScene {
   /** Told after a frame in which the camera or the view's size differed, for what is drawn over it. */
   onFrame: (() => void) | null = null;
   private frameSig = '';
+  private pressed = new Set<number>();
+  /** The person has moved the view since it was last framed. */
+  moved = false;
+  /** A pointer is down on the view. */
+  get held() {
+    return this.pressed.size > 0;
+  }
 
   constructor(private host: HTMLElement) {
     // Transparent, so the view's own background (a token, per theme) shows behind the model.
@@ -178,7 +185,7 @@ export class StudioScene {
 
     // A click (not a drag) picks the photo marker under the pointer, or a point to measure from.
     let down: { x: number; y: number } | null = null;
-    const pressed = new Set<number>();
+    const pressed = this.pressed;
     let most = 0;
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => {
@@ -227,6 +234,7 @@ export class StudioScene {
     // Exploring a model: the wheel zooms toward what is under the pointer, not the orbit centre.
     controls.zoomToCursor = true;
     controls.addEventListener('change', () => this.onViewChange?.());
+    controls.addEventListener('start', () => (this.moved = true));
     return controls;
   }
 
@@ -773,6 +781,7 @@ export class StudioScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.fitted = true;
+    this.moved = false;
   }
 
   // Measuring
@@ -827,6 +836,7 @@ export class StudioScene {
     this.controls.target.copy(target);
     this.camera.position.copy(target).addScaledVector(away, d);
     this.controls.update();
+    this.moved = true;
   }
 
   /** Turn around the model's point under the pointer from now on. */
@@ -850,6 +860,7 @@ export class StudioScene {
     const r = this.camera.position.distanceTo(this.controls.target);
     this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
     this.controls.update();
+    this.moved = true;
   }
 
   /** Brings a point into the middle of the view from where the view already looks. */
@@ -859,6 +870,7 @@ export class StudioScene {
     this.controls.target.copy(target);
     this.camera.position.copy(target).add(dir.multiplyScalar(Math.max(1.5, radius * 6)));
     this.controls.update();
+    this.moved = true;
   }
 
   /** Metres per screen pixel at the point the view orbits, for the scale bar. */
@@ -1076,7 +1088,7 @@ export class StudioScene {
     this.setLayers(this.layers);
   }
 
-  /** The 3D view as a JPEG for the project's card: the canvas only, on the page's background. */
+  /** The 3D view as a JPEG for the project's card and its pass: the canvas only, on the page's background. */
   snapshot(width = 640): Promise<Blob | null> {
     const src = this.renderer.domElement;
     if (!src.width || !src.height) return Promise.resolve(null);

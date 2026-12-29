@@ -11,7 +11,8 @@
   import { distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
-  import { withPass } from '../passes.ts';
+  import { passOfPath, viewPicture, withPass } from '../passes.ts';
+  import { projectInfo } from '../projectContext.svelte.ts';
   import type { NodesView } from '../api.ts';
   import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
@@ -60,6 +61,7 @@
     tools?: Snippet;
   } = $props();
 
+  const info = projectInfo();
   let host: HTMLElement;
   let scene = $state<StudioScene>();
   let metresPerPx = $state(0);
@@ -127,20 +129,45 @@
   // after a full-pass model is shown, and from the live preview at most once a minute.
   let pictureTimer: ReturnType<typeof setTimeout> | undefined;
   let pictureAt = 0;
-  function takePicture(delayMs: number, force = false) {
+  function takePicture(delayMs: number) {
     // The project's picture is the newest's: an earlier pass is not what its card shows.
     if (store.named) return;
     clearTimeout(pictureTimer);
     pictureTimer = setTimeout(async () => {
-      if (!scene || (!force && Date.now() - pictureAt < 60_000)) return;
+      if (!scene || Date.now() - pictureAt < 60_000) return;
       const jpeg = await scene.snapshot();
-      if (!jpeg) return;
-      pictureAt = Date.now();
-      // A picture a person pinned answers 409: it stays.
-      await api.setThumbnail(store.id, jpeg).catch(() => undefined);
+      if (jpeg) await keepCard(jpeg);
     }, delayMs);
   }
-  onMount(() => () => clearTimeout(pictureTimer));
+  async function keepCard(jpeg: Blob) {
+    pictureAt = Date.now();
+    // A picture a person pinned answers 409: it stays.
+    await api.setThumbnail(store.id, jpeg).catch(() => undefined);
+  }
+  // A full pass's model is on screen: one capture, for the card and for the pass's row.
+  let modelTimer: ReturnType<typeof setTimeout> | undefined;
+  function pictureModel(path: string, delayMs = 2500) {
+    clearTimeout(modelTimer);
+    modelTimer = setTimeout(async () => {
+      if (!scene) return;
+      const todo = viewPicture({ rows: info.passes, pass: passOfPath(path), named: !!store.named, held: scene.held, hidden: document.hidden, moved: scene.moved });
+      if (todo === 'wait') return pictureModel(path, 1000);
+      if (!todo.card && !todo.pass) return;
+      const jpeg = await scene.snapshot();
+      if (!jpeg) return;
+      if (todo.card) {
+        clearTimeout(pictureTimer);
+        await keepCard(jpeg);
+      }
+      if (!todo.pass) return;
+      const kept = await api.setPassPicture(store.id, todo.pass, jpeg).catch(() => null);
+      if (kept?.ok) await info.reloadPasses();
+    }, delayMs);
+  }
+  onMount(() => () => {
+    clearTimeout(pictureTimer);
+    clearTimeout(modelTimer);
+  });
   $effect(() => {
     if (store.placed.length >= 2 && !meshShown) takePicture(3000);
   });
@@ -250,7 +277,7 @@
       }
       if (!overlay) meshPath = loadedMesh = product.path;
       drawnPath = product.path;
-      takePicture(2500, true);
+      pictureModel(product.path);
     } catch (err) {
       if (abort.signal.aborted) return;
       failedPath = product.path;

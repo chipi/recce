@@ -1,7 +1,8 @@
 <script lang="ts">
   // The project's passes as a timeline, newest first: each opens read-only, each says what it
   // changed against the one before it, and two can be compared by their figures.
-  import { changedSince, differences, outcomeWords, passDate, passWhen, productChips, tick, withPass, workflowWords, type Difference, type PassRow } from '../passes.ts';
+  import { changedSince, differences, outcomeWords, passDate, passWhen, pictureCache, productChips, tick, withPass, workflowWords, type Difference, type PassRow } from '../passes.ts';
+  import { api } from '../api.ts';
   import { formatBytes } from '../library.ts';
   import type { ProjectInfo } from '../projectContext.svelte.ts';
   import type { ProjectStore } from '../project.svelte.ts';
@@ -23,6 +24,24 @@
   const oneWorkflow = $derived(new Set(rows.map((r) => workflowWords(r.workflow))).size === 1);
   const stop = () => { picking = false; ticked = []; };
 
+  const pictures = pictureCache((pass) => api.passPictureUrl(info.id, pass));
+  $effect(() => () => pictures.dispose());
+  // Fetched when its row comes into view; the bearer header rules out a plain src.
+  const shot = (id: string, taken: string) => (node: HTMLImageElement) => {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        void pictures.get(id, taken).then((url) => {
+          if (url) node.src = url;
+        });
+      },
+      { rootMargin: '200px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  };
+
   // Again when a pass is stored: the datasheet changes, or a job ends.
   const done = $derived(store.s.job?.state === 'done');
   $effect(() => {
@@ -40,7 +59,8 @@
 
 {#snippet inner(r: PassRow, when: { day: string; time: string }, changed: Difference[])}
   <span class="rail" aria-hidden="true"><span class={['mark', r.shown && 'newest', picking && ticked.includes(r.id) && 'ticked']}></span></span>
-  <span class="what">
+  <span class={['what', r.picture && 'pictured']}>
+    {#if r.picture}<img class="shot" alt="The model of the pass of {passDate(r.made_at)}" width="72" height="54" {@attach shot(r.id, r.picture)} />{/if}
     <span class="top">
       <span class="when">{when.day}<span class="time">{when.time}</span></span>
       {#if r.placed !== null && r.total !== null}<span class="num placed" title="Photographs placed">{r.placed} / {r.total}</span>{/if}
@@ -95,6 +115,12 @@
 
 {#if comparing && pair.length === 2}
   <Dialog title="What differs" onclose={() => (comparing = false)}>
+    {#if pair.every((r) => r.picture)}
+      <div class="shots">
+        <span></span>
+        {#each pair as r (r.id)}<img class="shot" alt="The model of the pass of {passDate(r.made_at)}" {@attach shot(r.id, r.picture!)} />{/each}
+      </div>
+    {/if}
     {#if differs.length}
       <table>
         <thead><tr><td></td>{#each pair as r (r.id)}<th scope="col">{passDate(r.made_at)}</th>{/each}</tr></thead>
@@ -137,6 +163,18 @@
   .picking .mark:not(.ticked) { border-radius: var(--r-1); background: var(--bg-field); border-color: var(--border-strong); }
 
   .what { display: grid; gap: var(--sp-1); min-width: 0; flex: 1; }
+  /* The picture floats at the right: the text keeps its left edge, and what has no room beside
+     the picture takes the whole width under it. */
+  .what.pictured { display: flow-root; }
+  .shot { display: block; object-fit: cover; border-radius: var(--r-2); background: var(--bg-field); color: transparent; overflow: hidden; }
+  .pictured > .shot { float: right; margin: 0 0 var(--sp-1) var(--sp-2); }
+  .pictured > span { margin-bottom: var(--sp-1); }
+  .pictured > .top { flex-wrap: wrap; }
+  .pictured > .changed, .pictured > .foot { display: block; }
+  .pictured > .products { display: block; margin-bottom: 0; }
+  .pictured .product { margin: 0 var(--sp-1) var(--sp-1) 0; vertical-align: top; }
+  .shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-2); }
+  .shots img { width: 100%; height: auto; aspect-ratio: 4 / 3; }
   .top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
   .when { font-size: var(--fs-md); color: var(--text); white-space: nowrap; }
   .time { margin-left: var(--sp-2); font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-dim); }

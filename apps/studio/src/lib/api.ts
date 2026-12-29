@@ -901,6 +901,12 @@ export const api = {
   datasheet: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Datasheet>(`/projects/${id}/datasheet${ofPass(pass)}`, { signal }),
   scale: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Scale>(`/projects/${id}/scale${ofPass(pass)}`, { signal }),
   passes: (id: string, signal?: AbortSignal) => request<PassRow[]>(`/projects/${id}/passes`, { signal }),
+  setPassPicture: (id: string, pass: string, jpeg: Blob) =>
+    fetch(`${API_BASE}/projects/${id}/passes/${enc(pass)}/picture`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  async passPictureUrl(id: string, pass: string): Promise<string | null> {
+    const res = await fetch(`${API_BASE}/projects/${id}/passes/${enc(pass)}/picture`, { headers: authHeaders() });
+    return res.ok ? URL.createObjectURL(await res.blob()) : null;
+  },
   setScaleTrust: (id: string, reconstruction: string, trust: 'model' | 'reference') =>
     request<Scale>(`/projects/${id}/scale`, { method: 'PUT', body: JSON.stringify({ reconstruction, trust }) }),
   measurements: (id: string, signal?: AbortSignal) => request<{ measurements: Measurement[] }>(`/projects/${id}/measurements`, { signal }),

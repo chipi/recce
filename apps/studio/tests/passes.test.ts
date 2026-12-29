@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedSince, differences, namedPass, passDate, passWhen, placedWords, productChips, productsWords, sizeWords, stripText, tick, withPass, type PassRow } from '../src/lib/passes.ts';
+import { changedSince, differences, namedPass, passDate, passOfPath, pictureCache, viewPicture, wantsPicture, passWhen, placedWords, productChips, productsWords, sizeWords, stripText, tick, withPass, type PassRow } from '../src/lib/passes.ts';
 import { earlierNotes, earlierLines, type ProductState } from '../src/lib/placement.ts';
 import { results, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
 
@@ -18,6 +18,8 @@ const row = (over: Partial<PassRow> = {}): PassRow => ({
   scale: 'arbitrary',
   focal: 'determined',
   points: 50,
+  picture: null,
+  picture_stale: false,
   ...over
 });
 
@@ -137,4 +139,56 @@ test('a pass\'s day and time are told apart', () => {
   const when = passWhen('2026-12-28T14:30:00+00:00');
   assert.equal(`${when.day}, ${when.time}`, passDate('2026-12-28T14:30:00+00:00'));
   assert.deepEqual(passWhen('nonsense'), { day: 'an unknown date', time: '' });
+});
+
+test('a pass wants a picture when it has none, or one older than its newest product', () => {
+  const at = '2026-12-29T08:00:00Z';
+  assert.equal(wantsPicture([row()], 'rec-a'), true);
+  assert.equal(wantsPicture([row({ picture: at })], 'rec-a'), false);
+  assert.equal(wantsPicture([row({ picture: at, picture_stale: true })], 'rec-a'), true);
+  // Not read yet, or stored a moment ago: the Studio's service keeps what it has.
+  assert.equal(wantsPicture(null, 'rec-a'), true);
+  assert.equal(wantsPicture([row({ picture: at })], 'rec-new'), true);
+});
+
+test('the view is captured once it is free, for the card and for the pass it shows', () => {
+  const view = { rows: [row()], pass: 'rec-a', named: false, held: false, hidden: false, moved: false };
+  assert.deepEqual(viewPicture(view), { card: true, pass: 'rec-a' });
+  assert.equal(viewPicture({ ...view, held: true }), 'wait');
+  assert.equal(viewPicture({ ...view, hidden: true }), 'wait');
+  // An earlier pass is not what the project's card shows.
+  assert.deepEqual(viewPicture({ ...view, named: true }), { card: false, pass: 'rec-a' });
+  // A view the person has moved is not the framed one: the pass waits for the next opening.
+  assert.deepEqual(viewPicture({ ...view, moved: true }), { card: true, pass: null });
+  assert.deepEqual(viewPicture({ ...view, rows: [row({ picture: '2026-12-29T08:00:00Z' })] }), { card: true, pass: null });
+  assert.deepEqual(viewPicture({ ...view, pass: null }), { card: true, pass: null });
+});
+
+test('a products file says which pass it is of', () => {
+  assert.equal(passOfPath('recce/reconstructions/rec-a/products/mesh.glb'), 'rec-a');
+  assert.equal(passOfPath('products/mesh.glb'), null);
+});
+
+test('each picture is fetched once for each time it was taken', async () => {
+  const asked: string[] = [];
+  const freed: string[] = [];
+  const cache = pictureCache(
+    async (id) => (asked.push(id), `blob:${asked.length}`),
+    (url) => freed.push(url)
+  );
+  assert.equal(await cache.get('rec-a', 't1'), 'blob:1');
+  assert.equal(await cache.get('rec-a', 't1'), 'blob:1');
+  assert.equal(await cache.get('rec-a', 't2'), 'blob:2');
+  cache.dispose();
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(asked, ['rec-a', 'rec-a']);
+  assert.deepEqual(freed.sort(), ['blob:1', 'blob:2']);
+});
+
+test('a picture that did not load is asked for again', async () => {
+  let fail = true;
+  const cache = pictureCache(async () => (fail ? Promise.reject(new Error('gone')) : 'blob:x'), () => {});
+  assert.equal(await cache.get('rec-a', 't1'), null);
+  fail = false;
+  assert.equal(await cache.get('rec-a', 't1'), 'blob:x');
 });

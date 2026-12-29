@@ -21,6 +21,10 @@ export interface PassRow {
   scale: string | null;
   focal: string | null;
   points: number | null;
+  /** When the view of its model was last captured; null: never. */
+  picture: string | null;
+  /** A product was added since. */
+  picture_stale: boolean;
 }
 
 export const namedPass = (url: { searchParams: { get(name: string): string | null } }) => url.searchParams.get('pass') || null;
@@ -158,4 +162,55 @@ export function changedSince(before: PassRow, r: PassRow, most = 3): Difference[
   return differences(before, r)
     .filter((d) => d.label !== 'Dense points' && !PRODUCT_NAMES.has(d.label))
     .slice(0, most);
+}
+
+/** The pass a product's file belongs to. */
+export const passOfPath = (path: string) => /^recce\/reconstructions\/([^/]+)\//.exec(path)?.[1] ?? null;
+
+/** A pass the list does not hold may want one: the service keeps a picture that is still good. */
+export function wantsPicture(rows: PassRow[] | null, id: string) {
+  const found = rows?.find((r) => r.id === id);
+  return !found || found.picture === null || found.picture_stale;
+}
+
+export interface ViewState {
+  rows: PassRow[] | null;
+  /** The pass whose model is on screen. */
+  pass: string | null;
+  /** The page names an earlier pass. */
+  named: boolean;
+  /** A pointer is down on the view. */
+  held: boolean;
+  /** The window is not shown, so nothing has been drawn lately. */
+  hidden: boolean;
+  /** The person has moved the view since it was last framed. */
+  moved: boolean;
+}
+
+/** What to do with the view once its model has had time to settle: try later, or capture it for
+ * the project's card, for the pass, for both or for neither. */
+export function viewPicture(v: ViewState): 'wait' | { card: boolean; pass: string | null } {
+  if (v.held || v.hidden) return 'wait';
+  return { card: !v.named, pass: v.pass && !v.moved && wantsPicture(v.rows, v.pass) ? v.pass : null };
+}
+
+/** The passes' pictures as object URLs, fetched once for each time one was taken. */
+export function pictureCache(load: (id: string) => Promise<string | null>, free: (url: string) => void = (url) => URL.revokeObjectURL(url)) {
+  const held = new Map<string, Promise<string | null>>();
+  return {
+    get(id: string, taken: string) {
+      const key = `${id}@${taken}`;
+      let found = held.get(key);
+      if (!found) {
+        found = load(id).catch(() => null);
+        held.set(key, found);
+        void found.then((url) => url ?? held.delete(key));
+      }
+      return found;
+    },
+    dispose() {
+      for (const p of held.values()) void p.then((url) => url && free(url));
+      held.clear();
+    }
+  };
 }
