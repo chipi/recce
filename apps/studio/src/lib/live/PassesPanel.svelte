@@ -168,6 +168,8 @@
   .what.pictured { display: flow-root; }
   .shot { display: block; object-fit: cover; border-radius: var(--r-2); background: var(--bg-field); color: transparent; overflow: hidden; }
   .pictured > .shot { float: right; margin: 0 0 var(--sp-1) var(--sp-2); }
+  /* No broken-image mark while the picture is on its way. */
+  .shot:not([src]) { visibility: hidden; }
   .pictured > span { margin-bottom: var(--sp-1); }
   .pictured > .top { flex-wrap: wrap; }
   .pictured > .changed, .pictured > .foot { display: block; }
