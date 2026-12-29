@@ -1,7 +1,8 @@
 """A photograph that joins on few points is placed again from the points that stand without it.
 
 Its own points were triangulated with it, so they fit a wrong pose as well as a right one (ETH3D
-kicker, one photograph on 22 points, 49 degrees off).
+kicker, one photograph on 22 points, 49 degrees off). Few is under 100 points, or under a tenth of
+the median photograph's (kicker on Linux: 131 points where the median has 1,960, 23.7 degrees off).
 """
 
 import numpy as np
@@ -11,15 +12,27 @@ import pytest
 from recon import sfm
 
 WEAK = 22
+# Over 100 points, and under a tenth of the median of a scene of 2,000.
+THIN = 131
 
 
 @pytest.fixture
 def scene(tmp_path):
     """Twelve photographs, their matches in a database and the true model."""
+    return _scene(tmp_path, 400)
+
+
+@pytest.fixture
+def rich(tmp_path):
+    """The same, with photographs of 2,000 points each."""
+    return _scene(tmp_path, 2000)
+
+
+def _scene(tmp_path, points: int):
     pycolmap.set_random_seed(0)
     options = pycolmap.SyntheticDatasetOptions()
     options.num_rigs, options.num_cameras_per_rig, options.num_frames_per_rig = 1, 1, 12
-    options.num_points3D = 400
+    options.num_points3D = points
     db_path = tmp_path / "database.db"
     database = pycolmap.Database.open(db_path)
     try:
@@ -211,7 +224,7 @@ def test_a_judged_first_round_is_said_with_what_it_refused(scene, tmp_path, monk
     weak = _first_round(monkeypatch, rec, db_path, tmp_path).weak
 
     assert weak["under_points"] == 100 and weak["photographs"] == 0
-    assert weak["first_round"] == {"judged": True}
+    assert weak["first_round"] == {"judged": True, "under_points": 100}
     first = {"judged": False, "why": "every photograph was in the first model"}
     assert weak["second_round"] == first
     (refused,) = weak["refused"]
@@ -243,7 +256,7 @@ def test_the_second_round_is_said_with_what_it_refused(scene, tmp_path, monkeypa
 
     sfm._extend(before, db_path, tmp_path / "images", tmp_path, 1, said=said)
 
-    assert said["second_round"] == {"judged": True}
+    assert said["second_round"] == {"judged": True, "under_points": 100}
     assert list(said["refused"]) == [rec.image(image_id).name]
 
 
@@ -255,3 +268,48 @@ def test_a_second_round_that_nothing_joins_is_said(scene, tmp_path, monkeypatch)
     sfm._extend(rec, db_path, tmp_path / "images", tmp_path, 1, said=said)
 
     assert said["second_round"] == {"judged": False, "why": "no photograph joined"}
+
+
+def test_a_photograph_far_under_the_median_is_judged_though_over_100_points(
+    rich, tmp_path, monkeypatch
+):
+    rec, db_path = rich
+    before, image_id = _split(rec)
+    _misplace(rec, image_id, THIN)
+    name = rec.image(image_id).name
+    points, error = sfm.own_fit(rec, image_id)
+    assert points == THIN and error < 0.01
+    said = {"refused": {}}
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {0: rec})
+
+    got, joined, refused = sfm._extend(before, db_path, tmp_path / "images", tmp_path, 1, said=said)
+
+    assert got is before and not joined
+    assert list(refused) == [name] and list(said["refused"]) == [name]
+
+
+def test_the_first_round_judges_by_the_median_too_and_says_the_limit(rich, tmp_path, monkeypatch):
+    rec, db_path = rich
+    _, image_id = _split(rec)
+    _misplace(rec, image_id, THIN)
+    name = rec.image(image_id).name
+    median = np.median([sfm.own_fit(rec, i)[0] for i in rec.reg_image_ids()])
+
+    placed = _first_round(monkeypatch, rec, db_path, tmp_path)
+
+    assert list(placed.refused) == [name]
+    assert placed.weak["under_points"] == int(np.ceil(median / 10)) > THIN
+
+
+@pytest.mark.parametrize(
+    ("points", "limit"),
+    [
+        ([], 100),
+        ([22, 22, 22], 100),  # evenly weak
+        ([300, 900, 900], 100),
+        ([131, 1960, 2000], 196),
+        ([131, 3000], 157),  # two photographs: the median is between them
+    ],
+)
+def test_the_limit_is_100_or_a_tenth_of_the_median(points, limit):
+    assert sfm._weak_limit(points) == limit

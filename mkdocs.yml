@@ -118,6 +118,7 @@ nav:
       - ADR-0027 The dense mesh holds what the cameras saw: adr/ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md
       - ADR-0028 The dense mesh is cut only to the subject: adr/ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md
       - ADR-0029 A late heartbeat does not cost a node its task: adr/ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md
+      - ADR-0030 Few points is also few beside the other photographs: adr/ADR-0030-few-points-is-also-few-beside-the-other-photographs.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

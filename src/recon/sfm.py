@@ -742,10 +742,14 @@ RELAXED_WORSE_PX = 0.15
 # this far over the first model's at most (the worst of its first round sits 0.7 px over).
 RELAXED_OWN_WORSE_PX = 1.0
 # A photograph that joins so on few points can hold up on them and be wrong: they are triangulated
-# with it, and agree with its pose by construction. One under RELAXED_WEAK_POINTS is placed again
-# from the points that stand without it, in whichever round it joined. ETH3D kicker, 2026-12-28:
+# with it, and agree with its pose by construction. One under `_weak_limit` is placed again from
+# the points that stand without it, in whichever round it joined. ETH3D kicker, 2026-12-28:
 # 22 points and 49 degrees off in 16 of 40 extensions, the next weakest photograph 180 points.
 RELAXED_WEAK_POINTS = 100
+# The count of points grows with the features and the working size, so few is also few beside the
+# model's other photographs: on Linux kicker's was 131 points and 23.7 degrees off where the median
+# had 1,960 and the next weakest, placed right, 215.
+RELAXED_WEAK_SHARE = 0.1
 # Placements tried, each from this share of those points, so that no single one decides.
 RELAXED_TRIALS = 20
 RELAXED_TRIAL_SHARE = 0.75
@@ -1116,12 +1120,23 @@ def _onto(rec: pycolmap.Reconstruction, other: pycolmap.Reconstruction) -> pycol
     return pycolmap.estimate_sim3d(*ends)
 
 
+def _weak_limit(points: list[int]) -> int:
+    """Under how many triangulated points a photograph is weak, in a model whose photographs have
+    these."""
+    median = float(np.median(points)) if points else 0.0
+    return max(RELAXED_WEAK_POINTS, int(np.ceil(RELAXED_WEAK_SHARE * median)))
+
+
+def _points(rec: pycolmap.Reconstruction) -> dict[int, int]:
+    return {i: own_fit(rec, i)[0] for i in rec.reg_image_ids()}
+
+
 def _weak(rec: pycolmap.Reconstruction, names: set[str]) -> dict[int, str]:
-    """Those of `names` in `rec` on under RELAXED_WEAK_POINTS triangulated points, by image id."""
+    """Those of `names` in `rec` on under `_weak_limit` triangulated points, by image id."""
+    points = _points(rec)
+    limit = _weak_limit(list(points.values()))
     return {
-        i: rec.image(i).name
-        for i in rec.reg_image_ids()
-        if rec.image(i).name in names and own_fit(rec, i)[0] < RELAXED_WEAK_POINTS
+        i: rec.image(i).name for i, n in points.items() if rec.image(i).name in names and n < limit
     }
 
 
@@ -1259,7 +1274,8 @@ def _extend(
     if better.compute_mean_reprojection_error() > mean + RELAXED_WORSE_PX:
         said["second_round"]["why"] = "the whole fit got worse"
         return rec, set(), {}
-    said["second_round"] = {"judged": True}
+    limit = _weak_limit(list(_points(better).values()))
+    said["second_round"] = {"judged": True, "under_points": limit}
     added = _registered(better) - _registered(rec)
     refused = _take_out(better, added, RELAXED_MIN_INLIERS, mean + RELAXED_OWN_WORSE_PX)
     # All are judged before any leaves: one that goes takes points with it.
@@ -1635,7 +1651,6 @@ def _map(
     rec = pieces[0]
     relaxed, refused = set(), {}
     weak: dict = {
-        "under_points": RELAXED_WEAK_POINTS,
         "second_round": {"judged": False, "why": "every photograph was in the first model"},
         "refused": {},
     }
@@ -1648,9 +1663,10 @@ def _map(
     refused |= _guard(rec, _registered(rec))
     # Then the weak ones `_extend` did not judge: the first round's and those placed again. Not in
     # a model that is mostly weak photographs, where nothing stands to judge them by.
+    limit = _weak_limit(list(_points(rec).values()))
     standing = _weak(rec, _registered(rec))
     if 2 * len(standing) <= rec.num_reg_images():
-        weak["first_round"] = {"judged": True}
+        weak["first_round"] = {"judged": True, "under_points": limit}
         left = _registered(rec) - relaxed
         unconfirmed = _unconfirmed(rec, rec, db_path, left, weak["refused"])
         if unconfirmed:
@@ -1661,6 +1677,7 @@ def _map(
         weak["first_round"] = {"judged": False, "why": why}
         weak["not_confirmed"] = len(set(standing.values()) - relaxed)
     main = _registered(rec)
+    weak["under_points"] = _weak_limit(list(_points(rec).values()))
     weak["photographs"] = len(_weak(rec, main))
     weak["refused"] = [
         {"name": n} | counts for n, counts in sorted(weak["refused"].items()) if n not in main
