@@ -2,10 +2,11 @@
 holder for a bounded time before another node may have it."""
 
 import pytest
+from test_closing import _sfm_fleet, _sfm_job, _sfm_task, _sha
 from test_members import Node, _join, _post_job
 from test_server_hardening import B, _job, _lease, _pair, _register
 
-from recon.server import ServerConfig, create_app
+from recon.server import ServerConfig, coordinator, create_app
 from recon.server.coordinator import LAPSE_GRACE_MAX_S
 from recon.service.tls import load_or_create
 
@@ -215,3 +216,25 @@ def test_a_members_task_is_kept_for_its_holder_too(tmp_path, clock):
     assert node.client.post(url, json={"agent_id": node.agent}).status_code == 200
     assert node.complete(task, node.upload(task)).status_code == 200
     assert alice.get(f"{B}/jobs/{job}").json()["stages"][0]["state"] == "done"
+
+
+def test_a_solve_that_is_waited_for_keeps_its_holder_and_its_guided_matching(
+    tmp_path, clock, monkeypatch
+):
+    """The wait for a silent node outlasts the wait for a node that can match guided."""
+    monkeypatch.setattr(coordinator, "LAPSE_GRACE_AFTER_S", 0.0)
+    monkeypatch.setattr(coordinator, "LAPSE_GRACE_SHARE", 10.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord.LIVE_S, coord.guided_wait_s = 30.0, 10.0
+    big, small = (ids[1024.0], _sha("n1024.0")), (ids[12.0], _sha("n12.0"))
+    _sfm_job(coord, photos=500)
+    task = coord.lease(*big)
+    for _ in range(2):
+        clock.now += 50
+        coord.heartbeat(task["task_id"], *big)
+    for silent in (61, 11, 11):
+        clock.now += silent
+        assert coord.lease(*small) is None
+
+    assert _sfm_task(coord)[0]["guided"] == "required"
+    coord.heartbeat(task["task_id"], *big)  # the same attempt: not refused

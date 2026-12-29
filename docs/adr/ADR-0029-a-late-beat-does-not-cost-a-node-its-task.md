@@ -65,6 +65,9 @@ No table, route or message changes, so a node and a server of different builds w
 - A node that dies in a long task leaves it idle for up to 5 minutes more than before. The job says
   what it waits for.
 - A silence longer than the lease and the wait together still loses the attempt.
+- A wait already running is not extended by time the server is down: it ends by the clock, and only
+  the leases still held start again after a restart. The run time that sets a wait's length does
+  count that time.
 - A node of an older build gains the server's wait and keeps its old heartbeat.
 - A request's timeout bounds each step of it, not its sum, so a server that trickles its answer can
   still hold a heartbeat for longer.

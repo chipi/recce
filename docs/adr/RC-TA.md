@@ -1074,8 +1074,9 @@ and a point picked on the copy is on its simplified surface. The Studio makes it
 pass, after what the last pass had is carried over, in a limited child (6 GB, 600 s); the pass waits
 for it, and a failure leaves the pass without a copy. The `mesh` product that is the same file says
 the same `view_file`. A pass stored without a copy gets one when the Studio itself (not a phone or an agent login) reads
-its datasheet: it is made in the background, one at a time in the Studio, never starting while a pass
-of that project is being stored, outside the catalog, and put in by a later read. Until then the
+its datasheet: it is made in the background, one at a time in the Studio, outside the catalog, and
+put in by a later read. None runs while any project's pass is being stored: one under way is stopped
+and made again at a later read. A copy the disk did not take is put in once it does. Until then the
 served product says `view_making`; after that `view_file` and `view_path`. The stored datasheet is
 not rewritten, so shares, exports, the phone's results page and carry-over read what they did. A
 copy that cannot be made is not tried again while the Studio runs, and the view loads the full
@@ -1575,7 +1576,11 @@ A lapsed task is queued again and, for a tenth of what the attempt had run beyon
 most 5 minutes, given to no other node; `GET /jobs/{job_id}` says in `reason` that it waits for its
 holder. A heartbeat takes it back as the same attempt, which records the silence
 (`x3 stopped answering for 72 s, then went on`). The wait ends early when the holder gives the task
-back or is unpaired; the holder itself, asking for work, is not kept from it by this rule.
+back or is unpaired; the holder itself, asking for work, is not kept from it by this rule. A camera
+solve that is waited for is not made without guided matching meanwhile.
+
+A heartbeat answered `409` ends the task on the node. So do ten in a row answered `403` or `404`
+(`BEATS_REFUSED_END_TASK`): the server no longer has the task or the node.
 
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
 again, or fails with `lease lapsed 3 times` at the third attempt, and its job with it where
@@ -1869,9 +1874,14 @@ A memory failure is a confirmed out-of-memory kill of a step, or the stage's own
 starts ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md), which supersedes ADR-0019's retry rule). The node it happened on is not
 given that task again.
 
-- After a kill, the task goes to another node only if that node's allowance is at least 1.25 times
-  the limit the killed step ran under, and more than the failed node's. While such a node is live,
-  the roomiest one is preferred. 1.25 is a choice, not a measurement.
+- After a kill, the task goes to another node of the same system (`machine.os`) only if that node's
+  allowance is at least 1.25 times the limit the killed step ran under, and more than the failed
+  node's. While such a node is live, the roomiest one is preferred. 1.25 is a choice, not a
+  measurement.
+- A node of another system needs only the stage's own estimate: a Mac measures a stage by its
+  physical footprint and Linux by its resident size
+  ([ADR-0031](ADR-0031-a-memory-limit-binds-only-its-own-system.md)). A failure kept without a
+  system, and a node that says none, go by the rule above.
 - After the first kill, where no live node is roomier and the stage can plan tighter
   (`mesh/openmvs`), the task goes back to the same node once. The lease carries `tighter_plan`,
   which is not stored, and the task has no cache key, so the result is never reused as the asked
@@ -2561,7 +2571,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0017](ADR-0017-the-focal-test-keeps-points-of-every-photograph.md) | The focal test keeps points of every photograph; a cropped picture's focal length is read against the whole frame | Accepted; built |
 | [ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md) | A lens setting wins; a guessed lens type that does not place is tried as the other | Accepted; built |
 | [ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md) | The dense mesh fits itself to the node; a task that ran out of memory does not return to that node | Accepted; built, not yet run on a node; its retry rule superseded by ADR-0020 |
-| [ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) | A memory failure takes evidence, and another node only if it is roomier | Accepted; built, not yet run on a node |
+| [ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md) | A memory failure takes evidence, and another node only if it is roomier | Accepted; built, not yet run on a node; amended by ADR-0031 |
 | [ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md) | One rule reads a camera's file; the preview's outcome orders the full pass's lens types | Accepted; built |
 | [ADR-0022](ADR-0022-a-pass-delivers-what-succeeded.md) | A pass delivers what succeeded; its minimum is the camera solve and the datasheet | Accepted; built, not yet run on a node |
 | [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
@@ -2571,6 +2581,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md) | The dense mesh holds what the cameras saw, and on request only what they looked at | Accepted; built, not yet run on a node; its cut of unseen surface superseded by ADR-0028 |
 | [ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md) | The dense mesh is cut only to the subject, on request | Accepted; built, not yet run on a node; supersedes ADR-0027 in part |
 | [ADR-0029](ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md) | A late heartbeat does not cost a node its task | Accepted; built, not yet run on a node |
+| [ADR-0031](ADR-0031-a-memory-limit-binds-only-its-own-system.md) | A memory limit reached on one system does not bar a node of another | Accepted; built, not yet run on a node; amends ADR-0020 |
 
 ### Decisions awaiting an ADR
 
@@ -2803,3 +2814,7 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** A node's heartbeat has a thread and a client of its own, and the server keeps a
   lapsed long task for its holder for up to 5 minutes (ADR-0029; no schema, protocol or stage
   version changes).
+- **2026-12-29.** A memory limit reached on one system does not bar a node of another (ADR-0031,
+  amending ADR-0020); a node ends a task the server answers ten heartbeats in a row for with `403`
+  or `404`; storing a pass stops a viewing copy that is being made, which is made again later (no
+  schema, protocol or stage version changes).

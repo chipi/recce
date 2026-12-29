@@ -63,6 +63,9 @@ BEAT_TIMEOUT_SHARE = 1 / 6
 BEAT_RETRY_SHARE = 1 / 60
 # A heartbeat that took longer than this, or started this much later than due, is logged.
 SLOW_BEAT_S = 5.0
+# Heartbeats answered 403 or 404 in a row after which the server no longer knows the task or the
+# node, and the task ends here. Some, so that one odd answer does not cost hours of work.
+BEATS_REFUSED_END_TASK = 10
 # How often what the node holds is looked at and told to the server.
 MEASURE_EVERY_S = 300.0
 # How often an idle node looks at its tools again. A tool that vanishes is also found by the first
@@ -1029,6 +1032,7 @@ class Agent:
         period = max(lease_s / 3, 0.05)
         acknowledged = time.monotonic()
         wait = period
+        refused = 0
         try:
             while True:
                 due = time.monotonic() + wait
@@ -1042,8 +1046,9 @@ class Agent:
                     problem = None if status in (200, 409) else f"HTTP {status}"
                 except Exception as exc:  # this thread must outlive any fault
                     status, problem = None, f"{type(exc).__name__}: {exc}"
-                if status == 409:
-                    log.warning("lease on %s was lost", task_id)
+                refused = refused + 1 if status in (403, 404) else 0
+                if status == 409 or refused >= BEATS_REFUSED_END_TASK:
+                    log.warning("lease on %s was lost: HTTP %s", task_id, status)
                     lost.set()
                     return
                 took = time.monotonic() - began

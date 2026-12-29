@@ -272,16 +272,21 @@ class _MemoryFailure(NamedTuple):
     need_gb: float | None
     allowance_gb: float | None  # what the node was allowed when it failed
     tight: bool | None = None  # it ran under the tighter plan
+    os: str | None = None  # the failed node's system
 
     @property
     def kill(self) -> bool:
         return not self.refused_before_start and self.oom_confirmed is not False
 
-    def answered_by(self, memory_gb: float | None) -> bool:
-        """Whether a node of this allowance may be given the task after this failure."""
+    def answered_by(self, memory_gb: float | None, os: str | None) -> bool:
+        """Whether a node of this allowance and system may be given the task after this failure."""
         if not self.kill:
             return self.need_gb is None or memory_gb is None or memory_gb >= self.need_gb
         if self.limit_bytes is None:  # one other node may try; a second kill ends the task
+            return True
+        # Systems measure a stage's memory differently (ADR-0031): a limit reached by one measure
+        # says nothing of another. The task's own need still holds, as for every node.
+        if self.os and os and self.os != os:
             return True
         return (
             memory_gb is not None
@@ -297,6 +302,34 @@ class _MemoryFailure(NamedTuple):
         return round(max(found), 1) if found else None
 
 
+def _os_of(machine: str | None) -> str | None:
+    """The system a registration's `machine` names; None for a node that says none."""
+    said = json.loads(machine or "{}").get("os")
+    return said if isinstance(said, str) and said else None
+
+
+_ON_A = {"darwin": "a Mac", "linux": "a Linux node", "windows": "a Windows node"}
+
+
+def _what_it_needs(last: _MemoryFailure, stage: str, need: float | None) -> str:
+    """The end of the message of a task no node can take after `last`: the memory one would need,
+    on the failed node's system and, where that differs, on another."""
+    if not (needed := last.needed_gb()):
+        return f", which needs at least {need:g} GB" if need else ""
+    measured = last.kill and last.limit_bytes and last.os
+    said = f", which needs at least {needed:g} GB"
+    if measured:
+        said += f" on {_ON_A.get(last.os, 'a node of the same system')}"
+    if last.kill and last.limit_bytes:
+        said += (
+            f" ({last.step or stage} was killed for memory under a limit of"
+            f" {last.limit_bytes / 1e9:.1f} GB)"
+        )
+    if measured and need:
+        said += f", or at least {need:g} GB on a node of another system"
+    return said
+
+
 class _Node(NamedTuple):
     """What placing a task asks of a registration, parsed once a look."""
 
@@ -307,6 +340,7 @@ class _Node(NamedTuple):
     memory_gb: float | None
     registered_at: float
     drops: bool  # it deletes what a member's task brought to it
+    os: str | None
 
 
 class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdings, Cleanup):
@@ -801,6 +835,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             agent["memory_gb"],
             agent["registered_at"],
             bool(json.loads(agent["machine"] or "{}").get("drops_members_files")),
+            _os_of(agent["machine"]),
         )
 
     def _tried(self) -> set[str]:
@@ -1027,7 +1062,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         if not able or any(
             (a["memory_gb"] is None or task["need_gb"] <= a["memory_gb"])
             # Nor is one that an earlier task with this cache key ran out of memory on.
-            and not (self._remembered(task) and self._barred(task, a["name"], a["memory_gb"]))
+            and not (self._remembered(task) and self._bars(task, a))
             for a in able
         ):
             return None
@@ -1041,7 +1076,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         roomy = [a for a in backed if a["memory_gb"] is None or need <= a["memory_gb"]]
         if roomy and (failed := self._known_failures(task)):
             short = {f.node for f in failed}
-            roomy = [a for a in roomy if not self._barred(task, a["name"], a["memory_gb"])]
+            roomy = [a for a in roomy if not self._bars(task, a)]
             if not roomy:
                 return (
                     f"waiting: {stage} ran out of memory on {', '.join(sorted(short))}, and no"
@@ -1401,7 +1436,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if params.get("guided") != "required" or self._named_guided(row["job_id"]):
                 continue
             since = row["stranded_since"]
-            if any(self._could_take(row, agent) for agent in nodes):
+            # A silent holder that is waited for (ADR-0029) is still the task's node.
+            if self._awaited(row["task_id"]) or any(self._could_take(row, a) for a in nodes):
                 since = None
             elif since is None:
                 since = now
@@ -1802,7 +1838,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and (agent["memory_gb"] is None or task["need_gb"] <= agent["memory_gb"])
             and (task["member_id"] == OWNER or self._info(agent).drops)
             and not self._refusal(task, agent["name"], agent["registered_at"])
-            and not self._barred(task, agent["name"], agent["memory_gb"])
+            and not self._bars(task, agent)
         )
 
     def _memory_failures(self, task_id: str) -> list[_MemoryFailure]:
@@ -1904,15 +1940,22 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             ]  # fmt: skip
             self._keep_starved(key, kept)
 
-    def _barred(self, task: sqlite3.Row, name: str, memory_gb: float | None) -> bool:
-        """Whether memory failures keep the task from the node of this name and allowance
-        (ADR-0020).
+    def _bars(self, task: sqlite3.Row, agent: sqlite3.Row) -> bool:
+        return self._barred(task, agent["name"], agent["memory_gb"], _os_of(agent["machine"]))
+
+    def _barred(
+        self, task: sqlite3.Row, name: str, memory_gb: float | None, os: str | None
+    ) -> bool:
+        """Whether memory failures keep the task from the node of this name, allowance and system
+        (ADR-0020, ADR-0031).
 
         A memory failure is a confirmed out-of-memory kill of a step, or the stage's own refusal
         before it starts. The node it happened on is not given that task again. After a kill, the
         task goes to another node only if that node's allowance is at least `ROOMIER` times the
         limit the killed step ran under; a node of the same or a smaller allowance is passed over,
-        since it plans with the same constants and would fail the same way. While such a node is
+        since it plans with the same constants and would fail the same way. Both conditions hold
+        only between nodes of one system: a node of another needs only the stage's own estimate
+        (`answered_by`). While such a node is
         live, the roomiest one is preferred (`_waits_for_roomiest`). After the first kill, where
         no live node is roomier and the stage can plan tighter (`Stage.plans_tighter`), the task
         goes back to the same node once, to be planned tighter. A second kill, on any node and
@@ -1942,7 +1985,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 # Not the others that failed: none takes it unchanged, and each would ask back.
                 and not self._another_takes(task, {f.node for f in every})
             )
-        return not all(f.answered_by(memory_gb) for f in every)
+        return not all(f.answered_by(memory_gb, os) for f in every)
 
     def _waits_for_roomiest(self, task: sqlite3.Row, node: _Node) -> bool:
         """Whether a task that ran out of memory is kept for a live node with a larger allowance
@@ -1990,7 +2033,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         name = node.name
         if self._refusal(task, name, node.registered_at):
             return True
-        if self._barred(task, name, node.memory_gb):
+        if self._barred(task, name, node.memory_gb, node.os):
             return True
         short = {f.node for f in self._memory_failures(task["task_id"])}
         failed = set(self._stage_failures(task["task_id"])) - short
@@ -2565,7 +2608,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                     retryable = False
             self._end_attempt(task_id, ending, peak=peak_bytes)
             node = self._db.execute(
-                "SELECT name, memory_gb FROM agents WHERE agent_id=?", (agent_id,)
+                "SELECT name, memory_gb, machine FROM agents WHERE agent_id=?", (agent_id,)
             ).fetchone()
             self._keep_detail(task_id, node, memory if starved else None, steps, starved)
             if starved and node:
@@ -2598,7 +2641,10 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         """What a failed attempt's node said beyond its message, on the attempt."""
         detail: dict[str, Any] = {}
         if starved:
-            detail["memory"] = (memory or {}) | {"allowance_gb": node and node["memory_gb"]}
+            detail["memory"] = (memory or {}) | {
+                "allowance_gb": node and node["memory_gb"],
+                "os": node and _os_of(node["machine"]),
+            }
         if steps and len(json.dumps(steps)) <= _MAX_DETAIL_BYTES:
             detail["steps"] = steps
         if detail:
@@ -2646,16 +2692,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         if earlier:
             said += f"; it had also run out of memory on {', '.join(earlier)}"
         said += "; no attempt is left" if another else "; no other node can run this step"
-        if needed := last.needed_gb():
-            said += f", which needs at least {needed:g} GB"
-            if last.kill and last.limit_bytes:
-                said += (
-                    f" ({last.step or row['stage']} was killed for memory under a limit of"
-                    f" {last.limit_bytes / 1e9:.1f} GB)"
-                )
-        elif need:
-            said += f", which needs at least {need:g} GB"
-        return False, said
+        return False, said + _what_it_needs(last, row["stage"], need)
 
     def _elsewhere(self, row: sqlite3.Row, agent_id: str, error: str) -> tuple[bool, str] | None:
         """For a failure of the stage that may be the node's doing: whether another node is to
@@ -2828,16 +2865,18 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
     def _given_up(self, task: sqlite3.Row, why: str) -> str:
         """What a job says of a task that remembered failures keep from every node: where it ran
         out, of how much, when, and what helps."""
-        ran_out = {}
+        ran_out, systems = {}, set()
         for entry in self._starved_rows(self._starved_key(task)):
+            systems.add(entry.get("os"))
             limit = entry.get("limit_bytes")
             gb = limit / 1e9 if limit else entry.get("allowance_gb")
             of = f" with {gb:.1f} GB" if gb else ""
             day = time.strftime("%Y-%m-%d", time.gmtime(entry["at"]))
             ran_out[entry["node"]] = f"{entry['node']}{of} on {day}"
+        other = " or one of another system" if len(systems - {None}) == 1 else ""
         return (
-            f"{why} (it ran out on {', '.join(ran_out.values())}). Pair a node with more memory,"
-            " or make the pass from scratch to try again."
+            f"{why} (it ran out on {', '.join(ran_out.values())}). Pair a node with more"
+            f" memory{other}, or make the pass from scratch to try again."
         )
 
     def _advance(self, row: sqlite3.Row, outputs: dict[str, str]) -> None:

@@ -32,10 +32,14 @@ _making: dict[tuple[str, int, int], _Making] = {}
 
 @contextlib.contextmanager
 def storing(project: Project) -> Iterator[None]:
-    """While a pass of `project` is stored, no copy of an earlier one of its meshes starts."""
+    """While a pass of `project` is stored no copy runs, of its meshes or another project's:
+    the pass needs `ONE`. A copy under way is stopped and made again when next asked for."""
     key = str(project.path)
     with _guard:
         _storing[key] += 1
+        for job in _making.values():
+            if not job.done.is_set():
+                job.stop.set()
     try:
         yield
     finally:
@@ -44,8 +48,9 @@ def storing(project: Project) -> Iterator[None]:
 
 
 class _Making:
-    def __init__(self, project: str, full: Path) -> None:
-        self.project, self.full = project, full
+    def __init__(self, full: Path) -> None:
+        self.full = full
+        self.stop = threading.Event()
         self.work = Path(
             tempfile.mkdtemp(
                 prefix=f"{phone_copies._STAGING}{os.getpid()}-", dir=phone_copies._staging_base()
@@ -58,17 +63,20 @@ class _Making:
 
     def _run(self) -> None:
         try:
-            while True:
+            while not self.stop.is_set():
                 with ONE:
-                    if not _storing[self.project]:
-                        self.failed = not phone_copies.view_mesh(self.full, self.made)
+                    with _guard:
+                        free = not any(_storing.values())
+                    if free and not self.stop.is_set():
+                        made = phone_copies.view_mesh(self.full, self.made, self.stop)
+                        self.failed = not made and not self.stop.is_set()
                         return
                 time.sleep(0.2)
         except Exception:  # view_mesh raises nothing; a waiter is not left waiting all the same
             log.warning("no viewing copy of %s", self.full.name, exc_info=True)
             self.failed = True
         finally:
-            if self.failed:
+            if not self.made.is_file():
                 shutil.rmtree(self.work, ignore_errors=True)
             self.done.set()
 
@@ -96,14 +104,13 @@ def _install(project: Project, job: _Making, view: Path) -> bool:
                 dst.flush()
                 os.fsync(dst.fileno())
             os.replace(part, view)
-        except OSError:
+        except OSError:  # the disk, not the copy: it is kept and put in at a later opening
             log.warning("%s: a viewing copy was not put in", project.id, exc_info=True)
-            job.failed = True
             with contextlib.suppress(OSError):
                 part.unlink(missing_ok=True)
             return False
         finally:
-            if job.failed or view.is_file():
+            if view.is_file():
                 shutil.rmtree(job.work, ignore_errors=True)
         return True
 
@@ -116,10 +123,10 @@ def _copy(project: Project, full: Path, view: Path) -> tuple[bool, _Making | Non
     key = (str(full), was.st_size, was.st_mtime_ns)
     with _guard:
         job = _making.get(key)
-        if job is None:
+        if job is None or (job.stop.is_set() and not job.failed and not job.made.is_file()):
             if not project.layout.available("results", write=True) or _light(full, was.st_size):
                 return False, None
-            job = _making[key] = _Making(str(project.path), full)
+            job = _making[key] = _Making(full)
     if not job.done.is_set():
         return False, job
     if job.failed or _install(project, job, view):
@@ -139,9 +146,9 @@ def offer(project: Project, rec: Path, sheet: dict) -> None:
         return
     # A pass without depth lists the same file as its mesh too.
     shown = [dense] + [p for p in products if p.get("same_as") == "mesh_dense"]
-    full = rec / "products" / "mesh_dense.glb"
-    view = rec / "products" / MESH_VIEW_FILE
     try:
+        full = rec / "products" / "mesh_dense.glb"
+        view = rec / "products" / MESH_VIEW_FILE
         if not full.is_file():
             return
         there, making = _copy(project, full, view)
