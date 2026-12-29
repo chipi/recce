@@ -39,8 +39,8 @@ code**, not measurements at these sizes.
 
 | Photographs | Node memory needed |
 |---|---|
-| 1,000 | about 17 GB |
-| 2,000 | about 29 GB |
+| 1,000 | about 16 GB |
+| 2,000 | about 28 GB |
 | 4,000 | about 52 GB |
 | 10,000 | about 122 GB |
 
