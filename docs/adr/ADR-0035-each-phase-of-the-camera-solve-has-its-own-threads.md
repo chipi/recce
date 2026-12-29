@@ -69,7 +69,8 @@ name, since the database numbers them in the order the threads finish.
   may differ, as with any threaded solve; the accuracy test bounds the result.
 - A stored camera solve of version 24 is not served again. The next pass on its photographs solves
   anew, and a node that kept the matching database reuses it where it would match guided or not as
-  before (ADR-0025).
+  before (ADR-0025). A product added to a version 24 pass solves its cameras again too. A node
+  not yet updated is not given the stage.
 - A memory failure remembered for a version 24 task is forgotten.
 - Extraction and guided matching for photographs without poses beside posed ones run while the
   posed model is held, which the small base does not count.

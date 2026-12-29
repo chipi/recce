@@ -371,19 +371,19 @@ def _solve_state(coord):
 
 
 def test_a_guided_solve_serves_a_pass_that_could_only_be_unguided(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     _sfm_job(coord, photos=500)
     assert _ask(coord, ids, 1024.0)["params"]["guided"] == "required"
     _solved(coord)
     clock.now += coord.LIVE_S + 1  # the big node is off
-    _ask(coord, ids, 12.0)
+    _ask(coord, ids, 8.0)
     _sfm_job(coord, photos=500)
     assert _solve_state(coord)["state"] == "done"
     assert _sfm_task(coord)[0]["guided"] == "required"
 
 
 def test_an_unguided_solve_serves_while_no_node_can_match_guided_and_says_so(tmp_path, clock):
-    coord, _ = _sfm_fleet(tmp_path, clock, 12.0)
+    coord, _ = _sfm_fleet(tmp_path, clock, 8.0)
     _sfm_job(coord, photos=500)
     _solved(coord)
     _sfm_job(coord, photos=500)
@@ -392,9 +392,9 @@ def test_an_unguided_solve_serves_while_no_node_can_match_guided_and_says_so(tmp
 
 
 def test_an_unguided_solve_is_made_again_once_a_node_can_match_guided(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     clock.now += coord.LIVE_S + 1
-    _ask(coord, ids, 12.0)
+    _ask(coord, ids, 8.0)
     _sfm_job(coord, photos=500)
     _solved(coord)
     _ask(coord, ids, 1024.0)  # it is back
@@ -404,7 +404,7 @@ def test_an_unguided_solve_is_made_again_once_a_node_can_match_guided(tmp_path, 
     assert task["params"]["guided"] == "required"
     _solved(coord)
     clock.now += coord.LIVE_S + 1  # and gone again: the guided result is the one served
-    _ask(coord, ids, 12.0)
+    _ask(coord, ids, 8.0)
     _sfm_job(coord, photos=500)
     assert _sfm_task(coord)[0]["guided"] == "required"
     assert _solve_state(coord)["state"] == "done"
