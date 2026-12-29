@@ -307,6 +307,32 @@ def test_a_paired_phone_reads_and_does_not_change(client, app, pid):
     assert nobody.get(f"{base}/measurements").status_code == 401
 
 
+def test_a_paired_phone_takes_the_scale_of_no_named_pass(client, app, pid):
+    earlier, newest = fake_full(app, pid), fake_full(app, pid)
+    url = f"{API}/projects/{pid}/scale"
+    device = phone(client)
+    assert device.get(url).json()["reconstruction"] == newest
+    for name in (earlier, newest, "preview", "rec-nothing", ""):
+        got = device.get(url, params={"reconstruction": name})
+        assert got.status_code == 403, (name, got.text)
+        assert got.json()["detail"] == "only the Studio itself opens an earlier pass"
+    for name in (earlier, newest):
+        assert client.get(url, params={"reconstruction": name}).json()["reconstruction"] == name
+
+
+def test_the_studio_names_only_a_finished_pass_of_the_project(client, app, pid):
+    other = client.post(f"{API}/projects", json={"name": "Other"}).json()["id"]
+    theirs = fake_full(app, other)
+    project = app.state.store.get(pid)
+    running, _ = project.new_reconstruction("full")
+    preview, _ = project.new_reconstruction("preview")
+    project.set_reconstruction_status(preview, "done")
+    for name in (theirs, running, preview, "preview", "rec-nothing", ""):
+        got = client.get(f"{API}/projects/{pid}/scale", params={"reconstruction": name})
+        assert got.status_code == 404, (name, got.text)
+        assert got.json()["detail"] == "no such full pass of this project"
+
+
 def test_an_export_carries_the_measurements_and_the_scale(client, app, pid, tmp_path):
     rec = fake_full(app, pid)
     add(client, pid, rec, *LONG, name="Edge", pixel=0.001, detail=0.01)

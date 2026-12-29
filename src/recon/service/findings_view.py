@@ -38,7 +38,8 @@ _UNTIL_SIZED = ("size-unknown", "size-not-checked")
 
 # The measured findings shown without being asked for. One shown by default costs more when false
 # than it gains when true: an id is added after it has been looked at on real sets, and the commit
-# that adds it records by whom. The first ones stand on what the pass itself counted or stated.
+# that adds it records by whom. The first ones stand on what the pass itself counted or stated;
+# `mesh-misses-points` and `several-lenses` were held against four real sets on 2026-12-29.
 SHOWN_BY_DEFAULT = frozenset(
     {
         "photographs-not-placed",
@@ -47,6 +48,8 @@ SHOWN_BY_DEFAULT = frozenset(
         "too-few-photographs",
         "size-unknown",
         "size-not-checked",
+        "mesh-misses-points",
+        "several-lenses",
     }
 )
 
@@ -213,7 +216,8 @@ def _shown(finding: dict) -> dict:
         "title": finding["title"],
         "because": finding["because"],
         "instruction": _instruction(finding),
-        "evidence": finding["evidence"],
+        # A cause guessed for a photograph is the coach's to say, not the Studio's.
+        "evidence": [e for e in finding["evidence"] if not e.get("guessed_cause")],
         "photographs": finding["photographs"],
         "more": finding["more"],
         "weak": WEAK.get(finding["id"]),

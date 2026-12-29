@@ -261,6 +261,38 @@ def test_without_times_only_the_handheld_rule_speaks(tmp_path):
     assert "handheld rule" in why["the expected smear of each photograph"]
 
 
+def _exposed(count: int, stops: float) -> list[dict]:
+    """`count` photographs at one exposure but for the last, `stops` away."""
+    keys = [(RUN, name(i)) for i in range(count)]
+    taken = {k: {"seconds": 0.01, "aperture": 4.0, "iso": 100.0} for k in keys}
+    taken[keys[-1]]["iso"] = 100.0 * 2**stops
+    facts_of = SimpleNamespace(taken=taken, given=keys, given_count=count)
+    return findings.exposure_jumps(facts_of)
+
+
+@pytest.mark.parametrize(
+    ("count", "stops", "said"),
+    [
+        (77, 2.0, False),  # 1 pair of 76
+        (143, 2.0, False),  # 1 pair of 142
+        (22, 2.0, False),  # 1 of 21, under the share
+        (21, 2.0, True),  # 1 of 20, at it
+        (77, limit.EXPOSURE_JUMP_LARGE_EV - 0.1, False),
+        (77, limit.EXPOSURE_JUMP_LARGE_EV, True),
+    ],
+)
+def test_a_jump_of_exposure_is_a_finding_only_when_common_or_very_large(count, stops, said):
+    assert bool(_exposed(count, stops)) is said
+
+
+def test_two_pairs_of_a_long_set_are_no_finding():
+    keys = [(RUN, name(i)) for i in range(143)]
+    taken = {k: {"seconds": 0.01, "aperture": 4.0, "iso": 100.0} for k in keys}
+    taken[keys[70]]["iso"] = 250.0
+    facts_of = SimpleNamespace(taken=taken, given=keys, given_count=143)
+    assert findings.exposure_jumps(facts_of) == []
+
+
 def test_daylight_raises_nothing_about_exposure(tmp_path):
     found = by_id(_set(tmp_path, seconds=1 / 1000, iso=100, aperture=8.0))
     assert not {

@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from recon.project import Project, measure, new_id, scale
@@ -276,7 +277,10 @@ def add_routes(  # noqa: C901 - a route table in one closure
     project_of: Callable[[str], Project],
     runtime: Callable[[Project], ProjectRuntime],
     owner: list,
+    named_pass: Callable[[Request, Project, str | None], Path | None],
 ) -> None:
+    """`named_pass` answers for a reading route that names a pass, and refuses a phone."""
+
     def scales(project_id: str) -> Scales:
         project = project_of(project_id)
         project.layout.require("results")
@@ -344,9 +348,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
         return {"deleted": mid}
 
     @router.get("/projects/{project_id}/scale")
-    def scale_get(project_id: str, reconstruction: str | None = None) -> dict:
+    def scale_get(request: Request, project_id: str, reconstruction: str | None = None) -> dict:
         found = scales(project_id)
-        return found.answer(None if reconstruction is None else known(found, reconstruction))
+        if reconstruction is not None:
+            named_pass(request, found.project, reconstruction)
+        return found.answer(reconstruction)
 
     @router.put("/projects/{project_id}/scale", dependencies=owner)
     def scale_trust(project_id: str, body: TrustBody) -> dict:

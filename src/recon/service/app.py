@@ -4783,7 +4783,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
-    measure_api.add_routes(protected, project_of, runtime, owner)
+    measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
     phone_copies.add_routes(protected, project_of, runtime, catalogs.home / "phone-staging")
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
