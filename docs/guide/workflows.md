@@ -16,6 +16,10 @@ bar.
 | Underwater DSLR | RAW from a housed camera | Dense mesh, splat |
 | Underwater action camera | An action camera under water | Dense mesh, splat |
 | Drone | Aerial photographs | Dense mesh |
+| Cameras only | Photographs without depth, to see first whether they join | None: the cameras and their sparse points |
+
+A workflow for photographs without depth may have every product off. Its pass makes the cameras and
+their points; add a dense mesh or a splat from the pass.
 
 Shipped workflows are locked. The dense mesh and the splat need
 [external programs](install.md#external-programs-for-a-full-pass) on a node.

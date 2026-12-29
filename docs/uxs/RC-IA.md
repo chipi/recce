@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.24 · 2026-12-29
+> Status · v0.25 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -563,6 +563,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.25, 2026-12-29.** A workflow for photographs with every product off says that it makes the
+  cameras and their points; a pass with none offers "+ Dense mesh" and "+ Splat"; where a mesh is
+  expected, the Share and Export panels say that the pass has none.
 - **v0.24, 2026-12-29.** The line under Crop to the subject says what the cut can take.
 - **v0.23, 2026-12-29.** The Live view of an earlier pass without a viewing copy of its dense mesh
   says that one is being made and offers the full mesh.

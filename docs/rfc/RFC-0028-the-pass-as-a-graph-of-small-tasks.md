@@ -441,9 +441,8 @@ evidence are being built (ADR-0021). Beyond that:
 Sets of thousands of photographs are the case the project is built for.
 
 **The first large-set result is cameras only** (decided by the owner, 2026-12-28): a workflow asks
-for cameras and datasheet first, and products are added afterwards with the existing add path. It
-needs one change: today `_products` in `server/app.py` refuses a job without depth that asks for
-neither a dense mesh nor a splat.
+for cameras and datasheet first, and products are added afterwards with the existing add path. It is
+built ([ADR-0033](../adr/ADR-0033-a-pass-may-make-only-cameras.md)).
 
 **Dense products for thousands of photographs need the scene cut into regions.**
 [RFC-0003](RFC-0003-partitioning-large-registrations.md) covers cutting the registration; no RFC
