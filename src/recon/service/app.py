@@ -3813,11 +3813,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(422, f"kind must be one of {list(advice_mod.KINDS)}")
         return runtime(project_of(project_id)).advice(kind)
 
+    earlier_refused = "only the Studio itself opens an earlier pass"
+
     def named_pass(request: Request, project: Project, rec: str | None) -> Path | None:
         """`passes.folder_of`, for the routes a phone reads too: it follows the newest alone."""
         if rec is not None and phone_of(request) is not None:
-            raise HTTPException(403, "only the Studio itself opens an earlier pass")
+            raise HTTPException(403, earlier_refused)
         return passes.folder_of(project, rec)
+
+    def phone_may_read(request: Request, project: Project, folder: str) -> None:
+        """A phone's product files are the newest finished full pass's: no other
+        reconstruction's, a preview's included."""
+        if phone_of(request) is None:
+            return
+        newest = passes.folder_of(project, None)
+        if newest is None or newest.name != folder:
+            raise HTTPException(403, earlier_refused)
 
     @protected.get("/projects/{project_id}/datasheet")
     def datasheet(request: Request, project_id: str, reconstruction: str | None = None) -> dict:
@@ -3841,6 +3852,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if phone_of(request) is not None and isinstance(frame, dict):
             # Where the capture was, on a map: not for a paired phone.
             shown["frame"] = {k: v for k, v in frame.items() if k != "georeference"}
+        states = shown.get("product_states")
+        if phone_of(request) is not None and isinstance(states, list):
+            shown["product_states"] = [
+                {k: v for k, v in state.items() if k != "previous"}
+                for state in states
+                if isinstance(state, dict)
+            ]
         return shown
 
     @protected.get("/projects/{project_id}/full-pass/cameras")
@@ -4502,7 +4520,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return FileResponse(out, media_type="image/jpeg", headers=headers)
 
     @api.get("/projects/{project_id}/files/{path:path}", dependencies=[Depends(require_auth)])
-    def files(project_id: str, path: str):
+    def files(request: Request, project_id: str, path: str):
         project = project_of(project_id)
         # Only products leave this route: never originals, catalogs or notes.
         if layout.kind_of(path) != "results":
@@ -4514,7 +4532,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             rel = target.relative_to(allowed)
         except ValueError:
             raise HTTPException(404, "no such file") from None
-        if len(rel.parts) < 3 or rel.parts[1] != "products" or not target.is_file():
+        if len(rel.parts) < 3 or rel.parts[1] != "products":
+            raise HTTPException(404, "no such file")
+        phone_may_read(request, project, rel.parts[0])
+        if not target.is_file():
             raise HTTPException(404, "no such file")
         return FileResponse(target)
 
