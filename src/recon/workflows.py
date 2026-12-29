@@ -21,6 +21,10 @@ MAX_DESCRIPTION_CHARS = 2000
 MAX_TEXT_CHARS = 200
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _AS_IT_WAS = object()
+# The long sides a pass's copies may be reduced to: the preview's, the default from photographs
+# alone, and 1.5 and 2 times that. "full" is the photographs' own, resolved when a pass starts.
+FULL_SIZE = "full"
+WORKING_SIZES = ["1600", "3200", "4800", "6400", FULL_SIZE]
 
 PHASES = [
     {"id": pid, "name": pid.capitalize()}
@@ -56,6 +60,14 @@ _PAIRS = (
         "type": "choice",
         "choices": list(SIFT_SETTINGS),
         "default": "standard",
+    },
+    # Nothing: 3,200 px from photographs alone and 1,600 px with depth.
+    {
+        "key": "working_size",
+        "label": "Working size",
+        "type": "choice",
+        "choices": WORKING_SIZES,
+        "default": None,
     },
     # What the photographs' files cannot say: the port of a housing under water, and the kind of
     # lens. Nothing is sent where a workflow has no say.

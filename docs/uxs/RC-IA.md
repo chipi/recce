@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.18 · 2026-12-29
+> Status · v0.19 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -417,6 +417,10 @@ The summary lists each step as done, skipped or not yet, with the place that cha
   "Opens only on your network or Tailscale". A finished job can be deleted from its
   server, after a question. A server's owner sets the public address of share links in Settings.
 - **Workflows** show **Housing port** (Flat, Dome, Not sure) where the workflow is under water.
+- **Working size**, on the camera step of every workflow: Default, 1,600, 3,200, 4,800, 6,400 px or
+  Full size. One line under it: a larger size finds more detail and takes more time and memory, and
+  camera positions use features found at up to 3,200 px. A system workflow shows it locked; a
+  person changes it on a copy. A size no node can hold is refused when the pass is started.
 
 ## Navigation
 
@@ -544,6 +548,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.19, 2026-12-29.** The camera step of a workflow has a working size.
 - **v0.18, 2026-12-29.** Points the mesh misses and several lenses are shown by default; a
   photograph turned on end is the same lens; rare, small changes of exposure are no finding; no
   guessed cause stands under a blurred photograph.
