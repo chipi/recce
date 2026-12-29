@@ -175,6 +175,12 @@ _JUMP_S = 5.0
 HANDED_BACK = "handed back: the node is being stopped"
 # How long a task its node died in is kept for another node before that one may have it again.
 RETRY_GRACE_S = 60.0
+# A task whose lease lapsed is kept for its holder, whose beat may only be late, before another
+# node may have it (ADR-0029): for this share of what the attempt had run beyond
+# LAPSE_GRACE_AFTER_S, at most LAPSE_GRACE_MAX_S. Choices, not measurements.
+LAPSE_GRACE_AFTER_S = 600.0
+LAPSE_GRACE_SHARE = 0.1
+LAPSE_GRACE_MAX_S = 300.0
 
 
 def recipe_stages(spec: dict) -> tuple[str, ...]:
@@ -817,11 +823,31 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and (node.memory_gb is None or task["need_gb"] <= node.memory_gb)
             and (node.drops or task["member_id"] == OWNER)
             and not self._left_for_roomier(task, node)
+            # The holder itself asking is not at work on it, and goes by the rules below.
+            and not (
+                task["task_id"] in tried and self._awaited(task["task_id"]) not in (None, node.name)
+            )
             and not (
                 (task["task_id"] in tried or self._remembered(task))
                 and (self._passed_over(task, node) or self._waits_for_roomiest(task, node))
             )
         )
+
+    def _awaited(self, task_id: str) -> str | None:
+        """The node a lapsed task is still kept for; None when any may have it."""
+        row = self._db.execute(
+            "SELECT g.name, a.node, a.ending, a.started_at, a.ended_at FROM tasks t"
+            " JOIN agents g ON g.agent_id = t.agent_id"
+            " JOIN tokens k ON k.token_sha256 = g.token_sha256"
+            " JOIN attempts a ON a.task_id = t.task_id"
+            " WHERE t.task_id=? AND t.state='queued' ORDER BY a.rowid DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        if row is None or row["ending"] != LAPSED or row["node"] != row["name"]:
+            return None
+        ran = row["ended_at"] - row["started_at"]
+        grace = min(max(ran - LAPSE_GRACE_AFTER_S, 0.0) * LAPSE_GRACE_SHARE, LAPSE_GRACE_MAX_S)
+        return row["name"] if self._clock() - row["ended_at"] < grace else None
 
     @staticmethod
     def _asked_gb(spec: dict, stage: str, photos: int, long_side: int, params: dict) -> float:
@@ -1580,6 +1606,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if task["state"] != "queued" or task["stage"] in blocked:
                 continue
             said = held(task)
+            if not said and (name := self._awaited(task["task_id"])):
+                said = f"waiting: for {name}, which stopped answering, to answer again"
             if not said and task["member_id"] == viewer:
                 said = self._standing(task)
             if said:
@@ -1706,20 +1734,32 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             self._end_attempt(row["task_id"], "cancelled")
 
     def _before(self, task: sqlite3.Row) -> str | None:
-        """Why the task is being tried again: "attempt 3; before: x3 stopped answering, twice"."""
+        """Why the task is being tried again: "attempt 3; before: x3 stopped answering, twice";
+        and the silences its nodes went on from."""
         rows = self._db.execute(
-            "SELECT node, ending FROM attempts WHERE task_id=? AND ending IS NOT NULL"
-            " AND ending != 'done' ORDER BY rowid",
+            "SELECT node, ending, detail FROM attempts WHERE task_id=? ORDER BY rowid",
             (task["task_id"],),
         ).fetchall()
-        if not rows:
-            return None
-        counts = Counter(f"{r['node']} {r['ending']}" for r in rows)
-        said = "; ".join(
-            phrase + {1: "", 2: ", twice"}.get(n, f", {n} times") for phrase, n in counts.items()
+        counts = Counter(
+            f"{r['node']} {r['ending']}" for r in rows if r["ending"] not in (None, "done")
         )
-        attempt = task["attempts"] + (task["state"] == "queued")
-        return f"attempt {attempt}; before: {said}"
+        silences: dict[str, list[int]] = {}
+        for r in rows:
+            if went := json.loads(r["detail"] or "{}").get("silent_s"):
+                silences.setdefault(r["node"], []).extend(went)
+        parts = []
+        if counts:
+            said = "; ".join(
+                phrase + {1: "", 2: ", twice"}.get(n, f", {n} times")
+                for phrase, n in counts.items()
+            )
+            attempt = task["attempts"] + (task["state"] == "queued")
+            parts.append(f"attempt {attempt}; before: {said}")
+        for node, went in silences.items():
+            how = f"for {went[0]} s" if len(went) == 1 else f"{len(went)} times, for up to"
+            how += "" if len(went) == 1 else f" {max(went)} s"
+            parts.append(f"{node} stopped answering {how}, then went on")
+        return "; ".join(parts) or None
 
     # where a task may go again
 
@@ -2375,12 +2415,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             # The result is in: a beat that raced it must not stop the node.
             if row["state"] == "done" and row["agent_id"] == agent_id:
                 return self.lease_s
+            silent_s = self._silent_since_lapse(task_id, agent_id)
             if self._open_to(row, agent_id):
                 row = self._reopen(row, agent_id)
             self._require_held(row, agent_id)
             now = self._clock()
             if row["state"] == "queued":  # a lapse that was only a pause
                 self._end_attempt(task_id, None)
+            if silent_s is not None:
+                self._note_silence(task_id, silent_s)
             self._db.execute(
                 "UPDATE tasks SET state='leased', lease_expires=? WHERE task_id=?",
                 (now + self.lease_s, task_id),
@@ -2388,6 +2431,31 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             # A node at work asks for nothing new; its heartbeat is what says it is alive.
             self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
         return self.lease_s
+
+    def _silent_since_lapse(self, task_id: str, agent_id: str) -> int | None:
+        """How long the agent has not been heard from, when its lapse is the latest thing that
+        happened to the task; read before this beat is noted."""
+        row = self._db.execute(
+            "SELECT a.node, a.ending, g.name, g.last_seen FROM attempts a"
+            " JOIN agents g ON g.agent_id = ? WHERE a.task_id = ? ORDER BY a.rowid DESC LIMIT 1",
+            (agent_id, task_id),
+        ).fetchone()
+        if row is None or row["ending"] != LAPSED or row["node"] != row["name"]:
+            return None
+        return round(self._clock() - row["last_seen"])
+
+    def _note_silence(self, task_id: str, silent_s: int) -> None:
+        row = self._db.execute(
+            "SELECT rowid, node, detail FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        detail = json.loads(row["detail"] or "{}")
+        detail.setdefault("silent_s", []).append(silent_s)
+        self._db.execute(
+            "UPDATE attempts SET detail=? WHERE rowid=?", (json.dumps(detail), row["rowid"])
+        )
+        log.info("task %s: %s stopped answering for %d s, then went on", task_id, row["node"],
+                 silent_s)  # fmt: skip
 
     def _stage_warnings(self, tasks: list[sqlite3.Row]) -> dict[str, str]:
         """What a finished stage says is short of its purpose: `warning` in its statistics."""
@@ -2534,11 +2602,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         if steps and len(json.dumps(steps)) <= _MAX_DETAIL_BYTES:
             detail["steps"] = steps
         if detail:
-            self._db.execute(
-                "UPDATE attempts SET detail=? WHERE rowid="
-                "(SELECT MAX(rowid) FROM attempts WHERE task_id=?)",
-                (json.dumps(detail), task_id),
-            )
+            row = self._db.execute(
+                "SELECT rowid, detail FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if row:  # beside what the attempt already holds: the silences it went on from
+                self._db.execute(
+                    "UPDATE attempts SET detail=? WHERE rowid=?",
+                    (json.dumps(json.loads(row["detail"] or "{}") | detail), row["rowid"]),
+                )
 
     def _after_starving(self, row: sqlite3.Row, error: str) -> tuple[bool, str]:
         """Whether a task whose latest attempt ran out of memory is tried again (`_barred`), and

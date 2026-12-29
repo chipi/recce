@@ -112,6 +112,7 @@ def run(s: settings_mod.Settings) -> None:
         cache_max_days=s.cache_max_days,
         on_limits=_keep_limits,
         probe=lambda: probe(s.max_memory_gb),
+        beat_client=lambda: _client(s.server, s.pin, s.token),
     )
     # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -214,7 +215,8 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 -- one branch per
         old.add_argument("--pin", default="", help="the server's certificate pin")
         a = old.parse_args(argv)
         client = _client(a.server, a.pin, a.token)
-        Agent(client, a.cache, a.name, a.poll).loop()
+        beat_client = lambda: _client(a.server, a.pin, a.token)  # noqa: E731
+        Agent(client, a.cache, a.name, a.poll, beat_client=beat_client).loop()
         return
 
     p = argparse.ArgumentParser(prog="recon agent")

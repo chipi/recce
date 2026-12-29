@@ -280,7 +280,8 @@ A render agent is what the sketch calls a worker.
 **Agents pull** *(proposed; the sketch §9 leaning, which RC-P7 confirms)*. An agent pairs with a
 server, registers its backends, memory, installed stage implementations and availability, then
 pulls leased tasks over HTTPS. A lease is 60 seconds, renewed by heartbeat; a task whose lease
-lapses is offered again. Tasks are idempotent: their outputs are named by the cache key (RC-03
+lapses is offered again, a long-running one after a short wait for its
+holder ([ADR-0029](../../adr/ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md)). Tasks are idempotent: their outputs are named by the cache key (RC-03
 §1), so a repeated task finds its result in the cache. Pulling means an agent needs only to reach
 its server, never the other way round, so an agent behind a home router or on a rented machine
 works the same. Ray is reconsidered only if RC-P7 shows the own protocol outgrowing one module.

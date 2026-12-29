@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import platform
+import queue
 import shutil
 import sys
 import tempfile
@@ -56,6 +57,12 @@ _RESULT_FILE = "result.json"
 # How often a result the server will not take yet is offered again: often enough that a claimed
 # lease (60 s) does not lapse. How long it is kept is the node's setting (`keep_results_h`).
 DELIVER_EVERY_S = 20.0
+# A heartbeat's request gives up after this share of the lease (10 s of 60), and a failed one is
+# tried again after the second share while the lease has time (ADR-0029).
+BEAT_TIMEOUT_SHARE = 1 / 6
+BEAT_RETRY_SHARE = 1 / 60
+# A heartbeat that took longer than this, or started this much later than due, is logged.
+SLOW_BEAT_S = 5.0
 # How often what the node holds is looked at and told to the server.
 MEASURE_EVERY_S = 300.0
 # How often an idle node looks at its tools again. A tool that vanishes is also found by the first
@@ -234,6 +241,7 @@ class Agent:
         cache_max_days: int = 0,
         on_limits: Callable[[dict], None] | None = None,
         probe: Callable[[], Machine] | None = None,
+        beat_client: Callable[[], httpx.Client] | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
@@ -242,6 +250,9 @@ class Agent:
         self.drain = drain
         self._drained = False
         self.client = client
+        # Makes the heartbeat's own client, so that no poll or upload can hold its connection;
+        # None: it shares `client` (tests).
+        self.beat_client = beat_client
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
         self.cache_max_bytes = int(cache_max_gb * 1e9)
@@ -272,6 +283,7 @@ class Agent:
         self._kept_note = ""  # what the running task's failure says is kept of it
         self._saying = threading.Lock()
         self._measured_at = float("-inf")
+        self._found: dict | None = None  # the last finished measurement, until it is told
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -698,16 +710,11 @@ class Agent:
             self._obey(task["commands"], idle=True)
             return False
         stop, lost = threading.Event(), threading.Event()
-        beat = threading.Thread(
-            target=self._heartbeat,
-            args=(task["task_id"], task["lease_s"], stop, lost),
-            daemon=True,
-        )
-        beat.start()
         self._peak = 0
         self._steps, self._stage = [], task["stage"]
         self._kept_note = ""
         self._running = True
+        beating = self._start_beating(task["task_id"], task["lease_s"], stop, lost)
         try:
             self._check_version(task)
             self._check_memory(task)
@@ -731,8 +738,9 @@ class Agent:
         finally:
             self._steps = []  # this task's alone: not for a later report
             stop.set()
-            beat.join(timeout=5)
-            self._running, self._measured_at = False, float("-inf")
+            for thread in beating:
+                thread.join(timeout=5)
+            self._running, self._measured_at, self._found = False, float("-inf"), None
             # After the result is in, or given up on.
             if self._dropping is not None:
                 self._drop(self._dropping)
@@ -989,24 +997,97 @@ class Agent:
             for name, sha in hashes.items()
         }
 
+    def _start_beating(
+        self, task_id: str, lease_s: float, stop: threading.Event, lost: threading.Event
+    ) -> list[threading.Thread]:
+        """The heartbeat of a task and, apart from it, the thread that does what may be slow: a
+        look at the disk and the owner's commands."""
+        commands: queue.SimpleQueue = queue.SimpleQueue()
+        threads = [
+            threading.Thread(
+                target=self._heartbeat,
+                args=(task_id, lease_s, stop, lost, commands),
+                daemon=True,
+            ),
+            threading.Thread(target=self._attend, args=(stop, lease_s, commands), daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        return threads
+
     def _heartbeat(
-        self, task_id: str, lease_s: int, stop: threading.Event, lost: threading.Event
+        self,
+        task_id: str,
+        lease_s: float,
+        stop: threading.Event,
+        lost: threading.Event,
+        commands: queue.SimpleQueue,
     ) -> None:
-        while not stop.wait(max(lease_s / 3, 0.05)):
-            try:
-                said = self._to_say()
-                r = self.client.post(
-                    f"{API}/tasks/{task_id}/heartbeat", json={"agent_id": self.agent_id} | said
-                )
-                if r.status_code == 409:
+        """Say "alive" until the task ends. Nothing here may wait for the disk, a command or
+        another request."""
+        client = self.beat_client() if self.beat_client else self.client
+        period = max(lease_s / 3, 0.05)
+        acknowledged = time.monotonic()
+        wait = period
+        try:
+            while True:
+                due = time.monotonic() + wait
+                if stop.wait(wait):
+                    return
+                began = time.monotonic()
+                if began - due > SLOW_BEAT_S:
+                    log.warning("heartbeat for %s started %.1f s late", task_id, began - due)
+                try:
+                    status = self._beat(client, task_id, lease_s, commands)
+                    problem = None if status in (200, 409) else f"HTTP {status}"
+                except Exception as exc:  # this thread must outlive any fault
+                    status, problem = None, f"{type(exc).__name__}: {exc}"
+                if status == 409:
                     log.warning("lease on %s was lost", task_id)
                     lost.set()
                     return
-                if r.status_code == 200:
-                    self._was_said(said)
-                    self._obey(r.json().get("commands"), idle=False)
-            except (httpx.HTTPError, ValueError):
-                log.warning("heartbeat for %s failed; will retry", task_id)
+                took = time.monotonic() - began
+                if problem is None:
+                    acknowledged, wait = began, period
+                    if took > SLOW_BEAT_S:
+                        log.warning("heartbeat for %s took %.1f s", task_id, took)
+                    continue
+                log.warning(
+                    "heartbeat for %s failed after %.1f s; will retry: %s", task_id, took, problem
+                )
+                in_time = time.monotonic() - acknowledged < lease_s
+                wait = lease_s * BEAT_RETRY_SHARE if in_time else period
+        finally:
+            if client is not self.client:
+                client.close()
+
+    def _beat(
+        self, client: httpx.Client, task_id: str, lease_s: float, commands: queue.SimpleQueue
+    ) -> int:
+        """One heartbeat; the status it was answered with."""
+        said = self._to_say(look=False)
+        r = client.post(
+            f"{API}/tasks/{task_id}/heartbeat",
+            json={"agent_id": self.agent_id} | said,
+            timeout=lease_s * BEAT_TIMEOUT_SHARE,
+        )
+        if r.status_code == 200:
+            self._was_said(said)
+            if asked := r.json().get("commands"):
+                commands.put(asked)
+        return r.status_code
+
+    def _attend(self, stop: threading.Event, lease_s: float, commands: queue.SimpleQueue) -> None:
+        """Beside a task's heartbeat: measure what the node holds when due, and run what a beat
+        brought. The next beat carries the outcome."""
+        while not stop.is_set():
+            try:
+                self._look()
+                with contextlib.suppress(queue.Empty):
+                    self._obey(commands.get(timeout=min(max(lease_s / 3, 0.05), 1.0)), idle=False)
+            except Exception:
+                log.exception("what the node holds or was told could not be attended to")
+                stop.wait(1.0)
 
     # housekeeping: what this node holds, and the owner's commands (recon.server.housekeeping)
 
@@ -1049,17 +1130,28 @@ class Agent:
             },
         }
 
-    def _to_say(self) -> dict:
-        """What this poll carries: outcomes not yet told, and what the node holds when it is time
-        to look."""
+    def _look(self) -> None:
+        """Measure what the node holds, when it is time to. Never under `_saying`, which the
+        heartbeat takes."""
+        if time.monotonic() - self._measured_at < MEASURE_EVERY_S:
+            return
+        try:
+            found = self.holds()
+        except (OSError, housekeeping.OutsideError) as exc:
+            log.warning("what this node holds could not be measured: %s", exc)
+            found = None
+        with self._saying:
+            self._found, self._measured_at = found, time.monotonic()
+
+    def _to_say(self, look: bool = True) -> dict:
+        """What this poll carries: outcomes not yet told, and the last measurement of what the
+        node holds not yet told. `look` False: the heartbeat, which waits for no measurement."""
+        if look:
+            self._look()
         with self._saying:
             said: dict = {"outcomes": self._outcomes[:10]} if self._outcomes else {}
-            if time.monotonic() - self._measured_at >= MEASURE_EVERY_S:
-                try:
-                    said["holds"] = self.holds()
-                except (OSError, housekeeping.OutsideError) as exc:
-                    log.warning("what this node holds could not be measured: %s", exc)
-                    self._measured_at = time.monotonic()
+            if self._found is not None:
+                said["holds"] = self._found
         return said
 
     def _was_said(self, said: dict) -> None:
@@ -1067,8 +1159,8 @@ class Agent:
             for outcome in said.get("outcomes", []):
                 if outcome in self._outcomes:
                     self._outcomes.remove(outcome)
-            if "holds" in said:
-                self._measured_at = time.monotonic()
+            if said.get("holds") is self._found:
+                self._found = None
 
     def _obey(self, commands: object, idle: bool) -> None:
         """Run the owner's commands. Only clearing the cache is safe beside a running task; the
@@ -1100,7 +1192,7 @@ class Agent:
                 self._outcomes.append(
                     {"id": number, "ok": ok, "freed_bytes": freed, "reason": reason}
                 )
-                self._measured_at = float("-inf")
+                self._measured_at, self._found = float("-inf"), None
 
     def _clear_cache(self) -> int:
         """Every cached input no running task holds."""

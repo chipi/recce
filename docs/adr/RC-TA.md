@@ -1551,7 +1551,7 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}`; `machine.drops_members_files` says the agent [deletes members' files](#members-files-on-nodes) | `{"agent_id"}` |
 | `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` (`cache_key` is null on [the tighter retry](#where-a-task-goes-again)) or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
-| `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost |
+| `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost; [how a node sends it](#leases-and-heartbeats) |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a lease not held (a cancelled task among them), before anything about its blobs; `400` for an output the node neither sent while it held the task nor was given as its input; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?, "memory"?: {"step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb"}, "steps"?: [...]}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the stage, and the job with it only [where nothing could be delivered without it](#extras); `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; a `StageMemoryError` goes by [the rule for memory](#where-a-task-goes-again), with `memory` for its facts (a field or the object not sent is not known) and `steps` for [the stage's record of its steps](#the-dense-meshs-memory), both kept with the attempt (`attempts.detail`, schema 12); `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
@@ -1561,6 +1561,21 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `POST /shares` | `{"bundle": "<sha256 of a zip>", "kind": "anonymous" or "protected", "password"?, "expires_in_s"?}` | `{"share_id", "url", "kind", "expires_at"}`; the server stores a salted scrypt hash, never the password; the share is the caller's member's; `400` for a bundle the member holds no grant on; `400` for a protected share without a password of 8 to 256 characters, a password on an anonymous one, or a lifetime outside 1 second to 365 days |
 | `GET /shares` | | `[{"share_id", "member_id", "kind", "created_at", "expires_at", "expired", "views"}]`, newest first: the member's own, and for the owner's Studio also those of members who allow it |
 | `DELETE /shares/{share_id}` | | `{"ok": true}`; removes the bundle, its settings and its view count; the id is 32 lowercase hex characters, anything else is `404`, as is a share the caller does not see in `GET /shares` |
+
+##### Leases and heartbeats
+
+A lease lasts 60 s and the node beats every 20 s
+([ADR-0029](ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md)). The heartbeat has a thread and
+an HTTP client of its own; a request gives up after 10 s, and a failed one is tried again after 1 s
+while the lease has time. Another thread measures the disk and runs the owner's commands, and a
+heartbeat carries the last finished measurement. A heartbeat that fails, takes more than 5 s or
+starts that much late is logged with how long.
+
+A lapsed task is queued again and, for a tenth of what the attempt had run beyond 10 minutes, at
+most 5 minutes, given to no other node; `GET /jobs/{job_id}` says in `reason` that it waits for its
+holder. A heartbeat takes it back as the same attempt, which records the silence
+(`x3 stopped answering for 72 s, then went on`). The wait ends early when the holder gives the task
+back or is unpaired; the holder itself, asking for work, is not kept from it by this rule.
 
 A lapsed lease is collected when jobs or nodes are read or work is asked for: the task is queued
 again, or fails with `lease lapsed 3 times` at the third attempt, and its job with it where
@@ -1827,7 +1842,7 @@ it ended.
 | Ending | When |
 |---|---|
 | `done` | The result is in |
-| `stopped answering` | The lease lapsed |
+| `stopped answering` | The lease lapsed, and the node did not [go on with the task](#leases-and-heartbeats) |
 | `restarted while running; if this repeats the node is short of memory for this stage` | A restarted node gave back the task it left, as retryable |
 | `failed: <error>` | Any other failure the node reported |
 | `refused it: <error>` | `not_this_node`; not counted as an attempt |
@@ -2473,7 +2488,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Built in `apps/desktop/`; the packaged app is signed ad hoc, signing and notarisation have not run (RFC-0023) |
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
-| §stack/protocol | Agent protocol | Own pull protocol, 60 s leases, three attempts, tasks named by cache key | RC-04 §3.3 | Built |
+| §stack/protocol | Agent protocol | Own pull protocol, 60 s leases (a lapsed long task is kept for its holder, ADR-0029), three attempts, tasks named by cache key | RC-04 §3.3 | Built |
 | §stack/security | Transport and pairing | Private certificate authority, mutual TLS, QR pairing | RC-04 §3.1 | The Studio engine: built (2026-12-23), a self-signed EC P-256 certificate pinned by its SPKI and a QR pair URL; the phone app pins it. The server (2026-12-25): the same, pinned by nodes, Studios and the installer. Mutual TLS planned |
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/`; adapters per provider proposed in [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | RC-04 §3.3 | Planned |
@@ -2555,6 +2570,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0026](ADR-0026-a-pass-says-when-no-preview-evidence-went.md) | A stored preview gives its evidence too, and a pass says when none was sent | Accepted; built, not yet run on a node; amends ADR-0021 |
 | [ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md) | The dense mesh holds what the cameras saw, and on request only what they looked at | Accepted; built, not yet run on a node; its cut of unseen surface superseded by ADR-0028 |
 | [ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md) | The dense mesh is cut only to the subject, on request | Accepted; built, not yet run on a node; supersedes ADR-0027 in part |
+| [ADR-0029](ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md) | A late heartbeat does not cost a node its task | Accepted; built, not yet run on a node |
 
 ### Decisions awaiting an ADR
 
@@ -2784,3 +2800,6 @@ ADR (no RFC) once the first build confirms it:
   rewritten (no schema, protocol or stage version changes).
 - **2026-12-29.** `mesh/openmvs` no longer takes out the surface no camera sees; its own step runs
   only where the workflow asks for the crop, and needs no Open3D (ADR-0028, `mesh/openmvs` 7).
+- **2026-12-29.** A node's heartbeat has a thread and a client of its own, and the server keeps a
+  lapsed long task for its holder for up to 5 minutes (ADR-0029; no schema, protocol or stage
+  version changes).
