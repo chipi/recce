@@ -1881,7 +1881,10 @@ goes by these rules as if that node were not there, or waits and says so.
 
 A stage that can reduce its own size (`mesh/openmvs`) is leased by the least it can be made with. A
 node that would reduce it is not given it while another, live and able to take it, has the memory
-for the asked size.
+for the asked size. The asked size is the node's (`memory.dense_sizes`, which the node's run and the
+server's estimate both call): from photographs alone OpenMVS is capped at the working long side,
+beside depth at its own 2,560 px, so the two differ above a working size of 5,120 px. The least size
+is the same under either cap, so the Studio's check before a pass does not turn on it.
 
 Another node can take a task when it has died in it fewer than twice, is not paused, was seen
 within 180 s, offers the stage at the server's version with one of its backends, is targeted if the
@@ -2157,7 +2160,7 @@ and the agent (execution).
 | `sfm/colmap` | 23 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 6 | cpu, cuda | OpenMVS, Open3D | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 25 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2764,3 +2767,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** `mesh/openmvs` leaves out the surface no camera sees and, where the workflow asks,
   what lies outside the volume the cameras look at; the datasheet says both (ADR-0027,
   `mesh/openmvs` 6, the workflow setting `crop_to_subject`).
+- **2026-12-29.** The server estimates the asked size of a dense mesh from photographs alone with
+  the node's cap; a camera the files do not name counts once when turned on end (coach 0.6); the
+  datasheet's line on a lens type taken from the maker's name does not presume a preview
+  (`datasheet/full` 26); a locked preview database is waited on for 1 s and said to be locked (no
+  schema or protocol changes).

@@ -1219,12 +1219,12 @@ def _pixel_size(camera: dict) -> tuple[int, ...] | None:
 
 def _lenses(cameras: list[dict]) -> list[dict]:
     """`datasheet.sfm.cameras` with a camera turned on end counted once: the camera step groups
-    photographs by their size once upright. Cameras the files do not name stay apart."""
+    photographs by their size once upright, also those of a camera the files do not name."""
     found: dict = {}
     for i, c in enumerate(cameras):
         size = _pixel_size(c)
         same = tuple(c.get(k) for k in ("camera", "lens", "focal_mm", "body"))
-        key = (*same, size) if c.get("camera") and size else i
+        key = (*same, size) if size else i
         if key in found:
             images = (found[key].get("images") or 0) + (c.get("images") or 0)
             found[key] = found[key] | {"images": images}

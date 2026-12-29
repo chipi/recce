@@ -449,24 +449,29 @@ def _no_folder() -> Path | None:
     return None
 
 
-def _stored_model(folder: Callable[[], Path | None]) -> str | None:
-    """The lens model of the photographs in the preview's database; None where it cannot be
-    read."""
+def _stored_model(folder: Callable[[], Path | None]) -> tuple[str | None, str]:
+    """The lens model of the photographs in the preview's database; else None, and why."""
     import pycolmap
 
+    absent = "no model in the stored preview"
     try:
         if (found := folder()) is None or not (database := found / "database.db").is_file():
-            return None
+            return None, absent
         uri = f"{database.resolve().as_uri()}?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+        # A short wait: the job that asks is held up by it.
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
             models = db.execute(
                 "select distinct cameras.model from cameras"
                 " join images on images.camera_id = cameras.camera_id"
             ).fetchall()
-        return pycolmap.CameraModelId(models[0][0]).name if len(models) == 1 else None
+        if len(models) != 1:
+            return None, absent
+        return pycolmap.CameraModelId(models[0][0]).name, ""
     except (LocationError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
         log.warning("the stored preview's database could not be read: %s", exc)
-        return None
+        if getattr(exc, "sqlite_errorname", "").startswith(("SQLITE_BUSY", "SQLITE_LOCKED")):
+            return None, "the stored preview's database was locked"
+        return None, absent
 
 
 def _preview_evidence(
@@ -487,8 +492,9 @@ def _preview_evidence(
         return None, "nothing placed in the preview"
     lens = snapshot.get("lens")
     if not lens:
-        if not (model := _stored_model(folder)):
-            return None, "no model in the stored preview"
+        model, why = _stored_model(folder)
+        if not model:
+            return None, why
         lens = {"model": model}
     return {"placed": max(placed.values()), "photos": len(cameras)} | lens, ""
 

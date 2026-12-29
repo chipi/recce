@@ -272,11 +272,19 @@ def test_a_camera_turned_on_end_is_the_same_lens(model):
         ({"camera": "A", "lens": "x"}, {"camera": "A", "lens": "y"}),
         ({"camera": "A"}, {"camera": "B"}),
         ({"camera": "A", "body": "1 of 2"}, {"camera": "A", "body": "2 of 2"}),
-        ({}, {}),  # nothing says the two are one camera
     ],
 )
 def test_two_cameras_are_two_lenses(first, second):
     assert _lenses(_solved(6000, 4000, **first), _solved(4000, 6000, **second))
+
+
+@pytest.mark.parametrize("model", ["OPENCV", "SIMPLE_RADIAL"])
+def test_a_camera_the_files_do_not_name_turned_on_end_is_the_same_lens(model):
+    assert _lenses(_solved(6000, 4000, model=model), _solved(4000, 6000)) is None
+
+
+def test_two_unnamed_cameras_of_other_sizes_are_two_lenses():
+    assert _lenses(_solved(6000, 4000), _solved(4000, 3000))
 
 
 def test_another_pixel_size_is_another_lens():

@@ -188,7 +188,9 @@ def _guessed_lens(sfm: dict) -> list[str]:
     guess_held = any(c.get("chosen_by") == "camera maker" for c in cameras)
     if guess_held and preview.get("sent") is False:
         found.append(
-            "The live preview did not confirm the lens type taken from the maker's name: no"
+            "The lens type rests on the maker's name alone."
+            if preview.get("why") == "no preview"
+            else "The live preview did not confirm the lens type taken from the maker's name: no"
             " result of it went with this pass."
         )
     return list(dict.fromkeys(found))

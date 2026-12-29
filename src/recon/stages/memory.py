@@ -188,6 +188,17 @@ def mesh_textured(photos: int, long_side: int, params: Mapping) -> float:
     return 1.0 + 0.01 * photos * _area(long_side, 1600)
 
 
+def dense_sizes(has_depth: bool | None, long_side: int) -> dict:
+    """What OpenMVS is given when the job says nothing. Without depth nothing is capped below the
+    photographs it receives; it still densifies at half of it (level 1). With depth OpenMVS's own
+    cap holds.
+
+    The node makes the dense mesh with these, so an estimate of the asked size takes them too."""
+    if has_depth is not False:
+        return {"mesh_dense": {"resolution_level": 1}}
+    return {"mesh_dense": {"resolution_level": 1, "max_resolution": long_side}}
+
+
 def dense_side(long_side: int, params: Mapping) -> int:
     """The long side of the depth maps OpenMVS makes of photographs of `long_side` when nothing is
     reduced for memory."""
