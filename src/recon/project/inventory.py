@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 
+from recon import side_by_side
 from recon.capture_set import sha256_file
 
 SCHEMA = """
@@ -158,6 +160,20 @@ def video_files(project) -> Iterator[dict]:
             }
 
 
+def _count(result: dict, where: dict, expected: str | None, there: bool, got: str | None) -> None:
+    """One file as it was read, into the verdict of `verify_files`."""
+    if there and expected is None:
+        result["unhashed"] += 1
+        return
+    result["checked"] += 1
+    if got is None:
+        result["missing"].append(where)
+    elif got != expected:
+        result["mismatch"].append({**where, "expected": expected, "got": got})
+    else:
+        result["ok"] += 1
+
+
 def verify_files(
     project,
     progress: Callable[[int, int], None] | None = None,
@@ -171,30 +187,32 @@ def verify_files(
     photos = project.photos() if photos is None else photos
     result: dict = {"checked": 0, "ok": 0, "mismatch": [], "missing": [], "unhashed": 0}
 
-    def check(where: dict, relative: str, expected: str | None) -> None:
+    def read(where: dict, relative: str, expected: str | None) -> tuple:
         path = project.stored(where["run"], relative)
-        got = None
-        if path is not None and path.is_file():
-            if expected is None:
-                result["unhashed"] += 1
-                return
-            got = sha256_file(path)
-        result["checked"] += 1
-        if got is None:
-            result["missing"].append(where)
-        elif got != expected:
-            result["mismatch"].append({**where, "expected": expected, "got": got})
-        else:
-            result["ok"] += 1
+        there = path is not None and path.is_file()
+        hashed = there and expected is not None
+        return where, expected, there, sha256_file(path) if hashed else None
 
-    for done, photo in enumerate(photos, 1):
-        for role, relative, expected in photo_files(photo):
-            check({"run": photo["run"], "id": photo["id"], "role": role}, relative, expected)
+    def read_photo(photo: dict) -> list[tuple]:
+        return [
+            read({"run": photo["run"], "id": photo["id"], "role": role}, relative, expected)
+            for role, relative, expected in photo_files(photo)
+        ]
+
+    done = 0
+
+    def take(photo: dict, found: list[tuple]) -> None:
+        nonlocal done
+        for one in found:
+            _count(result, *one)
+        done += 1
         if progress is not None:
             progress(done, len(photos))
+
+    side_by_side.in_order(photos, read_photo, take, side_by_side.how_many(), threading.Event())
     for video in videos:
         where = {"run": video["run"], "id": video["id"], "role": "video"}
-        check(where, video["file"], video["sha256"])
+        _count(result, *read(where, video["file"], video["sha256"]))
     return result
 
 
