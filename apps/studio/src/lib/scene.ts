@@ -792,9 +792,11 @@ export class StudioScene {
   }
 
   /** Frames the model once there is something to see; later calls only refit when asked. It is
-   * seen from where it was photographed; `usual` asks for the fixed direction instead. */
-  fit(force = false, usual = false) {
+   * seen from where it was photographed; `usual` asks for the fixed direction instead, and
+   * `kept` for the one it is seen from now, once it has been framed. */
+  fit(force = false, seenFrom: 'photographs' | 'usual' | 'kept' = 'photographs') {
     if (this.fitted && !force) return;
+    const kept = seenFrom === 'kept' && this.fitted ? this.camera.position.clone().sub(this.controls.target) : null;
     const model = this.mesh ?? this.surface;
     let subject = model && modelBox(model);
     let box = subject;
@@ -815,14 +817,14 @@ export class StudioScene {
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
     const seen = subject ?? box;
-    const side = usual
+    const side = seenFrom === 'usual' || kept
       ? null
       : viewDirection(
           this.shots(),
           { min: seen.min.toArray() as [number, number, number], max: seen.max.toArray() as [number, number, number] },
           this.upKnown ? [0, 0, 1] : null
         );
-    const from = new THREE.Vector3(...(side ?? FROM)).normalize();
+    const from = (kept ?? new THREE.Vector3(...(side ?? FROM))).normalize();
     const d = Math.max(
       0.3,
       fitDistance(
@@ -840,7 +842,7 @@ export class StudioScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.fitted = true;
-    this.moved = false;
+    if (!kept) this.moved = false;
   }
 
   // Measuring
@@ -915,7 +917,7 @@ export class StudioScene {
 
   /** Looks at the model from a direction (world vector), keeping its framing. */
   viewFrom(dir: [number, number, number]) {
-    this.fit(true, true);
+    this.fit(true, 'usual');
     const r = this.camera.position.distanceTo(this.controls.target);
     this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
     this.controls.update();

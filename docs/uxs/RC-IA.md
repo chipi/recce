@@ -590,7 +590,8 @@ Studio. The list is in [the UXS index](index.md).
 ## Changelog
 
 - **v0.26, 2026-12-30.** The Live view and Compare in 3D open from the side the photographs were
-  taken from, and Fit returns there (owner).
+  taken from, and Fit returns there (owner). While photographs arrive the view makes room for them
+  and does not turn.
 - **v0.25, 2026-12-29.** A workflow for photographs with every product off says that it makes the
   cameras and their points; a pass with none offers "+ Dense mesh" and "+ Splat"; where a mesh is
   expected, the Share and Export panels say that the pass has none. Two passes are compared in 3D: one view and an A | B switch, from the

@@ -127,7 +127,8 @@
     const n = store.placed.length;
     if (n >= 2 && fittedAt < 64 && n >= fittedAt * 2) {
       fittedAt = n;
-      scene.fit(true);
+      // Nobody asked for this one: it makes room for what came, and does not turn the view.
+      scene.fit(true, 'kept');
     } else scene.fit();
   });
   $effect(() => {
