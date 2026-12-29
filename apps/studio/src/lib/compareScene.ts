@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { disposeObject, modelBox, parseCloud, parseGlb } from './scene.ts';
-import { fitDistance } from './sceneFit.ts';
+import { fitDistance, viewDirection, FROM, type Shot } from './sceneFit.ts';
+import type { PassCamera } from './pass.ts';
 import { fitMatrix, type Alignment, type CompareKind, type Side } from './compare.ts';
 
 const FOV = 50;
@@ -35,6 +36,8 @@ export class CompareScene {
   /** Both models are in A's frame, so one camera pose holds for both. */
   private lined = false;
   private framed = false;
+  /** Each pass's photographs, in its own frame, and whether that frame's up is known. */
+  private taken: Partial<Record<Side, { shots: Shot[]; upKnown: boolean }>> = {};
   /** Without a fit, each model keeps its own view. */
   private poses: Partial<Record<Side, Pose>> = {};
   private raf = 0;
@@ -102,6 +105,13 @@ export class CompareScene {
     this.controls.dispose();
     this.camera.up.set(up[0], up[1], up[2]).normalize();
     this.controls = this.makeControls();
+  }
+
+  /** Where a pass was photographed from: its model opens seen from there. Before its model. */
+  setCameras(side: Side, cameras: PassCamera[], upKnown: boolean) {
+    // Camera to world, OpenCV axes: the third column is where it looked.
+    const shots = cameras.map((c): Shot => ({ position: c.position, forward: [c.rotation[0][2], c.rotation[1][2], c.rotation[2][2]] }));
+    this.taken[side] = { shots, upKnown };
   }
 
   /** Takes a side's model; false when the view was closed or `wanted` turned false meanwhile. */
@@ -172,11 +182,15 @@ export class CompareScene {
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(1e-3, box.getSize(new THREE.Vector3()).length() / 2);
     const up = this.camera.up;
-    // From above and to the front, whichever way is up.
+    const bounds = { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] };
+    // Lined up, both models stand in A's frame and are seen from where A was photographed.
+    const taken = this.taken[this.lined ? 'a' : side];
+    const found = taken && viewDirection(taken.shots, bounds, taken.upKnown ? (up.toArray() as [number, number, number]) : null);
+    // Else from above and to the front, whichever way is up.
     const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), up);
-    const from = new THREE.Vector3(0.9, -1.3, 1.2).normalize().applyQuaternion(turn);
+    const from = found ? new THREE.Vector3(...found) : new THREE.Vector3(...FROM).normalize().applyQuaternion(turn);
     const d = fitDistance(
-      { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] },
+      bounds,
       from.toArray() as [number, number, number],
       up.toArray() as [number, number, number],
       (this.camera.fov * Math.PI) / 180,

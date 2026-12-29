@@ -57,8 +57,14 @@
   async function lineUp() {
     alignmentError = null;
     try {
-      const got = await api.passAlignment(project, passes.a.id, passes.b.id, closing.signal);
+      // A model opens seen from where it was photographed; without cameras, from the usual side.
+      const camerasOf = (s: Side) => api.passCameras(project, closing.signal, passes[s].id).catch(() => null);
+      const [got, a] = await Promise.all([api.passAlignment(project, passes.a.id, passes.b.id, closing.signal), camerasOf('a')]);
+      // Not lined up, B stands in its own frame, where A's cameras say nothing.
+      const b = got.fit ? null : await camerasOf('b');
       scene?.setFrame(got.fit, got.up);
+      if (a) scene?.setCameras('a', a.cameras, got.up !== null);
+      if (b) scene?.setCameras('b', b.cameras, b.frame.up !== null);
       // Models drawn before the answer stood unplaced: they are loaded again into the frame.
       for (const s of SIDES) drop(s);
       alignment = got;
