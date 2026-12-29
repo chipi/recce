@@ -1027,9 +1027,10 @@ those that stay (`<run>/<id>`), a sentence in `limits` counts them, the photogra
 
 **Weak placements**
 ([ADR-0016](ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again.md), amended by
-[ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md)). Points triangulated with a
-photograph agree with its pose by construction, so a photograph in the model on under 100
-triangulated points is checked against the points that stand without it: those its verified matches
+[ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md) and
+[ADR-0030](ADR-0030-few-points-is-also-few-beside-the-other-photographs.md)). Points triangulated
+with a photograph agree with its pose by construction, so a photograph in the model on under 100
+triangulated points, or under a tenth of the median of the model's photographs, is checked against the points that stand without it: those its verified matches
 reach that two other photographs see, in the model it joined or in the one that holds it, whichever
 has more (a first-round photograph has only the second). At least half of them, or 15, lie within
 12 px of where its pose sees them. It is also placed 20 times, each from three quarters of those
@@ -1038,8 +1039,9 @@ pose and its centre is at most 5% of the cameras' extent away. Too few points fi
 agreeing, or under five points to place from, the photograph is taken out with `why`
 `not positioned reliably`. The second round's photographs are judged as they join; the others after
 the rerun of the agreement check, unless more than half of the model's photographs are weak.
-`sfm_stats.weak` says what happened: `under_points`, `photographs` (the weak ones in the model),
-`first_round` and `second_round` (`judged`, and `why` not), `refused` (`photo`, `points`, and
+`sfm_stats.weak` says what happened: `under_points` (the limit in the finished model),
+`photographs` (the weak ones in the model), `first_round` and `second_round` (`judged` with the
+round's `under_points`, or `why` not), `refused` (`photo`, `points`, and
 `fitting` of `seen` standing points) and, where the first round was not judged, `not_confirmed`,
 which the datasheet counts in `limits`. The
 registration of photographs without phone poses does not run this test.
@@ -2187,7 +2189,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 23 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 24 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2582,6 +2584,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md) | The dense mesh is cut only to the subject, on request | Accepted; built, not yet run on a node; supersedes ADR-0027 in part |
 | [ADR-0029](ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md) | A late heartbeat does not cost a node its task | Accepted; built, not yet run on a node |
 | [ADR-0031](ADR-0031-a-memory-limit-binds-only-its-own-system.md) | A memory limit reached on one system does not bar a node of another | Accepted; built, not yet run on a node; amends ADR-0020 |
+| [ADR-0030](ADR-0030-few-points-is-also-few-beside-the-other-photographs.md) | Few points is also few beside the other photographs | Accepted; built, not yet run on a node; amends ADR-0024 |
 
 ### Decisions awaiting an ADR
 
@@ -2818,3 +2821,6 @@ ADR (no RFC) once the first build confirms it:
   amending ADR-0020); a node ends a task the server answers ten heartbeats in a row for with `403`
   or `404`; storing a pass stops a viewing copy that is being made, which is made again later (no
   schema, protocol or stage version changes).
+- **2026-12-29.** A photograph is weak, and judged, on under 100 triangulated points or under a
+  tenth of the median of the model's photographs; `sfm_stats.weak` says each judged round's limit
+  (ADR-0030, `sfm/colmap` 24).
