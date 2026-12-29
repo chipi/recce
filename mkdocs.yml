@@ -123,6 +123,7 @@ nav:
       - ADR-0031 A memory limit reached on one system does not bar a node of another: adr/ADR-0031-a-memory-limit-binds-only-its-own-system.md
       - ADR-0032 The server's database has a write-ahead log: adr/ADR-0032-the-servers-database-has-a-write-ahead-log.md
       - ADR-0030 Few points is also few beside the other photographs: adr/ADR-0030-few-points-is-also-few-beside-the-other-photographs.md
+      - ADR-0034 Two passes are brought into one frame by their cameras: adr/ADR-0034-two-passes-share-a-frame-by-their-cameras.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
