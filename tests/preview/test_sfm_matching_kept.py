@@ -50,8 +50,10 @@ def _store(kept: sfm_matching.Kept) -> None:
 
 def _solve(images, folder, store, **kw):
     kept = _kept(folder, store, kw.pop("task", "t"), kw.pop("from_scratch", False))
+    # One thread: with more, a crowded machine changes the order sums are made in, and two solves of
+    # one database differ by a few points (5,295 and 5,312, 2026-12-29).
     stats = sfm.build_from_images(
-        images, folder / "model", features=2000, threads=4, kept=kept, **kw
+        images, folder / "model", features=2000, threads=1, kept=kept, **kw
     )
     return stats, kept
 
