@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY, camerasOnly } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -135,4 +135,13 @@ test('crop to the subject is off or on, and says what it is for', () => {
   assert.deepEqual(choiceOptions(crop, 'off').map((v) => choiceWords(crop.key, v)), ['Off', 'On']);
   assert.deepEqual(shownSettings([crop], { crop_to_subject: 'off' }), [crop]);
   assert.match(SETTING_WHY.crop_to_subject, /object.*place/);
+});
+
+test('a photographs workflow with every product off makes the cameras alone', () => {
+  const on = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { on: true, settings: {}, nodes: null }]));
+  assert.equal(camerasOnly(on('sfm', 'sheet', 'texture')), true);
+  for (const product of ['fused', 'dense', 'splat']) assert.equal(camerasOnly(on('sfm', product)), false);
+  // With a phone's depth a pass cannot be of cameras alone.
+  assert.equal(camerasOnly(on('sfm', 'phone')), false);
+  assert.equal(camerasOnly({}), false);
 });

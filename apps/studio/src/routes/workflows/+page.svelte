@@ -6,7 +6,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type NodesView, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { changed, choiceOptions, choiceWords, shownSettings, SETTING_WHY, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { CAMERAS_ONLY, camerasOnly, changed, choiceOptions, choiceWords, shownSettings, SETTING_WHY, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import { chosenServer, nodesOf } from '#lib/servers.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
@@ -262,6 +262,7 @@
       {#if shown.system}
         <p class="box note">A workflow shipped with Recce stays as it is: it cannot be changed or deleted. <b>Duplicate it to make your own.</b></p>
       {/if}
+      {#if camerasOnly(draft)}<p class="box note" role="status">{CAMERAS_ONLY}</p>{/if}
       {#each older as r (r.version)}
         <div class="box note">
           {r.projects.length === 1 ? '1 project runs' : `${r.projects.length} projects run`} version {r.version} and {r.projects.length === 1 ? 'stays' : 'stay'} on it until run again with the new version.

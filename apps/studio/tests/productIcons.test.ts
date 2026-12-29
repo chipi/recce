@@ -30,7 +30,7 @@ test('an unknown name gets the plain picture', () => {
 });
 
 test('an addition names the product its words name', () => {
-  assert.deepEqual(additions([], null, {}, true).map((a) => a.product), ['points', 'splat']);
+  assert.deepEqual(additions([], null, {}, true).map((a) => a.product), ['mesh_dense', 'splat']);
   const lost = (step: string) => additions([], null, {}, true, [{ step, error: 'x' }]).find((a) => a.failed)?.product;
   assert.deepEqual(['fused', 'textured', 'dense', 'splat'].map(lost), ['fused', 'textured', 'dense', 'splat']);
 });

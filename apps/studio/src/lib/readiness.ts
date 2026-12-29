@@ -43,7 +43,13 @@ export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'ch
     use: 'Viewing on the web',
     requirement: 'A mesh from the full pass.',
     verdict: mesh ? 'pass' : 'fail',
-    because: mesh ? 'The full pass made a mesh.' : sheet ? 'No full pass mesh yet: the preview has points and a draft surface only.' : 'No datasheet yet.'
+    because: mesh
+      ? 'The full pass made a mesh.'
+      : sheet?.kind === 'full'
+        ? 'This full pass made no mesh: add a dense mesh to it.'
+        : sheet
+          ? 'No full pass mesh yet: the preview has points and a draft surface only.'
+          : 'No datasheet yet.'
   };
 
   let measure: Stamp;
