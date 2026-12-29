@@ -176,7 +176,7 @@ def test_guided_matching_is_part_of_what_the_task_needs():
     stage = STAGES["sfm/colmap"]
     plain = stage.memory_gb(149, 1600, {"features": 8000})
     guided = stage.memory_gb(149, 1600, {"features": 8000, "guided": "required"})
-    assert plain < 6 < 10 < guided == pytest.approx(memory.sfm_guided_gb(149, 8000), abs=0.01)
+    assert plain < 6 < 8 < guided == pytest.approx(memory.sfm_guided_gb(8000), abs=0.01)
 
 
 def test_a_node_that_cannot_match_as_asked_sends_the_task_elsewhere(tmp_path):

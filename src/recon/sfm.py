@@ -291,13 +291,17 @@ def build(
     allowed_gb: float | None = None,
     sift: str = "standard",
     guided: str | None = None,
+    extract_threads: int | None = None,
 ) -> dict:
     """The refined, undistorted model in `out/undistorted` (images/, sparse/); returns its stats.
 
-    `loose` are photographs without poses, as (file name to write, image, look): they are
-    registered into the model of the posed ones, which stays where the poses put it."""
+    `extract_threads` are feature extraction's, whose memory allows fewer than the `threads` of
+    every other step. `loose` are photographs without poses, as (file name to write, image,
+    look): they are registered into the model of the posed ones, which stays where the poses put
+    it."""
     hw = compute.current()
     threads = threads or hw.threads
+    extract_threads = extract_threads or threads
     pycolmap.set_random_seed(SEED)
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
@@ -310,7 +314,7 @@ def build(
     db_path.unlink(missing_ok=True)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "PINHOLE"
-    extraction = _extraction(features, threads, max_image_size, sift)
+    extraction = _extraction(features, extract_threads, max_image_size, sift)
     device = _extract_on(extraction, hw, sift)
     for s in shots:
         reader.camera_params = ",".join(str(v) for v in s.k)
@@ -380,8 +384,9 @@ def build(
     if loose:
         rec, said = _register_loose(
             rec, out, [s.name for s in shots], loose, features=features, threads=threads,
-            max_image_size=max_image_size, match_minutes=match_minutes,
-            camera_model=camera_model, allowed_gb=allowed_gb, sift=sift, guided=guided,
+            extract_threads=extract_threads, max_image_size=max_image_size,
+            match_minutes=match_minutes, camera_model=camera_model,
+            allowed_gb=allowed_gb, sift=sift, guided=guided,
         )  # fmt: skip
     sparse = out / "sparse" / "0"
     sparse.mkdir(parents=True, exist_ok=True)
@@ -406,6 +411,7 @@ def build(
         "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
         "frame_from": frame_from,
         "versions": _versions(),
+        "threads": {"extraction": extract_threads, "matching": threads, "mapping": threads},
         **cost,
         **said,
     }
@@ -425,6 +431,7 @@ def _register_loose(
     allowed_gb: float | None,
     sift: str,
     guided: str | None = None,
+    extract_threads: int | None = None,
 ) -> tuple[pycolmap.Reconstruction, dict]:
     """`rec` with the pose-less photographs that match it registered, the posed frames held fixed;
     and what to say of them. Their focal lengths and poses are COLMAP's to find."""
@@ -432,7 +439,7 @@ def _register_loose(
     db_path, images = out / "database.db", out / "images"
     names = [name for name, _, _ in loose]
     groups = _camera_groups([path for _, path, _ in loose], images, names)
-    extraction = _extraction(features, threads, max_image_size, sift)
+    extraction = _extraction(features, extract_threads or threads, max_image_size, sift)
     device = _extract_on(extraction, hw, sift)
     for group in groups:
         reader = pycolmap.ImageReaderOptions()
@@ -445,9 +452,7 @@ def _register_loose(
             reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
     every = [*posed, *names]
-    matching, threads, said = _matching_options(
-        db_path, len(every), threads, hw, allowed_gb, guided
-    )
+    matching, said = _matching_options(db_path, threads, hw, allowed_gb, guided)
     pairs = {(a, b) for i, a in enumerate(names) for b in [*posed, *names[i + 1 :]]}
     seconds = sfm_pairs.matching_seconds(len(pairs), sfm_pairs.NOMINAL_THREADS, features)
     if seconds > match_minutes * 60 or len(pairs) > sfm_pairs.MAX_EXHAUSTIVE_PAIRS:
@@ -800,9 +805,10 @@ PLACEABLE_INLIERS = 30
 
 
 def _matching_options(
-    db_path: Path, count: int, threads: int, hw, allowed_gb: float | None, asked: str | None = None
+    db_path: Path, threads: int, hw, allowed_gb: float | None, asked: str | None = None
 ):
-    """The options to match with, the threads they run on, and what to report of both."""
+    """The options to match with and what to report of them. Guided matching runs on as many of
+    `threads` as its memory allows; the `threads` reported are matching's alone."""
     matching = pycolmap.FeatureMatchingOptions()
     # A second search along each pair's geometry: on a kitchen's plain fronts and speckled stone it
     # placed 134 of 149 photographs in one piece where the first search placed 108 in two. Its
@@ -812,7 +818,7 @@ def _matching_options(
         db = pycolmap.Database.open(db_path)
         counts = [db.num_keypoints_for_image(i.image_id) for i in db.read_all_images()]
         db.close()
-        guided = memory.guided_threads(allowed_gb, count, counts, threads)
+        guided = memory.guided_threads(allowed_gb, counts, threads)
         if not guided and asked == "required":
             raise memory.StageMemoryError(
                 f"sfm/colmap cannot match guided within {allowed_gb:.1f} GB: it takes a node with"
@@ -821,10 +827,15 @@ def _matching_options(
                 limit_bytes=allowed_gb * 1e9,
             )
     matching.guided_matching = guided > 0
-    matching.num_threads = threads = guided or threads
+    matching.num_threads = guided or threads
     matching.use_gpu = hw.gpu
-    said = {"guided": matching.guided_matching, "threads": threads}
-    return matching, threads, said
+    said = {"guided": matching.guided_matching, "threads": matching.num_threads}
+    log.info(
+        "%s matching on %d threads",
+        "guided" if matching.guided_matching else "unguided",
+        matching.num_threads,
+    )
+    return matching, said
 
 
 def _match(
@@ -841,9 +852,7 @@ def _match(
 ) -> dict:
     """Match the photographs `names` (in capture order) as `kind` says, or as `recon.sfm_pairs`
     decides for them."""
-    matching, threads, said = _matching_options(
-        db_path, len(names), threads, hw, allowed_gb, guided
-    )
+    matching, said = _matching_options(db_path, threads, hw, allowed_gb, guided)
     kind = kind or sfm_pairs.strategy(len(names), sfm_pairs.NOMINAL_THREADS, features, minutes)
     if kind == "exhaustive":
         pycolmap.match_exhaustive(
@@ -1834,7 +1843,7 @@ def _matched_database(
         )
         matched = kept.take(key, db_path)
         if matched:
-            said = _matching_options(db_path, len(names), threads, hw, allowed_gb, guided)[2]
+            said = _matching_options(db_path, threads, hw, allowed_gb, guided)[1]
             if said["guided"] != matched["guided"]:
                 db_path.unlink()
                 matched = None
@@ -1852,6 +1861,13 @@ def _matched_database(
     if kept and (why := kept.keep(db_path, matched)):
         matched = matched | {"database_kept": False, "database_not_kept": why}
     return lenses, priors, matched | {"database": "made"}
+
+
+def _threads_said(extract_threads: int, matched: dict, threads: int) -> dict:
+    """The threads each phase ran on; a kept database ran neither extraction nor matching."""
+    if matched["database"] == "reused":
+        return {"mapping": threads}
+    return {"extraction": extract_threads, "matching": matched["threads"], "mapping": threads}
 
 
 def build_from_images(
@@ -1872,12 +1888,15 @@ def build_from_images(
     positions: dict[str, dict] | None = None,
     preview: dict | None = None,
     kept: sfm_matching.Kept | None = None,
+    extract_threads: int | None = None,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
     names one) and every pose; the scale is its own. `images` are in capture order. Every pair is
     matched while that fits `match_minutes`, else by order and retrieval (recon.sfm_pairs;
-    `matching` forces one); `allowed_gb` is the memory guided matching must fit. The largest model
+    `matching` forces one); `allowed_gb` is the memory guided matching must fit, and
+    `extract_threads` are feature extraction's, whose memory allows fewer than the `threads` of
+    every other step. The largest model
     is the pass's; `models`, `unplaced` and `registered` say what is not in it. `looks` are the
     same photographs developed for texture and splat. Writes `out/undistorted` like `build`;
     returns its stats.
@@ -1900,8 +1919,9 @@ def build_from_images(
     lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
+    extract_threads = extract_threads or threads
     if guided == "required" and allowed_gb:
-        need = memory.sfm_guided_gb(len(images), features)
+        need = memory.sfm_guided_gb(features)
         if need > allowed_gb:
             raise memory.StageMemoryError(
                 f"sfm/colmap needs {need:.1f} GB to match guided and this node may use"
@@ -1916,7 +1936,7 @@ def build_from_images(
     groups = _camera_groups(images, folder)
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
-    extraction = _extraction(features, threads, max_image_size, sift)
+    extraction = _extraction(features, extract_threads, max_image_size, sift)
     names = [f"{i:06d}.jpg" for i in range(len(images))]
     lenses, priors, matched = _matched_database(
         db_path, images, names, out, groups, extraction, hw,
@@ -1982,6 +2002,7 @@ def build_from_images(
         "guarded": len(refused),
         "weak": placed.weak,
         "matching": matched,
+        "threads": _threads_said(extract_threads, matched, threads),
         "cameras": _cameras_of(rec, groups),
         "upright": upright,
         "focal": focal,

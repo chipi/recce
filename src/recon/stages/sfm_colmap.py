@@ -175,36 +175,44 @@ def _allowed_gb() -> float:
 
 
 def _fitting(images: list[Path]) -> dict:
-    """`threads` and `max_image_size` for these photographs on this node."""
+    """`threads`, `extract_threads` and `max_image_size` for these photographs on this node."""
     pixels, long_side = 0.0, 0
     for path in images:
         with Image.open(path) as im:
             side = min(max(im.size), memory.SIFT_MAX_SIDE)
             long_side = max(long_side, side)
             pixels = max(pixels, im.width * im.height * (side / max(im.size)) ** 2)
-    threads = compute.current().threads
+    threads = extract = compute.current().threads
     allowed = _allowed_gb()
     if allowed and images:
-        fit = memory.sfm_threads(allowed, len(images), pixels, threads)
-        if not fit:
-            side = memory.sfm_side_that_fits(allowed, len(images))
+        extract = memory.sfm_threads(allowed, len(images), pixels, threads)
+        if not extract:
+            aspect = pixels / long_side**2
+            side = memory.sfm_side_that_fits(allowed, len(images), aspect)
             advice = (
                 f"run the pass at a working size of {side} px or less, or on a node with more"
                 if side >= 640
                 else "it takes a node with more"
             )
+            need = memory.sfm_gb(len(images), pixels, 1)
             raise memory.StageMemoryError(
-                f"sfm/colmap needs {memory.sfm_gb(len(images), pixels, 1):.1f} GB at"
-                f" {long_side} px and this node may use {allowed:.1f} GB: {advice} memory",
+                f"sfm/colmap needs {need:.1f} GB at {long_side} px and this node may use"
+                f" {allowed:.1f} GB: {advice} memory",
                 step="sfm/colmap",
                 limit_bytes=allowed * 1e9,
                 refused_before_start=True,
-                need_gb=memory.sfm_gb(len(images), pixels, 1),
+                need_gb=need,
             )
-        if fit < threads:
-            log.info("%d of %d threads: the most %.1f GB holds", fit, threads, allowed)
-        threads = fit
-    return {"threads": threads, "max_image_size": long_side or memory.SIFT_MAX_SIDE}
+        if extract < threads:
+            log.info(
+                "feature extraction on %d of %d threads: the most %.1f GB holds",
+                extract, threads, allowed,
+            )  # fmt: skip
+    return {
+        "threads": threads,
+        "extract_threads": extract,
+        "max_image_size": long_side or memory.SIFT_MAX_SIDE,
+    }
 
 
 def _from_images(images: list[Path], names: list[str], workdir: Path, **kw) -> dict:
