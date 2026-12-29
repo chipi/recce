@@ -554,6 +554,44 @@ def _say_dense_reduced(inputs: dict[str, Path], limits: list[str], working: dict
         working["mesh_dense"] = working["mesh_dense"] | used
 
 
+def _percent(share: float) -> str:
+    said = share * 100
+    if said < 0.05:
+        return "less than 0.1%"
+    return f"{said:.1f}%" if said < 10 else f"{said:.0f}%"
+
+
+def _say_dense_cut(inputs: dict[str, Path], limits: list[str]) -> None:
+    """What mesh/openmvs cut out of the dense mesh, from its stage's statistics."""
+    if "mesh_dense_glb" not in inputs or "mesh_dense_stats" not in inputs:
+        return
+    try:
+        cut = json.loads(inputs["mesh_dense_stats"].read_text())["cut"]
+        unseen, crop = cut["unseen"], cut.get("crop")
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return
+
+    def share(of: object) -> float | None:
+        found = of.get("area_share") if isinstance(of, dict) else None
+        left = of.get("triangles") if isinstance(of, dict) else None
+        if type(found) not in (int, float) or not 0 <= found <= 1 or type(left) is not int:
+            return None
+        return found if left > 0 else None
+
+    if (found := share(unseen)) is not None:
+        said = _percent(found)
+        limits.append(
+            f"{said[0].upper()}{said[1:]} of the mesh's surface was seen by no photograph and was"
+            " left out."
+        )
+    if isinstance(crop, dict) and crop.get("no_subject") is True:
+        limits.append("The mesh was not cut to the subject: the cameras do not look at one place.")
+    elif (found := share(crop)) is not None:
+        limits.append(
+            f"The mesh was cut to the volume the cameras look at; {_percent(found)} lay outside it."
+        )
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
     counts = params.get("counts", {})
@@ -652,6 +690,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
     _say_dense_reduced(inputs, sheet["limits"], working)
+    _say_dense_cut(inputs, sheet["limits"])
     if provenance := _provenance(params, working, sfm):
         sheet["provenance"] = provenance
     sheet.update(_made_from(snapshot))

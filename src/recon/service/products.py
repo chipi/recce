@@ -46,7 +46,9 @@ _WHAT = {
     "splat/brush": "The splat",
 }
 # The job's settings that change what the fusion and the camera model make.
-_SETTINGS = ("min_confidence", "working_size", "camera_model", "sift", "port", "lens")
+_SETTINGS = (
+    "min_confidence", "working_size", "camera_model", "sift", "port", "lens", "crop_to_subject",
+)  # fmt: skip
 NO_SIZE = (0, 0, 0)
 # The products a pass is asked for, one by one: what each is called, the stage that makes it,
 # the output it arrives as and the datasheet's kinds of it.

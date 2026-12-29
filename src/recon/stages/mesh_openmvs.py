@@ -4,8 +4,12 @@ Inputs: `sfm_tar`; the geometry is made from its matching photographs, the textu
 photographs when it has them. Params: `resolution_level` (1: densify at half size) and
 `max_resolution` (else the model's). Output `mesh_dense_glb` (the texture embedded) and, where
 OpenMVS left one, `points_ply`: the dense point cloud the mesh was built from, z up in the model's
-frame (the GLB is that frame turned y up, as glTF asks). Each OpenMVS step has its own need in
-memory (recon.stages.memory), and where one has a lever the stage gives up detail to fit the node:
+frame (the GLB is that frame turned y up, as glTF asks). Between ReconstructMesh and TextureMesh
+the stage's own step, CutMesh, takes out the surface no camera sees and, with `crop_to_subject`
+"on", what lies outside the volume the cameras look at (recon.stages.mesh_cut, ADR-0027);
+`mesh_dense_stats` says what left under `cut`. The point cloud is not cut.
+Each OpenMVS step has its own need in memory (recon.stages.memory), and where one has a lever the
+stage gives up detail to fit the node:
 smaller depth maps for DensifyPointCloud, points further apart for ReconstructMesh, fewer triangles
 for TextureMesh. `mesh_dense_stats` says what was given up and what each step needed. A failure
 names the OpenMVS step, and every step's drivers, limit, peak and time are recorded. Each finished
@@ -34,10 +38,10 @@ from pathlib import Path
 import trimesh
 from PIL import Image
 
-from recon import pointcloud
+from recon import pointcloud, sfm
 from recon.agent.capabilities import OPENMVS_IMAGE, tool_path, total_memory_gb
 
-from . import external, memory
+from . import external, memory, mesh_cut
 from .sfm_colmap import sizes, unpack, use_look
 
 log = logging.getLogger("recon.stages")
@@ -47,6 +51,8 @@ _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
 _IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
 # What a container leaves the rest of the machine: this much, or this share if it is more.
 _SPARE_GB, _SPARE_SHARE = 2.0, 0.1
+# What ReconstructMesh leaves, what CutMesh makes of it, and what it says it left out.
+_MESH, _CUT_MESH, _CUT_SAID = "scene_dense_mesh.ply", "scene_dense_mesh_cut.ply", "mesh_cut.json"
 
 
 def _own_peak_bytes() -> float:
@@ -200,11 +206,50 @@ def _check_pictures(sizes: list[tuple[int, int]], limit: float) -> None:
         )
 
 
+def _cut(
+    step: Callable[..., None], model: Path, mvs: str, limit: float, crop: bool
+) -> tuple[str, dict]:
+    """CutMesh, a step of the stage's own. Returns the mesh to texture and what was left out."""
+    # A solved model always lists its photographs; without them there is nothing to judge by.
+    if not (model / "sparse_txt" / "images.txt").is_file():
+        log.warning("the model lists no cameras: the mesh is not cut")
+        return _MESH, {}
+    folder = model / "mvs"
+    faces = _count(folder / _MESH, "face")
+    need = memory.cut_gb(faces)
+    if limit and need > memory.USABLE * limit:
+        raise memory.StageMemoryError(
+            f"mesh/openmvs CutMesh: {faces:,} triangles need about"
+            f" {need / memory.USABLE:.1f} GB, and it may use {limit:.1f} GB here",
+            step="CutMesh",
+            limit_bytes=limit * 1e9,
+            need_gb=need / memory.USABLE,
+        )
+    # The rule's numbers are part of the command: a step kept under another rule runs again.
+    rule = ["--min-views", mesh_cut.MIN_VIEWS, "--frame-margin", mesh_cut.FRAME_MARGIN]
+    rule += ["--hit-tolerance", mesh_cut.HIT_TOLERANCE]
+    if crop:
+        rule += ["--subject-radius", mesh_cut.SUBJECT_RADIUS]
+        rule += ["--looking-angle", mesh_cut.LOOKING_ANGLE_DEG]
+        rule += ["--looking-share", mesh_cut.LOOKING_SHARE, "--axes-spread", mesh_cut.AXES_SPREAD]
+
+    def own() -> None:
+        cameras, _ = sfm.model_cameras(model / "sparse_txt", 1)
+        said = mesh_cut.cut(folder / _MESH, folder / _CUT_MESH, cameras, crop)
+        (folder / _CUT_SAID).write_text(json.dumps(said))
+
+    step(
+        "CutMesh", f"{mvs}/{_MESH}", "-o", f"{mvs}/{_CUT_MESH}", *map(str, rule),
+        drivers={"faces": faces}, own=own,
+    )  # fmt: skip
+    return _CUT_MESH, json.loads((folder / _CUT_SAID).read_bytes())
+
+
 def _fewer_faces(
-    step: Callable[..., None], folder: Path, mvs: str, sizes: list, limit: float
+    step: Callable[..., None], mesh: Path, mvs: str, sizes: list, limit: float
 ) -> tuple[list[str], dict]:
     """TextureMesh's arguments for a mesh that fits, and what was given up."""
-    faces = _count(folder / "scene_dense_mesh.ply", "face")
+    faces = _count(mesh, "face")
     most = memory.faces_that_fit(limit, sum(w * h for w, h in sizes))
     if not limit or faces <= most:
         return [], {}
@@ -304,6 +349,51 @@ class _Marks:
             self.mark.write_text(json.dumps({"args": self.command, "files": made}))
 
 
+def _check_ended(program: str, done, contained: bool, peak: int) -> None:
+    # 125 is Docker's own: it could not start the container, as when the image is gone.
+    if contained and done.returncode == 125 and tool_path("openmvs") is None:
+        raise external.ToolMissingError("OpenMVS is not installed on this node")
+    if done.returncode != 0:
+        tail = (done.stderr or done.stdout or "")[-1500:]
+        raise RuntimeError(
+            f"OpenMVS {program} failed ({done.returncode}){external.held_said(peak)}: {tail}"
+        )
+
+
+def _note_reused(record: dict, noted: Path, steps: list[dict]) -> None:
+    record.update(reused=True, ended="ok", seconds=0.0)
+    steps.append(record)
+    external.write_steps(noted, steps)
+    log.info("mesh/openmvs %s: done by an earlier attempt, not run again", record["step"])
+
+
+def _own_step(
+    own: Callable[[], None], name: str, record: dict, noted: Path, steps: list[dict], limit: float
+) -> None:
+    """Runs a step of the stage's own, recorded as a program's run is."""
+    external.check()
+    steps.append(record)
+    external.write_steps(noted, steps)
+    began = time.monotonic()
+
+    def ended(how: str) -> None:
+        seconds = round(time.monotonic() - began, 1)
+        record.update(ended=how, peak_bytes=int(_own_peak_bytes()) or None, seconds=seconds)
+        external.write_steps(noted, steps)
+
+    try:
+        own()
+    except MemoryError as exc:
+        ended("oom")
+        raise memory.StageMemoryError(
+            f"mesh/openmvs {name}: out of memory", step=name, limit_bytes=limit
+        ) from exc
+    except Exception as exc:
+        ended("failed")
+        raise RuntimeError(f"mesh/openmvs {name} failed: {exc}") from exc
+    ended("ok")
+
+
 def _stepper(
     prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float, w: str
 ) -> Callable[..., None]:
@@ -313,7 +403,11 @@ def _stepper(
     bin_ = f"{_IMAGE_BIN}/" if prefix else ""
     marks = _Marks(folder, w)
 
-    def step(program: str, *args: str, drivers: dict | None = None) -> None:
+    def step(
+        program: str, *args: str, drivers: dict | None = None,
+        own: Callable[[], None] | None = None,
+    ) -> None:  # fmt: skip
+        """`own`: the step is this process's work, not a program's."""
         record = {
             "step": program,
             "drivers": drivers or {},
@@ -324,10 +418,11 @@ def _stepper(
             "reused": False,
         }
         if marks.reuses(program, args):
-            record.update(reused=True, ended="ok", seconds=0.0)
-            steps.append(record)
-            external.write_steps(noted, steps)
-            log.info("OpenMVS %s: done by an earlier attempt, not run again", program)
+            _note_reused(record, noted, steps)
+            return
+        if own:
+            _own_step(own, program, record, noted, steps, limit)
+            marks.finished()
             return
         cmd, container = [*prefix, bin_ + program, *args], None
         if prefix:  # named, so that a cancelled task can remove it
@@ -358,14 +453,7 @@ def _stepper(
             raise external.StageKilledError(f"OpenMVS {program}: {exc}") from exc
         peak = getattr(done, "peak_bytes", 0)
         ended("ok" if done.returncode == 0 else "failed", peak)
-        # 125 is Docker's own: it could not start the container, as when the image is gone.
-        if prefix and done.returncode == 125 and tool_path("openmvs") is None:
-            raise external.ToolMissingError("OpenMVS is not installed on this node")
-        if done.returncode != 0:
-            tail = (done.stderr or done.stdout or "")[-1500:]
-            raise RuntimeError(
-                f"OpenMVS {program} failed ({done.returncode}){external.held_said(peak)}: {tail}"
-            )
+        _check_ended(program, done, bool(prefix), peak)
         if peak:
             log.info("OpenMVS %s: its container held %.1f GB at its peak", program, peak / 1e9)
         marks.finished()
@@ -434,18 +522,21 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     )  # fmt: skip
     said = _densify(step, mvs, photo_sizes, settings, limit)
     said |= _reconstruct(step, model / "mvs", mvs, limit)
-    faces = _count(model / "mvs" / "scene_dense_mesh.ply", "face")
-    smaller, fewer_faces = _fewer_faces(step, model / "mvs", mvs, photo_sizes, limit)
+    crop = params.get("crop_to_subject") == "on"
+    mesh, cut = _cut(step, model, mvs, limit, crop)
+    faces = _count(model / "mvs" / mesh, "face")
+    smaller, fewer_faces = _fewer_faces(step, model / "mvs" / mesh, mvs, photo_sizes, limit)
     said |= fewer_faces
     use_look(model)
     textured = {"faces": fewer_faces.get("faces", faces), "picture_pixels": pictures}
     step(
-        "TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/scene_dense_mesh.ply",
+        "TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/{mesh}",
         "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", *smaller, "-w", mvs,
         drivers=textured,
     )  # fmt: skip
     made["mesh_dense_stats"] = workdir / "mesh_dense.json"
-    made["mesh_dense_stats"].write_text(json.dumps(_stats(said, steps, again)))
+    stats = _stats(said, steps, again) | ({"cut": cut} if cut else {})
+    made["mesh_dense_stats"].write_text(json.dumps(stats))
     # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")
     out = workdir / "mesh_dense.glb"

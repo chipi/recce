@@ -99,12 +99,14 @@ export function shownSettings(settings: SettingSpec[], values: Record<string, un
 const CHOICE_WORDS: Record<string, Record<string, string>> = {
   port: { flat: 'Flat', dome: 'Dome', unknown: 'Not sure' },
   lens: { auto: 'Auto', normal: 'Normal', fisheye: 'Fisheye', wide: 'Fisheye' },
-  working_size: { '': 'Default', 1600: '1,600 px', 3200: '3,200 px', 4800: '4,800 px', 6400: '6,400 px', full: 'Full size' }
+  working_size: { '': 'Default', 1600: '1,600 px', 3200: '3,200 px', 4800: '4,800 px', 6400: '6,400 px', full: 'Full size' },
+  crop_to_subject: { off: 'Off', on: 'On' }
 };
 export const choiceWords = (key: string, value: string) => CHOICE_WORDS[key]?.[value] ?? value;
 export const SETTING_WHY: Record<string, string> = {
   port: 'A flat port magnifies by about a third under water.',
-  working_size: 'A larger size finds more detail and takes more time and memory. Camera positions use features found at up to 3,200 px.'
+  working_size: 'A larger size finds more detail and takes more time and memory. Camera positions use features found at up to 3,200 px.',
+  crop_to_subject: 'For an object: the dense mesh is cut to the volume the cameras look at. Leave it off for a place.'
 };
 
 export function choiceOptions(f: SettingSpec, value: string): string[] {

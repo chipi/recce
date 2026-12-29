@@ -313,14 +313,18 @@ def test_the_dense_and_splat_steps_offer_their_stages_settings():
         "splat": {x["key"]: x["default"] for x in cat["splat"]["settings"]},
     }
     assert offered == {
-        "dense": {"resolution_level": 1},
+        "dense": {"resolution_level": 1, "crop_to_subject": "off"},
         "splat": {"splat_resolution": 1920, "splat_steps": 15000},
     }
     # A workflow's range is the stage's own: what passes here is not refused on a node.
     for step, stage in (("dense", "mesh/openmvs"), ("splat", "splat/brush")):
         for key in offered[step]:
             declared = stages.STAGES[stage].params[key]
-            assert wf._RANGES[key] == (declared.low, declared.high)
+            if declared.choices:
+                (setting,) = [x for x in cat[step]["settings"] if x["key"] == key]
+                assert tuple(setting["choices"]) == declared.choices
+            else:
+                assert wf._RANGES[key] == (declared.low, declared.high)
     with pytest.raises(wf.WorkflowError, match="splat_steps"):
         wf.resolve({"steps": {"splat": {"on": True, "settings": {"splat_steps": 10}}}})
 
