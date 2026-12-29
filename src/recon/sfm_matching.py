@@ -46,6 +46,9 @@ log = logging.getLogger("recon.stages")
 # tests/preview/test_sfm_matching_kept.py fails when that code changes and this does not.
 MATCH_CODE_VERSION = 1
 
+# Free space left beyond the copy and one more of its size, which a lens retry takes (ADR-0018).
+KEEP_MARGIN_BYTES = 10**9
+
 NOTE = "recce-matching.json"
 OUTBOX = "recce-matching"
 RECORD, DATABASE = "record.json", "database.db"
@@ -101,10 +104,17 @@ def step_key(
     )
 
 
-def note(store: Path, task: str, from_scratch: bool, pictures: str) -> str:
-    """What the node writes to `NOTE`: its store, and whose task this is."""
+def note(
+    store: Path,
+    task: str,
+    from_scratch: bool,
+    pictures: str,
+    max_bytes: int | None = None,
+) -> str:
+    """What the node writes to `NOTE`: its store, whose task this is, and the largest database it
+    keeps."""
     said = {"store": str(store), "task": task, "from_scratch": from_scratch, "pictures": pictures}
-    return json.dumps(said)
+    return json.dumps(said | {"max_bytes": max_bytes})
 
 
 @dataclass
@@ -117,6 +127,7 @@ class Kept:
     from_scratch: bool
     pictures: str
     key: str = ""
+    max_bytes: int | None = None
 
     @classmethod
     def of(cls, workdir: Path) -> Kept | None:
@@ -129,6 +140,7 @@ class Kept:
                 said["task"],
                 said["from_scratch"],
                 said["pictures"],
+                max_bytes=said.get("max_bytes"),
             )
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -174,12 +186,21 @@ class Kept:
         except OSError as exc:
             log.warning("the use of the kept matching could not be noted: %s", exc)
 
-    def keep(self, database: Path, matched: dict) -> None:
-        """Leave a copy of the database as matching made it, before placing touches it. A copy
-        that cannot be made costs a later solve its time, never this one."""
+    def keep(self, database: Path, matched: dict) -> str | None:
+        """Leave a copy of the database as matching made it, before placing touches it; why there
+        is none otherwise. A copy that is not made costs a later solve its time, never this one."""
         folder = self.workdir / OUTBOX
         part = folder / f"{DATABASE}.part"
         try:
+            size = database.stat().st_size
+            why = None
+            if self.max_bytes is not None and size > self.max_bytes:
+                why = "over the size a node keeps"
+            elif shutil.disk_usage(self.workdir).free - size < size + KEEP_MARGIN_BYTES:
+                why = "too little room on the node's disk"
+            if why:
+                log.warning("the matching is not kept (%d bytes): %s", size, why)
+                return why
             folder.mkdir(exist_ok=True)
             shutil.copyfile(database, part)
             self._say(matched=matched)
@@ -187,6 +208,8 @@ class Kept:
         except OSError as exc:
             log.warning("the matching could not be kept: %s", exc)
             part.unlink(missing_ok=True)
+            return "the copy failed"
+        return None
 
 
-__all__ = ["MATCH_CODE_VERSION", "Kept", "note", "pictures_hash", "step_key"]
+__all__ = ["KEEP_MARGIN_BYTES", "MATCH_CODE_VERSION", "Kept", "note", "pictures_hash", "step_key"]

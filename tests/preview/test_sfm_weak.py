@@ -199,3 +199,59 @@ def test_a_model_of_weak_photographs_is_not_judged_by_them(scene, tmp_path, monk
         _keep_points(rec, image_id, WEAK)
     placed = _first_round(monkeypatch, rec, db_path, tmp_path)
     assert len(placed.main) == 12 and not placed.refused
+
+
+def test_a_judged_first_round_is_said_with_what_it_refused(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    _, image_id = _split(rec)
+    _mostly_unfitting(rec, db_path, image_id, fit=8)
+    _keep_points(rec, image_id, WEAK)
+    name = rec.image(image_id).name
+
+    weak = _first_round(monkeypatch, rec, db_path, tmp_path).weak
+
+    assert weak["under_points"] == 100 and weak["photographs"] == 0
+    assert weak["first_round"] == {"judged": True}
+    first = {"judged": False, "why": "every photograph was in the first model"}
+    assert weak["second_round"] == first
+    (refused,) = weak["refused"]
+    assert (refused["name"], refused["points"]) == (name, WEAK)
+    assert 0 <= refused["fitting"] <= refused["seen"] and refused["seen"] > 0
+    assert "not_confirmed" not in weak
+
+
+def test_a_model_of_weak_photographs_says_that_it_was_not_judged(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    for image_id in list(rec.reg_image_ids()):
+        _keep_points(rec, image_id, WEAK)
+
+    weak = _first_round(monkeypatch, rec, db_path, tmp_path).weak
+
+    assert weak["first_round"] == {
+        "judged": False,
+        "why": "more than half of the model's photographs are on few points",
+    }
+    assert weak["photographs"] == weak["not_confirmed"] == 12 and weak["refused"] == []
+
+
+def test_the_second_round_is_said_with_what_it_refused(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    before, image_id = _split(rec)
+    _misplace(rec, image_id, WEAK)
+    said = {"refused": {}}
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {0: rec})
+
+    sfm._extend(before, db_path, tmp_path / "images", tmp_path, 1, said=said)
+
+    assert said["second_round"] == {"judged": True}
+    assert list(said["refused"]) == [rec.image(image_id).name]
+
+
+def test_a_second_round_that_nothing_joins_is_said(scene, tmp_path, monkeypatch):
+    rec, db_path = scene
+    said = {"refused": {}}
+    monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {})
+
+    sfm._extend(rec, db_path, tmp_path / "images", tmp_path, 1, said=said)
+
+    assert said["second_round"] == {"judged": False, "why": "no photograph joined"}

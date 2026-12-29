@@ -9,6 +9,7 @@ import ast
 import hashlib
 import inspect
 import json
+import shutil
 import textwrap
 
 import numpy as np
@@ -17,7 +18,7 @@ import pytest
 import survey_scene as ss
 from PIL import ExifTags, Image
 
-from recon import sfm, sfm_matching, sfm_pairs
+from recon import lens, sfm, sfm_matching, sfm_pairs
 from recon.stages import camera_meta
 
 SAME = 1e-6
@@ -259,10 +260,119 @@ def test_the_previews_evidence_counts_only_where_it_changes_the_first_lens(tmp_p
     assert _key(tmp_path, images, preview=seen | {"placed": 0}) == _key(tmp_path, images)
 
 
+def _database_of(tmp_path, size=1000):
+    database = tmp_path / "database.db"
+    database.write_bytes(b"d" * size)
+    return database
+
+
+def _left(kept):
+    return kept.workdir / sfm_matching.OUTBOX / "database.db"
+
+
+def test_a_database_over_the_cap_is_not_copied(tmp_path, caplog):
+    said = sfm_matching.note(tmp_path / "store", "t", False, "pictures", max_bytes=999)
+    (tmp_path / sfm_matching.NOTE).write_text(said)
+    kept = sfm_matching.Kept.of(tmp_path)
+
+    why = kept.keep(_database_of(tmp_path), {})
+
+    assert why == "over the size a node keeps" and why in caplog.text
+    assert not _left(kept).exists()
+
+
+@pytest.mark.parametrize(("spare", "copied"), [(-1, False), (0, True)])
+def test_a_database_is_not_copied_into_a_disk_without_room(tmp_path, monkeypatch, spare, copied):
+    kept = _kept(tmp_path, tmp_path / "store")
+    # The copy, the lens retry's copy and the margin.
+    free = 2 * 1000 + sfm_matching.KEEP_MARGIN_BYTES + spare
+    usage = shutil._ntuple_diskusage(free, 0, free)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage)
+
+    why = kept.keep(_database_of(tmp_path), {})
+
+    assert why == (None if copied else "too little room on the node's disk")
+    assert _left(kept).exists() is copied
+
+
+def test_a_solve_that_keeps_nothing_says_so_in_its_stats(tmp_path):
+    (tmp_path / "photos").mkdir()
+    images = ss.grid(tmp_path / "photos", tilt=1.2, surfaces=ss.BLOCKS)
+    kept = _kept(tmp_path / "work", tmp_path / "store")
+    kept.max_bytes = 1
+
+    stats = sfm.build_from_images(
+        images, tmp_path / "work" / "model", features=2000, threads=4, kept=kept
+    )
+
+    matching = stats["matching"]
+    assert matching["database_kept"] is False and matching["database"] == "made"
+    assert matching["database_not_kept"] == "over the size a node keeps"
+
+
+def test_the_kept_copy_is_the_database_as_matching_left_it(tmp_path, monkeypatch):
+    (tmp_path / "photos").mkdir()
+    images = ss.grid(tmp_path / "photos", tilt=1.2, surfaces=ss.BLOCKS)
+    for path in images:  # a fisheye by its maker's name alone, so that a lens retry runs
+        exif = Image.Exif()
+        exif[ExifTags.Base.Make] = "GoPro"
+        with Image.open(path) as im:
+            im.save(path, quality=95, exif=exif)
+    matched, mapped = [], []
+    match, place, mapping = sfm._match, sfm._map, pycolmap.incremental_mapping
+
+    def noted(db_path, *args):
+        said = match(db_path, *args)
+        matched.append(db_path.read_bytes())
+        return said
+
+    def refuse_the_first(*args):
+        mapped.append(args)
+        if len(mapped) == 1:
+            return sfm._Placed({}, [], None, set(), [], set(), {})
+        return place(*args)
+
+    def one_short(*args, **kwargs):
+        models = mapping(*args, **kwargs)
+        if "input_path" not in kwargs:  # the first round: leave one for relaxed registration
+            rec = models[0]
+            rec.deregister_frame(rec.image(max(rec.reg_image_ids())).frame_id)
+        return models
+
+    monkeypatch.setattr(sfm, "_match", noted)
+    monkeypatch.setattr(sfm, "_map", refuse_the_first)
+    monkeypatch.setattr(pycolmap, "incremental_mapping", one_short)
+
+    stats, kept = _solve(images, tmp_path / "work", tmp_path / "store")
+
+    assert stats["lens"]["solved_as"] == "normal" and stats["relaxed"]
+    assert _left(kept).read_bytes() == matched[0]
+    assert (tmp_path / "work" / "model" / "database.db").read_bytes() != matched[0]
+
+
+def test_the_seed_is_set_before_matching():
+    body = ast.parse(textwrap.dedent(inspect.getsource(sfm.build_from_images))).body[0].body
+    said = [ast.unparse(statement) for statement in body]
+    seeded = said.index("pycolmap.set_random_seed(SEED)")
+
+    assert seeded < next(i for i, line in enumerate(said) if "_matched_database(" in line)
+
+
 # What makes the database. A function or constant missing here is not guarded.
 MADE_BY = (
     sfm._camera_groups,
     camera_meta.to_exif,
+    # The 35 mm focal length `to_exif` writes, which COLMAP reads where no start is given.
+    camera_meta.read,
+    camera_meta._equivalent_focal,
+    camera_meta._number,
+    lens.plane_focal,
+    lens.pixels_to_equivalent,
+    lens._frame_diagonal,
+    lens._squeezed,
+    # When the kept copy is taken.
+    sfm._matched_database,
+    sfm_matching.Kept.keep,
     sfm._extraction,
     sfm._extract_on,
     sfm._extract_groups,
@@ -283,7 +393,8 @@ CONSTANTS = (
     "_POINTS_PER_WORD",
     "_EMBEDDING_BITS",
 )
-GUARDED = (1, "1870a41ec66fa0ea")
+LENS_CONSTANTS = ("DIAGONAL_35MM", "NATIVE_ASPECT", "_UNIT_MM")
+GUARDED = (1, "1462b66a91a8f208")
 
 
 def _code(function) -> str:
@@ -298,6 +409,7 @@ def _code(function) -> str:
 def test_a_change_to_the_matching_code_raises_its_version():
     parts = [_code(f) for f in MADE_BY]
     parts += [f"{name}={getattr(sfm_pairs, name)}" for name in CONSTANTS] + [f"SEED={sfm.SEED}"]
+    parts += [f"{name}={getattr(lens, name)}" for name in LENS_CONSTANTS]
     found = hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
     assert (sfm_matching.MATCH_CODE_VERSION, found) == GUARDED, (

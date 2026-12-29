@@ -27,12 +27,14 @@ project keeps the job's inventory. Upload takes the first fifth of the progress 
 server's own progress takes the rest.
 """
 
+import contextlib
 import filecmp
 import hashlib
 import io
 import json
 import logging
 import re
+import sqlite3
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -435,20 +437,63 @@ _POSE_FIELDS = (
 )  # fmt: skip
 
 
-def _preview_evidence(snapshot: dict) -> dict | None:
-    """What the preview found: how many photographs its largest model holds of how many it was
-    given, the lens model and the solved focal length; None without a finished preview."""
-    lens = snapshot.get("lens")
-    cameras = snapshot.get("cameras") or []
-    placed = Counter(c.get("component") for c in cameras if c.get("registered"))
-    if snapshot.get("rebuilding") or not lens or not placed:
+def _no_folder() -> Path | None:
+    return None
+
+
+def _stored_model(folder: Callable[[], Path | None]) -> str | None:
+    """The lens model of the photographs in the preview's database; None where it cannot be
+    read."""
+    import pycolmap
+
+    try:
+        if (found := folder()) is None or not (database := found / "database.db").is_file():
+            return None
+        uri = f"{database.resolve().as_uri()}?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+            models = db.execute(
+                "select distinct cameras.model from cameras"
+                " join images on images.camera_id = cameras.camera_id"
+            ).fetchall()
+        return pycolmap.CameraModelId(models[0][0]).name if len(models) == 1 else None
+    except (LocationError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
+        log.warning("the stored preview's database could not be read: %s", exc)
         return None
-    return {"placed": max(placed.values()), "photos": len(cameras)} | lens
 
 
-def solve_document(snapshot: dict, working: dict, poses: bool = False) -> dict:
+def _preview_evidence(
+    snapshot: dict, folder: Callable[[], Path | None] = _no_folder
+) -> tuple[dict | None, str]:
+    """What the preview found: how many photographs its largest model holds of how many it was
+    given, the lens model and the solved focal length. Else None, and why.
+
+    A `preview.json` stored before it said its lens has the model read from the database in the
+    preview's `folder`, and no focal length: only the starting one is stored."""
+    cameras = snapshot.get("cameras") or []
+    if snapshot.get("rebuilding"):
+        return None, "preview rebuilding"
+    if not cameras:
+        return None, "no preview"
+    placed = Counter(c.get("component") for c in cameras if c.get("registered"))
+    if not placed:
+        return None, "nothing placed in the preview"
+    lens = snapshot.get("lens")
+    if not lens:
+        if not (model := _stored_model(folder)):
+            return None, "no model in the stored preview"
+        lens = {"model": model}
+    return {"placed": max(placed.values()), "photos": len(cameras)} | lens, ""
+
+
+def solve_document(
+    snapshot: dict,
+    working: dict,
+    poses: bool = False,
+    folder: Callable[[], Path | None] = _no_folder,
+) -> dict:
     """What sfm/colmap reads of the preview, in place of the snapshot: nothing else of it may
-    change the solve's cache key (ADR-0021). `poses`: the solve takes the preview's poses."""
+    change the solve's cache key (ADR-0021). `poses`: the solve takes the preview's poses.
+    Without evidence, `preview` says why (ADR-0026)."""
     said: dict = {"working": working}
     if poses:
         said["cameras"] = [
@@ -456,8 +501,11 @@ def solve_document(snapshot: dict, working: dict, poses: bool = False) -> dict:
             for c in snapshot.get("cameras") or []
             if c.get("registered")
         ]
-    if found := _preview_evidence(snapshot):
+    found, why = _preview_evidence(snapshot, folder)
+    if found:
         said["evidence"] = found
+    else:
+        said["preview"] = {"sent": False, "why": why}
     return said
 
 
@@ -540,7 +588,14 @@ def job_inputs(
     made_from = {"photos": sent.photos, "omitted": sent.omitted, "posed": len(poses)}
     said = {**snapshot, "working": working, "inputs": made_from}
     inputs["preview"] = put_blob(client, _json_bytes(said))
-    solve = solve_document(snapshot, working, poses=preview_poses and has_depth)
+    solve = solve_document(
+        snapshot,
+        working,
+        poses=preview_poses and has_depth,
+        folder=lambda: project.latest_reconstruction("preview"),
+    )
+    if held := solve.get("preview"):
+        log.info("the camera solve is given no evidence of the preview: %s", held["why"])
     inputs["solve"] = put_blob(client, _json_bytes(solve))
     return inputs | {"items": sent.items, "omitted": sent.omitted}
 

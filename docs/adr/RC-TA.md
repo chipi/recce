@@ -1024,7 +1024,11 @@ points with a seed of its own. A placement agrees when it turns at most 5 degree
 pose and its centre is at most 5% of the cameras' extent away. Too few points fitting, under half
 agreeing, or under five points to place from, the photograph is taken out with `why`
 `not positioned reliably`. The second round's photographs are judged as they join; the others after
-the rerun of the agreement check, unless more than half of the model's photographs are weak. The
+the rerun of the agreement check, unless more than half of the model's photographs are weak.
+`sfm_stats.weak` says what happened: `under_points`, `photographs` (the weak ones in the model),
+`first_round` and `second_round` (`judged`, and `why` not), `refused` (`photo`, `points`, and
+`fitting` of `seen` standing points) and, where the first round was not judged, `not_confirmed`,
+which the datasheet counts in `limits`. The
 registration of photographs without phone poses does not run this test.
 
 When a job ends, the Studio keeps its `warnings` on the job's record and in the project's history,
@@ -2131,10 +2135,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 22 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 23 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 5 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384; `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 24 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 25 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2212,8 +2216,12 @@ first's.
 `sfm/colmap` reads as its input `preview` a small document, the job's `solve`: `working`, the
 preview's posed `cameras` where the solve takes them (`poses` `preview` on a capture with depth),
 and `evidence`: `placed` (the photographs of the preview's largest model), `photos` (those it was
-given), `model` and `focal_share` (the median solved focal length over the long side). A preview
-with no model, or one still being rebuilt, gives no evidence. Under `auto`, cameras that are
+given), `model` and `focal_share` (the median solved focal length over the long side). A stored
+`preview.json` that says no `lens` has its `model` read from the preview's `database.db`, and no
+`focal_share` ([ADR-0026](ADR-0026-a-pass-says-when-no-preview-evidence-went.md)). No preview, one
+still being rebuilt, one that placed nothing or one whose model cannot be read gives no evidence;
+the document then has `preview`, `{"sent": false, "why": ...}`, which the stats repeat and the
+datasheet cites for a fisheye kept on its maker's name alone. Under `auto`, cameras that are
 fisheyes by their maker's name alone are tried as normal lenses first where `placed`, less the
 photographs of every other camera, is at least 65% of theirs and more than 5; `chosen_by` is then
 `live preview`, and the fisheye is the second candidate. The evidence changes nothing else, and no
@@ -2366,6 +2374,8 @@ extraction and matching; placing, the second lens type and judging run as ever.
 last used, above 20 GB for all of them (oldest first; its own caps, apart from the steps'), on
 `reset`, and when the disk is wanted for a task made of other photographs. A pass from scratch
 takes only its own task's. No other node sees it, and the solve from the phone's poses keeps none.
+A database over the 20 GB, or one whose copy would leave less free than its own size and 1 GB, is
+not copied: `sfm_stats.matching` then has `database_kept` false and `database_not_kept`.
 
 `sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
 node's cap (never more than the machine has); when one does not fit, it fails at once and states the
@@ -2502,6 +2512,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md) | A retry resumes, a memory failure is remembered, and a lesser result does not stand in for good | Accepted; built, not yet run on a node |
 | [ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md) | A weak photograph is judged in every round, and by the points its pose explains | Accepted; built; amends ADR-0016 |
 | [ADR-0025](ADR-0025-a-node-keeps-the-matching-database.md) | A node keeps a camera solve's matching database under a step key of its own | Accepted; built, not yet run on a node |
+| [ADR-0026](ADR-0026-a-pass-says-when-no-preview-evidence-went.md) | A stored preview gives its evidence too, and a pass says when none was sent | Accepted; built, not yet run on a node; amends ADR-0021 |
 
 ### Decisions awaiting an ADR
 
@@ -2707,3 +2718,6 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** `GET /projects/{id}/scale?reconstruction=` refuses a paired phone and takes only a
   finished full pass of the project; the Studio's findings repeat no guessed cause (coach 0.5; no
   schema, protocol or stage version changes).
+- **2026-12-29.** A stored preview that says no lens gives its model from its database, a pass says
+  why it sent no evidence, the stats say what the weak-photograph rule did, and a matching database
+  is not copied where the disk has no room (ADR-0026, `sfm/colmap` 23, `datasheet/full` 25).

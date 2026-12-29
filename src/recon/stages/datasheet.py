@@ -185,6 +185,12 @@ def _guessed_lens(sfm: dict) -> list[str]:
                 " photographs could not be placed that way, and were placed as a normal"
                 f" lens{unguided}."
             )
+    guess_held = any(c.get("chosen_by") == "camera maker" for c in cameras)
+    if guess_held and preview.get("sent") is False:
+        found.append(
+            "The live preview did not confirm the lens type taken from the maker's name: no"
+            " result of it went with this pass."
+        )
     return list(dict.fromkeys(found))
 
 
@@ -371,6 +377,11 @@ def _guarded_limits(sfm: dict) -> list[str]:
         limits.append(
             f"{left} {'photograph was' if left == 1 else 'photographs were'} left out because too"
             f" few points held {'it' if left == 1 else 'them'}."
+        )
+    if unjudged := (sfm.get("weak") or {}).get("not_confirmed"):
+        limits.append(
+            f"{_count(unjudged)} {'rests' if unjudged == 1 else 'rest'} on few points and"
+            f" {'was' if unjudged == 1 else 'were'} not confirmed."
         )
     if (sfm.get("matching") or {}).get("guided") is False:
         limits.append(

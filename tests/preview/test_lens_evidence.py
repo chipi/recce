@@ -7,6 +7,7 @@ import json
 import pycolmap
 import pytest
 import survey_scene as ss
+from PIL import Image
 from test_lens_retry import Stand, _build, _set
 
 from recon import sfm
@@ -196,3 +197,35 @@ def test_the_evidence_is_only_what_the_stage_reads(share):
 
 def test_extra_keys_of_the_evidence_are_dropped():
     assert sfm_colmap._evidence({"evidence": PLACED | {"junk": {"a": 1}}}) == PLACED
+
+
+def _stats_of(tmp_path, monkeypatch, document: dict) -> dict:
+    """The stats of a solve given `document`, with the solving itself left out."""
+    images = ss.grid(tmp_path, 0.45)
+    path = tmp_path / "preview.json"
+    path.write_text(json.dumps({"working": {"depth": False}} | document))
+    inputs = {"preview": path} | {f"image/r/{p.name}": p for p in images}
+
+    def built(images, names, workdir, **kw):
+        folder = workdir / "model" / "undistorted" / "images"
+        folder.mkdir(parents=True)
+        Image.new("RGB", (8, 8)).save(folder / "000000.jpg")
+        return {"images": 3, "registered": 3, "photos": len(images), "models": []}
+
+    monkeypatch.setattr(sfm_colmap, "_from_images", built)
+    monkeypatch.setattr(sfm_colmap, "_measures", lambda *a: {})
+    monkeypatch.setattr(sfm_colmap, "_cameras_document", lambda *a: {})
+    return json.loads(sfm_colmap.run(inputs, {}, tmp_path)["sfm_stats"].read_text())
+
+
+def test_the_stats_say_that_no_evidence_was_sent_and_why(tmp_path, monkeypatch):
+    note = {"sent": False, "why": "preview rebuilding"}
+
+    stats = _stats_of(tmp_path, monkeypatch, {"preview": note | {"junk": 1}})
+
+    assert stats["preview"] == note
+
+
+@pytest.mark.parametrize("note", [None, "no", {"sent": True, "why": "x"}, {"sent": False}])
+def test_a_note_that_is_not_whole_is_not_passed_on(tmp_path, monkeypatch, note):
+    assert "preview" not in _stats_of(tmp_path, monkeypatch, {"preview": note})
