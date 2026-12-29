@@ -2198,7 +2198,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 24 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2315,7 +2315,7 @@ estimate, at 8 threads on every node, (0.15 thread-seconds a pair at 8,000 featu
 `match_minutes` (30), and never above 200,000 pairs. Beyond that, each photograph with its
 neighbours in capture order and with the 40 most similar by a vocabulary tree built from the set's
 own SIFT descriptors: nothing is shipped or fetched. Matching is guided (a second search along each
-pair's geometry) on as many threads as its memory allows, 17 bytes times the two photographs'
+pair's geometry) on as many threads as its memory allows (the other steps keep the node's), 17 bytes times the two photographs'
 keypoint counts a thread; a node that cannot hold one matches unguided, says so in `sfm_stats` and in
 the datasheet's `limits`. With the param `guided` `required` the task's need covers one guided
 thread and a node that cannot hold it gives the task back. Capture time comes from the working copies,
@@ -2383,7 +2383,7 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 | `mesh/tsdf` | 1.0 + 0.004 per photograph |
 | `datasheet/full` | 0.5 |
 | `mesh/textured` | 1.0 + 0.01 per photograph, scaled by area above 1600 px |
-| `sfm/colmap` | (1.4 + 0.01 per photograph + threads x pixels x 320 / 10^9) / 0.85, leased at one thread |
+| `sfm/colmap` | The largest of its phases, each / 0.85: extraction on one thread, 0.3 + pixels x 320 / 10^9; mapping, 1.4 + 0.01 per photograph; with `guided` `required`, matching on one thread, 0.8 + the largest pair's scores ([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)) |
 | `mesh/openmvs` | The largest of 4.0 and the steps' needs, / 0.85; [below](#the-dense-meshs-memory) |
 | `splat/brush` | 4.0 + 0.02 per photograph, scaled by the trained area above 1280 px |
 
@@ -2453,14 +2453,17 @@ takes only its own task's. No other node sees it, and the solve from the phone's
 A database over the 20 GB, or one whose copy would leave less free than its own size and 1 GB, is
 not copied: `sfm_stats.matching` then has `database_kept` false and `database_not_kept`.
 
-`sfm/colmap` reduces a photograph to at most 3200 px and runs as many extraction threads as fit the
-node's cap (never more than the machine has); when one does not fit, it fails at once and states the
-size that would. The measured figures behind it (2026-12-24, pycolmap 4.2.1, 6 synthetic
-photographs, 1, 2 and 4 threads) are 0.66, 1.24 and 2.37 GB at 1600x1200 and 2.52, 4.81 and 9.27 GB
-at 3200x2400, about 298 B per source pixel per thread. The `thorough` feature search needs no more
-(2026-12-25, 8 photographs of ETH3D kicker: about 260 B against 295 for the standard one), so the
-formula serves both. The mapping terms (1.4 and 0.01) are not
-measured, and the other stages' coefficients are rough and measured at one size each.
+`sfm/colmap` reduces a photograph to at most 3200 px and extracts on as many threads as fit the
+node's cap (never more than the machine has). Guided matching takes as many as its keypoints allow,
+and every other step the node's threads; `sfm_stats.threads` says each phase's
+([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)). When the need does not
+fit, it fails at once and states the size that would, where a smaller size can help. The measured
+figures behind extraction (2026-12-24, pycolmap 4.2.1, 6 synthetic photographs, 1, 2 and 4 threads)
+are 0.66, 1.24 and 2.37 GB at 1600x1200 and 2.52, 4.81 and 9.27 GB at 3200x2400, about 298 B per
+source pixel per thread. The `thorough` feature search needs no more (2026-12-25, 8 photographs of
+ETH3D kicker: about 260 B against 295 for the standard one), so the formula serves both. The mapping
+terms (1.4 and 0.01) are not measured, and the other stages' coefficients are rough and measured at
+one size each.
 
 **The agent.** A node checks a task's parameters against the declarations, the shape of every hash
 before it names a file, and that input names and outputs stay in the task's folder. It keeps
@@ -2597,6 +2600,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0032](ADR-0032-the-servers-database-has-a-write-ahead-log.md) | The server's database has a write-ahead log | Accepted; runs on the server |
 | [ADR-0033](ADR-0033-a-pass-may-make-only-cameras.md) | A pass may make only cameras | Accepted; built, not yet run on a node; amends ADR-0023 |
 | [ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md) | Two passes are brought into one frame by their cameras, in the Studio's service | Accepted; built, not yet run on a real project |
+| [ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) | Each phase of the camera solve has its own threads and memory need | Accepted; built, run on ETH3D sets outside a node |
 
 ### Decisions awaiting an ADR
 
@@ -2845,3 +2849,5 @@ ADR (no RFC) once the first build confirms it:
   the shipped workflow Cameras only (no schema, protocol or stage version changes).
 - **2026-12-29.** `GET /projects/{id}/passes/alignment` says how one pass lies in another's frame,
   for the Studio's comparison in 3D (ADR-0034; no schema, protocol or stage version changes).
+- **2026-12-29.** Each phase of the camera solve has its own threads, and the stage needs what its
+  largest phase needs; `sfm_stats.threads` (ADR-0035, `sfm/colmap` 25).

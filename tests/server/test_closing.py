@@ -1032,22 +1032,22 @@ def test_one_big_node_makes_the_matching_guided_and_takes_it_alone(tmp_path, clo
 
     params, need = _sfm_task(coord)
     assert params["guided"] == "required"
-    assert need >= memory.sfm_guided_gb(2000, 8000) > 8.0
+    assert need >= memory.sfm_guided_gb(8000) > 8.0
     assert coord.lease(ids[8.0], _sha("n8.0")) is None
     assert coord.lease(ids[big], _sha(f"n{big}"))["params"]["guided"] == "required"
     assert _sfm_note(coord, job) is None
 
 
 def test_small_nodes_match_unguided_and_the_job_says_so(tmp_path, clock):
-    # 500 photographs: 8.6 GB unguided, 15.5 GB guided.
-    coord, ids = _sfm_fleet(tmp_path, clock, 12.0)
+    # 500 photographs: 7.5 GB unguided, 8.9 GB guided.
+    coord, ids = _sfm_fleet(tmp_path, clock, 8.0)
 
     job = _sfm_job(coord, photos=500)
 
     params, need = _sfm_task(coord)
-    assert params["guided"] == "off" and need < memory.sfm_guided_gb(500, 8000)
+    assert params["guided"] == "off" and need < memory.sfm_guided_gb(8000)
     assert _sfm_note(coord, job) == _NOTE
-    assert coord.lease(ids[12.0], _sha("n12.0"))["params"]["guided"] == "off"
+    assert coord.lease(ids[8.0], _sha("n8.0"))["params"]["guided"] == "off"
 
 
 def test_a_studios_own_choice_and_the_new_parameters_reach_the_node(tmp_path, clock):
@@ -1098,19 +1098,19 @@ def _ask(coord, ids, gb):
 
 
 def test_a_big_node_that_is_away_makes_the_matching_unguided_at_once(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     clock.now += coord.LIVE_S + 1
-    _ask(coord, ids, 12.0)  # the small one is here
+    _ask(coord, ids, 8.0)  # the small one is here
 
     job = _sfm_job(coord, photos=500)
 
     assert _sfm_task(coord)[0]["guided"] == "off"
     assert _sfm_note(coord, job) == _GONE
-    assert _ask(coord, ids, 12.0)["params"]["guided"] == "off"
+    assert _ask(coord, ids, 8.0)["params"]["guided"] == "off"
 
 
 def test_a_busy_big_node_is_waited_for(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     _sfm_job(coord, photos=500)
     first = _ask(coord, ids, 1024.0)
 
@@ -1118,38 +1118,38 @@ def test_a_busy_big_node_is_waited_for(tmp_path, clock):
     for _ in range(40):  # 13 minutes, the big node beating and the small one asking
         clock.now += 20
         coord.heartbeat(first["task_id"], ids[1024.0], _sha("n1024.0"))
-        assert _ask(coord, ids, 12.0) is None
+        assert _ask(coord, ids, 8.0) is None
 
     assert _sfm_task(coord)[0]["guided"] == "required"
     assert _sfm_note(coord, job) is None
 
 
 def test_a_big_node_that_dies_while_the_task_waits_is_given_up_after_the_bound(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     job = _sfm_job(coord, photos=500)
     before = _key(coord)
     clock.now += coord.LIVE_S + 1  # the big node is not heard from again
-    assert _ask(coord, ids, 12.0) is None
+    assert _ask(coord, ids, 8.0) is None
     clock.now += coord.guided_wait_s - 1
-    assert _ask(coord, ids, 12.0) is None
+    assert _ask(coord, ids, 8.0) is None
     assert _sfm_task(coord)[0]["guided"] == "required"
 
     clock.now += 2
-    task = _ask(coord, ids, 12.0)
+    task = _ask(coord, ids, 8.0)
 
     assert task["params"]["guided"] == "off" and task["cache_key"] == _key(coord) != before
-    assert task["need_gb"] <= 12.0
+    assert task["need_gb"] <= 8.0
     assert _sfm_note(coord, job) == _GONE
 
 
 def test_guided_that_the_studio_named_waits_and_names_the_node(tmp_path, clock):
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     job = _sfm_job(coord, photos=500, guided="required")
     clock.now += coord.LIVE_S + coord.guided_wait_s + 1
-    assert _ask(coord, ids, 12.0) is None
+    assert _ask(coord, ids, 8.0) is None
     clock.now += coord.guided_wait_s + 1
 
-    assert _ask(coord, ids, 12.0) is None
+    assert _ask(coord, ids, 8.0) is None
     assert _sfm_task(coord)[0]["guided"] == "required"
     stage = next(x for x in coord.job(job)["stages"] if x["stage"] == "sfm/colmap")
     assert stage["reason"].startswith("waiting: the thorough matching needs ")

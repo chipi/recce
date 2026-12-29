@@ -400,3 +400,57 @@ def test_a_refused_photograph_is_said_to_be_not_positioned_reliably():
         {"name": "b", "why": "not positioned reliably", "best_inliers": 200,
          "points": 4, "own_error_px": 0.8}
     ]  # fmt: skip
+
+
+def test_posed_photographs_are_extracted_in_one_call_and_keep_their_own_cameras(
+    tmp_path, monkeypatch
+):
+    """One call per photograph left every extraction thread but one idle."""
+    import pycolmap
+
+    calls = []
+    real = pycolmap.extract_features
+    monkeypatch.setattr(
+        pycolmap,
+        "extract_features",
+        lambda *a, **kw: calls.append(kw["extraction_options"].num_threads) or real(*a, **kw),
+    )
+    shots, _ = _shots_and_loose(tmp_path)
+    for i, s in enumerate(shots):
+        s.k = (sc.FOCAL + i, sc.FOCAL + 2 * i, sc.W / 2 + i, sc.H / 2 - i)
+    sfm.build(shots, tmp_path / "model", features=2000, partners=6, extract_threads=4)
+    assert calls == [4]
+    db = pycolmap.Database.open(tmp_path / "model" / "database.db")
+    cameras = {c.camera_id: c for c in db.read_all_cameras()}
+    found = {i.name: cameras[i.camera_id] for i in db.read_all_images()}
+    db.close()
+    for s in shots:
+        assert list(found[s.name].params) == pytest.approx(list(s.k)), s.name
+        assert found[s.name].has_prior_focal_length
+    assert len({c.camera_id for c in found.values()}) == len(shots)
+
+
+def test_the_frame_does_not_depend_on_the_order_the_database_numbers_the_photographs(
+    tmp_path, monkeypatch
+):
+    """Threads finish in any order, and the database numbers photographs as they finish."""
+    import pycolmap
+
+    real = pycolmap.extract_features
+
+    def shuffled(*a, **kw):
+        names = kw.pop("image_names")
+        for name in [*names[1::2], *names[0::2]]:
+            real(*a, image_names=[name], **kw)
+
+    monkeypatch.setattr(pycolmap, "extract_features", shuffled)
+    shots, _ = _shots_and_loose(tmp_path)
+    stats = sfm.build(shots, tmp_path / "model", features=2000, partners=6)
+    assert stats["frame_from"] == "camera centres"
+    assert abs(stats["sim3_scale"] - 1) < 0.05
+    rec = pycolmap.Reconstruction(tmp_path / "model" / "undistorted" / "sparse")
+    found = {img.name: img for img in rec.images.values()}
+    for s in shots:
+        given = -s.rotation.T @ s.translation
+        assert np.linalg.norm(found[s.name].projection_center() - given) < 0.05
+        assert np.allclose(found[s.name].cam_from_world().rotation.matrix(), s.rotation, atol=0.05)

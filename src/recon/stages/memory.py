@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 #
 # Unguided matching needs far less than extraction and does not grow with the pairs: 11,026
 # exhaustive pairs of 149 photographs, with mapping after them, peaked at 0.8 GB on 8 threads; the
-# retrieval path's vocabulary is under 0.1 MB a photograph. Both are within the fixed part below.
+# retrieval path's vocabulary is under 0.1 MB a photograph.
 #
 # Guided matching is another matter: each thread holds a score for every keypoint of one photograph
 # against every keypoint of the other. Measured 2026-12-24 on synthetic descriptors, 4,000 to 20,000
@@ -27,15 +27,27 @@ from collections.abc import Mapping, Sequence
 # GB at 20,000 (a richly textured photograph has 2.5 times `features`: one per orientation). The
 # same kitchen's exhaustive run peaked at 13.3 GB on 8 threads. `guided_threads` sizes it.
 #
-#   GB = 1.4 + 0.01 * photographs + threads * pixels * 320 / 1e9, within 0.85 of what is allowed
+# The solve's phases run one after another, so what a node needs is the largest of them and each
+# takes its own threads, within 0.85 of what is allowed:
 #
-# 320 and 0.85 are the safety factor (1.26 over 298). The 1.4 and 0.01 are for mapping, bundle
-# adjustment and undistortion of a real set: not measured.
+#   extraction        0.3 + threads * pixels * 320 / 1e9
+#   guided matching   0.8 + the scores of the pairs on its threads
+#   mapping           1.4 + 0.01 * photographs
+#
+# 320 and 0.85 are the safety factor (1.26 over 298). The 0.3 is the "under 0.25 GB besides" above,
+# scaled alike. The 0.8 is the largest peak measured of unguided matching with mapping after it,
+# which holds what guided matching holds beside its scores. The 1.4 and 0.01 are for mapping, bundle
+# adjustment and undistortion of a real set: not measured. Mapping takes all the node's threads, and
+# the formula has no term for them: the process of 31 photographs of ETH3D kicker at 3200 px peaked
+# in undistortion at 0.9 GB on 2 threads and 2.0 GB on 16 (2026-12-29), which what extraction needs
+# at that size covers.
 SIFT_BYTES_PER_PIXEL = 320
 GUIDED_BYTES_PER_SCORE = 17
 SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
-SFM_BASE_GB = 1.4
-SFM_PER_PHOTO_GB = 0.01
+SFM_EXTRACT_BASE_GB = 0.3
+SFM_MATCH_BASE_GB = 0.8
+SFM_MAP_BASE_GB = 1.4
+SFM_MAP_PER_PHOTO_GB = 0.01
 USABLE = 0.85
 # The share mesh/openmvs fills on the one retry after a kill, on the same node (ADR-0020). A
 # choice, not a measurement.
@@ -114,37 +126,44 @@ class StageMemoryError(Exception):
         return {name: getattr(self, name) for name in names}
 
 
-def _sfm_fixed_gb(photos: int) -> float:
-    return SFM_BASE_GB + SFM_PER_PHOTO_GB * max(photos, 0)
-
-
 def _sfm_thread_gb(pixels: float) -> float:
     return pixels * SIFT_BYTES_PER_PIXEL / 1e9
 
 
+def sfm_extract_gb(pixels: float, threads: int) -> float:
+    return (SFM_EXTRACT_BASE_GB + threads * _sfm_thread_gb(pixels)) / USABLE
+
+
+def sfm_mapping_gb(photos: int) -> float:
+    return (SFM_MAP_BASE_GB + SFM_MAP_PER_PHOTO_GB * max(photos, 0)) / USABLE
+
+
 def sfm_gb(photos: int, pixels: float, threads: int) -> float:
-    """What the node must be allowed for this many extraction threads."""
-    return (_sfm_fixed_gb(photos) + threads * _sfm_thread_gb(pixels)) / USABLE
+    """What the node must be allowed for extraction on this many threads, and for mapping."""
+    return max(sfm_extract_gb(pixels, threads), sfm_mapping_gb(photos))
 
 
 def sfm_threads(allowed_gb: float, photos: int, pixels: float, configured: int) -> int:
-    """The threads that fit, at most `configured`; 0 when not even one does."""
-    room = USABLE * allowed_gb - _sfm_fixed_gb(photos)
+    """The extraction threads that fit, at most `configured`; 0 when not even one does, or
+    mapping does not."""
+    if sfm_mapping_gb(photos) > allowed_gb:
+        return 0
+    room = USABLE * allowed_gb - SFM_EXTRACT_BASE_GB
     return max(0, min(configured, math.floor(room / _sfm_thread_gb(pixels))))
 
 
-def sfm_side_that_fits(allowed_gb: float, photos: int) -> int:
-    """The largest long side (to 100 px) one thread fits at; 0 when there is none."""
-    room = max(0.0, USABLE * allowed_gb - _sfm_fixed_gb(photos))
-    return int(math.sqrt(room * 1e9 / SIFT_BYTES_PER_PIXEL / ASPECT) // 100 * 100)
+def sfm_side_that_fits(allowed_gb: float, photos: int, aspect: float = ASPECT) -> int:
+    """The largest long side (to 100 px) the solve fits at; 0 when there is none."""
+    if sfm_mapping_gb(photos) > allowed_gb:
+        return 0
+    room = max(0.0, USABLE * allowed_gb - SFM_EXTRACT_BASE_GB)
+    return int(math.sqrt(room * 1e9 / SIFT_BYTES_PER_PIXEL / aspect) // 100 * 100)
 
 
-def guided_threads(
-    allowed_gb: float, photos: int, keypoints: Sequence[int], configured: int
-) -> int:
+def guided_threads(allowed_gb: float, keypoints: Sequence[int], configured: int) -> int:
     """The guided matching threads that fit, at most `configured`, even when each is on one of the
     largest pairs; 0 when not even one is. `keypoints` are the photographs' counts."""
-    room = (USABLE * allowed_gb - _sfm_fixed_gb(photos)) * 1e9 / GUIDED_BYTES_PER_SCORE
+    room = (USABLE * allowed_gb - SFM_MATCH_BASE_GB) * 1e9 / GUIDED_BYTES_PER_SCORE
     top = sorted(keypoints, reverse=True)[: configured + 1]
     largest = sorted((a * b for i, a in enumerate(top) for b in top[i + 1 :]), reverse=True)
     threads = 0
@@ -156,11 +175,12 @@ def guided_threads(
     return threads
 
 
-def sfm_guided_gb(photos: int, features: int) -> float:
+def sfm_guided_gb(features: int) -> float:
     """What a node must be allowed to match guided, on one thread, two richly textured
     photographs."""
     keypoints = KEYPOINTS_PER_FEATURE * features
-    return (_sfm_fixed_gb(photos) + keypoints * keypoints * GUIDED_BYTES_PER_SCORE / 1e9) / USABLE
+    scores = keypoints * keypoints * GUIDED_BYTES_PER_SCORE / 1e9
+    return (SFM_MATCH_BASE_GB + scores) / USABLE
 
 
 def _area(side: float, measured_at: float) -> float:
@@ -179,7 +199,7 @@ def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
         pixels *= min(1.0, side / long_side) ** 2 if long_side else 1.0
     need = sfm_gb(photos, pixels or ASPECT * side * side, 1)
     if params.get("guided") == "required":
-        need = max(need, sfm_guided_gb(photos, int(params.get("features", 8000))))
+        need = max(need, sfm_guided_gb(int(params.get("features", 8000))))
     return need
 
 
