@@ -13,6 +13,7 @@
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
   import Icon from '#lib/Icon.svelte';
   import ProductIcon from '#lib/ProductIcon.svelte';
+  import Switch from '#lib/ui/Switch.svelte';
   import ArrowRight from 'phosphor-svelte/lib/ArrowRightIcon';
   import Lock from 'phosphor-svelte/lib/LockSimpleIcon';
 
@@ -313,7 +314,7 @@
                 {const state = $derived(draft[s.id])}
                 <div class={['card', step.id === s.id && 'sel', !state.on && 'off']}>
                   <button class="pick" aria-current={step.id === s.id ? 'true' : undefined} onclick={() => (selected = s.id)}>
-                    <b>{#if s.stage}<ProductIcon name={s.stage} on={step.id === s.id} />{/if}<span>{s.name}</span></b>
+                    <b><ProductIcon name={s.stage ?? s.id} on={step.id === s.id} /><span>{s.name}</span></b>
                     <span class="sub">{s.sub}</span>
                     {#if !s.built}<span class="sub">not built yet</span>{/if}
                     {#if nodeStep(s)}
@@ -336,17 +337,11 @@
                       </span>
                     {/if}
                   </button>
-                  {#if s.kind === 'always'}
-                    <span class="side always">always</span>
-                  {:else}
-                    <button
-                      class="side switch"
-                      aria-pressed={state.on}
-                      aria-label={s.name}
-                      disabled={shown.system || (!s.built && !state.on)}
-                      onclick={() => (state.on = !state.on)}
-                    >{state.on ? 'ON' : 'OFF'}</button>
-                  {/if}
+                  <span class="side">
+                    {#if s.kind === 'always'}<span class="fixed">always</span>
+                    {:else if shown.system || (!s.built && !state.on)}<span class={['fixed', state.on && 'on']}>{state.on ? 'on' : 'off'}</span>
+                    {:else}<Switch on={state.on} label={s.name} onflip={() => (state.on = !state.on)} />{/if}
+                  </span>
                 </div>
               {/each}
             </li>
@@ -356,52 +351,54 @@
 
       {const state = $derived(draft[step.id])}
       <section class="detail" style:--pc={tint(step.phase)} aria-label="The chosen step">
-        <div class="about">
-          <p class="kind">{phaseName(step.phase)} · {step.kind === 'always' ? 'Always runs' : 'Optional step'}{step.built ? '' : ' · Not built yet'}</p>
-          <h2 class="named">{#if step.stage}<ProductIcon name={step.stage} size={18} on />{/if}<span>{step.name}</span></h2>
+        <header class="about">
+          <h2 class="named"><ProductIcon name={step.stage ?? step.id} size={18} on /><span>{step.name}</span></h2>
           <p class="note">{step.sub}</p>
-        </div>
-        <div class="fields">
-          {#each shownSettings(step.settings, state.settings) as f (step.id + f.key)}
-            {const value = $derived(state.settings[f.key] ?? '')}
-            {const num = $derived(f.type === 'number' ? numberField(f) : null)}
-            <label class="field">{num?.label ?? f.label}
-              {#if f.type === 'choice'}
+          <p class="kind">{step.kind === 'always' ? 'Always runs' : state.on ? 'On' : 'Off'}{step.built ? '' : ' · Not built yet'}</p>
+        </header>
+        {#if step.settings.length || nodeStep(step)}
+          <div class="fields">
+            {#each shownSettings(step.settings, state.settings) as f (step.id + f.key)}
+              {const value = $derived(state.settings[f.key] ?? '')}
+              {const num = $derived(f.type === 'number' ? numberField(f) : null)}
+              {const hint = $derived([num?.hint, SETTING_WHY[f.key]].filter(Boolean).join(' '))}
+              <label class="row">
+                <span class="lbl">{num?.label ?? f.label}</span>
+              {#if f.type === 'choice' && f.default !== null && (f.choices ?? []).length < 2}
+                <span class="only">{choiceWords(f.key, String(value))}</span>
+              {:else if f.type === 'choice'}
                 <select class="input" value={String(value)} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)}>
                   {#each choiceOptions(f, String(value)).filter((c) => c || (f.key !== 'port' && f.key !== 'lens')) as c (c)}<option value={c}>{choiceWords(f.key, c) || 'None'}</option>{/each}
                 </select>
               {:else}
                 <input class="input" type={f.type === 'number' ? 'number' : 'text'} step={num ? (Number.isInteger(num.min) ? 1 : 'any') : undefined} min={num?.min} max={num?.max} {value} disabled={shown.system} onchange={(e) => setSetting(step, f, e.currentTarget.value)} />
-                {#if num?.hint}<small class="faint">{num.hint}</small>{/if}
               {/if}
-              {#if SETTING_WHY[f.key]}<small class="faint">{SETTING_WHY[f.key]}</small>{/if}
-            </label>
-          {/each}
-          {#if nodeStep(step)}
-            {const offering = $derived((nodes ?? []).filter((n) => offers(n, step.stage)))}
-            {const others = $derived((state.nodes ?? []).filter((name) => !offering.some((n) => n.name === name)))}
-            {const waits = $derived(state.on && nodes ? waitReason(step.stage, state.nodes, nodes) : null)}
-            <fieldset disabled={shown.system}>
-              <legend>Runs on</legend>
-              <label class="check"><input type="checkbox" checked={!state.nodes} disabled={!state.nodes} onchange={() => (state.nodes = null)} />Any node that can</label>
-              {#each offering as n (n.id)}
-                <label class="check">
-                  <input type="checkbox" checked={state.nodes?.includes(n.name) ?? false} onchange={() => (state.nodes = toggleNode(state.nodes, n.name))} />
-                  <span class={['dot', n.state]}></span>{n.name}<span class="faint">{stateWords[n.state]}</span>
-                </label>
-              {/each}
-              {#each others as name (name)}
-                <label class="check">
-                  <input type="checkbox" checked onchange={() => (state.nodes = toggleNode(state.nodes, name))} />
-                  {name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not on this server' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span>
-                </label>
-              {/each}
+                <small class="why">{hint}</small>
+              </label>
+            {/each}
+            {#if nodeStep(step)}
+              {const offering = $derived((nodes ?? []).filter((n) => offers(n, step.stage)))}
+              {const others = $derived((state.nodes ?? []).filter((name) => !offering.some((n) => n.name === name)))}
+              {const waits = $derived(state.on && nodes ? waitReason(step.stage, state.nodes, nodes) : null)}
               {const skipped = $derived(nodes ? skipNote(step.id, step.stage, draft, nodes) : null)}
-              {#if skipped}<p class="note">{skipped}</p>{:else if waits}<p class="note waits">{waits}</p>{/if}
-            </fieldset>
-          {/if}
-          {#if !step.settings.length && !nodeStep(step)}<p class="note">This step has no settings.</p>{/if}
-        </div>
+              <div class="row" role="group" aria-label="Runs on">
+                <span class="lbl">Runs on</span>
+                <span class="picks">
+                  <button type="button" class={['chipbtn', !state.nodes && 'on']} aria-pressed={!state.nodes} disabled={shown.system} onclick={() => (state.nodes = null)}>Any node that can</button>
+                  {#each offering as n (n.id)}
+                    <button type="button" class={['chipbtn', state.nodes?.includes(n.name) && 'on']} aria-pressed={state.nodes?.includes(n.name) ?? false} disabled={shown.system} title={stateWords[n.state]} onclick={() => (state.nodes = toggleNode(state.nodes, n.name))}>
+                      <span class={['dot', n.state]}></span>{n.name}<span class="sr">{stateWords[n.state]}</span>
+                    </button>
+                  {/each}
+                  {#each others as name (name)}
+                    <button type="button" class="chipbtn on" aria-pressed="true" disabled={shown.system} onclick={() => (state.nodes = toggleNode(state.nodes, name))}>{name}<span class="faint">{!nodes ? '' : !nodes.some((n) => n.name === name) ? 'not on this server' : nodes.some((n) => n.name === name && n.stages.includes(step.stage)) ? 'older than the server for this stage' : 'does not offer this stage'}</span></button>
+                  {/each}
+                </span>
+                {#if skipped}<small class="why">{skipped}</small>{:else if waits}<small class="why waits">{waits}</small>{/if}
+              </div>
+            {/if}
+          </div>
+        {:else}<p class="note">This step has no settings.</p>{/if}
       </section>
     {:else if !error}
       <p class="note">Loading…</p>
@@ -457,8 +454,8 @@
   .renders .input { max-width: 100%; }
   .renders .note { overflow-wrap: anywhere; }
   .flowbox { position: relative; flex: none; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-3); background: var(--bg-panel); padding: var(--sp-3); }
-  .flow { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--sp-1); align-items: flex-start; min-width: 1040px; }
-  .phase { flex: 1 1 150px; min-width: 150px; display: flex; flex-direction: column; gap: var(--sp-2); }
+  .flow { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--sp-1); align-items: flex-start; min-width: 1170px; }
+  .phase { flex: 1 1 172px; min-width: 172px; display: flex; flex-direction: column; gap: var(--sp-2); }
   .arrow { flex: none; display: flex; padding-top: var(--sp-2); color: var(--text-dim); }
   h3 {
     display: flex; align-items: center; gap: var(--sp-2); height: 32px; margin: 0; padding: 0 var(--sp-3); border-radius: var(--r-3);
@@ -485,22 +482,32 @@
   .target { display: inline-flex; align-items: center; gap: var(--sp-1); }
   .waits { color: var(--warn-ink); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .side { width: 44px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-left: 1px solid var(--border-strong); background: transparent; font-size: var(--fs-xs); }
-  .always { color: var(--text-dim); font-size: 10px; }
-  .switch { cursor: pointer; font-weight: 600; color: var(--text-dim); border-radius: 0 var(--r-3) var(--r-3) 0; }
-  .switch[aria-pressed='true'] { color: var(--pc); }
-  .switch:disabled { cursor: default; }
-  .detail { display: flex; flex-wrap: wrap; gap: var(--sp-5); padding: var(--sp-4); border: 1px solid var(--pc); border-radius: var(--r-3); background: var(--bg-panel); }
-  .about { flex: 1 1 260px; min-width: 0; display: grid; gap: var(--sp-2); align-content: start; }
-  .kind { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--pc); }
-  .about h2 { font-size: var(--fs-xl); }
-  .fields { flex: 2 1 360px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-3); align-content: start; }
-  fieldset { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; min-width: 0; display: grid; }
-  legend { padding: 0; font-size: var(--fs-sm); color: var(--text-dim); }
-  .check { display: flex; align-items: center; gap: var(--sp-2); min-height: 36px; }
+  .side { width: 48px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-left: 1px solid var(--border-strong); background: transparent; font-size: var(--fs-xs); }
+  .side { --switch: var(--pc); }
+  .fixed { color: var(--text-faint); }
+  .fixed.on { color: var(--pc); }
+  .detail { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-strong); border-left: 3px solid var(--pc); border-radius: var(--r-3); background: var(--bg-panel); }
+  .about { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
+  .about h2 { font-size: var(--fs-lg); align-items: center; }
+  .about .note { margin: 0; flex: 1 1 200px; }
+  .kind { font-size: var(--fs-xs); color: var(--pc); }
+  /* One line a setting: its name, its control, why one would change it. */
+  .fields { display: grid; }
+  .row { display: grid; grid-template-columns: 120px 240px minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); align-items: center; min-height: 44px; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
+  .row > :global(.input) { width: 100%; }
+  .only { font-size: var(--fs-md); }
+  .lbl { color: var(--text-dim); font-size: var(--fs-sm); }
+  .why { color: var(--text-faint); font-size: var(--fs-xs); }
+  .why.waits { color: var(--warn-ink); }
+  .picks { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .picks + .why { grid-column: 2 / -1; }
   .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
   .dialog { position: fixed; z-index: 41; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, calc(100vw - 32px)); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); display: grid; gap: var(--sp-3); box-shadow: var(--shadow-pop); }
   .dialog .acts { justify-content: flex-end; }
+  @media (max-width: 1000px) {
+    .row { grid-template-columns: 110px minmax(0, 1fr); }
+    .row > .why { grid-column: 2; }
+  }
   @media (max-width: 760px) {
     .wf { grid-template-columns: minmax(0, 1fr); align-content: start; }
     aside { border-right: 0; border-bottom: 1px solid var(--border); }

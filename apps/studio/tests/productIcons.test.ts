@@ -34,3 +34,11 @@ test('an addition names the product its words name', () => {
   const lost = (step: string) => additions([], null, {}, true, [{ step, error: 'x' }]).find((a) => a.failed)?.product;
   assert.deepEqual(['fused', 'textured', 'dense', 'splat'].map(lost), ['fused', 'textured', 'dense', 'splat']);
 });
+
+test('every step of a workflow has a picture of its own', () => {
+  // The steps of src/recon/workflows.py that no stage runs, and `range`, whose stage is not built.
+  const steps = ['photos', 'video', 'phone', 'develop', 'frames', 'groups', 'preview', 'scale', 'range', 'share', 'print'];
+  const pictures = steps.map(pictureOf);
+  assert.ok(!pictures.includes('plain'));
+  assert.equal(new Set(pictures).size, steps.length);
+});

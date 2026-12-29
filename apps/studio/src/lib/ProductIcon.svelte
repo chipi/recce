@@ -8,6 +8,17 @@
   import VideoCamera from 'phosphor-svelte/lib/VideoCameraIcon';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
   import Package from 'phosphor-svelte/lib/PackageIcon';
+  import Images from 'phosphor-svelte/lib/ImagesIcon';
+  import FilmReel from 'phosphor-svelte/lib/FilmReelIcon';
+  import DeviceMobileCamera from 'phosphor-svelte/lib/DeviceMobileCameraIcon';
+  import Faders from 'phosphor-svelte/lib/FadersIcon';
+  import FilmStrip from 'phosphor-svelte/lib/FilmStripIcon';
+  import Sun from 'phosphor-svelte/lib/SunIcon';
+  import Broadcast from 'phosphor-svelte/lib/BroadcastIcon';
+  import Ruler from 'phosphor-svelte/lib/RulerIcon';
+  import Drop from 'phosphor-svelte/lib/DropIcon';
+  import ShareNetwork from 'phosphor-svelte/lib/ShareNetworkIcon';
+  import Printer from 'phosphor-svelte/lib/PrinterIcon';
   import { pictureOf, type Picture } from './productIcons.ts';
 
   /** `name`: a product step, a product kind or a stage. */
@@ -20,7 +31,18 @@
     points: DotsNine,
     camera: VideoCamera,
     sheet: FileText,
-    plain: Package
+    plain: Package,
+    photos: Images,
+    film: FilmReel,
+    phone: DeviceMobileCamera,
+    develop: Faders,
+    frames: FilmStrip,
+    light: Sun,
+    live: Broadcast,
+    ruler: Ruler,
+    range: Drop,
+    share: ShareNetwork,
+    print: Printer
   };
 </script>
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   // The Studio's "Rented render nodes" setting: off until asked for.
+  import Switch from './ui/Switch.svelte';
   import { onMount } from 'svelte';
   import { api } from './api.ts';
   import Panel from './ui/Panel.svelte';
@@ -35,7 +36,7 @@
     {#if on !== undefined}
       <div class="opt">
         <span>Rented render nodes</span>
-        <button class="btn" role="switch" aria-checked={on} aria-label="Rented render nodes" disabled={busy} onclick={flip}>{on ? 'ON' : 'OFF'}</button>
+        <Switch {on} label="Rented render nodes" disabled={busy} onflip={flip} />
       </div>
       <p class="note">Switched on, the Render nodes page shows where nodes come from, as pools: today only your paired ones. Cloud accounts and GPU rental services are not built yet. Switching it on rents nothing and charges nothing.</p>
     {/if}
@@ -45,8 +46,6 @@
 
 <style>
   .opt { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-  .btn { height: 36px; min-width: 64px; }
-  .btn[aria-checked='true'] { border-color: var(--accent); background: var(--accent-soft); }
   .note { margin: 0; }
   .err { color: var(--error-ink); }
 </style>

@@ -104,6 +104,8 @@ const CHOICE_WORDS: Record<string, Record<string, string>> = {
 };
 export const choiceWords = (key: string, value: string) => CHOICE_WORDS[key]?.[value] ?? value;
 export const SETTING_WHY: Record<string, string> = {
+  pairs: 'Every pair of photographs where time allows; in a large set, neighbours and look-alikes.',
+  sift: 'Thorough can match harder photographs. It runs without the graphics card, so it takes longer.',
   port: 'A flat port magnifies by about a third under water.',
   working_size: 'A larger size finds more detail and takes more time and memory. Camera positions use features found at up to 3,200 px.',
   crop_to_subject: 'For an object: the dense mesh is cut to the volume the cameras look at. Leave it off for a place.'

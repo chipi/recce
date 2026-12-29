@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.20 · 2026-12-29
+> Status · v0.22 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -560,6 +560,10 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.22, 2026-12-29.** What a person can switch is a switch (a track with a knob), everywhere;
+  what only states on or off, as in a workflow shipped with Recce, says it in words. A setting with
+  one choice is text. Every step of a workflow has a picture, and the chosen step's settings are
+  rows: name, control, why (owner).
 - **v0.21, 2026-12-29.** The dense mesh step of a workflow has Crop to the subject.
 - **v0.20, 2026-12-29.** Each pass's row carries a small picture of its model, and a comparison
   shows both (owner).

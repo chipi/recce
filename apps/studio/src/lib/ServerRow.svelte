@@ -1,5 +1,6 @@
 <script lang="ts">
   // One linked server in Settings.
+  import Switch from './ui/Switch.svelte';
   import { api, type LinkedServer } from './api.ts';
   import { actionsFor, connectionWords, roleWords } from './servers.ts';
   import Dialog from './ui/Dialog.svelte';
@@ -60,7 +61,7 @@
     {#if can.allowOwner && s.reachable && s.allows_owner_access !== undefined}
       <div class="allow">
         <span>Let the owner open my results</span>
-        <button class="btn" role="switch" aria-checked={s.allows_owner_access} aria-label="Let the owner open my results" disabled={busy} onclick={() => run(() => api.allowOwner(s.id, !s.allows_owner_access))}>{s.allows_owner_access ? 'ON' : 'OFF'}</button>
+        <Switch on={s.allows_owner_access} label="Let the owner open my results" disabled={busy} onflip={() => run(() => api.allowOwner(s.id, !s.allows_owner_access))} />
         <p class="note">On, the server's owner can open your results from their Studio; off, their Studio has no way to them.</p>
       </div>
     {/if}
@@ -124,8 +125,6 @@
   .btn { height: 36px; }
   .danger { color: var(--error-ink); }
   .allow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3); }
-  .allow .btn { min-width: 64px; }
-  .allow .btn[aria-checked='true'] { border-color: var(--accent); background: var(--accent-soft); }
   .allow .note { grid-column: 1 / -1; }
   .note { color: var(--text-dim); font-size: var(--fs-sm); }
   form { display: grid; gap: var(--sp-3); }
