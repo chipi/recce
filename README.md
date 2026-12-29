@@ -132,9 +132,9 @@ mockups/          Step 0 mock-ups, one folder each
 scripts/          repository tooling
 ```
 
-`make help` lists the targets. `make check` is the full local gate: lint, every test, the Studio
-and desktop app tests, the docs build and the docs checks. CI runs the same steps on every push
-to `main`. [AGENTS.md](AGENTS.md) holds the rules for a change.
+`make help` lists the targets. CI runs everything (lint, every test, the Studio and desktop app
+tests, the docs build and the docs checks) on the branch `next`, and `main` only moves to a commit
+that passed there; `make check` does the same on one machine. [AGENTS.md](AGENTS.md) holds the rules for a change.
 
 ## Licence
 

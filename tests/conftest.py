@@ -1,5 +1,6 @@
 import os
 import tempfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -44,18 +45,26 @@ def studio_home_under_tmp(tmp_path, monkeypatch) -> Path:
     return home
 
 
+def _share(nodeid: str, count: int) -> int:
+    """Which of `count` shares a test is in: by its own name, whatever the order of collection."""
+    return zlib.crc32(nodeid.encode()) % count
+
+
 def _keep_part(root, items):
-    """Of a file named in RECCE_TEST_PART (`file@2/3`), every third test from the second on; of one
-    named twice, both parts."""
+    """Of a file named in RECCE_TEST_PART (`file@2/3`), the tests of its second share of three; of
+    one named twice, both shares."""
     kept: dict[str, tuple[int, set[int]]] = {}
     for part in os.environ.get("RECCE_TEST_PART", "").split():
         name, _, which = part.partition("@")
         k, count = (int(n) for n in which.split("/"))
         kept.setdefault(name, (count, set()))[1].add(k - 1)
     for name, (count, parts) in kept.items():
-        its = [i for i in items if Path(str(i.path)).relative_to(root).as_posix() == name]
-        gone = {id(i) for n, i in enumerate(its) if n % count not in parts}
-        items[:] = [i for i in items if id(i) not in gone]
+        items[:] = [
+            i
+            for i in items
+            if Path(str(i.path)).relative_to(root).as_posix() != name
+            or _share(i.nodeid, count) in parts
+        ]
 
 
 # The long sweeps (every step of a move, seeded sequences): `make test` runs them with the rest;

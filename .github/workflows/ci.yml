@@ -1,13 +1,38 @@
 name: CI
 
+# `next` gets every check; `main` only moves to a commit that passed there, and says so.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
 
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/next' }}
+
 jobs:
+  passed-on-next:
+    name: passed on next
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job of this commit's run on `next` succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | select(.name == "ci" or (.name | startswith("tests "))) | "\(.name): \(.conclusion)"' \
+            | sort -u | tee found.txt
+          test "$(grep -c ': success$' found.txt)" -eq 5
+          ! grep -v -e ': success$' -e ': skipped$' found.txt
+
   ci:
     name: ci
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +81,7 @@ jobs:
   # jobs name each group once.
   tests:
     name: tests ${{ matrix.groups }}
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

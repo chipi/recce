@@ -7,12 +7,19 @@ from types import SimpleNamespace
 
 import pytest
 
-import conftest
-
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_groups", ROOT / "scripts" / "test_groups.py")
-groups = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(groups)
+
+
+def _load(name, path):
+    """By its path: more than one folder of tests has a `conftest`."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+groups = _load("test_groups", "scripts/test_groups.py")
+conftest = _load("root_conftest", "tests/conftest.py")
 
 
 @pytest.mark.parametrize("count", [1, 5, 8, 400])
@@ -31,6 +38,12 @@ def test_the_groups_are_equally_long_and_a_new_file_counts_as_an_average_one():
     assert alone == [["a"], ["b", "new"]]
 
 
+def _tests_of(name, many):
+    return [
+        SimpleNamespace(path=ROOT / name, n=n, nodeid=f"{name}::test[{n}]") for n in range(many)
+    ]
+
+
 def test_a_long_files_parts_are_dealt_out_and_hold_each_test_once(monkeypatch):
     name, count = next(iter(groups.PARTS.items()))
     files, times = groups.pieces([name, "tests/a.py"], {name: 90.0})
@@ -39,8 +52,8 @@ def test_a_long_files_parts_are_dealt_out_and_hold_each_test_once(monkeypatch):
     seen = []
     for part in files[:-1]:
         monkeypatch.setenv("RECCE_TEST_PART", part)
-        items = [SimpleNamespace(path=ROOT / name, n=n) for n in range(10)]
-        other = SimpleNamespace(path=ROOT / "tests/a.py", n=-1)
+        items = _tests_of(name, 10)
+        other = SimpleNamespace(path=ROOT / "tests/a.py", n=-1, nodeid="tests/a.py::t")
         items.append(other)
         conftest._keep_part(ROOT, items)
         assert items.pop() is other
@@ -48,9 +61,11 @@ def test_a_long_files_parts_are_dealt_out_and_hold_each_test_once(monkeypatch):
     assert sorted(seen) == list(range(10))
     # Two parts in one group are both run.
     monkeypatch.setenv("RECCE_TEST_PART", " ".join(files[:2]))
-    items = [SimpleNamespace(path=ROOT / name, n=n) for n in range(count)]
-    conftest._keep_part(ROOT, items)
-    assert [i.n for i in items] == [0, 1]
+    both, last = _tests_of(name, 30), _tests_of(name, 30)
+    conftest._keep_part(ROOT, both)
+    monkeypatch.setenv("RECCE_TEST_PART", files[2])
+    conftest._keep_part(ROOT, last)
+    assert both and last and sorted(i.n for i in both + last) == list(range(30))
 
 
 def test_a_group_that_does_not_exist_is_refused():

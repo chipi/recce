@@ -20,7 +20,6 @@ import argparse
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,7 +35,9 @@ WORK = ROOT / ".pytest-tmp" / "groups"
 # Files longer than a group should be, whose tests do not count on each other.
 PARTS = {"tests/service/test_storage_recovery.py": 3}
 SHARED_MEMORY = Path("/dev/shm")  # noqa: S108
-ROOM = 8 << 30  # free there, or the disk is used
+# Free there, or the disk is used: the suite held 3.3 GB at most (2026-12-29).
+ROOM = 5 << 30
+FILES = 500_000
 
 
 def test_files(root: Path = ROOT) -> list[str]:
@@ -71,10 +72,13 @@ def split(files: list[str], times: dict[str, float], count: int) -> list[list[st
 @contextlib.contextmanager
 def _temporary() -> Iterator[Path]:
     try:
-        roomy = shutil.disk_usage(SHARED_MEMORY).free >= ROOM and os.access(SHARED_MEMORY, os.W_OK)
+        free = os.statvfs(SHARED_MEMORY)
+        roomy = free.f_bavail * free.f_frsize >= ROOM and free.f_favail >= FILES
+        roomy = roomy and os.access(SHARED_MEMORY, os.W_OK)
     except OSError:
         roomy = False
     base = SHARED_MEMORY if roomy else WORK
+    print(f"the tests' files are in {base}", flush=True)
     with tempfile.TemporaryDirectory(
         prefix="recce-tests-", dir=base, ignore_cleanup_errors=True
     ) as at:

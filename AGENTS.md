@@ -50,10 +50,25 @@ Every commit that changes a doc has a "Cross-doc check:" section in its body, li
 
 ## Branching
 
-No pull requests: the project has one contributor. Work lands on `main` directly, after `make check`
-passes locally and the commit is rebased on `origin/main`; CI runs on every push to `main` and is
-watched until it settles. A red CI run on `main` is fixed before anything else lands. Short-lived
-local branches are fine; nothing waits on review. Force-pushing and deleting `main` are blocked.
+No pull requests: the project has one contributor, and nothing waits on review. Force-pushing and
+deleting `main` are blocked.
+
+**Full runs are CI's; a laptop runs what the change needs** (owner, 2026-12-29).
+
+1. While working, run the tests that cover the change, `make lint`, and `make ui` or `make docs`
+   where those are touched. That is seconds to a few minutes.
+2. Collect a batch of work, rebase it on `origin/main`, and push it to the branch `next`. CI runs
+   everything there. Watch it until it settles.
+3. Green: move `main` to that same commit (`git push origin <commit>:main`, a fast-forward). Red:
+   fix it and push to `next` again (`--force-with-lease` is fine there). `main` checks that the
+   commit was green on `next`, and runs nothing twice.
+4. Deploy only what is on `main`.
+
+`make check` still runs everything on one machine. It is for the rare case that needs it: CI is
+down, a fault that shows only on macOS, or a change to the check itself. Tests that need a dataset,
+a GPU or OpenMVS are skipped in CI: run those by name, on a machine that has what they need, when
+the change touches them (`tests/preview/test_sfm_accuracy.py` for camera solving,
+`tests/test_openmvs_real.py` for the dense mesh).
 
 ## Licensing boundary
 
@@ -96,7 +111,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
 | `make clean` | Removes caches and build output |
 
-Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`) runs the same steps: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
+CI (`.github/workflows/ci.yml`) runs every step of `make check` on `next`: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. See "Branching" for when to run what. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 
 ## Secrets
 

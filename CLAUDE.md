@@ -17,4 +17,4 @@ If a doc and the code disagree, one is wrong; fix it.
 
 ## Gate
 
-Run `make check` and trust its `CHECK: PASS` / `CHECK: FAIL` line and exit code before proposing a commit.
+Run the tests that cover the change; the full run is CI's, on the branch `next` (AGENTS.md, "Branching"). Where `make check` is run, trust its `CHECK: PASS` / `CHECK: FAIL` line and exit code.
