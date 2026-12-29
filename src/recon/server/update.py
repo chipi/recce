@@ -185,7 +185,8 @@ def update(url: str, pin: str = "", insecure: bool = False) -> str:
             f" {Path(installed.dir) / 'server.log'}. The build before it is in {old}. To go back:"
             f" stop the service, move {program} aside, move {old} to {program}, and start it. If"
             " the new build changed the database, put back the copy it made first,"
-            f" {Path(installed.dir) / 'server.sqlite'}.before-schema*, as server.sqlite."
+            f" {Path(installed.dir) / 'server.sqlite'}.before-schema*, as server.sqlite,"
+            " and remove server.sqlite-wal and server.sqlite-shm beside it if they exist."
         )
     shutil.rmtree(old, ignore_errors=True)
     return f"updated to build {m['build']}; the server answers"

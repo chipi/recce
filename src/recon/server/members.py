@@ -7,6 +7,7 @@ interleave.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import ipaddress
 import json
@@ -16,7 +17,7 @@ import socket
 import sqlite3
 import threading
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -187,6 +188,20 @@ class Ownership:
     _clock: Callable[[], float]
     _blob_size: Callable[[str], int | None] | None
     _blob_delete: Callable[[str], None] | None
+
+    @contextlib.contextmanager
+    def _durable(self) -> Iterator[None]:
+        """A transaction that is on the disk when it ends, for what a power cut must not bring
+        back: an ended login, a removed member, a spent code (ADR-0032)."""
+        nested = self._db.in_transaction  # the setting cannot change inside one
+        if not nested:
+            self._db.execute("PRAGMA synchronous=full")
+        try:
+            with self._db:
+                yield
+        finally:
+            if not nested:
+                self._db.execute("PRAGMA synchronous=normal")
 
     def _migrate_members(self) -> None:
         """Everything a server held before it had members is the owner's. A token with no role
@@ -487,7 +502,7 @@ class Ownership:
         return bool(found and found["allows_owner_access"] and found["removed_at"] is None)
 
     def set_owner_access(self, member_id: str, allows: bool) -> None:
-        with self._lock, self._db:
+        with self._lock, self._durable():
             self._db.execute(
                 "UPDATE members SET allows_owner_access=? WHERE member_id=? AND removed_at IS NULL",
                 (int(allows), member_id),
@@ -507,7 +522,7 @@ class Ownership:
         """End a member and delete what it holds: tokens, jobs, cached results, and every blob no
         one else's grant names. What stays is its name, when, and the counts. None for the owner,
         an unknown member or one already removed."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             if member_id == OWNER or self._gone(member_id):
                 return None
             mine = "SELECT task_id FROM tasks WHERE member_id=?"
@@ -595,7 +610,7 @@ class Ownership:
     def withdraw_invitation(self, invitation_id: str) -> bool:
         if len(invitation_id) != _ID_CHARS:
             return False
-        with self._lock, self._db:
+        with self._lock, self._durable():
             return bool(
                 self._db.execute(
                     "DELETE FROM invitations WHERE substr(code_sha256, 1, ?)=?",
@@ -606,7 +621,7 @@ class Ownership:
     def redeem(self, code: str, name: str | None, token_sha256: str) -> str | None:
         """Turn an unused, unexpired code into a member holding the token; None otherwise."""
         offered, now = _hash(code), self._clock()
-        with self._lock, self._db:
+        with self._lock, self._durable():
             live = self._db.execute(
                 "SELECT code_sha256, name, member_id FROM invitations"
                 " WHERE used_at IS NULL AND expires_at>?",
@@ -670,7 +685,7 @@ class Ownership:
             self._db.execute("INSERT OR REPLACE INTO meta VALUES ('served', ?)", (scheme,))
 
     def retire_all_logins(self) -> int:
-        with self._lock, self._db:
+        with self._lock, self._durable():
             return self._db.execute("DELETE FROM tokens").rowcount
 
     def keep_pairing_code(self, code: str, role: str, ttl_s: int) -> None:
@@ -698,7 +713,7 @@ class Ownership:
         return found["role"]
 
     def drop_stored_code(self) -> None:
-        with self._lock, self._db:
+        with self._lock, self._durable():
             self._db.execute("DELETE FROM meta WHERE key='pairing'")
 
     def share_member(self, share_id: str) -> str | None:
