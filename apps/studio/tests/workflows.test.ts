@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -121,4 +121,11 @@ test('the housing port and the lens show only where the workflow says something 
   assert.deepEqual(keys({ port: null, lens: 'auto' }), ['pairs', 'lens']);
   assert.deepEqual(['flat', 'dome', 'unknown'].map((v) => choiceWords('port', v)), ['Flat', 'Dome', 'Not sure']);
   assert.equal(choiceWords('pairs', 'auto'), 'auto');
+});
+
+test('the working size is always shown, its nothing worded as the default', () => {
+  const size = { key: 'working_size', label: 'Working size', type: 'choice' as const, choices: ['1600', 'full'], default: null };
+  assert.deepEqual(shownSettings([size], { working_size: null }), [size]);
+  assert.deepEqual(choiceOptions(size, '').map((v) => choiceWords('working_size', v)), ['Default', '1,600 px', 'Full size']);
+  assert.match(SETTING_WHY.working_size, /more detail .* more time and memory/);
 });

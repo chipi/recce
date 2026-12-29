@@ -326,6 +326,14 @@ def _working_size(asked: object, has_depth: bool) -> int:
     return asked
 
 
+def full_side(photos: list[dict]) -> int:
+    """The long side "Full size" stands for: the largest of the photographs that go in, within
+    LONG_SIDE_RANGE. Copies are never upscaled, so the top of the range where no size is known."""
+    low, high = LONG_SIDE_RANGE
+    sides = [max(p["width"] or 0, p["height"] or 0) for p in photos if library.goes_in(p)]
+    return min(max(max(sides, default=0) or high, low), high)
+
+
 class _Sent:
     """What a job is given, item by item, and what was left out of it."""
 

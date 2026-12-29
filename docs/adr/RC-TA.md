@@ -74,7 +74,7 @@ engine's Python interface, is internal and stays in the
 - **Originals never travel** (constraint C4). A full-pass job's inputs are `{"intrinsics",
   "poses", "depth": [...], "confidence": [...], "preview": "<sha256>", "working_images": [...]}`
   by hash. `working_images` are reduced, re-encoded copies (long side 1600 px with depth, 3200 px
-  without, never upscaled) and are optional for the TSDF; `mesh/textured` paints the mesh with them
+  without, unless the workflow's camera step says another working size; never upscaled) and are optional for the TSDF; `mesh/textured` paints the mesh with them
   and, without them, writes only its statistics. `look_images`, the same photographs developed by a
   light group's look, are read by the texture and the splat.
 - **Depth confidence travels with depth.** `PhotoMeta.confidence_path` is an 8-bit PNG with
@@ -1003,6 +1003,16 @@ domain-size pooling). COLMAP's GPU SIFT does not do that, so `thorough` extracts
 on every node; on a node with a graphics card `sfm_stats` says `sift_on_cpu` and the datasheet says
 it in `limits`. The job carries `sift` only when it is not `standard`. `sfm_stats.sift` and the
 datasheet's `registration.sift` record it.
+
+**The working size.** The camera step of a workflow has `working_size`: nothing (the default in
+every system workflow: 3200 px from photographs alone, 1600 px with depth), `1600`, `3200`, `4800`,
+`6400` or `full`. `full` becomes a number when a pass starts: the largest long side of the
+photographs that go in, held to 640 to 8192 px, and 8192 where none is recorded. The setting is the
+Studio's own: it reduces the copies to it and puts it in `working.long_side` of the snapshot and of
+the solve's document, so the job takes no parameter and no stage or protocol changes. The estimate
+of whether a node holds the pass uses it, `made_with.json` records the number, and the datasheet has
+it in `provenance.working`. Feature extraction stays at most 3200 px (`SIFT_MAX_SIDE`): a larger
+size reaches undistortion, the dense mesh and the texture, not the features of the camera solve.
 
 **Relaxed placements.** The second registration round keeps a model whose mean reprojection error is
 at most 0.15 px over the first's. Each photograph that joins in it also holds up on its own: at
@@ -2721,3 +2731,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** A stored preview that says no lens gives its model from its database, a pass says
   why it sent no evidence, the stats say what the weak-photograph rule did, and a matching database
   is not copied where the disk has no room (ADR-0026, `sfm/colmap` 23, `datasheet/full` 25).
+- **2026-12-29.** The camera step of a workflow has a working size; the Studio applies it to the
+  copies it sends (no schema, protocol or stage version changes).

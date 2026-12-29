@@ -125,6 +125,7 @@ from recon.service.fullpass import (
     ServerError,
     default_client_factory,
     follow_job,
+    full_side,
     job_products,
     nodes_view,
     pass_size,
@@ -845,7 +846,10 @@ def _described(workflows: wf.WorkflowStore, row: dict) -> dict:
 
 
 def _from_workflow(
-    workflows: wf.WorkflowStore, ref: dict, add: tuple[str, ...] | list[str] = ()
+    workflows: wf.WorkflowStore,
+    ref: dict,
+    add: tuple[str, ...] | list[str] = (),
+    project: Project | None = None,
 ) -> tuple[list[str], dict, dict]:
     """A full pass's products and job params from the project's workflow at its version, with the
     steps of `add` switched on; and the workflow as resolved."""
@@ -870,6 +874,10 @@ def _from_workflow(
         if camera["sift"] != "standard":
             said["sift"] = camera["sift"]
         params |= {key: value for key, value in said.items() if value not in (None, "auto")}
+    # The Studio's own: it makes the copies, and the server is not told (run_full_pass).
+    if size := camera["working_size"]:
+        photos = project.photos() if size == wf.FULL_SIZE and project else []
+        params["working_size"] = full_side(photos) if size == wf.FULL_SIZE else int(size)
     return products, params | ({"targets": targets} if targets else {}), resolved
 
 
@@ -4140,13 +4148,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _refuse_forgotten(project)
         ref = dict(project.workflow)
         add = _added(body)
-        products, params, _ = _from_workflow(workflows, ref)
+        products, params, _ = _from_workflow(workflows, ref, project=project)
         link, gone = server_of(ref)
         check_answers(link)
         check_computes_from_scratch(body, link)
         adding = _adding(project, ref, add, link) if add else {}
         if add:
-            products, params, _ = _from_workflow(workflows, ref, adding["steps"])
+            products, params, _ = _from_workflow(workflows, ref, adding["steps"], project)
         check_fits(project, link, products if body.products is None else body.products, params)
         rt = runtime(project)
         used = renditions.used_recipes(project)
@@ -4204,7 +4212,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def _adding(project: Project, ref: dict, add: list[str], link: dict) -> dict:
         """What a job that adds products to the last pass runs with; 409 when what was asked
         for cannot be made."""
-        _, params, resolved = _from_workflow(workflows, ref, add)
+        _, params, resolved = _from_workflow(workflows, ref, add, project)
         if "fused" in add and not any(p["depth_file"] for p in project.photos()):
             raise HTTPException(409, "The fused mesh needs depth; these photographs have none")
         view = nodes_of(link)
