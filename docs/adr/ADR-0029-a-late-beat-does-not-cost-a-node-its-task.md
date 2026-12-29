@@ -72,4 +72,6 @@ No table, route or message changes, so a node and a server of different builds w
 - A request's timeout bounds each step of it, not its sum, so a server that trickles its answer can
   still hold a heartbeat for longer.
 - The node opens one more connection to the server while a task runs.
+- A node gives its task up when the server has answered 401, 403 or 404 at least ten times in a row
+  and for two leases. Any other answer, or none, starts the count again.
 - Not run on a node: the stall that caused this has not been reproduced.

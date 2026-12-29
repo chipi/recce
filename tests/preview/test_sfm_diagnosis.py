@@ -97,11 +97,17 @@ def test_mostly_uncalibrated_pairs_blame_the_lens_and_name_what_to_set(tmp_path,
     shown = said.split(" Counts:")[0]
     assert f"{PAIRS - 1} of {PAIRS}" in shown and "likely cause" in shown
     assert "OPENCV_FISHEYE" in shown and "1234 px" in shown and "4000 px" in shown
-    assert "Housing port (now: unknown)" in shown and "Lens (now: fisheye)" in shown
+    assert "Housing port (now: unknown)" in shown and "Try Lens: normal (now: fisheye)." in shown
     assert "Treated as a fisheye" not in shown
     assert "calibration" not in shown  # there is no such setting
     assert len(said) <= 440  # with the node's note, what the Studio keeps
     assert "\n" not in said
+
+
+def test_cameras_not_placed_as_one_lens_type_name_the_other_to_try(tmp_path, monkeypatch):
+    said = _fail(tmp_path, monkeypatch, _every_pair(150, CONFIG.CALIBRATED), lens="fisheye")
+
+    assert "Try Lens: normal (now: fisheye)." in said
 
 
 def test_without_a_focal_length_the_uncalibrated_share_is_no_evidence(tmp_path, monkeypatch):

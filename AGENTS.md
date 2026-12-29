@@ -50,18 +50,19 @@ Every commit that changes a doc has a "Cross-doc check:" section in its body, li
 
 ## Branching
 
-No pull requests: the project has one contributor, and nothing waits on review. Force-pushing and
-deleting `main` are blocked.
+**`main` changes only through a pull request with green tests** (owner, 2026-12-29). GitHub refuses
+anything else, the owner's own pushes included. Nothing waits on review: the project has one
+contributor.
 
 **Full runs are CI's; a laptop runs what the change needs** (owner, 2026-12-29).
 
-1. While working, run the tests that cover the change, `make lint`, and `make ui` or `make docs`
-   where those are touched. That is seconds to a few minutes.
-2. Collect a batch of work, rebase it on `origin/main`, and push it to the branch `next`. CI runs
-   everything there. Watch it until it settles.
-3. Green: move `main` to that same commit (`git push origin <commit>:main`, a fast-forward). Red:
-   fix it and push to `next` again (`--force-with-lease` is fine there). `main` checks that the
-   commit was green on `next`, and runs nothing twice.
+1. Work on the branch `next`. While working, run the tests that cover the change, `make lint`, and
+   `make ui` or `make docs` where those are touched. That is seconds to a few minutes. A push to a
+   branch without a pull request runs nothing.
+2. When a batch is done, rebase `next` on `origin/main`, push it, and open one pull request from
+   `next` to `main`: one a batch, not one a fix. CI runs everything on it. Watch it until it settles.
+3. Green: merge it with a merge commit. Red: fix it and push to `next` again (`--force-with-lease`
+   is fine there).
 4. Deploy only what is on `main`.
 
 `make check` still runs everything on one machine. It is for the rare case that needs it: CI is
@@ -111,7 +112,7 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
 | `make clean` | Removes caches and build output |
 
-CI (`.github/workflows/ci.yml`) runs every step of `make check` on `next`: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. See "Branching" for when to run what. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
+CI (`.github/workflows/ci.yml`) runs every step of `make check` on a pull request: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. See "Branching" for when to run what. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 
 ## Secrets
 

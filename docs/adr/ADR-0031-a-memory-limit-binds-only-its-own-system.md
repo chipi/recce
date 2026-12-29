@@ -40,6 +40,6 @@ under, and more than the failed node's allowance) hold only for a node of the fa
 ## Consequences
 
 - A step that needs more than its allowance on both systems is now run on both before the task
-  ends.
+  ends. Over two tasks of the same step it is at most four runs: a plain and a tighter one on each.
 - No schema, protocol or stage version changes. A node has said its `os` since before this record.
 - Not run on a node.
