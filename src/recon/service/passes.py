@@ -9,15 +9,23 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from recon import workflows as wf
 from recon.project import Project, placement
+from recon.project.store import atomic_write
 from recon.service import products
 
 _REFUSED = "no such full pass of this project"
+# The view of a pass's model, as the Studio took it: beside the datasheet, not under `products`, so
+# that nothing that reads products finds it.
+PICTURE = "picture.jpg"
+PICTURE_MAX = 2 << 20
 # The products a pass from before `product_states` says it made, by the datasheet's kinds.
 _STEP_OF_KIND = {
     kind: step for step, (*_, kinds) in products.PRODUCT_STEPS.items() for kind in kinds
@@ -56,6 +64,37 @@ def _bytes(folder: Path) -> int:
     except OSError:
         pass
     return total
+
+
+def _newest_product(folder: Path) -> int:
+    newest = 0
+    try:
+        with os.scandir(folder / "products") as entries:
+            for entry in entries:
+                if entry.name.endswith((".glb", ".ply")) and entry.is_file():
+                    newest = max(newest, entry.stat().st_mtime_ns)
+    except OSError:
+        pass
+    return newest
+
+
+def picture_of(folder: Path) -> dict:
+    """When the pass's picture was taken, and whether a product has been added to it since."""
+    try:
+        taken = (folder / PICTURE).stat().st_mtime_ns
+    except OSError:
+        return {"picture": None, "picture_stale": False}
+    at = datetime.fromtimestamp(taken / 1e9, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"picture": at, "picture_stale": _newest_product(folder) > taken}
+
+
+def keep_picture(folder: Path, jpeg: bytes) -> dict:
+    """The first picture stays; only one older than the pass's newest product gives way."""
+    found = picture_of(folder)
+    if found["picture"] is None or found["picture_stale"]:
+        atomic_write(folder / PICTURE, jpeg)
+        found = picture_of(folder)
+    return {"picture": found["picture"]}
 
 
 def _made(folder: Path, sheet: dict) -> list[dict]:
@@ -132,6 +171,7 @@ def listed(project: Project, name_of: Callable[[str, int], str | None]) -> list[
                 "scale": _block(sheet, "scale", "state", str),
                 "focal": _block(sheet, "focal", "state", str),
                 "points": _block(sheet, "points", "count", int),
+                **picture_of(folder),
             }
         )
     return out
@@ -153,3 +193,35 @@ def add_routes(
     @api.get("/projects/{project_id}/passes", dependencies=owner)
     def passes(project_id: str) -> list[dict]:
         return listed(project_of(project_id), name_of)
+
+    _add_picture_routes(api, owner=owner, project_of=project_of)
+
+
+def _add_picture_routes(
+    api: APIRouter, *, owner: list, project_of: Callable[[str], Project]
+) -> None:
+    @api.put("/projects/{project_id}/passes/{reconstruction}/picture", dependencies=owner)
+    async def picture_put(project_id: str, reconstruction: str, request: Request) -> dict:
+        project = project_of(project_id)
+        folder = folder_of(project, reconstruction)
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > PICTURE_MAX:
+                break
+        if not body.startswith(b"\xff\xd8") or len(body) > PICTURE_MAX:
+            raise HTTPException(422, "a JPEG of at most 2 MB")
+        project.layout.require("results", write=True)
+        return await run_in_threadpool(keep_picture, folder, bytes(body))
+
+    @api.get("/projects/{project_id}/passes/{reconstruction}/picture", dependencies=owner)
+    def picture_get(project_id: str, reconstruction: str, request: Request) -> Response:
+        path = folder_of(project_of(project_id), reconstruction) / PICTURE
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            raise HTTPException(404, "no picture yet") from None
+        headers = {"Cache-Control": "private, no-cache", "ETag": f'"{stamp:x}"'}
+        if request.headers.get("if-none-match") == headers["ETag"]:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(path, media_type="image/jpeg", headers=headers)

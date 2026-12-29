@@ -204,19 +204,27 @@ of options changed.
   (its link opens it), placed of total and a partial or poor result, what became of each product, the
   workflow, the settings that differ from the defaults and the size on disk. "Newest" marks the one
   the project shows, "Open" the one being read.
+- **A picture of each pass:** a row carries a small picture of its model (72 by 54, at its right),
+  so that a bent model, a hole or a part of the scene shows before the pass is opened. The Studio
+  captures it from the 3D view, once, a moment after the pass's model is on screen and framed: not
+  while a pointer is down, not after the view was moved, not while the window is hidden. The newest
+  pass's picture and the project's card come from one capture. A pass keeps its first picture until
+  a product newer than it is in the pass. A pass that was never on screen has no picture, and its
+  row is as it was: no picture is rendered in the background.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
   says "Showing the pass of 27 Dec, 09:00. The newest is 28 Dec, 14:30." with **Back to the newest**.
   The view, the datasheet, the findings, the size statement and the pass's numbers are that pass's;
   the gap list and the "Next capture" advice of a live preview stay the preview's, and the report
   leaves the preview's gaps out. What would change or publish something is not there: adding a
   product, starting or cancelling a full pass, share, export, measuring, the workflow note and
-  protection. The project's picture is not taken from it. Jobs, Shares and the other tabs are of the
+  protection. The project's picture is not taken from it; the pass's own picture is. Jobs, Shares and the other tabs are of the
   project and leave the pass behind.
 - **The previous pass:** "The previous pass has a dense mesh.", on the Live page and on a job's card,
   opens that pass.
 - **Two side by side, as figures:** tick two and **Compare two passes** lists only what differs:
   workflow and settings, the cameras' outcome, placed, the products, the size's state, the focal
-  length's and the number of dense points. The models are not compared, and no pass is deleted here.
+  length's and the number of dense points. Where both have a picture, the two stand side by side
+  above the table. The models are not compared, and no pass is deleted here.
 
 ## The phone app
 
@@ -548,6 +556,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.20, 2026-12-29.** Each pass's row carries a small picture of its model, and a comparison
+  shows both (owner).
 - **v0.19, 2026-12-29.** The camera step of a workflow has a working size.
 - **v0.18, 2026-12-29.** Points the mesh misses and several lenses are shown by default; a
   photograph turned on end is the same lens; rare, small changes of exposure are no finding; no

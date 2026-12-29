@@ -2,6 +2,8 @@
 of the project's own finished full passes."""
 
 import json
+import os
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -298,3 +300,108 @@ def test_a_phones_datasheet_names_no_earlier_pass(studio, two):
 
     assert named(studio) == {earlier}
     assert named(phone(studio)) == set()
+
+
+PICTURE = "/api/v1/projects/{project_id}/passes/{reconstruction}/picture"
+JPEG = b"\xff\xd8\xff\xe0 a picture \xff\xd9"
+
+
+def picture_url(pid, rec):
+    return f"{API}/projects/{pid}/passes/{rec}/picture"
+
+
+def test_a_pass_keeps_the_picture_sent_for_it_and_the_list_says_so(studio, two):
+    newest, earlier = (row["id"] for row in passes(studio, two))
+    assert [row["picture"] for row in passes(studio, two)] == [None, None]
+    assert studio.get(picture_url(two, earlier)).status_code == 404
+
+    put = studio.put(picture_url(two, earlier), content=JPEG)
+
+    assert put.status_code == 200, put.text
+    rows = {row["id"]: row for row in passes(studio, two)}
+    assert rows[earlier]["picture"] == put.json()["picture"] and rows[newest]["picture"] is None
+    assert rows[earlier]["picture_stale"] is False
+    got = studio.get(picture_url(two, earlier))
+    assert got.content == JPEG and got.headers["content-type"] == "image/jpeg"
+    folder = store_of(studio, two).reconstruction(earlier)
+    assert (folder / "picture.jpg").read_bytes() == JPEG
+    assert not list(folder.glob(".picture*"))
+
+
+def test_the_picture_is_not_among_the_passs_products(studio, two):
+    newest = passes(studio, two)[0]["id"]
+    before = sheet_of(studio, two)
+    assert studio.put(picture_url(two, newest), content=JPEG).status_code == 200
+
+    assert sheet_of(studio, two) == before
+    held = store_of(studio, two)
+    logical = held.layout.logical(held.reconstruction(newest) / "picture.jpg")
+    assert studio.get(f"{API}/projects/{two}/files/{logical}").status_code == 404
+
+
+def test_a_picture_is_replaced_only_once_the_pass_has_a_newer_product(studio, two):
+    rec = passes(studio, two)[0]["id"]
+    folder = store_of(studio, two).reconstruction(rec)
+    first = studio.put(picture_url(two, rec), content=JPEG).json()
+
+    again = studio.put(picture_url(two, rec), content=JPEG + b"2")
+
+    assert again.status_code == 200 and again.json() == first
+    assert (folder / "picture.jpg").read_bytes() == JPEG
+    product = next(p for p in (folder / "products").iterdir() if p.suffix in (".glb", ".ply"))
+    later = (folder / "picture.jpg").stat().st_mtime + 5
+    os.utime(product, (later, later))
+    assert passes(studio, two)[0]["picture_stale"] is True
+    os.utime(folder / "picture.jpg", (later - 10, later - 10))
+    assert studio.put(picture_url(two, rec), content=JPEG + b"2").status_code == 200
+    assert (folder / "picture.jpg").read_bytes() == JPEG + b"2"
+
+
+def test_the_picture_is_cached_by_the_files_time(studio, two):
+    rec = passes(studio, two)[0]["id"]
+    studio.put(picture_url(two, rec), content=JPEG)
+
+    got = studio.get(picture_url(two, rec))
+    again = studio.get(picture_url(two, rec), headers={"If-None-Match": got.headers["etag"]})
+
+    assert got.headers["cache-control"] == "private, no-cache"
+    assert again.status_code == 304 and again.content == b""
+    path = store_of(studio, two).reconstruction(rec) / "picture.jpg"
+    os.utime(path, (1_000_000_000, 1_000_000_000))
+    changed = studio.get(picture_url(two, rec), headers={"If-None-Match": got.headers["etag"]})
+    assert changed.status_code == 200 and changed.headers["etag"] != got.headers["etag"]
+
+
+def test_a_picture_is_taken_only_for_a_finished_full_pass_of_the_project(studio, farm, two):
+    for name in _bad(studio, farm, two):
+        # Encoded whole, or the client folds `a/../a` into `a` before it is sent.
+        sent = quote(name, safe="").replace(".", "%2E")
+        put = studio.put(picture_url(two, sent), content=JPEG)
+        got = studio.get(picture_url(two, sent))
+        assert put.status_code in (404, 405), (name, put.text)
+        assert got.status_code in (404, 405), (name, got.text)
+    held = store_of(studio, two)
+    assert not list(held.path.rglob("picture.jpg"))
+
+
+@pytest.mark.parametrize("body", [b"", b"\x89PNG not one", JPEG + b"x" * (2 << 20)])
+def test_a_picture_is_a_jpeg_of_at_most_2_mb(studio, two, body):
+    rec = passes(studio, two)[0]["id"]
+
+    answer = studio.put(picture_url(two, rec), content=body)
+
+    assert answer.status_code == 422, answer.text
+    assert passes(studio, two)[0]["picture"] is None
+
+
+def test_the_pictures_are_the_studios_own(studio, two):
+    rec = passes(studio, two)[0]["id"]
+    studio.put(picture_url(two, rec), content=JPEG)
+    code = studio.post(f"{API}/pairing/start").json()["code"]
+    token = studio.post(f"{API}/pair", json={"code": code}).json()["token"]
+    phone = {"Authorization": f"Bearer {token}"}
+
+    assert ROUTES["PUT", PICTURE] == ROUTES["GET", PICTURE] == "owner"
+    assert not {("PUT", PICTURE), ("GET", PICTURE)} & set(AGENT_ROUTES)
+    assert studio.get(picture_url(two, rec), headers=phone).status_code == 403
+    assert studio.put(picture_url(two, rec), content=JPEG, headers=phone).status_code == 403
