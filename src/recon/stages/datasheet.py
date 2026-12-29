@@ -48,7 +48,9 @@ def _surface(inputs: dict[str, Path]) -> mesh_size.Size:
     return mesh_size.Size()
 
 
-def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str, list[str]]:
+def _scale_and_limits(
+    from_photos: bool, sfm: dict, snapshot: dict, surface: bool = True
+) -> tuple[str, list[str]]:
     """The scale state, and the limits a reader is told about the size and the source."""
     if from_photos and "scale" in sfm:
         state = sfm["scale"]
@@ -67,6 +69,8 @@ def _scale_and_limits(from_photos: bool, sfm: dict, snapshot: dict) -> tuple[str
     if by_markers:
         source = "Built from the photographs alone, sized by printed markers; surfaces without "
         source += "texture are missing."
+    if not surface:
+        source = source.replace("surfaces without texture are missing", "no surface was made")
     limits = ["Coverage was not computed in this pass.", source]
     if by_markers and by_markers.get("dropped"):
         limits.append(f"Left out of the size: {', '.join(by_markers['dropped'])}.")
@@ -594,7 +598,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     fusion = params.get("fusion") or {}
     from_photos = "mesh_ply" not in inputs  # no depth: the photographs alone
     sfm = json.loads(inputs["sfm_stats"].read_text()) if "sfm_stats" in inputs else {}
-    state, limits = _scale_and_limits(from_photos, sfm, snapshot)
+    surface = any(name in inputs for name in ("mesh_ply", "mesh_dense_glb", "splat_ply"))
+    state, limits = _scale_and_limits(from_photos, sfm, snapshot, surface)
     mesh = _surface(inputs)
     cameras = snapshot.get("cameras", [])
     registered = sum(1 for c in cameras if c.get("registered"))

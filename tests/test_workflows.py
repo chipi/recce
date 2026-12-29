@@ -25,7 +25,7 @@ CATALOGUE = [
     ("deliver", "share", "optional", "studio", None, True),
     ("deliver", "print", "optional", "studio", None, True),
 ]
-SYSTEM = ["iphone", "camera", "action", "dslr", "uw-dslr", "uw-action", "drone"]
+SYSTEM = ["iphone", "camera", "action", "dslr", "uw-dslr", "uw-action", "drone", "cameras"]
 
 
 def test_the_catalogue_is_the_contracts_table():
@@ -276,6 +276,7 @@ def test_the_raw_and_underwater_system_workflows_develop():
         "uw-dslr": (True, "underwater-lights"),
         "uw-action": (True, "underwater-lights"),
         "drone": (False, None),
+        "cameras": (False, None),
     }
 
 

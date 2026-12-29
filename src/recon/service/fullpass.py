@@ -667,9 +667,13 @@ def _check_omitted(inputs: dict, told: Callable[[str], None] | None) -> None:
 
 
 def job_products(wanted: list[str] | None, has_depth: bool) -> list[str]:
-    wanted = list(wanted or ["mesh_textured"])
+    """The products a job is posted with. None at all is the cameras alone, which a capture with
+    depth cannot ask for."""
     if has_depth:
-        return wanted
+        return list(wanted or ["mesh_textured"])
+    if wanted is not None and not wanted:
+        return []
+    wanted = list(wanted or ["mesh_textured"])
     # No depth, no fused surface: the dense mesh stands in for the textured one.
     return [p for p in wanted if p not in ("mesh_textured", "mesh")] or ["mesh_dense"]
 
@@ -709,6 +713,13 @@ def _label(project: Project | None, client: httpx.Client) -> dict:
     return {"project": {"id": project.id, "name": project.name if _owns(client) else ""}}
 
 
+def _reuse(client: httpx.Client, from_scratch: bool, keep_cameras: bool) -> dict:
+    """What the job says of earlier results."""
+    said = {"from_scratch": True} if from_scratch else {}
+    keeps = keep_cameras and takes(client, "cameras_only")
+    return said | ({"keep_cameras": True} if keeps else {})
+
+
 def run_full_pass(
     project: Project,
     client: httpx.Client,
@@ -724,6 +735,7 @@ def run_full_pass(
     leave_out: bool = False,
     on_silent: Callable[[str | None], None] | None = None,
     from_scratch: bool = False,
+    keep_cameras: bool = False,
 ) -> dict:
     """Run the pass to the end; returns the job's result. Raises ServerError on failure.
 
@@ -738,6 +750,9 @@ def run_full_pass(
 
     With `from_scratch` the server takes no result of an earlier job; the caller has seen that it
     can (`takes`).
+
+    With `keep_cameras`, a product added to a pass stands on its stored camera solve, however that
+    was matched; a server from before cameras alone is not told.
 
     With `leave_out`, an extra product no render node offers now is not asked for, and the job
     says so."""
@@ -767,7 +782,7 @@ def run_full_pass(
             _record_warnings(project, job_id, said)
     if (extra := extras_mod.extras(wanted)) and takes(client, "extras"):
         params = {**params, "extras": extra}
-    params |= {"from_scratch": True} if from_scratch else {}
+    params |= _reuse(client, from_scratch, keep_cameras)
     body = {
         "kind": "full_pass",
         "inputs": inputs,
@@ -1123,14 +1138,15 @@ def _carry_previous(
     """What the pass added to already had, linked beside what this job made of it."""
     base = Path("recce") / "reconstructions" / folder.name / "products"
     was = project.layout.where(f"recce/reconstructions/{previous}")
-    if extras_mod.moved(was, folder) and extras_mod.held_steps(
-        extras_mod.document(was / "datasheet.json")
-    ):
+    if extras_mod.moved(was, folder):
         why = "solved again and differ" if (folder / "cameras.json").is_file() else "not solved"
-        said = (
-            "Products of the last pass that were not made again are not kept: the cameras"
-            f" were {why}"
-        )
+        if extras_mod.held_steps(extras_mod.document(was / "datasheet.json")):
+            said = (
+                "Products of the last pass that were not made again are not kept: the cameras"
+                f" were {why}"
+            )
+        else:
+            said = f"The cameras of the last pass were {why}"
         datasheet["limits"] = [*(datasheet.get("limits") or []), f"{said}."]
         project.log(f"full pass {job_id}: {said}")
     carried = extras_mod.carry_over(was, folder, datasheet)
@@ -1251,6 +1267,14 @@ def _asked_of(project: Project, job_id: str | None, job: dict) -> dict:
     return asked
 
 
+def _cameras_alone(job: dict) -> bool:
+    """Whether the job asked for no product and solved its cameras, which then are what it made."""
+    stages = {s.get("stage") for s in _clean_stages(job.get("stages")) or []}
+    products = {stage for _, stage, _, _ in extras_mod.PRODUCT_STEPS.values()}
+    cameras = (job.get("outputs") or {}).get("sfm_cameras")
+    return bool(cameras) and "sfm/colmap" in stages and not stages & products
+
+
 def _store_outputs(
     project: Project, client: httpx.Client, job: dict, job_id: str | None = None
 ) -> dict:
@@ -1261,7 +1285,7 @@ def _store_outputs(
     # A pass asked for a splat alone has no mesh of either kind, and one whose products all failed
     # has its cameras and its datasheet alone.
     made = outputs.get(mesh_name) or outputs.get("splat_ply")
-    if "datasheet" not in outputs or not (made or _failed_products(job)):
+    if "datasheet" not in outputs or not (made or _failed_products(job) or _cameras_alone(job)):
         raise ServerError("the job finished without a model and a datasheet")
     datasheet_bytes = get_blob(client, outputs["datasheet"])
     try:
