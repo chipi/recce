@@ -162,14 +162,21 @@ def _required(wanted: list[str], has_depth: bool) -> list[str]:
         return ["mesh/tsdf", "mesh/textured"]
     if has_depth and "mesh" in wanted:
         return ["mesh/tsdf"]
+    if not wanted:  # without depth: the cameras alone
+        return ["sfm/colmap"]
     return ["sfm/colmap", "mesh/openmvs" if "mesh_dense" in wanted else "splat/brush"]
 
 
 def too_large(
-    wanted: list[str], has_depth: bool, params: dict, view: dict, size: tuple[int, int, int]
+    wanted: list[str],
+    has_depth: bool,
+    params: dict,
+    view: dict,
+    size: tuple[int, int, int],
+    adding: bool = False,
 ) -> str | None:
     """Why no linked node can ever run a required stage for this set; None when one can, or when
-    none has the stage at all (the server says that)."""
+    none has the stage at all (the server says that). `adding`: to a pass that has its cameras."""
     targets = params.get("targets") or {}
     for stage in _required(wanted, has_depth):
         named = targets.get(stage)
@@ -181,11 +188,26 @@ def too_large(
         need = need_gb(stage, size, params)
         if nodes and not any(_holds(n, need) for n in nodes):
             largest = max(n["memory_gb"] for n in nodes)
-            return (
+            said = (
                 f"{_WHAT[stage]} needs about {math.ceil(need)} GB for {size[0]} photographs;"
                 f" the largest node here has {largest:g} GB"
             )
+            alone = not has_depth and not adding and stage != "sfm/colmap"
+            if alone and _solvable(view, targets, size, params):
+                said += ". The cameras alone fit: run them with the workflow Cameras only."
+            return said
     return None
+
+
+def _solvable(view: dict, targets: dict, size: tuple[int, int, int], params: dict) -> bool:
+    need = need_gb("sfm/colmap", size, params)
+    named = targets.get("sfm/colmap")
+    return any(
+        "sfm/colmap" in n.get("stages", ())
+        and (not named or n.get("name") in named)
+        and _holds(n, need)
+        for n in view.get("nodes", ())
+    )
 
 
 def refusal(
@@ -334,9 +356,14 @@ def why_stale(project: Project, sheet: dict, folder: Path, params: dict) -> str 
     if not was:  # a pass from before this was kept
         return None
     new = made_with(project, params)
+    then, now = was.get("settings"), new["settings"]
+    if then is not None and "dense" not in held_steps(sheet):
+        # The crop shapes the dense mesh alone, which this pass has none of.
+        then = {k: v for k, v in then.items() if k != "crop_to_subject"}
+        now = {k: v for k, v in now.items() if k != "crop_to_subject"}
     if any(new["recipes"].get(run, held) != held for run, held in was.get("recipes", {}).items()):
         return "the photographs are developed differently now"
-    if was.get("settings") != new["settings"]:
+    if then != now:
         return "the workflow's settings changed"
     if was.get("versions") != new["versions"]:
         return "the engine's stages were updated"

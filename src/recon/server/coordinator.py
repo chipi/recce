@@ -164,6 +164,10 @@ _REUSED_FASTER = (
     "An earlier camera solve of these photographs is reused: it was made with the faster, less"
     " complete matching, and no reachable node can do the thorough one"
 )
+_KEPT_CAMERAS = (
+    "The cameras of the pass added to are used as they are: they were made with the faster, less"
+    " complete matching"
+)
 # The most of a node's own record of its steps that is kept with an attempt.
 _MAX_DETAIL_BYTES = 64 * 1024
 # The refusal of a node whose disk was full, and how long it is remembered: a disk is freed.
@@ -186,7 +190,7 @@ LAPSE_GRACE_MAX_S = 300.0
 def recipe_stages(spec: dict) -> tuple[str, ...]:
     """The stages a job runs, in order, from the products it asked for."""
     dense = [DENSE_PRODUCTS[p] for p in spec.get("products", ()) if p in DENSE_PRODUCTS]
-    sfm = ("sfm/colmap",) if dense else ()
+    sfm = ("sfm/colmap",) if dense or spec.get("cameras_only") else ()
     # Without depth there is no surface to fuse: the photographs alone, then the dense products.
     has_depth = (spec.get("counts") or {}).get("depth_maps", 1)
     # With depth, the fusion and its texture run only when asked for (a job that names no
@@ -1308,6 +1312,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             thorough = params | {"guided": "required"}
             if stored and (hit := self._stored(stage, inputs, thorough, member_id)[0]):
                 guided, note = "required", None
+            # A product added to a pass stands on the cameras the person has seen.
+            elif stored and spec.get("keep_cameras"):
+                faster = params | {"guided": "off"}
+                if hit := self._stored(stage, inputs, faster, member_id)[0]:
+                    guided, note = "off", _KEPT_CAMERAS
             params = params | {"guided": guided}
         placed = self._placement(spec, stage, params)
         task_id = _new_id("tsk")
@@ -2934,6 +2943,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 seq = stages.index(stage)
                 own = self._own_params(spec, stage)
                 self._add_task(row["job_id"], seq, stage, {"sfm_tar": outputs["sfm_tar"]}, own)
+            if spec.get("cameras_only"):
+                self._add_datasheet(row["job_id"])
             self._skip_hopeless()
         elif row["stage"] in DENSE_PRODUCTS.values():
             merged |= outputs  # only the names the stage declares (complete checks them)

@@ -7,6 +7,7 @@ newest, and they take none."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,7 +20,9 @@ from starlette.concurrency import run_in_threadpool
 from recon import workflows as wf
 from recon.project import Project, placement
 from recon.project.store import atomic_write
-from recon.service import products
+from recon.service import pass_cameras, products
+
+log = logging.getLogger("recon.service")
 
 _REFUSED = "no such full pass of this project"
 # The view of a pass's model, as the Studio took it: beside the datasheet, not under `products`, so
@@ -179,6 +182,32 @@ def listed(project: Project, name_of: Callable[[str, int], str | None]) -> list[
     return out
 
 
+def _cameras(folder: Path) -> list[dict]:
+    """A pass's cameras; none when it kept none that can be used."""
+    try:
+        return pass_cameras.parse((folder / "cameras.json").read_bytes())["cameras"]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:  # a folder that came in with an archive
+        log.warning("%s: its cameras are not used: %s", folder, exc)
+        return []
+
+
+def alignment(a: Path, b: Path) -> dict:
+    """How pass `b` lies in pass `a`'s frame, and which way is up in that frame."""
+    sheets = [products.document(f / "datasheet.json") for f in (a, b)]
+    said = pass_cameras.between(_cameras(a), _cameras(b))
+    if said["fit"] is None and all(pass_cameras.phones_frame(sheet) for sheet in sheets):
+        said |= {"fit": pass_cameras.in_place(said["shared"]), "why": None, "same_frame": True}
+    up_of = [pass_cameras.frame(sheet)["up"] for sheet in sheets]
+    up = None
+    if up_of[0] == "+z":
+        up = [0.0, 0.0, 1.0]
+    elif up_of[1] == "+z" and said["fit"]:
+        up = [row[2] for row in said["fit"]["rotation"]]
+    return {"a": a.name, "b": b.name, **said, "up": up}
+
+
 def add_routes(
     api: APIRouter,
     *,
@@ -195,6 +224,11 @@ def add_routes(
     @api.get("/projects/{project_id}/passes", dependencies=owner)
     def passes(project_id: str) -> list[dict]:
         return listed(project_of(project_id), name_of)
+
+    @api.get("/projects/{project_id}/passes/alignment", dependencies=owner)
+    def passes_alignment(project_id: str, a: str, b: str) -> dict:
+        project = project_of(project_id)
+        return alignment(folder_of(project, a), folder_of(project, b))
 
     _add_picture_routes(api, owner=owner, project_of=project_of)
 

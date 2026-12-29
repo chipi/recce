@@ -14,6 +14,7 @@
   let busy = $state(false);
 
   let who = $state('');
+  const meshless = $derived(store.datasheet?.kind === 'full' && !store.fullMeshPath);
   export async function make() {
     error = '';
     busy = true;
@@ -36,6 +37,8 @@
       <CopyButton text={url} label="Copy the link" />
     </div>
     <p class="note">{who || 'Anyone with the link sees the model and its About card.'}</p>
+  {:else if meshless}
+    <p class="note first">This full pass has no mesh to share: add a dense mesh to it first.</p>
   {:else}
     <p class="note first"><span class="of"><ProductIcon name="mesh" size={14} /></span>A share needs a finished full pass: it publishes that mesh and its About card on the Recce server.</p>
     <div class="acts"><button class="btn" onclick={make} disabled={busy || !store.fullMeshPath}><Icon of={ShareNetwork} />Make a share link</button></div>

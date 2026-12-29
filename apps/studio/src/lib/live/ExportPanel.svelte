@@ -133,6 +133,8 @@
       </div>
       {#if busy && printing}<p class="note">Preparing a print takes about a minute.</p>{/if}
     </form>
+  {:else if store.datasheet?.kind === 'full' && !store.fullMeshPath}
+    <p class="note first">This full pass has no mesh to export: add a dense mesh to it first.</p>
   {:else}
     <p class="note first"><span class="of"><ProductIcon name="mesh" size={14} /></span>The model as OBJ, GLB or PLY, or prepared for a 3D printer as STL or 3MF.</p>
     <div class="acts"><button class="btn" onclick={() => (open = true)} disabled={!store.fullMeshPath}><Icon of={DownloadSimple} />Export the model</button></div>

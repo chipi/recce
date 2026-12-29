@@ -7,6 +7,7 @@ from recon.project import Project
 _SYSTEM = {
     "iphone": "phone",
     "camera": "camera",
+    "cameras": "camera",
     "action": "camera",
     "dslr": "camera",
     "uw-dslr": "diver",

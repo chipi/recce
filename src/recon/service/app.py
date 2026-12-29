@@ -797,6 +797,12 @@ def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
         )
 
 
+def _unshared(passed: bool) -> str:
+    if passed:
+        return "this full pass has no mesh to share: add a dense mesh to it first"
+    return "no finished full reconstruction to share"
+
+
 def _check_share_options(body: ShareBody) -> None:
     if body.kind not in ("anonymous", "protected"):
         raise HTTPException(422, "a share is anonymous or protected")
@@ -873,7 +879,10 @@ def _from_workflow(
         del params["crop_to_subject"]
     # Only when it says something: a server from before the setting refuses a parameter.
     camera = resolved["sfm"]["settings"]
-    if resolved["dense"]["on"] or resolved["splat"]["on"]:
+    # Without depth the cameras are solved whatever is on, and are told the same each time.
+    solved = not resolved["fused"]["on"] and project is not None
+    solved = solved and not any(p["depth_file"] for p in project.photos())
+    if solved or resolved["dense"]["on"] or resolved["splat"]["on"]:
         said = {"port": camera["port"], "lens": camera["lens"]}
         if camera["sift"] != "standard":
             said["sift"] = camera["sift"]
@@ -1816,7 +1825,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             None,
         )  # fmt: skip
         if source is None:
-            raise HTTPException(404, "this full pass holds no such model")
+            none = "this full pass has no mesh to export: add a dense mesh to it first"
+            held = any((products / n).is_file() for n in model_files.values())
+            raise HTTPException(404, "this full pass holds no such model" if held else none)
         asked = [f for f in formats.split(",") if f]
         known = (*model_export_mod.PLAIN, *model_export_mod.PRINT, "points")
         if not asked or any(f not in known for f in asked):
@@ -3968,6 +3979,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         leave_out: bool = False,
         snapshot: dict | None = None,
         from_scratch: bool = False,
+        keep_cameras: bool = False,
     ):
         """Run a full pass, or with `resume` (the server's job id) follow one already started."""
         project, rt, job_id = control.project, control.rt, control.job_id
@@ -4029,6 +4041,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                     on_omitted=partial(tell_omitted, project, job_id),
                     on_silent=lambda said: publish("running", reached, error=said),
                     from_scratch=from_scratch,
+                    keep_cameras=keep_cameras,
                 )
             if used := project.job_workflow(job_id).get("develop"):
                 renditions.record_provenance(project, result["reconstruction"], used)
@@ -4036,11 +4049,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             project.log(f"full pass {job_id} done: {result['reconstruction']}")
             kinds = ("mesh_textured", "mesh_dense", "points", "splat")
             made = [k for k in kinds if result.get(k)]
+            none = "mesh" if result.get("mesh") else "the cameras and their points"
             notices.add(
                 "job_done",
                 "success",
                 f"Full pass of {project.name} is done",
-                "Products: " + (", ".join(made) or "mesh"),
+                "Products: " + (", ".join(made) or none),
                 f"/projects/{project.id}",
             )
             _tell_warnings(notices, project, job_id)
@@ -4134,6 +4148,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 502, f"the server {link['label']} does not answer, so nothing was started: {why}"
             )
 
+    def check_takes_cameras_alone(project: Project, wanted: list[str], link: dict) -> None:
+        has_depth = any(p["depth_file"] for p in project.photos())
+        if job_products(wanted, has_depth):
+            return
+        with client_factory(link["server"], link["token"]) as client:
+            if takes(client, "cameras_only"):
+                return
+        raise HTTPException(
+            409,
+            f"the server {link['label']} is older than a pass of cameras alone and would refuse"
+            " it, so nothing was started: update the server, or switch a product on",
+        )
+
     def check_computes_from_scratch(body: FullPassBody, link: dict) -> None:
         if not body.from_scratch:
             return
@@ -4179,7 +4206,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         adding = _adding(project, ref, add, link) if add else {}
         if add:
             products, params, _ = _from_workflow(workflows, ref, adding["steps"], project)
-        check_fits(project, link, products if body.products is None else body.products, params)
+        wanted = products if body.products is None else body.products
+        check_takes_cameras_alone(project, wanted, link)
+        check_fits(project, link, wanted, params, adding=bool(add))
         rt = runtime(project)
         used = renditions.used_recipes(project)
         job_id = project.create_job(
@@ -4201,11 +4230,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             rt,
             job_id,
             link,
-            products=products if body.products is None else body.products,
+            products=wanted,
             params=params,
             leave_out=body.products is None,
             snapshot=adding.get("snapshot"),
             from_scratch=body.from_scratch,
+            keep_cameras="previous" in adding,
         )
         # An earlier pass that lapsed is cancelled on its server, not on this request's time.
         moves.beside(follow_late, "late-results")
@@ -4220,7 +4250,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         finally:
             client.close()
 
-    def check_fits(project: Project, link: dict, wanted: list[str], params: dict) -> None:
+    def check_fits(
+        project: Project, link: dict, wanted: list[str], params: dict, adding: bool
+    ) -> None:
         """409 when no node could ever hold a stage the pass cannot do without."""
         if (view := nodes_of(link)) is None:
             return
@@ -4230,7 +4262,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except ServerError as exc:
             raise HTTPException(422, str(exc)) from exc
         wanted = job_products(wanted, has_depth)
-        if why := products_mod.too_large(wanted, has_depth, params, view, size):
+        if why := products_mod.too_large(wanted, has_depth, params, view, size, adding):
             raise HTTPException(409, why)
 
     def _adding(project: Project, ref: dict, add: list[str], link: dict) -> dict:
@@ -4444,7 +4476,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         mesh = share_mod.share_mesh_path(rec / "products") if rec else None
         sheet = rt.full_datasheet()
         if rec is None or mesh is None or sheet is None:
-            raise HTTPException(409, "no finished full reconstruction to share")
+            raise HTTPException(409, _unshared(rec is not None and sheet is not None))
         numbers = {p["id"]: p["idx"] for p in project.photos()}
         # The size as it stands now: a distance its author gave since the pass is part of it.
         found = measure_api.Scales(project, rt.snapshot).effective(rec.name)

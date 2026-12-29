@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project's passes as a timeline, newest first: each opens read-only, each says what it
   // changed against the one before it, and two can be compared by their figures.
+  import { pairOf } from '../compare.ts';
   import { changedSince, differences, outcomeWords, passDate, passWhen, pictureCache, productChips, tick, withPass, workflowWords, type Difference, type PassRow } from '../passes.ts';
   import { api } from '../api.ts';
   import { formatBytes } from '../library.ts';
@@ -10,13 +11,15 @@
   import Dialog from '../ui/Dialog.svelte';
   import ProductIcon from '../ProductIcon.svelte';
 
-  let { info, store }: { info: ProjectInfo; store: ProjectStore } = $props();
+  let { info, store, oncompare3d }: { info: ProjectInfo; store: ProjectStore; oncompare3d: (pair: PassRow[], back: HTMLElement | undefined) => void } = $props();
   const rows = $derived(info.passes ?? []);
   let picking = $state(false);
   let ticked = $state<string[]>([]);
   let comparing = $state(false);
   // The older of the two stands first.
-  const pair = $derived(rows.filter((r) => ticked.includes(r.id)).reverse());
+  const pair = $derived(pairOf(rows, ticked));
+  // Where the focus returns when the 3D comparison closes.
+  let compareButton = $state<HTMLButtonElement>();
   const differs = $derived(pair.length === 2 ? differences(pair[0], pair[1]) : []);
   const base = $derived(`/projects/${info.id}`);
   const open = (r: PassRow) => (info.pass ? info.pass === r.id : r.shown);
@@ -104,7 +107,7 @@
         {#if picking}
           <span class="note pick">{pair.length === 2 ? 'Two picked.' : pair.length === 1 ? 'Pick one more.' : 'Pick two passes.'}</span>
           <button class="btn small" onclick={stop}>Cancel</button>
-          <button class="btn small primary" disabled={pair.length !== 2} onclick={() => (comparing = true)}>Compare</button>
+          <button bind:this={compareButton} class="btn small primary" disabled={pair.length !== 2} onclick={() => (comparing = true)}>Compare</button>
         {:else}
           <button class="btn small" onclick={() => (picking = true)}>Compare two passes</button>
         {/if}
@@ -132,7 +135,10 @@
       <p>Nothing the list records differs.</p>
     {/if}
     <p class="note">Only recorded figures are compared, not the models.</p>
-    <div class="acts end"><button class="btn" onclick={() => (comparing = false)}>Close</button></div>
+    <div class="acts end">
+      <button class="btn" onclick={() => (comparing = false)}>Close</button>
+      <button class="btn primary" onclick={() => ((comparing = false), oncompare3d(pair, compareButton))}>Compare in 3D</button>
+    </div>
   </Dialog>
 {/if}
 

@@ -73,3 +73,8 @@ test('the measuring stamp names GPS for a GPS-sized model and the phone otherwis
   assert.match(because(full, sized), /GPS/);
   assert.match(because(flown, { ...sized, gps: false }), /phone/);
 });
+
+test('a full pass with no mesh says that, not that there is no full pass', () => {
+  const web = stamps({ ...full, products: [] }).find((s) => s.id === 'web')!;
+  assert.deepEqual([web.verdict, web.because], ['fail', 'This full pass made no mesh: add a dense mesh to it.']);
+});

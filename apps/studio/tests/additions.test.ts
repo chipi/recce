@@ -50,3 +50,11 @@ test('a failed mesh or texture is made again by one addition; an earlier one sho
   const [d] = additions(['points', 'mesh_dense', 'splat'], [x3], {}, true, [{ step: 'dense', error: 'no memory' }]);
   assert.equal(d.label, 'Make the dense mesh again');
 });
+
+test('a pass of cameras alone is offered the dense mesh by its name', () => {
+  const [dense, splat] = additions([], [x3, mbp], {}, true);
+  assert.deepEqual([dense.step, dense.label, dense.product, splat.label], ['dense', 'Dense mesh', 'mesh_dense', 'Splat']);
+  assert.equal(dense.confirm, 'Build the dense mesh and point cloud from the photographs · runs on x3');
+  assert.equal(additions(['splat'], [x3], {}, true)[0].label, 'Points');
+  assert.equal(additions(['mesh_textured'], [x3], {}, true)[0].label, 'Points');
+});

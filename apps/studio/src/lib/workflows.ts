@@ -31,6 +31,13 @@ export function changed(catalogue: Catalogue, saved: WorkflowSteps, draft: Workf
   return catalogue.steps.some((s) => canonical(a[s.id]) !== canonical(b[s.id]));
 }
 
+/** Whether a pass of this workflow makes the cameras alone: photographs, and no product on. */
+export function camerasOnly(steps: WorkflowSteps): boolean {
+  return !!steps.sfm?.on && !['phone', 'fused', 'dense', 'splat'].some((id) => steps[id]?.on);
+}
+
+export const CAMERAS_ONLY = 'Makes the cameras and their points; add products from the pass.';
+
 export function stepsOn(catalogue: Catalogue, steps: WorkflowSteps): number {
   return catalogue.steps.filter((s) => s.kind === 'always' || steps[s.id]?.on).length;
 }

@@ -1,150 +1,133 @@
 # UXS-0001 Compare two passes in 3D
 
-> **Status:** Draft
+> **Status:** Draft. The first version is built.
 > IA anchor: [IA §surfaces/live](RC-IA.md), the project page and its Passes list.
-> **Visual fidelity:** drafted from text. Nothing here runs yet.
-> **Boundary note:** this document says what is on screen. How two passes are fitted into one frame,
-> and the keys and camera motion, are behaviour. They are sketched at the end and go to an RFC
-> before building.
+> **Visual fidelity:** checked against a running Studio with generated models, in both themes and in
+> a narrow window. Not checked on a real project.
+> **Boundary note:** this document says what is on screen. How two passes are fitted into one frame
+> is behaviour, settled in [ADR-0034](../adr/ADR-0034-two-passes-share-a-frame-by-their-cameras.md).
 
-The question the view answers: **which pass is better, and where?**
+The question the view answers: **what changed between two passes?**
 
-## Today
+## Around it
 
-- The Passes list opens any pass read-only and shows one picture per pass
-  (`apps/studio/src/lib/live/PassesPanel.svelte`).
+- The Passes list opens any pass read-only and shows one picture per pass.
 - "Compare two passes" shows the two pictures and the recorded figures that differ. It says: "Only
   recorded figures are compared, not the models."
-- One viewer draws one pass at a time (`apps/studio/src/lib/scene.ts`).
 
-## Three ways to look
+## The form
 
-| Way | Good at | Weak at | When |
-| --- | --- | --- | --- |
-| Side by side, cameras move together | Nothing hides anything. Still works when the passes cannot be fitted | Each half is small. The eye jumps | **First** |
-| A/B switch in place | Small shifts and missing surface jump out. Full size | Needs a good fit | Second |
-| Swipe line over one view | One surface, a border exactly where you look | Needs a good fit. Fights with drag to turn | Later, if still wanted |
+One large view, one camera, and a switch **A | B** that flips between the two models in place. A is
+the older pass, B the newer. A small shift or a missing piece of surface jumps out when the model
+changes under a still camera. The approved form (owner, 2026-12-29) is this switch first.
 
-**First: side by side.** It is the only one that stays honest when the fit is poor or impossible.
+Later, as an option: the two side by side, with cameras that move together. It hides nothing and
+still reads when the passes cannot be fitted, at half the size for each. A swipe line over one view
+comes after that, if still wanted.
 
 ## Layout
 
 ```text
 +-----------------------------------------------------------------+
-| Compare   A: 27 Dec 14:02    B: 28 Dec 09:40 (newest)    Close  |
-| Show: [Dense mesh] Splat  Points        [x] Cameras together    |
-+--------------------------------+--------------------------------+
-|                                |                                |
-|          model of A            |          model of B            |
-|                                |                                |
-+--------------------------------+--------------------------------+
+| Compare in 3D                                                   |
+| [ A | B ]  [ Dense mesh | Points ]  [Fit]               [Close] |
+| A: 27 Dec, 14:02, older, shown      B: 28 Dec, 09:40, newer     |
++-----------------------------------------------------------------+
+|                                                                 |
+|                      model of A, or of B                        |
+|                                                                 |
++-----------------------------------------------------------------+
+| Lined up from the camera positions of 178 shared photographs.   |
 | Figure            | A              | B                          |
 | Placed            | 180 of 200     | 196 of 200                 |
-| Settings changed  | ...            | ...                        |
-+-----------------------------------------------------------------+
-| B placed into A's frame from 178 shared photographs             |
 +-----------------------------------------------------------------+
 ```
 
-The numbers are examples. A is the older pass, B the newer.
+The numbers are examples. The view takes the window. A and B are told apart by letter, date and the
+word "shown", never by colour alone.
 
-**Narrow window** (too narrow for two usable views): one view and an `A | B` switch above it. The
-camera stays put. The table goes under the view. Only the pass shown is drawn.
+**Narrow window:** the same, with the controls on two rows. What does not fit scrolls.
 
 ## One frame for two passes
 
-A set of photographs alone gets its own place, turn and size in each pass. The photographs that
-both passes placed give the link: their camera positions are fitted by a similarity (move, turn,
-scale). The code for this exists: `similarity` in `src/recon/service/pass_cameras.py`. Today it
-brings the preview onto a pass.
-
 | Case | What the view shows |
 | --- | --- |
-| Fit found | Cameras together is on. The line says how many photographs were used |
-| Fewer than three shared, or they lie on a line | "These two passes cannot be lined up: too few shared photographs." Two views, each turned alone |
-| Fit too loose (error above 0.2 of the camera spread, the code's limit) | The same, with "their camera positions do not agree" |
-| Few shared compared with the larger pass | Lined up, with a warning and the count |
+| Fit found | A flip keeps the camera where it is. "Lined up from the camera positions of N shared photographs." |
+| Some shared photographs disagree with the fit | The same, with how many are left out |
+| Few shared compared with the larger pass (under half) | The same, with the count |
+| No fit, and both passes at the phone's poses | "Both passes are in the phone's own frame." A flip keeps the camera where it is |
+| No fit | One sentence: why, with the numbers, and which recorded figures differ. A flip still works; each model is framed by itself and keeps its own view |
+
+A sentence for no fit reads: "These two passes cannot be lined up: their 12 shared camera positions
+do not agree (error 0.42 of the camera spread, the limit is 0.2); they differ in placed and size."
+The other reasons: fewer than three shared photographs, shared camera positions on a line, and a
+pass that kept no camera positions.
 
 A loose fit is itself news: one of the passes is wrong somewhere. The view does not say which.
 
 The fit is made from cameras, not surfaces. A shift of a few millimetres between the models can be
-the fit and not a change. The view says: "Lined up from camera positions."
+the fit and not a change.
 
 ## What is compared
 
 | Product | First version | Copy loaded |
 | --- | --- | --- |
-| Dense mesh | Yes, the default | Viewing copy: at most 40 MB and 1.5 million faces |
-| Points | Yes | The Studio's viewing copy: at most 3 million points (the phone's: 500,000) |
-| Splat | Yes, if the memory test below passes | The full file today. The phone's copy of at most 400,000 splats exists; the Studio does not load it |
+| Dense mesh | Yes, the default | The viewing copy: at most 40 MB and 1.5 million faces. A full mesh over 40 MB is not loaded |
+| Points | Yes | The Studio's viewing copy: at most 3 million points |
+| Splat | No | The full file only; two of them on a laptop are not measured |
 
 - The same kind is shown on both sides.
-- A pass without that kind shows an empty half: "This pass has no splat."
-- If neither has it, the choice is disabled.
-- Sparse points and cameras are the fallback when a pass has nothing else.
+- A kind neither pass has is disabled.
+- Both models are loaded and one is drawn. A change of kind, and closing, release them.
 
-## Memory on a laptop
+## Figures under the view
 
-Two models are loaded, so about twice the memory of one view. Only the chosen kind is held; a
-change of kind releases the old one. **Not measured:** two dense meshes or two splats on a laptop.
-Measure before building the splat choice.
-
-## Figures beside the view
-
-Photographs placed, settings that differ, workflow, focal length verdict, size (known or not),
-dense points, faces, which products were made, failed or carried. Only what a pass records. No
-score and no "B is better": the person judges.
+The figures that differ, as in the dialog: workflow, settings, cameras, placed, the products, size,
+focal length, dense points. No score and no "B is better": the person judges.
 
 ## No colour difference map
 
 Left out. A colour by distance would mostly show the error of the fit, plus holes and noise. There
-is no reference surface to say which pass is right. It can return when both passes share a measured
-size and frame, and the error of the fit is shown beside it.
+is no reference surface to say which pass is right.
 
 ## Entry, leaving, keyboard, themes
 
-- Entry: the Passes list, "Compare two passes", tick two, then **Compare in 3D** in the dialog.
-- Leaving: Close or `Escape` returns to the page and the pass that was open. Nothing is changed.
-- Keyboard: `Tab` reaches every control. `A` and `B` pick the view or side. `T` toggles cameras
-  together. `Escape` closes.
-- Both themes: background, text and lines use the shared tokens. A and B are told apart by letter
-  and date, never by colour alone.
+- Entry: the Passes list, "Compare two passes", tick two, **Compare**, then **Compare in 3D** in the
+  dialog.
+- Leaving: Close or `Escape` returns to the page and the pass that was open. Nothing is changed. A
+  click or a drag that ends beside the view does not close it.
+- Keyboard: `Tab` reaches every control, the arrow keys move within a switch, `A` and `B` flip, `F`
+  fits the view to the model, `Escape` closes. Turning the model takes a pointer. The page under the
+  view does not act on letter keys or `Escape`.
+- Both themes: background, text and lines use the shared tokens.
 
 ## States
 
 | State | On screen |
 | --- | --- |
-| Default | Two models, cameras together, figures |
-| Hover | A control lifts; the views do not change |
-| Active | The chosen kind and the toggle are filled |
-| Focus | A visible ring; the focused view has a border |
-| Disabled | A kind neither pass has; "Cameras together" when there is no fit |
-| Loading | Each half has its own "Loading" line. The first to arrive is drawn |
-| Empty | "This pass has no dense mesh." |
-| Error | One failed: its half says why and offers "Try again". The other works |
+| Default | One model, the switch on A, the sentence of the fit, the figures |
+| Hover | A button's background lifts; the view does not change |
+| Active | The chosen side and kind are raised in their switches |
+| Focus | A visible ring on the focused control |
+| Disabled | A kind neither pass has |
+| Loading | A line over the view: the pass, then the megabytes of its model |
+| Copy being made | "The viewing copy of this pass's dense mesh is being made. It is shown here when it is ready." |
+| Empty | "This pass has no dense mesh." or "This pass has no points." |
+| Neither | "Neither pass has a dense mesh or points." |
+| Error | The side says why and offers "Try again". The other side works |
 
-Not lined up is not an error. It is a sentence above two working views.
+Not lined up is not an error. It is a sentence under a view that works.
 
 ## Acceptance criteria
 
-- [ ] Two passes of one set of photographs open lined up, and turning one turns the other.
-- [ ] Two passes with no fit open with a sentence and two independent views.
-- [ ] A pass that lacks the chosen kind says so, and the other is still shown.
-- [ ] The view changes nothing in either pass.
+- [x] Two passes of one set of photographs open lined up, and a flip moves nothing but the model.
+- [x] Two passes with no fit open with a sentence and a view each.
+- [x] A pass that lacks the chosen kind says so, and the other is still shown.
+- [x] The view changes nothing in either pass.
 - [ ] Every control works from the keyboard in both themes.
 - [ ] Memory and load time are recorded for the largest project at hand.
 
-## Behaviour, for the RFC
-
-Where the fit is computed (Studio service or browser), how one camera drives two views, and whether
-one renderer draws both halves.
-
-## Open questions
-
-| Question | Recommendation |
-| --- | --- |
-| Side by side first? | Yes |
-| Which pass is A? | The older. B is the newer. No swapping in the first version |
-| Splat in the first version? | Only after the memory test. Mesh and points are enough to start |
-| Compare an earlier pass with any other, not only the newest? | Yes. The list already ticks any two |
-| Keep the figures-only dialog? | Yes. It is quick and needs no loading |
+Measured on generated models only: two meshes of 1.5 million faces each (30 MB a file), from a
+Studio on the same machine (Apple M4 Pro, 48 GB, headless Chrome on Metal). Both are loaded within
+0.8 s. While they are open the browser's page holds about 0.1 to 0.4 GB more, and its GPU process
+about 0.1 GB more.

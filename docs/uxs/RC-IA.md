@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.24 · 2026-12-29
+> Status · v0.25 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -226,7 +226,11 @@ of options changed.
 - **Two side by side, as figures:** tick two and **Compare two passes** lists only what differs:
   workflow and settings, the cameras' outcome, placed, the products, the size's state, the focal
   length's and the number of dense points. Where both have a picture, the two stand side by side
-  above the table. The models are not compared, and no pass is deleted here.
+  above the table. The figures' dialog compares no models, and no pass is deleted here.
+- **Compare in 3D:** a button in that dialog opens one view over the whole window with a switch
+  **A | B** (the older and the newer pass) that flips between their dense meshes or points under one
+  camera, the fit's sentence and the figures that differ under it
+  ([UXS-0001](UXS-0001-compare-two-passes.md)). It reads the two passes and changes nothing.
 
 ## The phone app
 
@@ -563,6 +567,10 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.25, 2026-12-29.** A workflow for photographs with every product off says that it makes the
+  cameras and their points; a pass with none offers "+ Dense mesh" and "+ Splat"; where a mesh is
+  expected, the Share and Export panels say that the pass has none. Two passes are compared in 3D: one view and an A | B switch, from the
+  comparison's dialog (owner).
 - **v0.24, 2026-12-29.** The line under Crop to the subject says what the cut can take.
 - **v0.23, 2026-12-29.** The Live view of an earlier pass without a viewing copy of its dense mesh
   says that one is being made and offers the full mesh.

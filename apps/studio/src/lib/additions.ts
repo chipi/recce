@@ -40,6 +40,7 @@ export function additions(
   solved: boolean,
   failed: Failed[] = []
 ): Addition[] {
+  const bare = !kinds.length;
   return MADE.flatMap(({ step, kind, label, stage, refused }) => {
     // A texture is made by the same addition as the mesh it is laid on.
     const lost = failed.find((f) => f.step === step) ?? (step === 'fused' ? failed.find((f) => f.step === 'textured') : undefined);
@@ -57,9 +58,13 @@ export function additions(
           : 'Solve the cameras from the photographs, then train a splat'
         : step === 'fused'
           ? "Fuse the mesh from the phone's depth and texture it"
-          : 'Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it';
+          : bare
+            ? 'Build the dense mesh and point cloud from the photographs'
+            : 'Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it';
     const product = lost?.step ?? (step === 'dense' ? 'points' : step);
     const addition: Addition = { step, label, product, reason: nodes && !able.length ? refused : null, confirm: what + where };
+    // With no product yet, the step is named for the mesh a person is after.
+    if (!lost && step === 'dense' && bare) Object.assign(addition, { label: 'Dense mesh', product: 'mesh_dense' });
     if (lost) {
       const name = lost.step === 'textured' ? 'textured mesh' : step === 'dense' ? 'dense mesh' : label.toLowerCase();
       addition.label = `Make the ${name} again`;
