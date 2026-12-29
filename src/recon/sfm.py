@@ -277,6 +277,29 @@ def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None], thre
     return count
 
 
+def _extract_posed(db_path: Path, folder: Path, shots: list[Shot], extraction, device) -> None:
+    """Every photograph's features and its own camera, at the intrinsics its shot says. One call:
+    a call per photograph leaves all extraction threads but one idle."""
+    reader = pycolmap.ImageReaderOptions()
+    reader.camera_model = "PINHOLE"
+    pycolmap.extract_features(
+        db_path, folder, image_names=[s.name for s in shots],
+        camera_mode=pycolmap.CameraMode.PER_IMAGE, reader_options=reader,
+        extraction_options=extraction, device=device,
+    )  # fmt: skip
+    given = {s.name: s.k for s in shots}
+    db = pycolmap.Database.open(db_path)
+    try:
+        cameras = {c.camera_id: c for c in db.read_all_cameras()}
+        for image in db.read_all_images():
+            camera = cameras[image.camera_id]
+            camera.params = [float(v) for v in given[image.name]]
+            camera.has_prior_focal_length = True
+            db.update_camera(camera)
+    finally:
+        db.close()
+
+
 def build(
     shots: list[Shot],
     out: Path,
@@ -312,21 +335,8 @@ def build(
 
     db_path = out / "database.db"
     db_path.unlink(missing_ok=True)
-    reader = pycolmap.ImageReaderOptions()
-    reader.camera_model = "PINHOLE"
     extraction = _extraction(features, extract_threads, max_image_size, sift)
-    device = _extract_on(extraction, hw, sift)
-    for s in shots:
-        reader.camera_params = ",".join(str(v) for v in s.k)
-        pycolmap.extract_features(
-            db_path,
-            images,
-            image_names=[s.name],
-            camera_mode=pycolmap.CameraMode.PER_IMAGE,
-            reader_options=reader,
-            extraction_options=extraction,
-            device=device,
-        )
+    _extract_posed(db_path, images, shots, extraction, _extract_on(extraction, hw, sift))
 
     centres = np.array([-s.rotation.T @ s.translation for s in shots])
     views = np.array([s.rotation[2] for s in shots])  # camera +z in the world
@@ -372,11 +382,12 @@ def build(
         rec = pycolmap.triangulate_points(rec, db_path, images, work, options=options)
     adjust(rec, poses=True, threads=threads)
     ids = sorted(rec.reg_image_ids())
+    row = {s.name: n for n, s in enumerate(shots)}  # the ids are not in the order of `shots`
     sim, frame_from = to_given_frame(
         np.array([rec.image(i).projection_center() for i in ids]),
         [rec.image(i).cam_from_world().rotation.matrix() for i in ids],
-        centres[[i - 1 for i in ids]],
-        [shots[i - 1].rotation for i in ids],
+        centres[[row[rec.image(i).name] for i in ids]],
+        [shots[row[rec.image(i).name]].rotation for i in ids],
     )
     if sim is not None:
         rec.transform(sim)
