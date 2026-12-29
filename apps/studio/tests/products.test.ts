@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { distinct, productStep, progressText, readBytes, toDraw, type Product } from '../src/lib/products.ts';
+import { copyStep, distinct, makingCopy, productStep, progressText, readBytes, toDraw, type Product } from '../src/lib/products.ts';
 
 const product = (kind: string) => ({ kind, path: `rec/${kind}` }) as Product;
 const splatAndMesh = [product('splat'), product('mesh')];
@@ -90,4 +90,34 @@ test('asking for the other detail loads it, and the product stays the one drawn'
   const back = productStep([toDraw(dense, null)], 'mesh_dense', dense.path);
   assert.equal(back.drawn, 'mesh_dense');
   assert.equal(back.load?.path, dense.view_path);
+});
+
+const unmade = { kind: 'mesh_dense', path: 'rec/mesh_dense.glb', view_making: true, bytes: 461_000_000 };
+
+test('a mesh whose copy is being made is not loaded until the full one is asked for', () => {
+  const held = toDraw(unmade, null);
+  assert.equal(held.making, true);
+  const step = productStep([held], null, null);
+  assert.equal(step.wanted?.kind, 'mesh_dense');
+  assert.equal(step.load, null);
+  assert.equal(productStep([toDraw(unmade, 'mesh_dense')], 'mesh_dense', null).load?.path, unmade.path);
+  // Another mesh of the pass is drawn meanwhile.
+  assert.equal(productStep([held, product('mesh')], null, null).load?.kind, 'mesh');
+});
+
+test('once the copy is there it is loaded, and a full mesh asked for stays', () => {
+  const ready = { ...dense, view_making: undefined };
+  assert.equal(productStep([toDraw(ready, null)], null, null).load?.path, dense.view_path);
+  assert.equal(productStep([toDraw(ready, 'mesh_dense')], 'mesh_dense', dense.path).load, null);
+  // It could not be made: the full file, as before.
+  assert.equal(productStep([toDraw({ kind: 'mesh_dense', path: 'rec/m' }, null)], null, null).load?.path, 'rec/m');
+});
+
+test('a datasheet asked again is taken once the copy is settled, for the same pass', () => {
+  const shown = { products: [unmade] };
+  assert.equal(makingCopy(shown), true);
+  assert.equal(makingCopy(null), false);
+  assert.equal(copyStep(shown, { products: [unmade] }), 'wait');
+  assert.equal(copyStep(shown, { products: [dense] }), 'take');
+  assert.equal(copyStep(shown, { products: [{ kind: 'mesh_dense', path: 'other/m' }] }), 'reload');
 });

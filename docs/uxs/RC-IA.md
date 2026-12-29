@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.20 · 2026-12-29
+> Status · v0.22 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -136,7 +136,9 @@ What the scene (§surfaces/live) shows follows what the project has.
   the entry is off and a note says why.
 - A large dense mesh is drawn from its viewing copy. **Viewing copy · Full detail (461 MB)** says
   which is on screen and loads the other; choosing another product starts with its copy again. A
-  mesh without a copy has no such control.
+  mesh without a copy has no such control. For an earlier pass stored without one, the view says
+  **Making a viewing copy of the dense mesh**, offers **Load full detail (461 MB)**, and loads the
+  copy when it is ready; where none can be made it loads the full mesh.
 - A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
   splat's frame.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface
@@ -560,6 +562,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.22, 2026-12-29.** The Live view of an earlier pass without a viewing copy of its dense mesh
+  says that one is being made and offers the full mesh.
 - **v0.21, 2026-12-29.** The dense mesh step of a workflow has Crop to the subject.
 - **v0.20, 2026-12-29.** Each pass's row carries a small picture of its model, and a comparison
   shows both (owner).
