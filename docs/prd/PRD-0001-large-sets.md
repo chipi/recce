@@ -23,7 +23,7 @@ A large set here means more than a few hundred photographs.
 ## What happens today
 
 | Topic | Today | Where in the code |
-|---|---|---|
+| --- | --- | --- |
 | What a pass makes | A set of photographs alone gets a dense mesh by default. It can ask for a splat. It **cannot** ask for cameras only | `_products` in `src/recon/server/app.py`: "without depth, ask for mesh_dense or splat" |
 | Matching pairs | Every pair while the estimate fits 30 minutes, and never above 200,000 pairs. At 8,000 features that is up to about 330 photographs | `src/recon/sfm_pairs.py` |
 | Above that | Each photograph is matched with its neighbours in capture order and with the 40 that look most like it | `src/recon/sfm_pairs.py` |
@@ -38,7 +38,7 @@ The memory formula gives these figures for one thread at 3200 x 2400. They are *
 code**, not measurements at these sizes.
 
 | Photographs | Node memory needed |
-|---|---|
+| --- | --- |
 | 1,000 | about 16 GB |
 | 2,000 | about 28 GB |
 | 4,000 | about 52 GB |
@@ -52,7 +52,7 @@ refused.
 Guided. Each step ends with something to look at and one decision.
 
 | Step | The person sees | The person decides | Cost, where a figure exists |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1. Import | Photograph count, cameras, the estimate of memory and of which node can solve it | Start the camera solve, or take a smaller part | No figure for import at this size |
 | 2. Cameras only | The camera positions and sparse points. "1,812 of 2,000 placed" (an example). Which did not join | Good enough? Change a setting and solve again, or go on | Memory: table above. Time: **not measured** for a large set |
 | 3. A first product | The splat or, if the set fits, the dense mesh, with its limits in words | Add it, or stop here | Splat at this size: not measured |
@@ -99,7 +99,7 @@ product the set is too large for.
 ## Success
 
 | Measure | How it is seen |
-|---|---|
+| --- | --- |
 | Time from start to the camera positions on screen | Recorded per pass |
 | Share of large sets that end with something to look at | Passes with cameras, against failed jobs |
 | Refusals after waiting | None: a product that cannot fit is said before the start |
@@ -121,7 +121,7 @@ One camera solve on the largest set at hand. The ladder has wrecks of 1,294 and 
 ## Open questions
 
 | Question | Recommendation |
-|---|---|
+| --- | --- |
 | Is "cameras only" a choice for small sets too? | Yes. One rule is simpler, and it is a fast check of any set |
 | Does adding a product make a new pass, as today? | Yes. It keeps one rule. Show it as "added", not as a new attempt |
 | Offer a trial on a part of the set first? | Later. It shows the settings work, not that the whole set joins |

@@ -7,7 +7,7 @@ visual contract: tokens, layout, component states, accessibility. It never speci
 ## UX specs
 
 | UXS | Status |
-|---|---|
+| --- | --- |
 | [UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) | Draft |
 
 Each carries a "Visual fidelity" field (drafted from textual descriptions, or verified

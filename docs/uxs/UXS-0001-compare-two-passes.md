@@ -20,7 +20,7 @@ The question the view answers: **which pass is better, and where?**
 ## Three ways to look
 
 | Way | Good at | Weak at | When |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Side by side, cameras move together | Nothing hides anything. Still works when the passes cannot be fitted | Each half is small. The eye jumps | **First** |
 | A/B switch in place | Small shifts and missing surface jump out. Full size | Needs a good fit | Second |
 | Swipe line over one view | One surface, a border exactly where you look | Needs a good fit. Fights with drag to turn | Later, if still wanted |
@@ -59,7 +59,7 @@ scale). The code for this exists: `similarity` in `src/recon/service/pass_camera
 brings the preview onto a pass.
 
 | Case | What the view shows |
-|---|---|
+| --- | --- |
 | Fit found | Cameras together is on. The line says how many photographs were used |
 | Fewer than three shared, or they lie on a line | "These two passes cannot be lined up: too few shared photographs." Two views, each turned alone |
 | Fit too loose (error above 0.2 of the camera spread, the code's limit) | The same, with "their camera positions do not agree" |
@@ -73,7 +73,7 @@ the fit and not a change. The view says: "Lined up from camera positions."
 ## What is compared
 
 | Product | First version | Copy loaded |
-|---|---|---|
+| --- | --- | --- |
 | Dense mesh | Yes, the default | Viewing copy: at most 40 MB and 1.5 million faces |
 | Points | Yes | Viewing copy: at most 500,000 points |
 | Splat | Yes, if the memory test below passes | The splat file. There is no light copy today |
@@ -113,7 +113,7 @@ size and frame, and the error of the fit is shown beside it.
 ## States
 
 | State | On screen |
-|---|---|
+| --- | --- |
 | Default | Two models, cameras together, figures |
 | Hover | A control lifts; the views do not change |
 | Active | The chosen kind and the toggle are filled |
@@ -142,7 +142,7 @@ one renderer draws both halves.
 ## Open questions
 
 | Question | Recommendation |
-|---|---|
+| --- | --- |
 | Side by side first? | Yes |
 | Which pass is A? | The older. B is the newer. No swapping in the first version |
 | Splat in the first version? | Only after the memory test. Mesh and points are enough to start |
