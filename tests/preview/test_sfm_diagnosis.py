@@ -42,7 +42,7 @@ def _every_pair(count: int, config) -> dict:
     return {(i, j): (count, config) for i in range(PHOTOS) for j in range(i + 1, PHOTOS)}
 
 
-def _fail(tmp_path, monkeypatch, inliers: dict, prior: bool = True, **kw) -> str:
+def _fail(tmp_path, monkeypatch, inliers: dict, prior: bool = True, makers=(), **kw) -> str:
     def extract(db_path, *args):
         _database(db_path, inliers, prior)
         return {}, {}
@@ -55,9 +55,14 @@ def _fail(tmp_path, monkeypatch, inliers: dict, prior: bool = True, **kw) -> str
     monkeypatch.setattr(pycolmap, "incremental_mapping", lambda *a, **k: {})
     exif = Image.Exif()  # a stated focal length: no other lens type is tried
     exif[ExifTags.IFD.Exif] = {ExifTags.Base.FocalLengthIn35mmFilm: 24}
-    Image.new("RGB", (64, 48)).save(tmp_path / "a.jpg", exif=exif)
+    files = []
+    for i, maker in enumerate(makers or (None,)):
+        if maker:
+            exif[ExifTags.Base.Make] = maker
+        files.append(tmp_path / f"{i}.jpg")
+        Image.new("RGB", (64, 48)).save(files[-1], exif=exif)
     with pytest.raises(ValueError, match=r"^no model") as raised:
-        sfm.build_from_images([tmp_path / "a.jpg"] * PHOTOS, tmp_path / "model", **kw)
+        sfm.build_from_images((files * PHOTOS)[:PHOTOS], tmp_path / "model", **kw)
     return str(raised.value)
 
 
@@ -108,6 +113,55 @@ def test_cameras_not_placed_as_one_lens_type_name_the_other_to_try(tmp_path, mon
     said = _fail(tmp_path, monkeypatch, _every_pair(150, CONFIG.CALIBRATED), lens="fisheye")
 
     assert "Try Lens: normal (now: fisheye)." in said
+
+
+def test_a_set_camera_model_is_named_instead_of_the_lens_it_overrides(tmp_path, monkeypatch):
+    said = _fail(
+        tmp_path, monkeypatch, _every_pair(150, CONFIG.CALIBRATED), camera_model="OPENCV_FISHEYE"
+    )
+
+    assert "Try Camera model: not set (now: OPENCV_FISHEYE)." in said
+    assert "Try Lens" not in said
+
+
+@pytest.mark.parametrize("lens", ["normal", "fisheye"])
+def test_an_explicit_lens_over_different_cameras_names_auto(tmp_path, monkeypatch, lens):
+    said = _fail(
+        tmp_path, monkeypatch, _every_pair(150, CONFIG.CALIBRATED), lens=lens,
+        makers=("GoPro", "Nikon"),
+    )  # fmt: skip
+
+    assert f"Try Lens: auto (now: {lens}), to choose per camera." in said
+
+
+def test_one_camera_under_an_explicit_lens_still_names_the_other_type(tmp_path, monkeypatch):
+    said = _fail(
+        tmp_path, monkeypatch, _every_pair(150, CONFIG.CALIBRATED), lens="fisheye",
+        makers=("Nikon", "Nikon"),
+    )  # fmt: skip
+
+    assert "Try Lens: normal (now: fisheye)." in said
+
+
+@pytest.mark.parametrize("placed", [None, 3])
+@pytest.mark.parametrize("uncalibrated", [25000, 0])
+@pytest.mark.parametrize(
+    "extra", [{"camera_model": "SIMPLE_RADIAL_FISHEYE"}, {"lens": "fisheye", "differ": True}]
+)
+def test_the_advice_is_said_within_the_length_the_studio_shows(placed, uncalibrated, extra):
+    camera = {"model": "SIMPLE_RADIAL_FISHEYE", "params": [12345.6], "width": 8000, "height": 6000,
+              "prior_focal": True, "images": 2280}  # fmt: skip
+    found = {
+        "photos": 2280, "pairs": 258780, "verified": 123070, "verified_at_least": {"100": 118090},
+        "calibrated": 3740, "uncalibrated": uncalibrated, "best_inliers": 84860,
+        "photos_with_a_partner": 2280, "keypoints": {"median": 7900}, "cameras": [camera],
+        "models": [3, 2], "port": "unknown", "lens": "auto", "guessed": None,
+    } | extra  # fmt: skip
+
+    text = sfm.sfm_diagnosis.sentence_and_counts(found, placed)
+
+    assert len(text) <= sfm.sfm_diagnosis.SHOWN_CHARS - sfm.sfm_diagnosis.NOTE_CHARS
+    assert ("Try Camera model: not set" if "camera_model" in extra else "Try Lens: auto") in text
 
 
 def test_without_a_focal_length_the_uncalibrated_share_is_no_evidence(tmp_path, monkeypatch):

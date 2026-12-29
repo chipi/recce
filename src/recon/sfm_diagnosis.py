@@ -52,10 +52,13 @@ def counts(
     lens: str,
     mapped: pycolmap.Reconstruction | None = None,
     guessed: str | None = None,
+    camera_model: str | None = None,
+    differ: bool = False,
 ) -> dict:
     """What the database holds of a solve that tried `pairs` pairs and built models of `models`
     photographs, the largest of them `mapped`. `guessed` is a camera taken for a fisheye by its
-    maker's name, which was then tried as a normal lens too."""
+    maker's name, which was then tried as a normal lens too. `camera_model` is the setting that
+    overrides the lens's; `differ` says the photographs are of more than one camera."""
     db = pycolmap.Database.open(db_path)
     try:
         images = db.read_all_images()
@@ -94,6 +97,8 @@ def counts(
         "port": port,
         "lens": lens,
         "guessed": guessed,
+        "camera_model": camera_model,
+        "differ": differ,
     }
     if mapped is not None:
         found["mapped_cameras"] = [
@@ -159,19 +164,29 @@ def said(found: dict, placed: int | None = None) -> str:
     else:
         # Without a focal length to hold, COLMAP calls every pair uncalibrated: no evidence.
         why = f"The lens the solve started from may be the cause ({start})."
+    why = f" {why}" if why else ""
+    text = head
+    # An advice that does not fit whole goes without its second sentence.
+    for choices in ((why,), _advice(found, camera, both)):
+        text += next((c for c in choices if len(text) + len(c) <= room), "")
+    return text
+
+
+def _advice(found: dict, camera: dict, both: str) -> tuple[str, ...]:
+    """What to set differently, the fuller wording first."""
     port = f"Housing port (now: {found['port'] or 'not set'})"
     if both:
-        advice = f" Under water check {port}."
+        return (f" Under water check {port}.",)
+    lens = found["lens"]
+    if model := found.get("camera_model"):
+        # The lens setting does nothing while a camera model is set.
+        first = f" Try Camera model: not set (now: {model})."
+    elif lens != "auto" and found.get("differ"):
+        first = f" Try Lens: auto (now: {lens}), to choose per camera."
     else:
         other = "normal" if "FISHEYE" in camera["model"] else "fisheye"
-        advice = f" Try Lens: {other} (now: {found['lens']}). Under water also check {port}."
-    why = f" {why}" if why else ""
-    kept, length = set(), len(head)
-    for part in (why, advice):
-        if length + len(part) <= room:
-            kept.add(part)
-            length += len(part)
-    return head + "".join(part for part in (why, advice) if part in kept)
+        first = f" Try Lens: {other} (now: {lens})."
+    return (f"{first} Under water also check {port}.", first)
 
 
 def _cameras_line(cameras: list[dict]) -> str:
