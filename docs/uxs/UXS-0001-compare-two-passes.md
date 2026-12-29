@@ -48,6 +48,13 @@ word "shown", never by colour alone.
 
 **Narrow window:** the same, with the controls on two rows. What does not fit scrolls.
 
+## The opening angle
+
+The models open seen from where A was photographed, by the Live view's rule
+([IA, the opening angle](RC-IA.md#the-opening-angle)). Without a fit, B stands in its own frame and
+opens from where B was photographed. `F` returns there. A pass whose cameras do not load opens from
+the usual direction.
+
 ## One frame for two passes
 
 | Case | What the view shows |

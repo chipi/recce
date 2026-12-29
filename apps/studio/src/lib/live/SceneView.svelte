@@ -78,6 +78,9 @@
   // The view refits as the model doubles, up to 64 photographs; after that it is the person's.
   let fittedAt = 0;
 
+  /** Whether z is up in the frame on screen: the shown pass's own, else the preview's. */
+  const upKnown = () => (store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up'));
+
   export function fit() {
     const key = shownProduct === 'splat' && shownPhoto ? fitPhoto(store.pass, store.cam(picked), picked, shownPhoto) : shownPhoto;
     if (!standAt(key)) scene?.fit(true);
@@ -116,6 +119,7 @@
   $effect(() => {
     if (!scene) return;
     const s = store.s;
+    scene.upKnown = upKnown();
     // A lookup, not runIndex(): an effect must not write the state it reads.
     scene.syncCameras(store.drawnCams, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
     // Counted from the state, not from placement events: photographs the images place can
@@ -363,10 +367,7 @@
     const last = store.ownPass && store.drawnCams[store.drawnCams.length - 1];
     return last ? camKey(last) : null;
   });
-  const standAt = (key: string | null) => {
-    const up = store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up');
-    return !!key && !!scene?.viewFromPhoto(key, up);
-  };
+  const standAt = (key: string | null) => !!key && !!scene?.viewFromPhoto(key, upKnown());
   // Only another photograph moves the view: between steps it is the person's to orbit.
   $effect(() => {
     const key = shownPhoto;
