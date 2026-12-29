@@ -1,6 +1,8 @@
 # PRD-0001 Large sets
 
 > **Status:** Draft
+> Sources: [v2 plan](../wip/v2-plan-2026-12-26.md), decision of 2026-12-28 on large sets;
+> [RFC-0028](../rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md); the code named below.
 > Anchors: [PA §audiences/diver](RC-PA.md), [§audiences/drone-crew](RC-PA.md),
 > [§promises/borrowed-power](RC-PA.md), [§principles/say-what-is-unknown](RC-PA.md),
 > [§principles/laptop-alone](RC-PA.md)
@@ -127,5 +129,5 @@ One camera solve on the largest set at hand. The ladder has wrecks of 1,294 and 
 
 ## Sharpest threat
 
-The camera solve of a really large set may not finish on any node the owner has. Then the first step
+The sharpest threat: the camera solve of a really large set may not finish on any node the owner has. Then the first step
 of the easy way is the one that fails. The first measurement must come before the design is built.
