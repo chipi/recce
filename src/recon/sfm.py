@@ -1776,18 +1776,20 @@ def _place(
     pairs: int,
     port: str | None,
     lens: str,
+    camera_model: str | None = None,
 ) -> tuple[_Placed, dict, dict[int, float], dict]:
     """The cameras placed, the lenses and priors they were placed under, and the stats' `lens`
     block when it took the second type. Raises `_failed_solve` when no type places them."""
     guessed = _guessed(groups)
     previewed = _tried_first(groups)
     second_type = _second_type(groups) if lens == "auto" else None
+    cameras = {tuple(g["meta"].get(k) for k in ("make", "model", "lens")) for g in groups}
 
     def diagnose(database: Path, placed: _Placed) -> dict:
         return sfm_diagnosis.counts(
             database, pairs, [p.num_reg_images() for p in placed.pieces], port, lens,
             mapped=(placed.rec if placed.main else placed.pieces[0]) if placed.pieces else None,
-            guessed=guessed,
+            guessed=guessed, camera_model=camera_model, differ=len(cameras) > 1,
         )  # fmt: skip
 
     placed = _map(db_path, folder, out, photos, threads, lenses)
@@ -1972,7 +1974,7 @@ def build_from_images(
     reordered = _tried_first(groups)
     placed, lenses, priors, second = _place(
         db_path, folder, out, len(images), threads, groups, lenses, priors, matched["pairs"],
-        port, lens,
+        port, lens, camera_model,
     )  # fmt: skip
     rec, main, others, turned = placed.rec, placed.main, placed.others, placed.turned
     relaxed, refused = placed.relaxed & main, placed.refused

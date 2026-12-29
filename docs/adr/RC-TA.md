@@ -885,6 +885,13 @@ The Studio UI turns only a phone capture's pixels.
 
 `service/fullpass.py`, before and after the job:
 
+The photographs are checked, prepared and uploaded several at a time (`recon.side_by_side`): half
+the cores, one for each 8 GB of memory, four at most. What the job declares is in the order of the
+photographs, whichever is ready first. The first error in that order ends the pass, and nothing
+more starts. At most two photographs are developed at once, as import work of the decode pool, so
+that one of its three workers is never held by a pass's developing. An import stays one file after
+another: its duplicate check and its record for a restart follow that order.
+
 1. Every stored file is checked against its hash before anything is sent. A changed one stops the
    pass, naming the files, and the job's inventory lists them.
 2. A photograph whose working copy cannot be made, or whose original is gone, is **omitted**: it is
@@ -2359,7 +2366,10 @@ A solve from the photographs alone that fails says which of three cases it is
 (`recon.sfm_diagnosis`): no pair of photographs verified; too few did, so that under half the
 photographs have a partner; or the photographs match each other and the cameras could not be
 placed. In the last case the sentence names the starting lens as the likely cause when most
-verified pairs fit only without the lens data. The sentence opens "no model", or "only N of M
+verified pairs fit only without the lens data. What to set differently follows: Camera model where
+the setting is set, since Lens then does nothing; Lens `auto` where Lens is explicit and the
+photographs are of different cameras, since `auto` decides per camera; else the other lens type.
+The sentence opens "no model", or "only N of M
 photographs were placed" (a handful). As many counts follow as leave the sentence, the counts and
 the node's note within the 500 characters the Studio shows; the node's log has all of them.
 
@@ -2851,3 +2861,9 @@ ADR (no RFC) once the first build confirms it:
   for the Studio's comparison in 3D (ADR-0034; no schema, protocol or stage version changes).
 - **2026-12-29.** Each phase of the camera solve has its own threads, and the stage needs what its
   largest phase needs; `sfm_stats.threads` (ADR-0035, `sfm/colmap` 25).
+- **2026-12-30.** A failed camera solve's advice names Camera model where one is set, and Lens
+  `auto` for different cameras under an explicit Lens (no schema, protocol or stage version
+  changes).
+- **2026-12-30.** A full pass hashes, prepares and uploads several photographs at once, up to four
+  by cores and memory; the inputs, their order and their bytes are as before (no schema, protocol
+  or stage version changes).
