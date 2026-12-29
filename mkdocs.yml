@@ -84,9 +84,11 @@ nav:
   - Product:
       - prd/index.md
       - RC-PA Product reference: prd/RC-PA.md
+      - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
+      - UXS-0001 Compare two passes: uxs/UXS-0001-compare-two-passes.md
   - Technical reference and decisions:
       - RC-TA Technical architecture: adr/RC-TA.md
       - ADR-0001 Preview poses from the device: adr/ADR-0001-preview-poses-from-the-device.md

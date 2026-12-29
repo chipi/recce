@@ -6,7 +6,11 @@ audiences, promises and principles. A PRD is a short argument for one experience
 
 ## PRDs
 
-None yet. The surfaces below need one each; the order follows the first build's path.
+| PRD | Status |
+| --- | --- |
+| [PRD-0001 Large sets](PRD-0001-large-sets.md) | Draft |
+
+The surfaces below need one each; the order follows the first build's path.
 
 | Surface | What a person does there | Built in E2E-1 | Anchors in RC-PA |
 |---|---|---|---|

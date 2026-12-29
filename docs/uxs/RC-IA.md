@@ -556,8 +556,9 @@ flowchart LR
 ## Surfaces that need a UX spec
 
 A UXS specifies one surface's static appearance: tokens, layout, component states and
-accessibility. Behaviour belongs to an RFC. No UXS exists yet; the mock-ups are the visual ground
-truth, so a first UXS carries "Verified against prototype" only once checked against the running
+accessibility. Behaviour belongs to an RFC. The first is
+[UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) (Draft). The mock-ups are the visual
+ground truth, so a first UXS carries "Verified against prototype" only once checked against the running
 Studio. The list is in [the UXS index](index.md).
 
 ## Changelog

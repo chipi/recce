@@ -6,7 +6,11 @@ visual contract: tokens, layout, component states, accessibility. It never speci
 
 ## UX specs
 
-None yet. Each carries a "Visual fidelity" field (drafted from textual descriptions, or verified
+| UXS | Status |
+| --- | --- |
+| [UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) | Draft |
+
+Each carries a "Visual fidelity" field (drafted from textual descriptions, or verified
 against the prototype) and a "Boundary note" that sends behaviour to an RFC. The surfaces that need
 one, in the order of the first build's path:
 
