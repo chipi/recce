@@ -409,3 +409,37 @@ def test_the_datasheet_says_how_many_weak_photographs_went_unjudged(tmp_path, co
 
     found = [line for line in sheet["limits"] if "few points" in line]
     assert found == ([sentence] if sentence else [])
+
+
+def test_the_cut_of_the_dense_mesh_is_said(tmp_path):
+    from recon.stages.datasheet import _say_dense_cut
+
+    stats = tmp_path / "stats.json"
+    inputs = {"mesh_dense_glb": stats, "mesh_dense_stats": stats}
+
+    def said(cut):
+        stats.write_text(json.dumps({"cut": cut}))
+        limits: list[str] = []
+        _say_dense_cut(inputs, limits)
+        return limits
+
+    none = {"area_share": 0.0, "triangles": 0}
+    assert said({"unseen": none}) == []
+    assert said({"unseen": {"area_share": 0.0002, "triangles": 3}, "crop": none}) == [
+        "Less than 0.1% of the mesh's surface was seen by no photograph and was left out."
+    ]
+    assert said(
+        {
+            "unseen": {"area_share": 0.123, "triangles": 9},
+            "crop": {"area_share": 0.824, "triangles": 9},
+        }
+    ) == [
+        "12% of the mesh's surface was seen by no photograph and was left out.",
+        "The mesh was cut to the volume the cameras look at; 82% lay outside it.",
+    ]
+    assert said({"unseen": none, "crop": {"no_subject": True}}) == [
+        "The mesh was not cut to the subject: the cameras do not look at one place."
+    ]
+    # What another node says is not trusted to be anything.
+    for wrong in ({"unseen": {"area_share": "1", "triangles": 1}}, {"unseen": 3}, 3):
+        assert said(wrong) == []

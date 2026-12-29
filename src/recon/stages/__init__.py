@@ -280,10 +280,11 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "5",
+            "6",
             ("cpu", "cuda"),
             _mesh_openmvs,
-            tools=("openmvs",),
+            # Open3D casts the rays of the cut (recon.stages.mesh_cut).
+            tools=("openmvs", "open3d"),
             memory=memory.mesh_openmvs,
             least=memory.mesh_openmvs_least,
             time_limit_s=12 * 3600,
@@ -292,6 +293,7 @@ STAGES: dict[str, Stage] = {
             params={
                 "resolution_level": Param(int, 0, 6),
                 "max_resolution": _MAX_RESOLUTION,
+                "crop_to_subject": Param(str, choices=("off", "on")),
                 "tighter_plan": Param(bool, by_server=True),
             },
             plans_tighter=True,

@@ -68,6 +68,11 @@ TEXTURE_BYTES_PER_PIXEL = 9.4
 TEXTURE_BYTES_PER_FACE = 1600
 TEXTURE_BASE_GB = 0.5  # chosen, not measured
 DENSE_FACES_PER_DEPTH_PIXEL = 0.032
+# CutMesh, the stage's own step between ReconstructMesh and TextureMesh (recon.stages.mesh_cut):
+# measured on 2026-12-29 on meshes of 5.9, 8.8 and 14.2 million triangles (macOS, peak resident):
+# 2.8, 4.0 and 5.7 GB, at most 480 bytes a triangle. It has no lever.
+CUT_BYTES_PER_FACE = 480
+CUT_BASE_GB = 0.2
 # The fewest faces the stage reduces a mesh to.
 TEXTURE_MIN_FACES = 1_000_000
 # The least the stage is taken to need, whatever its steps say. Not measured.
@@ -202,6 +207,11 @@ def reconstruct_gb(points: float, distance: float = RECONSTRUCT_AT_DISTANCE[0][0
     return points * RECONSTRUCT_BYTES_PER_DENSE_POINT * share / 1e9
 
 
+def cut_gb(faces: float) -> float:
+    """What CutMesh holds for a mesh of `faces`."""
+    return CUT_BASE_GB + faces * CUT_BYTES_PER_FACE / 1e9
+
+
 def texture_gb(photo_pixels: float, faces: float) -> float:
     """What TextureMesh holds for pictures of this many pixels in all and a mesh of `faces`."""
     held = photo_pixels * TEXTURE_BYTES_PER_PIXEL + faces * TEXTURE_BYTES_PER_FACE
@@ -225,7 +235,7 @@ def openmvs_gb(
     points = depth_pixels * DENSE_POINTS_PER_DEPTH_PIXEL
     if faces is None:
         faces = depth_pixels * DENSE_FACES_PER_DEPTH_PIXEL
-    steps = [densify_gb(depth_pixels), reconstruct_gb(points, distance)]
+    steps = [densify_gb(depth_pixels), reconstruct_gb(points, distance), cut_gb(faces)]
     if photo_pixels:
         steps.append(texture_gb(photo_pixels, faces))
     return max(DENSE_BASE_GB, *steps) / USABLE

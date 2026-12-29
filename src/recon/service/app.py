@@ -867,6 +867,9 @@ def _from_workflow(
     for step in ("dense", "splat"):
         if resolved[step]["on"]:
             params |= {k: v for k, v in resolved[step]["settings"].items() if v is not None}
+    # Off is not said: a server from before the setting refuses a parameter.
+    if params.get("crop_to_subject") == "off":
+        del params["crop_to_subject"]
     # Only when it says something: a server from before the setting refuses a parameter.
     camera = resolved["sfm"]["settings"]
     if resolved["dense"]["on"] or resolved["splat"]["on"]:

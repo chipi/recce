@@ -98,7 +98,8 @@ const SETTINGS: Record<string, string> = {
   camera_model: 'Camera model',
   sift: 'Feature search',
   port: 'Housing port',
-  lens: 'Lens'
+  lens: 'Lens',
+  crop_to_subject: 'Crop to the subject'
 };
 export const settingName = (key: string) => SETTINGS[key] ?? key.replaceAll('_', ' ');
 

@@ -129,3 +129,10 @@ test('the working size is always shown, its nothing worded as the default', () =
   assert.deepEqual(choiceOptions(size, '').map((v) => choiceWords('working_size', v)), ['Default', '1,600 px', 'Full size']);
   assert.match(SETTING_WHY.working_size, /more detail .* more time and memory/);
 });
+
+test('crop to the subject is off or on, and says what it is for', () => {
+  const crop = { key: 'crop_to_subject', label: 'Crop to the subject', type: 'choice' as const, choices: ['off', 'on'], default: 'off' };
+  assert.deepEqual(choiceOptions(crop, 'off').map((v) => choiceWords(crop.key, v)), ['Off', 'On']);
+  assert.deepEqual(shownSettings([crop], { crop_to_subject: 'off' }), [crop]);
+  assert.match(SETTING_WHY.crop_to_subject, /object.*place/);
+});

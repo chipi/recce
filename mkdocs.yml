@@ -115,6 +115,7 @@ nav:
       - ADR-0024 A weak photograph is judged in every round: adr/ADR-0024-a-weak-photograph-is-judged-in-every-round.md
       - ADR-0025 A node keeps the matching database: adr/ADR-0025-a-node-keeps-the-matching-database.md
       - ADR-0026 A pass says when no preview evidence went: adr/ADR-0026-a-pass-says-when-no-preview-evidence-went.md
+      - ADR-0027 The dense mesh holds what the cameras saw: adr/ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

@@ -93,6 +93,10 @@ _CONFIDENCE = (
 _DENSE = (
     {"key": "resolution_level", "label": "Halvings before densifying", "type": "number",
      "default": 1},
+    # Cuts the dense mesh to the volume the cameras look at: for an object, not for a place
+    # (ADR-0027). Off in every shipped workflow: none of them says what its subject is.
+    {"key": "crop_to_subject", "label": "Crop to the subject", "type": "choice",
+     "choices": ["off", "on"], "default": "off"},
 )  # fmt: skip
 _FRAMES = (
     {"key": "frames_per_second", "label": "Frames a second", "type": "number", "default": 2},
