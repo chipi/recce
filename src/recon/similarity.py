@@ -22,7 +22,7 @@ def umeyama(source: np.ndarray, target: np.ndarray) -> tuple[float, np.ndarray, 
     return scale, rotation, mu_t - scale * rotation @ mu_s
 
 
-def _spans_a_plane(points: np.ndarray) -> bool:
+def spans_a_plane(points: np.ndarray) -> bool:
     s = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
     return bool(s[0] > 0 and s[1] > 1e-3 * s[0])
 
@@ -39,7 +39,7 @@ def robust_similarity(
     triples and a refit on the inliers, so that misplaced cameras do not bend it. None when
     fewer than three points span a plane."""
     n = len(source)
-    if n < 3 or not (_spans_a_plane(source) and _spans_a_plane(target)):
+    if n < 3 or not (spans_a_plane(source) and spans_a_plane(target)):
         return None
     if math.comb(n, 3) <= MAX_TRIPLES:
         triples = list(itertools.combinations(range(n), 3))
@@ -47,16 +47,14 @@ def robust_similarity(
         rng = np.random.default_rng(0)
         triples = [rng.choice(n, 3, replace=False) for _ in range(MAX_TRIPLES)]
     fits = [
-        umeyama(source[list(t)], target[list(t)])
-        for t in triples
-        if _spans_a_plane(source[list(t)])
+        umeyama(source[list(t)], target[list(t)]) for t in triples if spans_a_plane(source[list(t)])
     ]
     if not fits:
         return None
     best = min(fits, key=lambda f: float(np.median(errors(f, source, target))))
     missed = errors(best, source, target)
     inliers = missed <= max(3 * float(np.median(missed)), 0.01 * spread(target))
-    if inliers.sum() < 3 or not _spans_a_plane(source[inliers]):
+    if inliers.sum() < 3 or not spans_a_plane(source[inliers]):
         return None
     return umeyama(source[inliers], target[inliers]), inliers
 

@@ -16,7 +16,7 @@ import numpy as np
 from recon import limits
 from recon.safe import safe_name
 from recon.similarity import errors as _errors
-from recon.similarity import robust_similarity
+from recon.similarity import robust_similarity, spans_a_plane
 from recon.similarity import spread as _spread
 from recon.stages import CAMERA_MODELS
 from recon.stages.sfm_colmap import MAX_CAMERA_POINTS
@@ -73,24 +73,62 @@ def parse(data: bytes) -> dict:
     }
 
 
-def similarity(source: np.ndarray, target: np.ndarray) -> dict | None:
-    """The similarity from `source` points onto the matching `target` ones. None when fewer than
-    three span a plane, or the two do not fit one another."""
+def _fitted(source: np.ndarray, target: np.ndarray) -> tuple[dict, float] | None:
+    """The robust fit, and its error as a share of the targets' spread."""
     found = robust_similarity(source, target)
     if found is None:
         return None
     (scale, rotation, shift), inliers = found
     residual = _errors((scale, rotation, shift), source[inliers], target[inliers])
     rms = float(np.sqrt(np.mean(residual**2)))
-    if not scale > 0 or rms > MAX_RMS_SHARE * _spread(target):
+    if not scale > 0:
         return None
-    return {
+    wide = _spread(target)
+    fit = {
         "scale": scale,
         "rotation": rotation.tolist(),
         "translation": shift.tolist(),
         "rms": rms,
         "matched": int(inliers.sum()),
     }
+    return fit, rms / wide if wide > 0 else (math.inf if rms > 0 else 0.0)
+
+
+def similarity(source: np.ndarray, target: np.ndarray) -> dict | None:
+    """The similarity from `source` points onto the matching `target` ones. None when fewer than
+    three span a plane, or the two do not fit one another."""
+    found = _fitted(source, target)
+    return found[0] if found and found[1] <= MAX_RMS_SHARE else None
+
+
+def between(a: list[dict], b: list[dict]) -> dict:
+    """The way from pass `b`'s frame into pass `a`'s, by the centres of the photographs both
+    placed; or why there is none, with the figures that say so."""
+    placed = {(c["run_id"], c["photo_id"]): c["position"] for c in a}
+    pairs = [
+        (c["position"], placed[key]) for c in b if (key := (c["run_id"], c["photo_id"])) in placed
+    ]
+    said = {
+        "fit": None,
+        "why": None,
+        "shared": len(pairs),
+        "placed": {"a": len(a), "b": len(b)},
+        "error_share": None,
+        "error_limit": MAX_RMS_SHARE,
+    }
+    if not a or not b:
+        return said | {"why": "no_cameras"}
+    if len(pairs) < 3:
+        return said | {"why": "few_shared"}
+    source = np.array([p for p, _ in pairs], float)
+    target = np.array([q for _, q in pairs], float)
+    if not (spans_a_plane(source) and spans_a_plane(target)):
+        return said | {"why": "on_a_line"}
+    found = _fitted(source, target)
+    if found and found[1] <= MAX_RMS_SHARE:
+        return said | {"fit": found[0]}
+    share = found[1] if found and math.isfinite(found[1]) else None
+    return said | {"why": "disagree", "error_share": share}
 
 
 def _shared(preview: list[dict], cameras: list[dict]) -> tuple[np.ndarray, np.ndarray]:
