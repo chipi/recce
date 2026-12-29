@@ -108,3 +108,22 @@ def test_a_solve_reports_the_threads_of_each_phase():
 def test_a_square_photograph_is_not_advised_a_size_it_already_has():
     side = memory.sfm_side_that_fits(4, 3, aspect=1.0)
     assert side < 3200 and memory.sfm_extract_gb(side * side, 1) <= 4
+
+
+def test_undistortion_takes_the_threads_that_fit_beside_the_model():
+    assert memory.undistort_threads(24, 40, PIXELS, 16) == 16
+    room = memory.sfm_mapping_gb(100) + 3.5 * 8 * PIXELS / 1e9 / memory.USABLE
+    assert memory.undistort_threads(room, 100, PIXELS, 16) == 3
+    assert memory.undistort_threads(memory.sfm_mapping_gb(100), 100, PIXELS, 16) == 1
+
+
+def test_a_solve_undistorts_at_the_photographs_own_size():
+    rec = pycolmap.Reconstruction()
+    rec.add_camera(
+        pycolmap.Camera(
+            camera_id=1, model="PINHOLE", width=6400, height=4800, params=[5000, 5000, 3200, 2400]
+        )
+    )
+    assert sfm._undistort_threads(rec, 16, None) == 16
+    allowed = memory.sfm_mapping_gb(0) + 2.5 * 8 * 6400 * 4800 / 1e9 / memory.USABLE
+    assert sfm._undistort_threads(rec, 16, allowed) == 2

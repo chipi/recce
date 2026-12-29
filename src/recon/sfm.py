@@ -255,6 +255,13 @@ def adjust(rec: pycolmap.Reconstruction, poses: bool, threads: int) -> None:
     pycolmap.create_default_bundle_adjuster(opts, config, rec).solve()
 
 
+def _undistort_threads(rec: pycolmap.Reconstruction, threads: int, allowed_gb: float | None) -> int:
+    if not allowed_gb:
+        return threads
+    pixels = max((c.width * c.height for c in rec.cameras.values()), default=1)
+    return memory.undistort_threads(allowed_gb, rec.num_reg_images(), pixels, threads)
+
+
 def _undistort_look(out: Path, sparse: Path, looks: dict[str, Path | None], threads: int) -> int:
     """`undistorted/images_look`: the look photographs, undistorted exactly as the matching ones
     and under the same names (the matching one where a photograph has no look). Returns how many
@@ -362,6 +369,8 @@ def build(
     keypoints = {i.image_id: db.read_keypoints(i.image_id)[:, :2] for i in by_name.values()}
     db.close()
     for s in shots:
+        if s.name not in by_name:
+            raise ValueError(f"{s.name} could not be read, so it has no features")
         img = by_name[s.name]
         image = pycolmap.Image(
             name=s.name,
@@ -404,8 +413,9 @@ def build(
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
     options_out = undistortion(_long_side(images))
+    flat = _undistort_threads(rec, threads, allowed_gb)
     pycolmap.undistort_images(
-        out / "undistorted", sparse, images, num_threads=threads, undistort_options=options_out
+        out / "undistorted", sparse, images, num_threads=flat, undistort_options=options_out
     )
     cost = _cost_said(*undistortion_cost(rec.cameras.values(), options_out))
     # Text as well: OpenMVS's InterfaceCOLMAP reads text, and COLMAP 4's binary adds files it skips.
@@ -413,7 +423,7 @@ def build(
     text.mkdir(exist_ok=True)
     pycolmap.Reconstruction(out / "undistorted" / "sparse").write_text(text)
     every = {s.name: s.look for s in shots} | {name: look for name, _, look in loose}
-    looks = _undistort_look(out, sparse, every, threads)
+    looks = _undistort_look(out, sparse, every, flat)
     return {
         **({"look_images": looks} if looks else {}),
         **stats(rec),
@@ -422,7 +432,11 @@ def build(
         "sim3_scale": round(float(sim.scale), 4) if sim is not None else None,
         "frame_from": frame_from,
         "versions": _versions(),
-        "threads": {"extraction": extract_threads, "matching": threads, "mapping": threads},
+        "threads": {
+            "extraction": extract_threads,
+            "matching": said.get("matching", {}).get("threads", threads),
+            "mapping": threads,
+        },
         **cost,
         **said,
     }
@@ -1982,8 +1996,9 @@ def build_from_images(
     rec.write(sparse)
     shutil.rmtree(out / "undistorted", ignore_errors=True)
     options_out = undistortion(_long_side(folder))
+    flat = _undistort_threads(rec, threads, allowed_gb)
     pycolmap.undistort_images(
-        out / "undistorted", sparse, folder, num_threads=threads, undistort_options=options_out
+        out / "undistorted", sparse, folder, num_threads=flat, undistort_options=options_out
     )
     cost = _cost_said(*undistortion_cost(rec.cameras.values(), options_out))
     text = out / "undistorted" / "sparse_txt"
@@ -1992,7 +2007,7 @@ def build_from_images(
     looked = 0
     if looks:
         looked = _undistort_look(
-            out, sparse, {f"{i:06d}.jpg": look for i, look in enumerate(looks)}, threads
+            out, sparse, {f"{i:06d}.jpg": look for i, look in enumerate(looks)}, flat
         )
     by_markers = _scale_by_markers(out)
     scale: dict = {"scale": "arbitrary"}

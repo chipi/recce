@@ -18,8 +18,8 @@ Decided 2026-12-29.
 
 - **Each phase takes its own threads.** Feature extraction and guided matching take as many as
   their own memory allows. Every other step takes the node's threads: the vocabulary and the
-  retrieval of pairs, unguided matching, mapping, bundle adjustment, the lens retry, the focal
-  test and undistortion.
+  retrieval of pairs, unguided matching, mapping, bundle adjustment, the lens retry and
+  the focal test. Undistortion takes those that fit beside the model, at 8 bytes a pixel a thread.
 - **The stage needs what its largest phase needs**, not the sum: extraction on one thread, guided
   matching on one thread where `guided` is `required`, and mapping.
 - **The per-photograph part belongs to mapping.** Extraction keeps a base of 0.3 GB and guided
@@ -53,9 +53,9 @@ name, since the database numbers them in the order the threads finish.
 ## Alternatives considered
 
 - **One thread count, the smallest.** It is what there was: the slowest phase's limit on all.
-- **A thread count from mapping's memory too.** The process peak in undistortion does grow with the
-  threads (below), by about 1 GB from 2 to 16 on a set of 31. One set does not give a figure for a
-  term, and the need of extraction covers that set.
+- **A thread count from mapping's memory too.** Mapping does not need one: alone, on that set of 31,
+  it held 0.39 GB on 2 threads and 0.40 on 16. What grew in the table is undistortion, 0.42 and
+  0.98 GB alone, by about 40 MB a thread. The allocator's settings changed neither.
 - **Keep the version.** A stored result is then served although this code can match guided where
   the stored one did not.
 - **Run each phase in a process of its own**, so that freed memory cannot be carried into the next.

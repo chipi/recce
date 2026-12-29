@@ -37,10 +37,12 @@ from collections.abc import Mapping, Sequence
 # 320 and 0.85 are the safety factor (1.26 over 298). The 0.3 is the "under 0.25 GB besides" above,
 # scaled alike. The 0.8 is the largest peak measured of unguided matching with mapping after it,
 # which holds what guided matching holds beside its scores. The 1.4 and 0.01 are for mapping, bundle
-# adjustment and undistortion of a real set: not measured. Mapping takes all the node's threads, and
-# the formula has no term for them: the process of 31 photographs of ETH3D kicker at 3200 px peaked
-# in undistortion at 0.9 GB on 2 threads and 2.0 GB on 16 (2026-12-29), which what extraction needs
-# at that size covers.
+# adjustment and undistortion of a real set: not measured.
+#
+# Mapping does not grow with threads; undistortion does, by a few bitmaps each. Measured 2026-12-30,
+# each alone on 31 photographs of ETH3D kicker at 3200x2133, 2 and 16 threads: 0.39 and 0.40 GB, and
+# 0.42 and 0.98 GB, so 6 bytes a pixel a thread, whatever the allocator is told to keep.
+# `undistort_threads` sizes it, with 8.
 SIFT_BYTES_PER_PIXEL = 320
 GUIDED_BYTES_PER_SCORE = 17
 SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
@@ -48,6 +50,7 @@ SFM_EXTRACT_BASE_GB = 0.3
 SFM_MATCH_BASE_GB = 0.8
 SFM_MAP_BASE_GB = 1.4
 SFM_MAP_PER_PHOTO_GB = 0.01
+UNDISTORT_BYTES_PER_PIXEL = 8
 USABLE = 0.85
 # The share mesh/openmvs fills on the one retry after a kill, on the same node (ADR-0020). A
 # choice, not a measurement.
@@ -150,6 +153,13 @@ def sfm_threads(allowed_gb: float, photos: int, pixels: float, configured: int) 
         return 0
     room = USABLE * allowed_gb - SFM_EXTRACT_BASE_GB
     return max(0, min(configured, math.floor(room / _sfm_thread_gb(pixels))))
+
+
+def undistort_threads(allowed_gb: float, photos: int, pixels: float, configured: int) -> int:
+    """The undistortion threads that fit beside the model, at most `configured`, at least one."""
+    room = USABLE * (allowed_gb - sfm_mapping_gb(photos))
+    fit = math.floor(room * 1e9 / (pixels * UNDISTORT_BYTES_PER_PIXEL))
+    return max(1, min(configured, fit))
 
 
 def sfm_side_that_fits(allowed_gb: float, photos: int, aspect: float = ASPECT) -> int:
