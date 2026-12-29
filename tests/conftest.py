@@ -44,6 +44,20 @@ def studio_home_under_tmp(tmp_path, monkeypatch) -> Path:
     return home
 
 
+def _keep_part(root, items):
+    """Of a file named in RECCE_TEST_PART (`file@2/3`), every third test from the second on; of one
+    named twice, both parts."""
+    kept: dict[str, tuple[int, set[int]]] = {}
+    for part in os.environ.get("RECCE_TEST_PART", "").split():
+        name, _, which = part.partition("@")
+        k, count = (int(n) for n in which.split("/"))
+        kept.setdefault(name, (count, set()))[1].add(k - 1)
+    for name, (count, parts) in kept.items():
+        its = [i for i in items if Path(str(i.path)).relative_to(root).as_posix() == name]
+        gone = {id(i) for n, i in enumerate(its) if n % count not in parts}
+        items[:] = [i for i in items if id(i) not in gone]
+
+
 # The long sweeps (every step of a move, seeded sequences): `make test` runs them with the rest;
 # CI runs `-m "not deep"` and `-m deep` side by side, so each test is in exactly one job.
 DEEP = frozenset(
@@ -62,6 +76,7 @@ DEEP = frozenset(
 
 def pytest_collection_modifyitems(config, items):
     root = Path(str(config.rootpath))
+    _keep_part(root, items)
     for item in items:
         if Path(str(item.path)).relative_to(root).as_posix() in DEEP:
             item.add_marker(pytest.mark.deep)

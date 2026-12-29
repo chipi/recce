@@ -3,8 +3,11 @@
 import importlib.util
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+import conftest
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("test_groups", ROOT / "scripts" / "test_groups.py")
@@ -26,6 +29,28 @@ def test_the_groups_are_equally_long_and_a_new_file_counts_as_an_average_one():
     assert sum(lengths) == 180 and max(lengths) <= 70
     alone = groups.split(["a", "b", "new"], {"a": 10, "b": 2}, 2)
     assert alone == [["a"], ["b", "new"]]
+
+
+def test_a_long_files_parts_are_dealt_out_and_hold_each_test_once(monkeypatch):
+    name, count = next(iter(groups.PARTS.items()))
+    files, times = groups.pieces([name, "tests/a.py"], {name: 90.0})
+    assert files == [f"{name}@{k}/{count}" for k in range(1, count + 1)] + ["tests/a.py"]
+    assert times[files[0]] == 90 / count
+    seen = []
+    for part in files[:-1]:
+        monkeypatch.setenv("RECCE_TEST_PART", part)
+        items = [SimpleNamespace(path=ROOT / name, n=n) for n in range(10)]
+        other = SimpleNamespace(path=ROOT / "tests/a.py", n=-1)
+        items.append(other)
+        conftest._keep_part(ROOT, items)
+        assert items.pop() is other
+        seen += [i.n for i in items]
+    assert sorted(seen) == list(range(10))
+    # Two parts in one group are both run.
+    monkeypatch.setenv("RECCE_TEST_PART", " ".join(files[:2]))
+    items = [SimpleNamespace(path=ROOT / name, n=n) for n in range(count)]
+    conftest._keep_part(ROOT, items)
+    assert [i.n for i in items] == [0, 1]
 
 
 def test_a_group_that_does_not_exist_is_refused():
