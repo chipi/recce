@@ -6,7 +6,8 @@
 Each test file is in exactly one group, but for the few in `PARTS`, whose tests are dealt out to
 that many (tests/conftest.py reads `RECCE_TEST_PART`). The groups are made equally long from
 `tests/times.json`, the seconds each file took; a file not in it counts as an average one.
-`--record` writes the times of this run there. A group is a pytest of its own with its own folder for temporary files.
+`--record` writes the times of this run there. A group is a pytest of its own with its own folder
+for temporary files.
 
 On Linux those folders are in memory (`/dev/shm`): the engine confirms every write to the disk, and
 on a busy btrfs disk the suite spent nearly all its time waiting for that (2026-12-29). They are
