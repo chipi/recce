@@ -190,6 +190,10 @@ def _environment(allowed_gb: float | None, noted: Path, peak: Path | None = None
         env["RECCE_STAGE_ALLOWED_GB"] = f"{allowed_gb:.3f}"
     if allowed_gb is not None and "RECCE_MAX_MEMORY_GB" in env:
         env["RECCE_MAX_MEMORY_GB"] = f"{allowed_gb:.3f}"
+    if sys.platform == "darwin":
+        # macOS keeps large freed blocks for the process and counts them as held. Guided matching of
+        # 40 photographs on 5 threads, 2026-12-29: 24.3 GB (stopped), without the cache 14.4 GB.
+        env["MallocLargeCache"] = "0"
     return env
 
 

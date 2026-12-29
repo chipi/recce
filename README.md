@@ -133,8 +133,8 @@ scripts/          repository tooling
 ```
 
 `make help` lists the targets. CI runs everything (lint, every test, the Studio and desktop app
-tests, the docs build and the docs checks) on the branch `next`, and `main` only moves to a commit
-that passed there; `make check` does the same on one machine. [AGENTS.md](AGENTS.md) holds the rules for a change.
+tests, the docs build and the docs checks) on a pull request, and `main` takes nothing
+that did not pass; `make check` does the same on one machine. [AGENTS.md](AGENTS.md) holds the rules for a change.
 
 ## Licence
 

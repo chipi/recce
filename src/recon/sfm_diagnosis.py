@@ -159,10 +159,12 @@ def said(found: dict, placed: int | None = None) -> str:
     else:
         # Without a focal length to hold, COLMAP calls every pair uncalibrated: no evidence.
         why = f"The lens the solve started from may be the cause ({start})."
-    advice = (
-        f" Under water check Housing port (now: {found['port'] or 'not set'}) and Lens (now:"
-        f" {found['lens']})."
-    )
+    port = f"Housing port (now: {found['port'] or 'not set'})"
+    if both:
+        advice = f" Under water check {port}."
+    else:
+        other = "normal" if "FISHEYE" in camera["model"] else "fisheye"
+        advice = f" Try Lens: {other} (now: {found['lens']}). Under water also check {port}."
     why = f" {why}" if why else ""
     kept, length = set(), len(head)
     for part in (why, advice):

@@ -122,3 +122,13 @@ def test_sfms_estimate_takes_the_photographs_real_pixels():
 def test_a_thorough_feature_search_asks_for_no_more_memory():
     plain = memory.sfm_colmap(100, 3200, {"sift": "standard"})
     assert memory.sfm_colmap(100, 3200, {"sift": "thorough"}) == plain
+
+
+@pytest.mark.parametrize(("platform", "cache"), [("darwin", "0"), ("linux", None)])
+def test_a_stage_on_a_mac_gives_freed_memory_back(tmp_path, monkeypatch, platform, cache):
+    monkeypatch.delenv("MallocLargeCache", raising=False)
+    monkeypatch.setattr(child.sys, "platform", platform)
+
+    env = child._environment(21.5, tmp_path / "noted")
+
+    assert env.get("MallocLargeCache") == cache
