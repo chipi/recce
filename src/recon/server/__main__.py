@@ -45,6 +45,7 @@ from .members import OWNER
 from .store import BlobStore
 
 LOOPBACK = "127.0.0.1"
+KEEP_ALIVE_S = 75
 _UPGRADE_CODE_S = 30 * 60  # for the code `tls --enable` leaves for after the restart
 
 
@@ -581,13 +582,15 @@ def main(argv: list[str] | None = None) -> int:
     except SchemaError as exc:
         print(exc, file=sys.stderr)
         return 1
-    proxies = {"forwarded_allow_ips": args.forwarded_allow_ips}
+    # Longer than a client keeps an idle connection (httpx: 5 s, uvicorn's own limit too): at the
+    # same limit a node sends on one the server is closing, and takes the server for gone.
+    options = {"forwarded_allow_ips": args.forwarded_allow_ips, "timeout_keep_alive": KEEP_ALIVE_S}
     # Loopback, or every address (which includes loopback): one socket is enough.
     if args.host in (LOOPBACK, "localhost", "0.0.0.0", "::"):  # noqa: S104 - compared, not bound
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info", **proxies, **ssl_files)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info", **options, **ssl_files)
         return 0
     sockets = [_socket(args.host, args.port), _socket(LOOPBACK, args.port)]
-    config = uvicorn.Config(app, log_level="info", **proxies, **ssl_files)
+    config = uvicorn.Config(app, log_level="info", **options, **ssl_files)
     uvicorn.Server(config).run(sockets=sockets)
     return 0
 

@@ -9,6 +9,7 @@ import threading
 import time
 from collections import namedtuple
 
+import httpx
 import pytest
 import scene
 from fastapi.testclient import TestClient
@@ -844,3 +845,12 @@ def test_the_camera_model_of_square_photographs_needs_what_the_node_will_find(ap
     task = node.lease()
     assert task["stage"] == "sfm/colmap" and task["need_gb"] == need
     assert "image_pixels" not in task["params"]
+
+
+def test_the_server_keeps_an_idle_connection_longer_than_its_clients_do(tmp_path, monkeypatch):
+    served = []
+    monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kw: served.append(kw))
+
+    assert server_main.main(["--dir", str(tmp_path)]) == 0
+
+    assert served[0]["timeout_keep_alive"] > 2 * httpx.Limits().keepalive_expiry
