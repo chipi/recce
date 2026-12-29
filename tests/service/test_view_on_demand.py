@@ -12,30 +12,47 @@ from test_mesh_view import FACES, TexturedFarm, loaded, small_target  # noqa: F4
 from test_points import API, PHOTOS_ONLY, full, products_of, project, sheet_of
 
 from recon.service import passes, phone_copies, view_copies
+from recon.stages import external
 
 REAL = phone_copies.view_mesh
 
 
+def quick(full_file, view, stop=None):
+    view.write_bytes(b"a light copy")
+    return True
+
+
 class Maker:
-    """`view_mesh`, counted, and held back until the test lets it go."""
+    """`view_mesh`, counted, and held back until the test lets it go; `make` does the work."""
 
     def __init__(self):
+        self.make = quick
         self.calls = self.at_once = self.most = 0
         self.go = threading.Event()
         self.go.set()
         self._lock = threading.Lock()
 
-    def __call__(self, full_file, view):
+    def __call__(self, full_file, view, stop=None):
         with self._lock:
             self.calls += 1
             self.at_once += 1
             self.most = max(self.most, self.at_once)
         try:
             assert self.go.wait(30)
-            return REAL(full_file, view)
+            return self.make(full_file, view, stop)
         finally:
             with self._lock:
                 self.at_once -= 1
+
+
+@pytest.fixture(autouse=True)
+def no_copy_left():
+    """The copies are the module's: none runs on, or is remembered, into the next test."""
+    yield
+    for job in list(view_copies._making.values()):
+        job.stop.set()
+        assert job.done.wait(60)
+    view_copies._making.clear()
 
 
 @pytest.fixture
@@ -93,6 +110,7 @@ def test_the_first_opening_does_not_wait_and_a_later_one_has_the_copy(
     rec = stored(studio, pid)
     record = (rec / "datasheet.json").read_bytes()
     use(monkeypatch, maker)
+    maker.make = REAL
     maker.go.clear()
 
     listed = products_of(sheet_of(studio, pid))
@@ -117,9 +135,10 @@ def test_the_first_opening_does_not_wait_and_a_later_one_has_the_copy(
     assert not list(phone_copies._staging_base().glob("recce-phone-*"))
 
 
-def test_the_copy_does_not_make_the_pass_picture_stale(studio, farm, monkeypatch):
+def test_the_copy_does_not_make_the_pass_picture_stale(studio, farm, monkeypatch, maker):
     farm.node("x3", PHOTOS_ONLY)
     pid = old_pass(studio, farm, monkeypatch)
+    use(monkeypatch, maker)
     rec = stored(studio, pid)
     passes.keep_picture(rec, b"jpeg")
     sheet_of(studio, pid)
@@ -133,6 +152,7 @@ def test_a_copy_that_cannot_be_made_is_not_tried_at_every_opening(studio, farm, 
     # Unreadable rather than too large for a memory limit, which is only looked at now and then.
     (stored(studio, pid) / "products" / "mesh_dense.glb").write_bytes(b"not a mesh")
     use(monkeypatch, maker)
+    maker.make = REAL
     sheet_of(studio, pid)
     dense = settled(studio, pid)
     assert dense["path"] and "view_path" not in dense
@@ -194,11 +214,95 @@ def test_a_phone_and_a_light_mesh_start_nothing(studio, farm, monkeypatch, maker
     assert maker.calls == 0
 
 
-def test_the_phones_results_page_still_offers_the_full_file(studio, farm, monkeypatch):
+def test_the_phones_results_page_still_offers_the_full_file(studio, farm, monkeypatch, maker):
     farm.node("x3", PHOTOS_ONLY)
     pid = old_pass(studio, farm, monkeypatch)
+    use(monkeypatch, maker)
     sheet_of(studio, pid)
     assert settled(studio, pid)["view_path"]
     r = studio.get(f"{API}/projects/{pid}/phone")
     [mesh] = [p for p in r.json()["products"] if p["id"] == "mesh"]
     assert not mesh["path"].endswith("mesh_dense_view.glb")
+
+
+def free(lock) -> bool:
+    if not lock.acquire(timeout=5):
+        return False
+    lock.release()
+    return True
+
+
+def test_a_pass_being_stored_stops_a_running_copy_which_is_made_later(studio, farm, monkeypatch):
+    farm.node("x3", PHOTOS_ONLY)
+    pid = old_pass(studio, farm, monkeypatch)
+    running, over, runs = threading.Event(), threading.Event(), []
+
+    def child_run(stage, inputs, params, workdir, *, stop=None, **_):
+        runs.append(1)
+        if len(runs) == 1:
+            running.set()
+            if (stop or over).wait(20):
+                raise external.StoppedError
+        made = workdir / "view.glb"
+        made.write_bytes(b"a light copy")
+        return {"out": made}
+
+    monkeypatch.setattr(phone_copies.child, "run", child_run)
+    sheet_of(studio, pid)
+    assert running.wait(10)
+    try:
+        # Another project's pass too: the lock is the Studio's.
+        with view_copies.storing(studio.app.state.store.get(project(studio, "camera")[0])):
+            assert free(view_copies.ONE), "the pass being stored waits for the copy"
+            sheet_of(studio, pid)
+            time.sleep(0.5)
+            assert len(runs) == 1
+    finally:
+        over.set()
+    assert settled(studio, pid)["view_path"] and len(runs) == 2
+
+
+def test_a_pass_being_stored_does_not_wait_for_a_copy_that_waits_its_turn(
+    studio, farm, monkeypatch
+):
+    farm.node("x3", PHOTOS_ONLY)
+    pid = old_pass(studio, farm, monkeypatch)
+    slots = [phone_copies._slots.acquire(timeout=10) for _ in range(phone_copies._MAKERS_AT_ONCE)]
+    try:
+        assert all(slots)
+        sheet_of(studio, pid)
+        deadline = time.monotonic() + 5
+        while not view_copies.ONE.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert view_copies.ONE.locked()
+        with view_copies.storing(studio.app.state.store.get(pid)):
+            assert free(view_copies.ONE), "the pass being stored waits for the copy"
+    finally:
+        for _ in [s for s in slots if s]:
+            phone_copies._slots.release()
+
+
+def test_an_offer_without_a_pass_folder_does_not_raise(studio, farm, monkeypatch):
+    farm.node("x3", PHOTOS_ONLY)
+    pid = old_pass(studio, farm, monkeypatch)
+    sheet = {"products": [{"kind": "mesh_dense", "path": "somewhere"}]}
+    view_copies.offer(studio.app.state.store.get(pid), None, sheet)
+    assert sheet == {"products": [{"kind": "mesh_dense", "path": "somewhere"}]}
+
+
+def test_a_made_copy_is_put_in_once_the_disk_has_room_again(studio, farm, monkeypatch, maker):
+    farm.node("x3", PHOTOS_ONLY)
+    pid = old_pass(studio, farm, monkeypatch)
+    use(monkeypatch, maker)
+    real_copy = view_copies.shutil.copyfileobj
+
+    def full_disk(src, dst, *_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(view_copies.shutil, "copyfileobj", full_disk)
+    sheet_of(studio, pid)
+    assert "view_path" not in settled(studio, pid)
+
+    monkeypatch.setattr(view_copies.shutil, "copyfileobj", real_copy)
+    assert settled(studio, pid)["view_path"].endswith("mesh_dense_view.glb")
+    assert maker.calls == 1

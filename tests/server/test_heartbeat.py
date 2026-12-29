@@ -163,3 +163,27 @@ def test_a_beat_that_took_long_is_logged_with_how_long(tmp_path, monkeypatch, ca
 
 def test_a_refused_beat_stops_the_task(tmp_path):
     assert _beating(tmp_path, lambda r: httpx.Response(409), LEASE_S, lambda: False) is True
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_server_that_forgot_the_task_ends_it(tmp_path, status):
+    asked = []
+
+    def handler(request):
+        asked.append(1)
+        return httpx.Response(status)
+
+    assert _beating(tmp_path, handler, LEASE_S, lambda: False) is True
+    assert len(asked) == runner.BEATS_REFUSED_END_TASK
+
+
+def test_refusals_that_are_not_in_a_row_do_not_end_the_task(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "BEATS_REFUSED_END_TASK", 3, raising=False)
+    asked = []
+
+    def handler(request):
+        asked.append(1)
+        status = {1: 404, 2: 403, 0: 500}[len(asked) % 3]
+        return httpx.Response(status)
+
+    assert _beating(tmp_path, handler, LEASE_S, lambda: len(asked) >= 9) is False

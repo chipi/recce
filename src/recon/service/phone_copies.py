@@ -513,16 +513,20 @@ def _glb_faces(path: Path) -> int:
     )
 
 
-def view_mesh(full: Path, view: Path) -> bool:
+def view_mesh(full: Path, view: Path, stop: threading.Event | None = None) -> bool:
     """Write to `view` a lighter copy of the GLB at `full`, in a limited child; False, and nothing
-    written, when `full` is light enough already or no copy can be made. Never raises."""
+    written, when `full` is light enough already, no copy can be made or `stop` is set. Never
+    raises."""
     work = None
     try:
         size = full.stat().st_size
         if size <= VIEW_BYTES and _glb_faces(full) <= VIEW_FACES:
             return False
         work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
-        with _slots:
+        while not _slots.acquire(timeout=0.2):
+            if stop is not None and stop.is_set():
+                return False
+        try:
             made = child.run(
                 "phone-copy",
                 {"src": full},
@@ -530,11 +534,17 @@ def view_mesh(full: Path, view: Path) -> bool:
                 work,
                 memory_gb=_MEMORY_GB,
                 time_s=_TIME_S,
+                stop=stop,
                 entry="recon.service.phone_copies:make",
             )["out"]
+        finally:
+            _slots.release()
         if made.stat().st_size >= size:
             return False
         shutil.move(made, view)
+    except external.StoppedError:
+        view.unlink(missing_ok=True)
+        return False
     except Exception as exc:  # whatever it is, not the pass's failure
         log.warning("no viewing copy of %s: %s", full.name, exc)
         view.unlink(missing_ok=True)
