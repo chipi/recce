@@ -84,7 +84,7 @@ def test_the_exported_cloud_is_y_up_and_sized_when_asked(tmp_path):
 
 
 def test_openmvs_returns_its_dense_cloud_in_the_mesh_s_frame(tmp_path, monkeypatch):
-    assert STAGES["mesh/openmvs"].version == "6"
+    assert STAGES["mesh/openmvs"].version == "7"
     assert STAGES["mesh/openmvs"].output_problems({"mesh_dense_glb"}) is None
     assert STAGES["mesh/openmvs"].output_problems({"mesh_dense_glb", "points_ply"}) is None
 

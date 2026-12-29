@@ -2163,7 +2163,7 @@ and the agent (execution).
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
 | `sfm/colmap` | 23 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
-| `mesh/openmvs` | 6 | cpu, cuda | OpenMVS, Open3D | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
+| `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
@@ -2360,7 +2360,7 @@ The figures are from one set of 226 photographs on 2026-12-28.
 |---|---|---|
 | `DensifyPointCloud` | 45 bytes a depth pixel of all the photographs | Depth maps' size (`--max-resolution`), to no less than 640 px |
 | `ReconstructMesh` | 420 bytes a dense point at `--min-point-distance` 2.5 px; 0.60 of that at 4, 0.48 at 6. Before the cloud exists, 0.083 points a depth pixel | The point distance, 4 or 6 px |
-| `CutMesh`, the stage's own | 0.2 GB and 480 bytes a face | Nothing |
+| `CutMesh`, the stage's own, with `crop_to_subject` `on` | 0.2 GB and 350 bytes a face | Nothing |
 | `TextureMesh` | 0.5 GB, 9.4 bytes a picture pixel of all the photographs, 1,600 bytes a face; before the mesh exists, 0.032 faces a depth pixel | The faces (`--decimate`, a placeholder), to no fewer than 1,000,000 |
 
 The server leases by the largest of these at 640 px, 6 px and 1,000,000 faces, and prefers a node
@@ -2375,14 +2375,15 @@ records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-an
 
 ##### The dense mesh's cut
 
-[ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md). Between `ReconstructMesh` and
-`TextureMesh` the step `CutMesh` (`recon/stages/mesh_cut.py`) takes out every face that no camera of
-the model sees, occlusion counted, and with `crop_to_subject` `on` every face outside the sphere the
-cameras look at, where they look at one place. `TextureMesh` is given what stays; the point cloud is
-not cut. `mesh_dense_stats.cut` holds `min_views`, `frame_margin`, `hit_tolerance`, `unseen`
-(`area_share`, `triangle_share`, `triangles`) and, where asked, `crop` (`centre`, `radius`,
-`radius_factor` and the same shares, or `no_subject`). `datasheet/full` puts a line in `limits` for
-each.
+[ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md),
+[ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md). With `crop_to_subject` `on`, the
+step `CutMesh` (`recon/stages/mesh_cut.py`) between `ReconstructMesh` and `TextureMesh` takes out
+every face outside the sphere the cameras look at, where they look at one place. `TextureMesh` is
+given what stays; the point cloud is not cut. `mesh_dense_stats.cut` holds `crop` (`centre`,
+`radius`, `radius_factor`, `area_share`, `triangle_share`, `triangles`, or `no_subject`), and
+`datasheet/full` puts a line in `limits` for it. With the setting off the step does not run and
+there is no `cut`. Statistics of `mesh/openmvs` 6 may also hold what no camera saw, which nothing
+reads.
 
 ##### Steps kept for a retry
 
@@ -2552,7 +2553,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0024](ADR-0024-a-weak-photograph-is-judged-in-every-round.md) | A weak photograph is judged in every round, and by the points its pose explains | Accepted; built; amends ADR-0016 |
 | [ADR-0025](ADR-0025-a-node-keeps-the-matching-database.md) | A node keeps a camera solve's matching database under a step key of its own | Accepted; built, not yet run on a node |
 | [ADR-0026](ADR-0026-a-pass-says-when-no-preview-evidence-went.md) | A stored preview gives its evidence too, and a pass says when none was sent | Accepted; built, not yet run on a node; amends ADR-0021 |
-| [ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md) | The dense mesh holds what the cameras saw, and on request only what they looked at | Accepted; built, not yet run on a node |
+| [ADR-0027](ADR-0027-the-dense-mesh-holds-what-the-cameras-saw.md) | The dense mesh holds what the cameras saw, and on request only what they looked at | Accepted; built, not yet run on a node; its cut of unseen surface superseded by ADR-0028 |
+| [ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md) | The dense mesh is cut only to the subject, on request | Accepted; built, not yet run on a node; supersedes ADR-0027 in part |
 
 ### Decisions awaiting an ADR
 
@@ -2780,3 +2782,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** A pass stored without a viewing copy of its dense mesh gets one when the Studio
   asks for it; the served datasheet names it or says `view_making`, and the stored one is not
   rewritten (no schema, protocol or stage version changes).
+- **2026-12-29.** `mesh/openmvs` no longer takes out the surface no camera sees; its own step runs
+  only where the workflow asks for the crop, and needs no Open3D (ADR-0028, `mesh/openmvs` 7).

@@ -280,11 +280,10 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "6",
+            "7",
             ("cpu", "cuda"),
             _mesh_openmvs,
-            # Open3D casts the rays of the cut (recon.stages.mesh_cut).
-            tools=("openmvs", "open3d"),
+            tools=("openmvs",),
             memory=memory.mesh_openmvs,
             least=memory.mesh_openmvs_least,
             time_limit_s=12 * 3600,

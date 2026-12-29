@@ -1,6 +1,8 @@
 # ADR-0027: The dense mesh holds what the cameras saw, and on request only what they looked at
 
-**Status:** Accepted
+**Status:** Accepted. Superseded in part by
+[ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md), which removes the cut of the
+surface no camera sees.
 **Date:** 2026-12-29
 **TA anchor:** [RC-TA §contracts/agent-stage](RC-TA.md#contractsagent-stage)
 

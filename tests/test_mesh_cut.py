@@ -1,5 +1,5 @@
-"""mesh/openmvs takes out of the mesh what no camera sees and, on request, what lies outside the
-volume the cameras look at (ADR-0027). No Docker and no OpenMVS here: the programs are faked."""
+"""mesh/openmvs, on request, takes out of the mesh what lies outside the volume the cameras look at
+(ADR-0027, ADR-0028). No Docker and no OpenMVS here: the programs are faked."""
 
 import json
 import tarfile
@@ -60,47 +60,8 @@ def ply(tmp_path, mesh=SCENE):
     return path
 
 
-def _inside(mesh):
-    return np.abs(mesh.triangles_center).max(axis=1) < 0.4
-
-
-def test_what_no_camera_sees_leaves_and_what_is_seen_stays(tmp_path):
-    said = mesh_cut.cut(ply(tmp_path), tmp_path / "cut.ply", ring(), crop=False)
-    left = trimesh.load(tmp_path / "cut.ply", process=False)
-
-    assert not _inside(left).any()
-    assert said["unseen"]["triangles"] >= len(HIDDEN.faces)
-    # Every face of the box's top and sides stays.
-    top = (np.abs(left.triangles_center[:, 2] - 0.5) < 1e-6).sum()
-    assert top == (np.abs(SCENE.triangles_center[:, 2] - 0.5) < 1e-6).sum()
-    assert len(left.faces) == len(SCENE.faces) - said["unseen"]["triangles"]
-    # No vertex is left that no face uses.
-    assert len(np.unique(left.faces)) == len(left.vertices)
-    assert said["unseen"]["area_share"] < 0.02
-    assert said["min_views"] == 1
-    assert "crop" not in said
-
-
-def test_the_back_of_a_face_and_a_grazing_look_count(tmp_path):
-    flat = sheet((0, 0, 0), 2.0)
-    below = mesh_cut.seen(flat.vertices, flat.faces, [look((0.1, 0.1, -4))])
-    grazing = mesh_cut.seen(flat.vertices, flat.faces, [look((6, 0, 0.05))])
-    assert below.all() and grazing.all()
-
-
-def test_the_frame_has_a_margin_and_behind_is_not_seen():
-    camera = look((0.001, 0, 5))
-    half = 5 * (W / 2) / F
-    for offset, expected in ((half * 1.02, True), (half * 1.2, False)):
-        small = sheet((offset, 0, 0), 0.01, 1)
-        turned = camera | {"rotation": [[1, 0, 0], [0, -1, 0], [0, 0, -1]], "position": [0, 0, 5]}
-        assert mesh_cut.seen(small.vertices, small.faces, [turned]).all() == expected
-    behind = sheet((0, 0, 8), 1.0, 1)
-    assert not mesh_cut.seen(behind.vertices, behind.faces, [camera]).any()
-
-
 def test_the_crop_keeps_the_subject_and_drops_the_background(tmp_path):
-    said = mesh_cut.cut(ply(tmp_path), tmp_path / "cut.ply", ring(), crop=True)
+    said = mesh_cut.cut(ply(tmp_path), tmp_path / "cut.ply", ring())
     left = trimesh.load(tmp_path / "cut.ply", process=False)
     crop = said["crop"]
 
@@ -108,6 +69,20 @@ def test_the_crop_keeps_the_subject_and_drops_the_background(tmp_path):
     assert np.linalg.norm(left.triangles_center, axis=1).max() <= crop["radius"] + 1e-6
     assert (np.abs(left.triangles_center[:, 2] - 0.5) < 1e-6).any()
     assert 0.5 < crop["area_share"] < 1
+    assert len(left.faces) == len(SCENE.faces) - crop["triangles"]
+    # No vertex is left that no face uses, and what no camera sees stays.
+    assert len(np.unique(left.faces)) == len(left.vertices)
+    assert (np.abs(left.triangles_center).max(axis=1) < 0.26).sum() >= len(HIDDEN.faces)
+
+
+def test_a_mesh_pinched_to_a_point_is_written_whole(tmp_path):
+    # Two triangles that share one vertex only, and one far outside the subject.
+    v = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]]
+    v += [[20, 0, 0], [21, 0, 0], [20, 1, 0]]
+    bowtie = trimesh.Trimesh(v, [[0, 1, 2], [0, 3, 4], [5, 6, 7]], process=False)
+    mesh_cut.cut(ply(tmp_path, bowtie), tmp_path / "cut.ply", ring())
+    left = trimesh.load(tmp_path / "cut.ply", process=False)
+    assert (len(left.faces), len(left.vertices)) == (2, 5)
 
 
 def _down_grid():
@@ -137,30 +112,19 @@ def test_cameras_that_look_at_no_one_place_have_no_subject(cameras):
     assert mesh_cut.subject(cameras) is None
 
 
-def test_a_crop_without_a_subject_takes_nothing_and_says_so(tmp_path):
-    said = mesh_cut.cut(ply(tmp_path, FAR), tmp_path / "cut.ply", _down_grid(), crop=True)
-    assert said["crop"] == {"no_subject": True}
-    assert len(trimesh.load(tmp_path / "cut.ply", process=False).faces) == len(FAR.faces)
-
-
-def test_a_cut_that_leaves_nothing_is_a_failure(tmp_path):
-    away = [look((0, 0, 5), (0, 0.01, 9))]
-    with pytest.raises(ValueError, match="no camera sees"):
-        mesh_cut.cut(ply(tmp_path), tmp_path / "cut.ply", away, crop=False)
-
-
-def test_a_mesh_pinched_to_a_point_by_the_cut_is_written_whole(tmp_path):
-    # Two triangles that share one vertex only.
-    v = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]]
-    bowtie = trimesh.Trimesh(v, [[0, 1, 2], [0, 3, 4]], process=False)
-    mesh_cut.cut(ply(tmp_path, bowtie), tmp_path / "cut.ply", [look((0.1, 0.1, 5))], crop=False)
-    left = trimesh.load(tmp_path / "cut.ply", process=False)
-    assert (len(left.faces), len(left.vertices)) == (2, 5)
+@pytest.mark.parametrize("why", ["no subject", "the volume holds nothing"])
+def test_a_crop_without_a_subject_takes_nothing_and_says_so(tmp_path, why):
+    cameras, mesh = _down_grid(), FAR
+    if why == "the volume holds nothing":
+        cameras, mesh = ring(), sheet((30, 0, 0), 1.0)
+    said = mesh_cut.cut(ply(tmp_path, mesh), tmp_path / "cut.ply", cameras)
+    assert said == {"crop": {"no_subject": True}}
+    assert (tmp_path / "cut.ply").read_bytes() == (tmp_path / "mesh.ply").read_bytes()
 
 
 def test_the_cut_is_in_the_plan():
-    assert memory.cut_gb(14_000_000) == pytest.approx(6.92)
-    assert memory.openmvs_gb(1000, faces=14_000_000) == pytest.approx(6.92 / memory.USABLE)
+    assert memory.cut_gb(14_000_000) == pytest.approx(5.1)
+    assert memory.openmvs_gb(1000, faces=14_000_000) == pytest.approx(5.1 / memory.USABLE)
 
 
 # The stage, with the programs faked.
@@ -198,7 +162,7 @@ def _textured(path, mesh):
     trimesh.Trimesh(mesh.vertices, mesh.faces, visual=visual, process=False).export(path)
 
 
-def _run(tmp_path, monkeypatch, name, params=None, kept=None, fail=False):
+def _run(tmp_path, monkeypatch, name, params=None, kept=None, fail=False, dies=None):
     ran, cmds = [], []
 
     def fake(cmd, cwd, container=None):
@@ -213,7 +177,7 @@ def _run(tmp_path, monkeypatch, name, params=None, kept=None, fail=False):
         if cmd[0] == "TextureMesh":
             mesh = trimesh.load(cwd / cmd[cmd.index("-m") + 1].rsplit("/", 1)[1], process=False)
             _textured(cwd / "scene_textured.glb", mesh)
-        done = {"returncode": 0, "stdout": "", "stderr": "", "peak_bytes": 0}
+        done = {"returncode": int(cmd[0] == dies), "stdout": "", "stderr": "", "peak_bytes": 0}
         return type("Done", (), done)()
 
     monkeypatch.setattr(external, "run", fake)
@@ -243,44 +207,78 @@ def _run(tmp_path, monkeypatch, name, params=None, kept=None, fail=False):
     return made, work, ran, cmds, error
 
 
-def test_the_stage_textures_the_cut_mesh_and_says_what_left(tmp_path, monkeypatch):
-    made, _, _, cmds, error = _run(tmp_path, monkeypatch, "a")
+_PROGRAMS = ["InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "TextureMesh"]
+ON = {"crop_to_subject": "on"}
+
+
+def _textured_from(cmds):
+    cmd = cmds[-1]
+    assert cmd[0] == "TextureMesh"
+    return cmd[cmd.index("-m") + 1].rsplit("/", 1)[1]
+
+
+@pytest.mark.parametrize("params", [{}, {"crop_to_subject": "off"}])
+def test_without_the_crop_the_stage_runs_the_four_programs_alone(tmp_path, monkeypatch, params):
+    made, work, ran, cmds, error = _run(tmp_path, monkeypatch, "a", params)
     assert error is None, error
-    textured = cmds[-1]
-    assert textured[textured.index("-m") + 1].endswith("/scene_dense_mesh_cut.ply")
+    assert ran == _PROGRAMS
+    assert _textured_from(cmds) == "scene_dense_mesh.ply"
     stats = json.loads(made["mesh_dense_stats"].read_text())
-    assert stats["cut"]["unseen"]["triangles"] >= len(HIDDEN.faces)
-    assert "crop" not in stats["cut"] and "warning" not in stats
-    assert [s["step"] for s in stats["steps"]] == [
-        "InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "CutMesh", "TextureMesh",
-    ]  # fmt: skip
+    assert "cut" not in stats and "warning" not in stats
+    assert [s["step"] for s in stats["steps"]] == _PROGRAMS
+    assert not list((work / STAGES["mesh/openmvs"].keeps).glob("*cut*"))
+
+
+def test_the_stage_textures_the_cropped_mesh_and_says_what_left(tmp_path, monkeypatch):
+    made, _, _, cmds, error = _run(tmp_path, monkeypatch, "a", ON)
+    assert error is None, error
+    assert _textured_from(cmds) == "scene_dense_mesh_cut.ply"
+    stats = json.loads(made["mesh_dense_stats"].read_text())
+    assert list(stats["cut"]) == ["crop"] and stats["cut"]["crop"]["area_share"] > 0.5
+    assert [s["step"] for s in stats["steps"]] == [*_PROGRAMS[:3], "CutMesh", "TextureMesh"]
     assert stats["steps"][3]["ended"] == "ok" and stats["steps"][3]["peak_bytes"]
     (geometry,) = trimesh.load(made["mesh_dense_glb"], force="scene").geometry.values()
     assert geometry.visual.kind == "texture" and len(geometry.visual.uv) == len(geometry.vertices)
     assert geometry.visual.material.baseColorTexture.getpixel((3, 3))[:3] == (200, 40, 40)
 
 
-def test_the_stage_crops_on_request(tmp_path, monkeypatch):
-    made, *_, error = _run(tmp_path, monkeypatch, "a", {"crop_to_subject": "on"})
-    assert error is None, error
-    assert json.loads(made["mesh_dense_stats"].read_text())["cut"]["crop"]["area_share"] > 0.5
-
-
 def test_a_retry_runs_the_cut_that_failed_and_what_follows(tmp_path, monkeypatch):
-    _, first, _, _, error = _run(tmp_path, monkeypatch, "a", fail=True)
+    _, first, _, _, error = _run(tmp_path, monkeypatch, "a", ON, fail=True)
     assert isinstance(error, memory.StageMemoryError) and error.step == "CutMesh"
     assert external.read_steps(first)[-1]["ended"] == "oom"
-    _, second, ran, _, error = _run(tmp_path, monkeypatch, "b", kept=first)
+    _, second, ran, _, error = _run(tmp_path, monkeypatch, "b", ON, kept=first)
     assert error is None and ran == ["TextureMesh"]
     said = {s["step"]: s["reused"] for s in external.read_steps(second)}
     assert said["ReconstructMesh"] and not said["CutMesh"]
 
-    # A finished cut is kept, with what it said; another rule cuts again.
-    again, _, ran, _, _ = _run(tmp_path, monkeypatch, "c", kept=second)
-    assert ran == [] and json.loads(again["mesh_dense_stats"].read_text())["cut"]["unseen"]
-    _, third, ran, _, _ = _run(tmp_path, monkeypatch, "d", {"crop_to_subject": "on"}, second)
-    assert ran == ["TextureMesh"]
-    assert {s["step"]: s["reused"] for s in external.read_steps(third)}["CutMesh"] is False
+    # A finished cut is kept, with what it said.
+    again, _, ran, _, _ = _run(tmp_path, monkeypatch, "c", ON, kept=second)
+    assert ran == [] and json.loads(again["mesh_dense_stats"].read_text())["cut"]["crop"]
+
+
+def test_the_crop_changed_between_attempts_textures_the_right_mesh(tmp_path, monkeypatch):
+    _, first, _, _, error = _run(tmp_path, monkeypatch, "a", dies="TextureMesh")
+    assert error is not None
+    _, second, ran, cmds, error = _run(
+        tmp_path, monkeypatch, "b", ON, kept=first, dies="TextureMesh"
+    )
+    assert error is not None and ran == ["TextureMesh"]
+    assert _textured_from(cmds) == "scene_dense_mesh_cut.ply"
+    assert {s["step"]: s["reused"] for s in external.read_steps(second)}["CutMesh"] is False
+
+    made, third, ran, cmds, error = _run(tmp_path, monkeypatch, "c", kept=second)
+    assert error is None and ran == ["TextureMesh"]
+    assert _textured_from(cmds) == "scene_dense_mesh.ply"
+    assert "cut" not in json.loads(made["mesh_dense_stats"].read_text())
+    assert not list((third / STAGES["mesh/openmvs"].keeps).glob("*cut*"))
+
+
+def test_a_finished_texture_is_not_kept_across_a_change_of_the_crop(tmp_path, monkeypatch):
+    _, first, *_ = _run(tmp_path, monkeypatch, "a")
+    _, second, ran, cmds, _ = _run(tmp_path, monkeypatch, "b", ON, kept=first)
+    assert ran == ["TextureMesh"] and _textured_from(cmds) == "scene_dense_mesh_cut.ply"
+    _, _, ran, cmds, _ = _run(tmp_path, monkeypatch, "c", kept=second)
+    assert ran == ["TextureMesh"] and _textured_from(cmds) == "scene_dense_mesh.ply"
 
 
 # The workflow's setting.
