@@ -145,5 +145,8 @@ def test_a_size_no_node_can_hold_is_refused_before_the_pass_starts(studio, farm)
     r = studio.post(f"{API}/projects/{pid}/full-pass", json={})
     assert r.status_code == 409, r.text
     assert r.json()["detail"].startswith("The mesh needs about ")
-    assert r.json()["detail"].endswith(f"the largest node here has {memory:g} GB")
+    assert r.json()["detail"].endswith(
+        f"the largest node here has {memory:g} GB. The cameras alone fit: run them with the"
+        " workflow Cameras only."
+    )
     assert studio.get(f"{API}/projects/{pid}/jobs").json() == []
