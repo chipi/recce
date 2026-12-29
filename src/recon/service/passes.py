@@ -71,7 +71,9 @@ def _newest_product(folder: Path) -> int:
     try:
         with os.scandir(folder / "products") as entries:
             for entry in entries:
-                if entry.name.endswith((".glb", ".ply")) and entry.is_file():
+                # A viewing copy made later is not a new product.
+                made = entry.name.endswith((".glb", ".ply")) and entry.is_file()
+                if made and entry.name != products.MESH_VIEW_FILE:
                     newest = max(newest, entry.stat().st_mtime_ns)
     except OSError:
         pass

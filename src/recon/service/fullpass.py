@@ -48,7 +48,7 @@ from recon import develop, gps, limits, pointcloud
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
-from recon.service import importing, pass_cameras, phone_copies, renditions
+from recon.service import importing, pass_cameras, phone_copies, renditions, view_copies
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.servers_api import SHORT
@@ -925,7 +925,8 @@ def follow_job(
             if state == "cancelled":
                 raise JobCancelledError("Cancelled on the Recce server")
             if state == "done":
-                return _store_outputs(project, client, job, job_id)
+                with view_copies.storing(project):
+                    return _store_outputs(project, client, job, job_id)
         except SilentError as exc:
             silence.missed(exc)
         sleep(SILENT_POLL_S if silence.told else poll_interval_s)
@@ -1094,7 +1095,8 @@ def _describe(
     if previous := asked.get("previous"):
         carried = _carry_previous(project, previous, folder, datasheet, job_id, result)
     # After the carry-over: a mesh carried from a pass that had no copy gets one here.
-    extras_mod.add_mesh_view(folder, datasheet)
+    with view_copies.ONE:
+        extras_mod.add_mesh_view(folder, datasheet)
     if failed:
         datasheet["failed"] = [{"step": f["step"], "error": f["error"]} for f in failed]
         said = [f"{f['said']}: it failed: {f['error'].rstrip('.')}." for f in failed]

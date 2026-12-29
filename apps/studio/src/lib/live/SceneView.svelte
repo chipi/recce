@@ -225,7 +225,7 @@
       ? distinct(
           (['mesh_textured', 'mesh_dense', 'points', 'splat', 'mesh'] as const)
             .map((kind) => store.datasheet!.products?.find((p) => p.kind === kind && p.path))
-            .filter((p): p is { kind: string; path: string; view_path?: string; bytes?: number; same_as?: string } => !!p)
+            .filter((p): p is { kind: string; path: string; view_path?: string; view_making?: boolean; bytes?: number; same_as?: string } => !!p)
         )
           // The browser draws the lighter copy of a large cloud or mesh; the file stays the product.
           .map((p) => toDraw(p, fullKind))
@@ -294,6 +294,10 @@
   function showDetail(full: boolean) {
     chosenProduct = shownProduct;
     fullKind = full ? shownProduct : null;
+    failedPath = null;
+  }
+  function loadFullNow() {
+    chosenProduct = fullKind = step.wanted!.kind;
     failedPath = null;
   }
   onMount(() => () => loading?.abort.abort());
@@ -501,6 +505,12 @@
     {/each}
     {#if redone && jobRuns && adding?.job === job?.id}
       <p class="why">The pass was out of date: all of it is made again.</p>
+    {/if}
+    {#if step.wanted?.making}
+      <div class="ask" role="status">
+        <p>Making a viewing copy of the {productNames[step.wanted.kind]}</p>
+        <div><button class="btn small" disabled={loading?.drawing} onclick={loadFullNow}>Load full detail{step.wanted.bytes ? ` (${Math.round(step.wanted.bytes / 1e6)} MB)` : ''}</button></div>
+      </div>
     {/if}
     {#if loading && scene}
       <p class="loading" role="status"><i class="of busy"><ProductIcon name={loading.product.kind} size={14} /></i>{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>

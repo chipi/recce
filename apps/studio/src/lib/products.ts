@@ -8,14 +8,18 @@ export interface Product {
   same_as?: string;
   /** A mesh with a viewing copy: both files, and the size of the full one. */
   detail?: { light: string; full: string; bytes?: number };
+  /** Its viewing copy is being made: the full file is loaded only when asked for. */
+  making?: boolean;
+  bytes?: number;
 }
 
 /** The file to load of a product: its viewing copy, or the full one for the kind asked in full.
     A cloud's copy has no full form in the view. */
 export function toDraw(
-  p: { kind: string; path: string; view_path?: string; bytes?: number },
+  p: { kind: string; path: string; view_path?: string; view_making?: boolean; bytes?: number },
   fullKind: string | null
 ): Product {
+  if (p.view_making && !p.view_path && fullKind !== p.kind) return { kind: p.kind, path: p.path, making: true, bytes: p.bytes };
   const light = p.view_path ?? p.path;
   if (!p.view_path || !p.kind.startsWith('mesh')) return { kind: p.kind, path: light };
   const detail = { light, full: p.path, bytes: p.bytes };
@@ -35,7 +39,21 @@ export function productStep(products: Product[], chosen: string | null, drawnPat
   const wanted = of(chosen) ?? products[0] ?? null;
   const first = of('mesh_textured') ?? of('mesh') ?? wanted;
   const load = !drawn ? first : wanted === drawn && drawn.path === drawnPath ? null : wanted;
-  return { drawn: drawn?.kind ?? null, wanted, load };
+  return { drawn: drawn?.kind ?? null, wanted, load: load?.making ? null : load };
+}
+
+interface Sheet {
+  products?: { kind: string; path?: string; view_making?: boolean }[];
+}
+
+export const makingCopy = (sheet: Sheet | null) => !!sheet?.products?.some((p) => p.view_making);
+
+/** What the datasheet asked again says while a copy is made: nothing yet, that this pass's is
+    settled, or that the pass shown is another by now. */
+export function copyStep(shown: Sheet, fresh: Sheet): 'wait' | 'take' | 'reload' {
+  const dense = (s: Sheet) => s.products?.find((p) => p.kind === 'mesh_dense')?.path;
+  if (dense(fresh) !== dense(shown)) return 'reload';
+  return makingCopy(fresh) ? 'wait' : 'take';
 }
 
 export function progressText(what: string, received: number, total: number | null) {

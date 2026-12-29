@@ -109,6 +109,7 @@ from recon.service import (
     taking,
     thumbnails,
     videos,
+    view_copies,
 )
 from recon.service import gate as gate_mod
 from recon.service import home as home_mod
@@ -3849,6 +3850,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if kind == "full" and (found := placement.stated(sheet)):
             shown["outcome"] = found
         if kind == "full" and phone_of(request) is None:
+            rec_dir = folder or rt.project.latest_reconstruction("full", status="done")
+            view_copies.offer(rt.project, rec_dir, shown)
             if job := products_mod.job_of_pass(rt.project, folder):
                 shown["job"] = job
         frame = shown.get("frame")

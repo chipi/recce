@@ -4,6 +4,7 @@ import { api, ApiError, subscribe, type Camera, type Datasheet, type Sequenced }
 import { applyEvent, applyGaps, applySnapshot, emptyPoints, emptyState, type PointBuffer } from './reducer.ts';
 import type { Scale } from './measure.ts';
 import { fromEngine, fromGps, isMetric, median, stat } from './stats.ts';
+import { copyStep, makingCopy } from './products.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 import { noPreview, drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
 import { results, sourceLabel, type Source } from './results.ts';
@@ -109,6 +110,7 @@ export class ProjectStore {
   private syncing: Promise<void> | null = null;
   private syncAgain = false;
   private everConnected = false;
+  private copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: string, named: string | null = null) {
     this.id = id;
@@ -137,6 +139,7 @@ export class ProjectStore {
   }
 
   dispose() {
+    clearTimeout(this.copyTimer);
     this.stopStream?.();
     this.ctrl.abort();
   }
@@ -193,6 +196,25 @@ export class ProjectStore {
     this.receivedAtPass = this.s.received;
     this.pass = pass;
     this.datasheet = sheet;
+    this.awaitCopy();
+  }
+
+  /** While the Studio makes a viewing copy, the datasheet is asked again until it is settled. */
+  private awaitCopy() {
+    clearTimeout(this.copyTimer);
+    if (this.ctrl.signal.aborted || !makingCopy(this.datasheet)) return;
+    this.copyTimer = setTimeout(() => void this.askForCopy(), 2000);
+  }
+
+  private async askForCopy() {
+    const shown = this.datasheet;
+    const fresh = await api.datasheet(this.id, this.ctrl.signal, this.named).catch(() => null);
+    // A datasheet loaded meanwhile asks for itself.
+    if (!shown || this.datasheet !== shown) return;
+    const step = fresh ? copyStep(shown, fresh) : 'wait';
+    if (step === 'reload') return this.loadDatasheet();
+    if (step === 'take') this.datasheet = fresh;
+    else this.awaitCopy();
   }
 
   async loadScale() {
