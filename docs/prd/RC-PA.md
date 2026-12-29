@@ -67,7 +67,8 @@ scope or opens an RFC.
 ## Surfaces that need a PRD
 
 A PRD argues for an experience a real user cares about. Plumbing is an RFC. These surfaces are in
-the Studio today or planned, and none has a PRD yet; the bar is in [the PRD index](index.md).
+the Studio today or planned; none of them has a PRD yet. The PRDs so far, such as
+[PRD-0001 Large sets](PRD-0001-large-sets.md) (Draft), and the bar are in [the PRD index](index.md).
 
 ## Changelog
 
