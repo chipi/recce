@@ -369,3 +369,43 @@ def test_dense_statistics_that_are_no_object_do_not_fail_the_sheet(tmp_path, sai
 
     sheet = json.loads(out["datasheet"].read_text())
     assert not any("dense mesh was made with" in line for line in sheet["limits"])
+
+
+_UNCONFIRMED = (
+    "The live preview did not confirm the lens type taken from the maker's name: no result of it"
+    " went with this pass."
+)
+
+
+@pytest.mark.parametrize(
+    ("chosen_by", "preview", "said"),
+    [
+        ("camera maker", {"sent": False, "why": "no preview"}, True),
+        ("camera maker", None, False),
+        ("camera maker", {"placed": 1, "photos": 9, "model": "SIMPLE_RADIAL"}, False),
+        ("lens name", {"sent": False, "why": "no preview"}, False),
+    ],
+)
+def test_a_guessed_lens_without_the_previews_evidence_is_said(tmp_path, chosen_by, preview, said):
+    camera = {"camera": "GoPro HERO10", "chosen_by": chosen_by, "model": "OPENCV_FISHEYE"}
+    stats = {"images": 9, "cameras": [camera]} | ({"preview": preview} if preview else {})
+
+    sheet = _sheet_of(tmp_path, stats, 9)
+
+    assert (_UNCONFIRMED in sheet["limits"]) is said
+
+
+@pytest.mark.parametrize(
+    ("count", "sentence"),
+    [
+        (0, None),
+        (1, "1 photograph rests on few points and was not confirmed."),
+        (7, "7 photographs rest on few points and were not confirmed."),
+    ],
+)
+def test_the_datasheet_says_how_many_weak_photographs_went_unjudged(tmp_path, count, sentence):
+    weak = {"photographs": count} | ({"not_confirmed": count} if count else {})
+    sheet = _sheet_of(tmp_path, {"images": 9, "weak": weak}, 9)
+
+    found = [line for line in sheet["limits"] if "few points" in line]
+    assert found == ([sentence] if sentence else [])

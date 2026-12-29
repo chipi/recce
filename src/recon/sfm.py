@@ -14,7 +14,7 @@ import functools
 import logging
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -1147,11 +1147,13 @@ def _unconfirmed(
     before: pycolmap.Reconstruction,
     db_path: Path,
     names: set[str],
+    fits: dict[str, dict] | None = None,
 ) -> dict[str, tuple[int, float]]:
     """Those of `names` in `rec` that have few points and that the points standing without them do
     not confirm: too few of those fit the pose (RELAXED_FIT_SHARE), or placing again does not bring
     it back. `before` is the model they joined, or `rec` itself where there is none. Each one's
-    triangulated points and mean error."""
+    triangulated points and mean error. `fits` is told, of each one refused, how many of the
+    standing points it saw fit its pose."""
     weak = _weak(rec, names)
     if not weak:
         return {}
@@ -1178,12 +1180,18 @@ def _unconfirmed(
             xy = np.array([keypoints[k, :2] for k, _ in seen], dtype=np.float64)
             xyz = np.array([xyz for _, xyz in seen])
             camera, pose = rec.cameras[image.camera_id], image.cam_from_world()
+            fitting = _fitting(xy, xyz, camera, pose)
             if (
-                _fitting(xy, xyz, camera, pose)
-                < min(RELAXED_MIN_INLIERS, RELAXED_FIT_SHARE * len(seen))
+                fitting < min(RELAXED_MIN_INLIERS, RELAXED_FIT_SHARE * len(seen))
                 or _placements_agreeing(xy, xyz, camera, pose, reach) < RELAXED_TRIALS / 2
             ):
                 refused[name] = own_fit(rec, image_id)
+                if fits is not None:
+                    fits[name] = {
+                        "points": refused[name][0],
+                        "fitting": fitting,
+                        "seen": len(seen),
+                    }
     finally:
         db.close()
     return refused
@@ -1221,12 +1229,19 @@ def _placements_agreeing(
 
 
 def _extend(
-    rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
+    rec: pycolmap.Reconstruction,
+    db_path: Path,
+    folder: Path,
+    out: Path,
+    threads: int,
+    said: dict | None = None,
 ) -> tuple[pycolmap.Reconstruction, set[str], dict[str, tuple[int, float]]]:
     """`rec` continued with relaxed registration (the photographs of other pieces that share
     points with it join it), the names that joined so and the names refused because their own fit
     is poor or their pose is not confirmed (`_unconfirmed`); `rec` itself when nothing joins or
-    the whole fit gets worse."""
+    the whole fit gets worse. `said` is the pass's `weak` block, told of this round."""
+    said = {"refused": {}} if said is None else said
+    said["second_round"] = {"judged": False, "why": "no photograph joined"}
     given, made = out / "extend_from", out / "extended"
     for path in (given, made):
         shutil.rmtree(path, ignore_errors=True)
@@ -1242,11 +1257,13 @@ def _extend(
         return rec, set(), {}
     mean = rec.compute_mean_reprojection_error()
     if better.compute_mean_reprojection_error() > mean + RELAXED_WORSE_PX:
+        said["second_round"]["why"] = "the whole fit got worse"
         return rec, set(), {}
+    said["second_round"] = {"judged": True}
     added = _registered(better) - _registered(rec)
     refused = _take_out(better, added, RELAXED_MIN_INLIERS, mean + RELAXED_OWN_WORSE_PX)
     # All are judged before any leaves: one that goes takes points with it.
-    unconfirmed = _unconfirmed(better, rec, db_path, added - refused.keys())
+    unconfirmed = _unconfirmed(better, rec, db_path, added - refused.keys(), said["refused"])
     _deregister(better, unconfirmed)
     refused |= unconfirmed
     if better.num_reg_images() <= rec.num_reg_images():
@@ -1599,6 +1616,7 @@ class _Placed:
     others: list  # the pieces the largest has not taken in
     relaxed: set[str]
     refused: dict
+    weak: dict = field(default_factory=dict)  # what the weak-photograph rule did
 
 
 def _map(
@@ -1616,8 +1634,13 @@ def _map(
         return _Placed(turned, [], None, set(), [], set(), {})
     rec = pieces[0]
     relaxed, refused = set(), {}
+    weak: dict = {
+        "under_points": RELAXED_WEAK_POINTS,
+        "second_round": {"judged": False, "why": "every photograph was in the first model"},
+        "refused": {},
+    }
     if rec.num_reg_images() < photos:
-        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads)
+        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads, said=weak)
     rec, contradicted = _place_again(rec, db_path, folder, out, threads)
     refused = {n: v for n, v in refused.items() if n not in _registered(rec)} | contradicted
     # A piece the main model has since taken in is no longer a piece of its own.
@@ -1625,13 +1648,24 @@ def _map(
     refused |= _guard(rec, _registered(rec))
     # Then the weak ones `_extend` did not judge: the first round's and those placed again. Not in
     # a model that is mostly weak photographs, where nothing stands to judge them by.
-    if 2 * len(_weak(rec, _registered(rec))) <= rec.num_reg_images():
-        unconfirmed = _unconfirmed(rec, rec, db_path, _registered(rec) - relaxed)
+    standing = _weak(rec, _registered(rec))
+    if 2 * len(standing) <= rec.num_reg_images():
+        weak["first_round"] = {"judged": True}
+        left = _registered(rec) - relaxed
+        unconfirmed = _unconfirmed(rec, rec, db_path, left, weak["refused"])
         if unconfirmed:
             _deregister(rec, unconfirmed)
             refused |= unconfirmed | _guard(rec, _registered(rec))
+    else:
+        why = "more than half of the model's photographs are on few points"
+        weak["first_round"] = {"judged": False, "why": why}
+        weak["not_confirmed"] = len(set(standing.values()) - relaxed)
     main = _registered(rec)
-    return _Placed(turned, pieces, rec, main, others, relaxed, refused)
+    weak["photographs"] = len(_weak(rec, main))
+    weak["refused"] = [
+        {"name": n} | counts for n, counts in sorted(weak["refused"].items()) if n not in main
+    ]
+    return _Placed(turned, pieces, rec, main, others, relaxed, refused, weak)
 
 
 def _failed(placed: _Placed, photos: int) -> bool:
@@ -1798,8 +1832,8 @@ def _matched_database(
     matched = _match(
         db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
     )
-    if kept:
-        kept.keep(db_path, matched)
+    if kept and (why := kept.keep(db_path, matched)):
+        matched = matched | {"database_kept": False, "database_not_kept": why}
     return lenses, priors, matched | {"database": "made"}
 
 
@@ -1929,6 +1963,7 @@ def build_from_images(
         "unplaced": unplaced,
         "relaxed": sorted(relaxed),
         "guarded": len(refused),
+        "weak": placed.weak,
         "matching": matched,
         "cameras": _cameras_of(rec, groups),
         "upright": upright,

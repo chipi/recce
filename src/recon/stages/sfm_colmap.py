@@ -15,7 +15,8 @@ with relaxed thresholds, and `measures` holds what each photograph given shows
 (recon.photo_reason). Output `sfm_tar`: the undistorted images and the model (`images/`,
 `images_look/`, `sparse/`, `sparse_txt/`, `working.json` with the dense stages' sizes) as one
 uncompressed tar,
-`sfm_stats` (JSON; given the input `positions`, its `gps` says what they did), and
+`sfm_stats` (JSON; given the input `positions`, its `gps` says what they did; `weak` says what
+the rule for photographs on few points did), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
 
@@ -153,6 +154,8 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
         piece["registered"] = [photo(n) for n in piece["registered"]]
     for entry in result.get("unplaced", []):
         entry["photo"] = photo(entry.pop("name"))
+    for entry in (result.get("weak") or {}).get("refused", []):
+        entry["photo"] = photo(entry.pop("name"))
     for key in ("relaxed", "one_spot"):
         if key in result:
             result[key] = [photo(n) for n in result[key]]
@@ -259,6 +262,16 @@ def _evidence(document: dict) -> dict | None:
     return found
 
 
+def _withheld(document: dict, preview: dict | None) -> dict:
+    """The stats' `preview` where the document says that no evidence was sent, and why
+    (ADR-0026); nothing where there is evidence."""
+    said = document.get("preview")
+    if preview or not isinstance(said, dict) or said.get("sent") is not False:
+        return {}
+    why = said.get("why")
+    return {"preview": {"sent": False, "why": why[:100]}} if isinstance(why, str) else {}
+
+
 def _compare_preview(result: dict, preview: dict | None, registered: int) -> None:
     """A warning when the pass placed far fewer photographs than the preview had."""
     if not preview or preview["placed"] <= pass_outcome.HANDFUL:
@@ -351,6 +364,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         raise ValueError(f"sfm/colmap needs three photographs, found {len(images)}")
     _judge(result, len(images))
     _compare_preview(result, preview, result.get("registered", result.get("images")))
+    result |= _withheld(document, preview)
     result["sift"] = sift
     # What the matching ran on, kept with the result beside `matching`'s mode (ADR-0023).
     result["device"] = "gpu" if compute.current().gpu else "cpu"

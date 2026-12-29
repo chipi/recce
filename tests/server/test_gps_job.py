@@ -40,6 +40,6 @@ def test_positions_reach_the_camera_model_and_change_its_key(server, clock, agen
 
 def test_a_result_of_the_stage_before_positions_is_not_taken():
     stage = STAGES["sfm/colmap"]
-    assert stage.version == "22" and STAGES["datasheet/full"].version == "24"
+    assert stage.version == "23" and STAGES["datasheet/full"].version == "25"
     inputs, params = {"image/r/1.jpg": "a" * 64}, {}
     assert stage.cache_key(inputs, params) != stage.cache_key(inputs | {"positions": "b" * 64}, {})

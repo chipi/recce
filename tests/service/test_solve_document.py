@@ -3,8 +3,12 @@
 is in the solve's cache key."""
 
 import json
+import logging
 
+import pycolmap
+import pytest
 from test_fullpass import fake, fclient, filled, start, wait_for  # noqa: F401 -- fixtures
+from test_working_images import Blobs, photo, project_of
 
 from recon.service import fullpass as fp
 
@@ -74,3 +78,81 @@ def test_a_pass_sends_the_solve_its_document_beside_the_snapshot(fclient, filled
     solve = json.loads(fake.blobs[inputs["solve"]])
     assert solve["working"] == json.loads(fake.blobs[inputs["preview"]])["working"]
     assert "latency" not in solve and "points" not in solve
+
+
+def _stored_preview(folder, model: str = "SIMPLE_RADIAL") -> None:
+    """A preview's database: one camera of `model` per photograph."""
+    db = pycolmap.Database.open(folder / "database.db")
+    try:
+        for n in range(2):
+            camera = pycolmap.Camera.create_from_model_name(0, model, 500.0, 640, 480)
+            camera_id = db.write_camera(camera)
+            db.write_image(pycolmap.Image(name=f"{n:06d}.jpg", camera_id=camera_id))
+    finally:
+        db.close()
+
+
+def _without_lens() -> dict:
+    """A `preview.json` stored before the preview said what lens it solved with."""
+    snapshot = _snapshot()
+    del snapshot["lens"]
+    return snapshot
+
+
+def test_a_stored_preview_without_the_lens_takes_it_from_its_database(tmp_path):
+    _stored_preview(tmp_path)
+
+    said = fp.solve_document(_without_lens(), WORKING, folder=lambda: tmp_path)
+
+    # No focal share: the database holds the starting focal length, not a solved one.
+    assert said["evidence"] == {"placed": 2, "photos": 4, "model": "SIMPLE_RADIAL"}
+    assert "preview" not in said
+
+
+@pytest.mark.parametrize("content", [None, b"", b"not a database"])
+def test_without_a_database_to_read_no_evidence_is_sent_and_why(tmp_path, content):
+    if content is not None:
+        (tmp_path / "database.db").write_bytes(content)
+
+    said = fp.solve_document(_without_lens(), WORKING, folder=lambda: tmp_path)
+
+    assert "evidence" not in said
+    assert said["preview"] == {"sent": False, "why": "no model in the stored preview"}
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "why"),
+    [
+        ({"cameras": []}, "no preview"),
+        (_snapshot(rebuilding={"done": 1, "total": 9}), "preview rebuilding"),
+        ({"cameras": [_camera(1, registered=False)]}, "nothing placed in the preview"),
+    ],
+)
+def test_a_document_without_evidence_says_why(snapshot, why):
+    assert fp.solve_document(snapshot, WORKING)["preview"] == {"sent": False, "why": why}
+
+
+def _sent_solve(tmp_path, snapshot, database: bool) -> dict:
+    project, _ = project_of(tmp_path, [photo()])
+    rec_id, folder = project.new_reconstruction("preview")
+    project.set_reconstruction_status(rec_id, "done")
+    if database:
+        _stored_preview(folder)
+    server = Blobs()
+    inputs = fp.job_inputs(project, server.client, snapshot, lambda *a: None)
+    return json.loads(server.blobs[inputs["solve"]])
+
+
+def test_an_earlier_passes_kept_snapshot_takes_the_lens_from_the_stored_preview(tmp_path):
+    # What adding a product sends: the earlier pass's `snapshot.json`, written without a lens.
+    said = _sent_solve(tmp_path, _without_lens(), database=True)
+
+    assert said["evidence"] == {"placed": 2, "photos": 4, "model": "SIMPLE_RADIAL"}
+
+
+def test_the_studio_logs_that_evidence_was_withheld(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger="recon.service"):
+        said = _sent_solve(tmp_path, _without_lens(), database=False)
+
+    assert said["preview"]["sent"] is False
+    assert "no model in the stored preview" in caplog.text

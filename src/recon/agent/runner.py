@@ -452,6 +452,7 @@ class Agent:
             task["task_id"],
             bool(task.get("from_scratch")),
             sfm_matching.pictures_hash(task["inputs"]),
+            max_bytes=housekeeping.MATCHING_MAX_BYTES,
         )
         try:
             housekeeping.owned(self.cache.parent, self.cache.parent / housekeeping.RESUME_DIR)
