@@ -4,10 +4,10 @@ Inputs: `sfm_tar`; the geometry is made from its matching photographs, the textu
 photographs when it has them. Params: `resolution_level` (1: densify at half size) and
 `max_resolution` (else the model's). Output `mesh_dense_glb` (the texture embedded) and, where
 OpenMVS left one, `points_ply`: the dense point cloud the mesh was built from, z up in the model's
-frame (the GLB is that frame turned y up, as glTF asks). Between ReconstructMesh and TextureMesh
-the stage's own step, CutMesh, takes out the surface no camera sees and, with `crop_to_subject`
-"on", what lies outside the volume the cameras look at (recon.stages.mesh_cut, ADR-0027);
-`mesh_dense_stats` says what left under `cut`. The point cloud is not cut.
+frame (the GLB is that frame turned y up, as glTF asks). With `crop_to_subject` "on" the stage's
+own step, CutMesh, runs between ReconstructMesh and TextureMesh and takes out what lies outside the
+volume the cameras look at (recon.stages.mesh_cut, ADR-0028); `mesh_dense_stats` says what left
+under `cut`. The point cloud is not cut.
 Each OpenMVS step has its own need in memory (recon.stages.memory), and where one has a lever the
 stage gives up detail to fit the node:
 smaller depth maps for DensifyPointCloud, points further apart for ReconstructMesh, fewer triangles
@@ -206,9 +206,7 @@ def _check_pictures(sizes: list[tuple[int, int]], limit: float) -> None:
         )
 
 
-def _cut(
-    step: Callable[..., None], model: Path, mvs: str, limit: float, crop: bool
-) -> tuple[str, dict]:
+def _cut(step: Callable[..., None], model: Path, mvs: str, limit: float) -> tuple[str, dict]:
     """CutMesh, a step of the stage's own. Returns the mesh to texture and what was left out."""
     # A solved model always lists its photographs; without them there is nothing to judge by.
     if not (model / "sparse_txt" / "images.txt").is_file():
@@ -226,16 +224,13 @@ def _cut(
             need_gb=need / memory.USABLE,
         )
     # The rule's numbers are part of the command: a step kept under another rule runs again.
-    rule = ["--min-views", mesh_cut.MIN_VIEWS, "--frame-margin", mesh_cut.FRAME_MARGIN]
-    rule += ["--hit-tolerance", mesh_cut.HIT_TOLERANCE]
-    if crop:
-        rule += ["--subject-radius", mesh_cut.SUBJECT_RADIUS]
-        rule += ["--looking-angle", mesh_cut.LOOKING_ANGLE_DEG]
-        rule += ["--looking-share", mesh_cut.LOOKING_SHARE, "--axes-spread", mesh_cut.AXES_SPREAD]
+    rule = ["--subject-radius", mesh_cut.SUBJECT_RADIUS]
+    rule += ["--looking-angle", mesh_cut.LOOKING_ANGLE_DEG]
+    rule += ["--looking-share", mesh_cut.LOOKING_SHARE, "--axes-spread", mesh_cut.AXES_SPREAD]
 
     def own() -> None:
         cameras, _ = sfm.model_cameras(model / "sparse_txt", 1)
-        said = mesh_cut.cut(folder / _MESH, folder / _CUT_MESH, cameras, crop)
+        said = mesh_cut.cut(folder / _MESH, folder / _CUT_MESH, cameras)
         (folder / _CUT_SAID).write_text(json.dumps(said))
 
     step(
@@ -522,8 +517,9 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     )  # fmt: skip
     said = _densify(step, mvs, photo_sizes, settings, limit)
     said |= _reconstruct(step, model / "mvs", mvs, limit)
-    crop = params.get("crop_to_subject") == "on"
-    mesh, cut = _cut(step, model, mvs, limit, crop)
+    mesh, cut = _MESH, {}
+    if params.get("crop_to_subject") == "on":
+        mesh, cut = _cut(step, model, mvs, limit)
     faces = _count(model / "mvs" / mesh, "face")
     smaller, fewer_faces = _fewer_faces(step, model / "mvs" / mesh, mvs, photo_sizes, limit)
     said |= fewer_faces

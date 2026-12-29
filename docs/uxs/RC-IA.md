@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.22 · 2026-12-29
+> Status · v0.23 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -431,8 +431,8 @@ The summary lists each step as done, skipped or not yet, with the place that cha
   person changes it on a copy. A size no node can hold is refused when the pass is started.
 - **Crop to the subject**, on the dense mesh step of every workflow: Off or On, Off in every system
   workflow. One line under it: for an object, the dense mesh is cut to the volume the cameras look
-  at; leave it off for a place. The quality report says what was cut, or that the cameras look at no
-  one place.
+  at; leave it off for a place; the cut can take the ends of a tall or long object shot from close.
+  The quality report says what was cut, or that the cameras look at no one place.
 
 ## Navigation
 
@@ -560,6 +560,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.23, 2026-12-29.** The line under Crop to the subject says what the cut can take.
 - **v0.22, 2026-12-29.** What a person can switch is a switch (a track with a knob), everywhere;
   what only states on or off, as in a workflow shipped with Recce, says it in words. A setting with
   one choice is text. Every step of a workflow has a picture, and the chosen step's settings are

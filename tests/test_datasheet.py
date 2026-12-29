@@ -448,22 +448,19 @@ def test_the_cut_of_the_dense_mesh_is_said(tmp_path):
         return limits
 
     none = {"area_share": 0.0, "triangles": 0}
-    assert said({"unseen": none}) == []
-    assert said({"unseen": {"area_share": 0.0002, "triangles": 3}, "crop": none}) == [
-        "Less than 0.1% of the mesh's surface was seen by no photograph and was left out."
+    assert said({"crop": none}) == []
+    assert said({"crop": {"area_share": 0.824, "triangles": 9}}) == [
+        "The mesh was cut to the volume the cameras look at; 82% lay outside it."
     ]
-    assert said(
-        {
-            "unseen": {"area_share": 0.123, "triangles": 9},
-            "crop": {"area_share": 0.824, "triangles": 9},
-        }
-    ) == [
-        "12% of the mesh's surface was seen by no photograph and was left out.",
-        "The mesh was cut to the volume the cameras look at; 82% lay outside it.",
-    ]
-    assert said({"unseen": none, "crop": {"no_subject": True}}) == [
+    assert said({"crop": {"no_subject": True}}) == [
         "The mesh was not cut to the subject: the cameras do not look at one place."
     ]
+    # A stored pass of mesh/openmvs 6 also says what no camera saw: that is passed over.
+    unseen = {"area_share": 0.123, "triangles": 9}
+    assert said({"unseen": unseen}) == []
+    assert said({"unseen": unseen, "crop": {"area_share": 0.0002, "triangles": 3}}) == [
+        "The mesh was cut to the volume the cameras look at; less than 0.1% lay outside it."
+    ]
     # What another node says is not trusted to be anything.
-    for wrong in ({"unseen": {"area_share": "1", "triangles": 1}}, {"unseen": 3}, 3):
+    for wrong in ({"crop": {"area_share": "1", "triangles": 1}}, {"crop": 3}, 3):
         assert said(wrong) == []

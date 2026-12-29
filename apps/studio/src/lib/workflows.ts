@@ -108,7 +108,7 @@ export const SETTING_WHY: Record<string, string> = {
   sift: 'Thorough can match harder photographs. It runs without the graphics card, so it takes longer.',
   port: 'A flat port magnifies by about a third under water.',
   working_size: 'A larger size finds more detail and takes more time and memory. Camera positions use features found at up to 3,200 px.',
-  crop_to_subject: 'For an object: the dense mesh is cut to the volume the cameras look at. Leave it off for a place.'
+  crop_to_subject: 'For an object: the dense mesh is cut to the volume the cameras look at. Leave it off for a place. The cut can take the ends of a tall or long object shot from close.'
 };
 
 export function choiceOptions(f: SettingSpec, value: string): string[] {

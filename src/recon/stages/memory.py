@@ -68,10 +68,11 @@ TEXTURE_BYTES_PER_PIXEL = 9.4
 TEXTURE_BYTES_PER_FACE = 1600
 TEXTURE_BASE_GB = 0.5  # chosen, not measured
 DENSE_FACES_PER_DEPTH_PIXEL = 0.032
-# CutMesh, the stage's own step between ReconstructMesh and TextureMesh (recon.stages.mesh_cut):
-# measured on 2026-12-29 on meshes of 5.9, 8.8 and 14.2 million triangles (macOS, peak resident):
-# 2.8, 4.0 and 5.7 GB, at most 480 bytes a triangle. It has no lever.
-CUT_BYTES_PER_FACE = 480
+# CutMesh, the crop (recon.stages.mesh_cut), which runs only where the workflow asks: measured on
+# 2026-12-29 on meshes of 5.9, 8.8 and 14.2 million triangles (macOS, peak resident): 2.0, 3.0 and
+# 4.7 GB, at most 342 bytes a triangle, in 2 to 6 s. It has no lever. TextureMesh needs more at
+# every face count, so it never decides what a node must hold.
+CUT_BYTES_PER_FACE = 350
 CUT_BASE_GB = 0.2
 # The fewest faces the stage reduces a mesh to.
 TEXTURE_MIN_FACES = 1_000_000

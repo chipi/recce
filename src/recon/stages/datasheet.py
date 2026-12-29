@@ -569,7 +569,7 @@ def _say_dense_cut(inputs: dict[str, Path], limits: list[str]) -> None:
         return
     try:
         cut = json.loads(inputs["mesh_dense_stats"].read_text())["cut"]
-        unseen, crop = cut["unseen"], cut.get("crop")
+        crop = cut["crop"]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return
 
@@ -580,12 +580,6 @@ def _say_dense_cut(inputs: dict[str, Path], limits: list[str]) -> None:
             return None
         return found if left > 0 else None
 
-    if (found := share(unseen)) is not None:
-        said = _percent(found)
-        limits.append(
-            f"{said[0].upper()}{said[1:]} of the mesh's surface was seen by no photograph and was"
-            " left out."
-        )
     if isinstance(crop, dict) and crop.get("no_subject") is True:
         limits.append("The mesh was not cut to the subject: the cameras do not look at one place.")
     elif (found := share(crop)) is not None:
