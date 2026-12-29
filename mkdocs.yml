@@ -121,6 +121,7 @@ nav:
       - ADR-0028 The dense mesh is cut only to the subject: adr/ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md
       - ADR-0029 A late heartbeat does not cost a node its task: adr/ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md
       - ADR-0031 A memory limit reached on one system does not bar a node of another: adr/ADR-0031-a-memory-limit-binds-only-its-own-system.md
+      - ADR-0032 The server's database has a write-ahead log: adr/ADR-0032-the-servers-database-has-a-write-ahead-log.md
       - ADR-0030 Few points is also few beside the other photographs: adr/ADR-0030-few-points-is-also-few-beside-the-other-photographs.md
       - RFCs:
           - rfc/index.md

@@ -372,6 +372,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         self._db = sqlite3.connect(db_path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._refuse_a_newer_schema()
+        self._write_ahead()
         self._db.executescript(SCHEMA)
         self._migrate()
         self._count_stored()
@@ -482,6 +483,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                  task["task_id"]),
             )  # fmt: skip
         self._db.executemany("DELETE FROM agents WHERE agent_id=?", [(a,) for a in old])
+
+    def _write_ahead(self) -> None:
+        """A save goes to a log, and to the disk for certain only at a checkpoint (ADR-0032)."""
+        try:
+            self._db.execute("PRAGMA journal_mode=wal")
+        except sqlite3.OperationalError as exc:  # another program reads it: at the next start
+            log.warning("the database stays without a write-ahead log for now: %s", exc)
+            return
+        self._db.execute("PRAGMA synchronous=normal")
 
     def _refuse_a_newer_schema(self) -> None:
         if not self._db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():

@@ -2586,6 +2586,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0028](ADR-0028-the-dense-mesh-is-cut-only-to-the-subject.md) | The dense mesh is cut only to the subject, on request | Accepted; built, not yet run on a node; supersedes ADR-0027 in part |
 | [ADR-0029](ADR-0029-a-late-beat-does-not-cost-a-node-its-task.md) | A late heartbeat does not cost a node its task | Accepted; built, not yet run on a node |
 | [ADR-0031](ADR-0031-a-memory-limit-binds-only-its-own-system.md) | A memory limit reached on one system does not bar a node of another | Accepted; built, not yet run on a node; amends ADR-0020 |
+| [ADR-0032](ADR-0032-the-servers-database-has-a-write-ahead-log.md) | The server's database has a write-ahead log | Accepted; built, not yet run on the server |
 | [ADR-0030](ADR-0030-few-points-is-also-few-beside-the-other-photographs.md) | Few points is also few beside the other photographs | Accepted; built, not yet run on a node; amends ADR-0024 |
 
 ### Decisions awaiting an ADR
@@ -2819,6 +2820,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** A node's heartbeat has a thread and a client of its own, and the server keeps a
   lapsed long task for its holder for up to 5 minutes (ADR-0029; no schema, protocol or stage
   version changes).
+- **2026-12-29.** The server's database has a write-ahead log and waits for the disk at checkpoints
+  only (ADR-0032); an idle connection is kept for 75 s.
 - **2026-12-29.** A memory limit reached on one system does not bar a node of another (ADR-0031,
   amending ADR-0020); a node ends a task the server answers ten heartbeats in a row for with `403`
   or `404`; storing a pass stops a viewing copy that is being made, which is made again later (no

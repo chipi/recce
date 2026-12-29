@@ -219,9 +219,8 @@ def test_no_copy_for_a_current_or_a_new_database(tmp_path):
 
 def test_the_server_copies_the_database_before_it_starts(tmp_path, monkeypatch):
     root = tmp_path / "data"
-    Coordinator(tmp_path / "made.sqlite", lambda: 0.0)
     root.mkdir()
-    (tmp_path / "made.sqlite").rename(root / "server.sqlite")
+    Coordinator(root / "server.sqlite", lambda: 0.0)
     with closing(sqlite3.connect(root / "server.sqlite")) as con, con:
         con.execute("UPDATE meta SET value=? WHERE key='schema'", (str(SCHEMA_VERSION - 1),))
     seen = {}
