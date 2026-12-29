@@ -1096,7 +1096,9 @@ the job as asked, as does a body that names `products`.
 
 **A pass nothing can hold is not started.** Before a job is made, a stage the pass cannot do
 without that no linked node with that stage holds, live or not, is refused with `409`: "The mesh
-needs about 44 GB for 500 photographs; the largest node here has 24 GB".
+needs about 44 GB for 500 photographs; the largest node here has 24 GB". This covers the camera
+solve ("The camera solve needs about ...") at what one extraction thread takes; a node that holds it
+only on few threads is not warned about.
 
 **A job that waits for no one.** A stage the server marks `blocked` is said on the Jobs page and the
 Live page's pass panel as "Waiting: ..." with what it needs and what the nodes allow. A limit the
@@ -2824,3 +2826,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** A photograph is weak, and judged, on under 100 triangulated points or under a
   tenth of the median of the model's photographs; `sfm_stats.weak` says each judged round's limit
   (ADR-0030, `sfm/colmap` 24).
+- **2026-12-29.** The check before a pass names the camera solve "The camera solve"; what it
+  covers is unchanged.

@@ -41,7 +41,7 @@ _NAMED_AS = {"splat": "splat", "dense": "point cloud"}
 _WHAT = {
     "mesh/tsdf": "The mesh",
     "mesh/textured": "The textured mesh",
-    "sfm/colmap": "The camera model",
+    "sfm/colmap": "The camera solve",
     "mesh/openmvs": "The mesh",
     "splat/brush": "The splat",
 }
