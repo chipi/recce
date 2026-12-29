@@ -25,9 +25,9 @@ CC BY-NC-SA 4.0).*
   printing) with the rule behind each stamp, and names what the pass did not determine.
 - **A gap list.** Places seen from one side only or in too few photographs are marked in the
   model, each with what to photograph and the nearest photograph that shows it.
-- **Workflows.** A workflow is the list of steps a project runs, from input to delivery. Seven
+- **Workflows.** A workflow is the list of steps a project runs, from input to delivery. Eight
   ship with Recce (iPhone with LiDAR, camera photographs, action camera, DSLR RAW, two for
-  underwater, drone); a copy of one can be changed step by step.
+  underwater, drone, cameras only); a copy of one can be changed step by step.
 - **Your machines as render nodes.** A Recce server hands each task to the node that finishes
   it first and shows the reason. A node is installed with one line from the Studio, on a Mac or
   on Linux, with or without a GPU.

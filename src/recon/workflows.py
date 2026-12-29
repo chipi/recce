@@ -332,6 +332,9 @@ SYSTEM_WORKFLOWS = [
             **_NO_DEPTH, **_SPLAT, **_develop(look="underwater-lights"), **_VIDEO_STEPS,
             **_camera(port="unknown", lens="auto")),
     _system("drone", "Drone", "Aerial photographs.", **_NO_DEPTH),
+    _system("cameras", "Cameras only",
+            "Camera positions and sparse points; products are added from the pass.",
+            **{**_NO_DEPTH, "dense": {"on": False}}),
 ]  # fmt: skip
 _SYSTEM = {w["id"]: w for w in SYSTEM_WORKFLOWS}
 

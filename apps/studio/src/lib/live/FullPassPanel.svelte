@@ -1,7 +1,8 @@
 <script lang="ts">
   // Starting the full pass on the Recce server, and following it until its mesh shows.
   import { failedMark, productsLine } from '../placement.ts';
-  import { api, type NodesView } from '../api.ts';
+  import { CAMERAS_ONLY, camerasOnly } from '../workflows.ts';
+  import { api, type NodesView, type WorkflowSteps } from '../api.ts';
   import { chosenServer } from '../servers.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
@@ -22,7 +23,7 @@
   // The products come from the project's workflow (owner, 2026-12-24): the panel shows what it
   // will make and sends none of its own.
   const hasDepth = $derived(store.camList.some((c) => c.depth_m && c.depth_m > 0));
-  let steps = $state<Record<string, { on: boolean }> | null>(null);
+  let steps = $state<WorkflowSteps | null>(null);
   let named = $state<string | null>(null);
   $effect(() => {
     if (!open || !workflow) return;
@@ -32,6 +33,8 @@
       .catch(() => (steps = null));
   });
   const on = (id: string) => !!steps?.[id]?.on;
+  // A full pass with nothing to show but its cameras: not a preview, and nothing failed.
+  const bare = $derived(store.datasheet?.kind === 'full' && !store.datasheet.products?.some((p) => p.path));
   const makes = $derived(
     steps === null
       ? []
@@ -106,6 +109,8 @@
     <p class="note">The scene shows the full pass mesh.</p>
   {:else if failedMark(store.datasheet?.product_states)}
     <p class="note">{productsLine(store.datasheet?.product_states)}</p>
+  {:else if bare}
+    <p class="note">This full pass has the cameras and their points. Add a dense mesh or a splat from the view.</p>
   {:else if !open}
     <p class="note first">The full pass rebuilds the model from every photograph on the Recce server and returns a mesh and a datasheet.</p>
   {/if}
@@ -126,7 +131,7 @@
         {#each makes as p (p.id)}
           <p class={['made', missing(p.id).length > 0 && 'off']}><ProductIcon name={p.id === 'mesh' ? (on('texture') ? 'textured' : 'fused') : p.id} /><b>{p.label}</b> <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span></p>
         {:else}
-          <p class="note">{steps === null ? 'The workflow decides the products.' : 'This workflow makes no product from these photographs: switch one on in Workflows.'}</p>
+          <p class="note">{steps === null ? 'The workflow decides the products.' : !hasDepth && camerasOnly({ ...steps, phone: { ...steps.phone, on: false } }) ? CAMERAS_ONLY : 'This workflow makes no product from these photographs: switch one on in Workflows.'}</p>
         {/each}
         <p class="note"><a href="/workflows">Change what a workflow makes</a></p>
       </fieldset>

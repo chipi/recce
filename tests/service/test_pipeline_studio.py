@@ -58,7 +58,10 @@ def test_a_required_stage_too_large_for_every_node_is_said_with_the_numbers():
     view = {"nodes": [_node("x3", ["sfm/colmap", "mesh/openmvs"], 24)]}
     size = (500, 3200, 3200 * 2400)
     said = products.too_large(["mesh_dense"], False, {}, view, size)
-    assert said == "The mesh needs about 45 GB for 500 photographs; the largest node here has 24 GB"
+    assert said == (
+        "The mesh needs about 45 GB for 500 photographs; the largest node here has 24 GB. The"
+        " cameras alone fit: run them with the workflow Cameras only."
+    )
     assert products.too_large(["mesh_dense"], False, {}, view, (100, 3200, 3200 * 2400)) is None
     # Nothing linked that has the stage: the server says that, not this.
     assert products.too_large(["mesh_dense"], False, {}, {"nodes": []}, size) is None
@@ -75,7 +78,8 @@ def test_a_pass_no_node_can_hold_is_refused_before_it_starts(studio, farm):
     r = start(studio, pid)
     assert r.status_code == 409, r.text
     assert r.json()["detail"] == (
-        "The mesh needs about 5 GB for 3 photographs; the largest node here has 2 GB"
+        "The mesh needs about 5 GB for 3 photographs; the largest node here has 2 GB. The cameras"
+        " alone fit: run them with the workflow Cameras only."
     )
     assert studio.get(f"{API}/projects/{pid}/jobs").json() == []
 

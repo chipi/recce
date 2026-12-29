@@ -175,7 +175,7 @@
             {/each}
           </div>
         {:else}
-          <p class="dim">This pass has no product to show</p>
+          <p class="dim">This pass has no product to show. Add one in the Studio.</p>
         {/if}
         <button class="fit" onclick={() => viewer?.fit()}><Icon of={CornersOut} />Fit</button>
       </div>
