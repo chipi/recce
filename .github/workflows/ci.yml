@@ -43,10 +43,6 @@ jobs:
       - name: Lint
         run: make lint
 
-      # The long sweeps run beside this job, in `deep`: every test is in exactly one of the two.
-      - name: Test
-        run: make test-fast
-
       - name: Studio UI
         run: make ui
 
@@ -56,9 +52,15 @@ jobs:
       - name: Docs checks
         run: make docs-check
 
-  deep:
-    name: deep
+  # Every test, in eight groups (scripts/test_groups.py), two to a machine. A test checks that these
+  # jobs name each group once.
+  tests:
+    name: tests ${{ matrix.groups }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        groups: ["1,2", "3,4", "5,6", "7,8"]
     steps:
       - uses: actions/checkout@v7
 
@@ -67,13 +69,12 @@ jobs:
         with:
           enable-cache: true
 
+      # Open3D's wheel links libEGL and libGL even on CPU; the runner image ships neither.
       - name: System libraries
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libgomp1
 
       - name: Python environment
         run: uv sync --all-groups
 
-      # The long sweeps of storage moves and intake recovery.
-      - name: Test (deep)
-        run: make test-deep
-
+      - name: Tests
+        run: uv run python scripts/test_groups.py --groups 8 --only ${{ matrix.groups }}

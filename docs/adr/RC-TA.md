@@ -2493,7 +2493,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/agents | Agent packaging | Container per backend (CUDA x86_64, CUDA arm64, ROCm, CPU); native on Macs | RC-04 §3.3 | Planned |
 | §stack/rental | Rented pools | OpenTofu declarations in `infra/`; adapters per provider proposed in [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | RC-04 §3.3 | Planned |
 | §stack/mcp | Agent interface | MCP Python SDK, stdio, a client of the HTTP API | RC-04 §2.4; robotics-lab, 2026-11-24 | Partial (2026-12-27): `recon mcp` with the read tools and agent logins; no acting tool |
-| §stack/gate | The gate | `make check`: ruff, pytest (CI runs it as two jobs side by side: `make test-fast`, and `make test-deep` for the long sweeps of storage moves and intake recovery), `make ui` (svelte-check, and `node --test` for the Studio UI and the desktop app), strict mkdocs build, `scripts/check_docs.sh`. Every test runs without `TMPDIR`, `TEMP` and `TMP` (`tests/conftest.py`), and `tests/test_system_temp.py` fails engine code that uses the system's temporary folder | AGENTS.md | Built |
+| §stack/gate | The gate | `make check`: ruff, every pytest file in groups side by side (`scripts/test_groups.py`; their temporary files in memory on Linux, since the suite otherwise waits on the disk; CI runs the eight groups on four machines), `make ui` (svelte-check, and `node --test` for the Studio UI and the desktop app), strict mkdocs build, `scripts/check_docs.sh`. Every test runs without `TMPDIR`, `TEMP` and `TMP` (`tests/conftest.py`), and `tests/test_system_temp.py` fails engine code that uses the system's temporary folder | AGENTS.md | Built |
 
 ## Map
 

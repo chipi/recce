@@ -1,0 +1,46 @@
+"""No test is lost or run twice when the suite is split (scripts/test_groups.py)."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("test_groups", ROOT / "scripts" / "test_groups.py")
+groups = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(groups)
+
+
+@pytest.mark.parametrize("count", [1, 5, 8, 400])
+def test_every_file_is_in_one_group(count):
+    files = groups.test_files()
+    assert "tests/test_groups_of_tests.py" in files
+    split = groups.split(files, {files[0]: 900.0, "tests/gone.py": 5.0}, count)
+    assert len(split) == count and sorted(f for g in split for f in g) == files
+
+
+def test_the_groups_are_equally_long_and_a_new_file_counts_as_an_average_one():
+    times = {"a": 60, "b": 30, "c": 30, "d": 20, "e": 20, "f": 20}
+    lengths = [sum(times[f] for f in g) for g in groups.split(list(times), times, 3)]
+    assert sum(lengths) == 180 and max(lengths) <= 70
+    alone = groups.split(["a", "b", "new"], {"a": 10, "b": 2}, 2)
+    assert alone == [["a"], ["b", "new"]]
+
+
+def test_a_group_that_does_not_exist_is_refused():
+    with pytest.raises(SystemExit):
+        groups.main(["--groups", "3", "--only", "1,4"])
+
+
+def test_the_jobs_of_ci_run_every_group_once():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    count = int(re.search(r"--groups (\d+)", ci)[1])
+    named = re.search(r"groups: \[(.*)\]", ci)[1].replace('"', "").replace(" ", "")
+    assert sorted(int(k) for k in named.split(",")) == list(range(1, count + 1))
+
+
+def test_every_file_pytest_would_collect_is_named_as_the_split_expects():
+    names = [p.name for p in (ROOT / "tests").rglob("*_test.py")]
+    odd = [n for n in names if not n.startswith("test_")]
+    assert odd == []

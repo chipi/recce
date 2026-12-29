@@ -85,17 +85,18 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make setup` | `uv sync --all-groups`, and `npm ci` for the Studio UI |
 | `make lint` | `ruff check` and `ruff format --check` |
 | `make format` | Applies ruff formatting and safe fixes |
-| `make test` | `pytest`, every test |
-| `make test-fast`, `make test-deep` | The two halves CI runs side by side: all but the long sweeps of storage moves and intake recovery, and those sweeps (the `deep` marker, set in `tests/conftest.py`) |
+| `make test` | `pytest`, every test, one after another |
+| `make test-groups` | Every test, in groups side by side (`scripts/test_groups.py`), their temporary files in memory on Linux; what `make check` runs. `tests/times.json` holds the seconds each file took; `--record` renews it |
+| `make test-fast`, `make test-deep` | Two halves: all but the long sweeps of storage moves and intake recovery, and those sweeps (the `deep` marker, set in `tests/conftest.py`) |
 | `make ui` | The Studio UI: `svelte-check`, then `node --test` on `apps/studio/tests`; and the desktop app's `node --test` on `apps/desktop/tests` |
 | `make docs` | `mkdocs build --strict` into `site/` |
 | `make docs-serve` | Live-reload docs at `http://127.0.0.1:8000` |
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |
-| `make check` | lint + test + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
+| `make check` | lint + test-groups + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
 | `make clean` | Removes caches and build output |
 
-Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`) runs the same steps in two jobs: `ci` (with `make test-fast`) and `deep` (`make test-deep`). A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
+Run `make check` before proposing a commit. CI (`.github/workflows/ci.yml`) runs the same steps: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 
 ## Secrets
 

@@ -1,5 +1,5 @@
 # Run `make` or `make help` to list targets.
-.PHONY: help setup lint format test test-fast test-deep ui docs docs-serve docs-check check clean dist
+.PHONY: help setup lint format test test-groups test-fast test-deep ui docs docs-serve docs-check check clean dist
 
 help:
 	@echo "Recce development targets:"
@@ -7,7 +7,8 @@ help:
 	@echo "  make setup        uv sync --all-groups (creates .venv); npm ci for the Studio UI"
 	@echo "  make lint         ruff check + ruff format --check"
 	@echo "  make format       ruff format + ruff check --fix"
-	@echo "  make test         pytest"
+	@echo "  make test         pytest, one test after another"
+	@echo "  make test-groups  every test, in groups side by side (what make check runs)"
 	@echo "  make test-fast    pytest without the long sweeps (CI's first job)"
 	@echo "  make test-deep    the long sweeps of storage moves and intake recovery (CI's second job)"
 	@echo "  make ui           Studio UI: svelte-check + node --test, and the desktop app's node --test"
@@ -37,6 +38,11 @@ test:
 	uv run pytest
 	@echo "test: PASS"
 
+# Every test, in groups side by side: what `make check` runs.
+test-groups:
+	uv run python scripts/test_groups.py
+	@echo "test-groups: PASS"
+
 test-fast:
 	uv run pytest -m "not deep"
 	@echo "test-fast: PASS"
@@ -65,7 +71,7 @@ docs-check:
 # Each step runs even if an earlier one failed, so one run shows every red gate.
 check:
 	@fail=0; \
-	for t in lint test ui docs docs-check; do \
+	for t in lint test-groups ui docs docs-check; do \
 	  echo "==> make $$t"; \
 	  $(MAKE) --no-print-directory $$t || { echo "==> $$t: FAIL"; fail=1; }; \
 	done; \
