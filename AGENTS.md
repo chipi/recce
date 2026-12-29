@@ -60,8 +60,9 @@ deleting `main` are blocked.
 2. Collect a batch of work, rebase it on `origin/main`, and push it to the branch `next`. CI runs
    everything there. Watch it until it settles.
 3. Green: move `main` to that same commit (`git push origin <commit>:main`, a fast-forward). Red:
-   fix it and push to `next` again (`--force-with-lease` is fine there). `main` checks that the
-   commit was green on `next`, and runs nothing twice.
+   fix it and push to `next` again (`--force-with-lease` is fine there). The run on
+   `main` reports, after the push, whether the commit was green on `next`; it does not block the
+   push, and runs nothing twice.
 4. Deploy only what is on `main`.
 
 `make check` still runs everything on one machine. It is for the rare case that needs it: CI is

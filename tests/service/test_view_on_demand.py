@@ -306,3 +306,16 @@ def test_a_made_copy_is_put_in_once_the_disk_has_room_again(studio, farm, monkey
     monkeypatch.setattr(view_copies.shutil, "copyfileobj", real_copy)
     assert settled(studio, pid)["view_path"].endswith("mesh_dense_view.glb")
     assert maker.calls == 1
+
+
+def test_a_copy_that_ends_after_it_was_stopped_leaves_nothing(tmp_path, monkeypatch):
+    def ends_all_the_same(full_file, view, stop=None):
+        assert stop.wait(20)
+        return quick(full_file, view)
+
+    monkeypatch.setattr(phone_copies, "view_mesh", ends_all_the_same)
+    job = view_copies._Making(tmp_path / "mesh_dense.glb")
+    job.stop.set()
+
+    assert job.done.wait(20)
+    assert not job.work.exists()

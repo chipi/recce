@@ -75,8 +75,8 @@ the fit and not a change. The view says: "Lined up from camera positions."
 | Product | First version | Copy loaded |
 | --- | --- | --- |
 | Dense mesh | Yes, the default | Viewing copy: at most 40 MB and 1.5 million faces |
-| Points | Yes | Viewing copy: at most 500,000 points |
-| Splat | Yes, if the memory test below passes | The splat file. There is no light copy today |
+| Points | Yes | The Studio's viewing copy: at most 3 million points (the phone's: 500,000) |
+| Splat | Yes, if the memory test below passes | The full file today. The phone's copy of at most 400,000 splats exists; the Studio does not load it |
 
 - The same kind is shown on both sides.
 - A pass without that kind shows an empty half: "This pass has no splat."

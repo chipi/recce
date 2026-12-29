@@ -76,7 +76,8 @@ class _Making:
             log.warning("no viewing copy of %s", self.full.name, exc_info=True)
             self.failed = True
         finally:
-            if not self.made.is_file():
+            # A stopped job may have been replaced already: nothing would take its copy away.
+            if self.stop.is_set() or not self.made.is_file():
                 shutil.rmtree(self.work, ignore_errors=True)
             self.done.set()
 
