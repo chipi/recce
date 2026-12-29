@@ -585,7 +585,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     def retire_replaced(self, old_sha256: str, new_sha256: str) -> bool:
         """End the Studio login that another of the same member stands in for."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             row = self._db.execute(
                 "SELECT member_id FROM tokens WHERE token_sha256=?", (new_sha256,)
             ).fetchone()
@@ -621,7 +621,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     def remove_login(self, login_id: str, current_sha256: str | None = None) -> bool:
         """End one of the owner's Studio logins; False for an id the owner is not shown."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             row = self._db.execute(
                 f"SELECT t.token_sha256, t.member_id, t.client_name, {STUDIO_LOGIN} AS studio"  # noqa: S608
                 " FROM tokens t WHERE t.login_id=?",
@@ -1114,7 +1114,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     def set_paused(self, node_id: str, paused: bool) -> bool:
         """A paused node finishes the task it holds and takes no new one."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             sha = self._token_of(node_id)
             if sha is None:
                 return False
@@ -1125,7 +1125,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         """The old pairing gives way to the new one: its pause carries over and its token stops.
         A node's agents go to the new token, so that what it was given is still its own: holding
         the old token is what shows it is the same node."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             row = self._db.execute(
                 "SELECT paused, role FROM tokens WHERE token_sha256=?", (old_sha256,)
             ).fetchone()
@@ -1151,7 +1151,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     def unpair(self, node_id: str) -> bool:
         """The node's token stops working; it shows as offline and then drops from the list."""
-        with self._lock, self._db:
+        with self._lock, self._durable():
             sha = self._token_of(node_id)
             if sha is None:
                 return False

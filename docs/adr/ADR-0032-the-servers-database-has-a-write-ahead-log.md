@@ -37,6 +37,10 @@ at that moment, the server runs without the log and switches at a later start.
   stays whole. A crash of the server alone loses nothing.
 - Two files stand beside `server.sqlite` while the server runs: `server.sqlite-wal` and
   `server.sqlite-shm`. A copy made by hand needs all three; `recon server backup` takes care of it.
+  Before a copy is put back, both are removed: a log left there undoes the copy without a word.
 - An older build opens such a database.
-- Uploaded results are still written to the disk for certain, so an upload is still slow on a busy
-  disk.
+- What a power cut must not bring back is saved to the disk for certain: an ended login, an unpaired
+  or paused node, a removed member, a withdrawn or used invitation, a spent pairing code. Such a save
+  takes all saves before it along.
+- Uploaded files are not synced, now as before: after a power cut a file the database names can be
+  damaged. `recon server scrub` finds it, and the next job uploads it again.

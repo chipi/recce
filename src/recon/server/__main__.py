@@ -282,8 +282,9 @@ def backup(argv: list[str]) -> int:
     upgrade.backup(root, out)
     print(
         f"copied the database, settings and keys to {out} (photographs and results are not in"
-        f" it).\nTo restore: stop the server, copy the files in {out} over those in {root}, and"
-        " start it with the build they were made by."
+        f" it).\nTo restore: stop the server, copy the files in {out} over those in {root},"
+        " remove server.sqlite-wal and server.sqlite-shm there if they exist (they would undo the"
+        " copy), and start it with the build they were made by."
     )
     return 0
 

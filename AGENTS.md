@@ -59,10 +59,10 @@ contributor.
 1. Work on the branch `next`. While working, run the tests that cover the change, `make lint`, and
    `make ui` or `make docs` where those are touched. That is seconds to a few minutes. A push to a
    branch without a pull request runs nothing.
-2. When a batch is done, rebase `next` on `origin/main`, push it, and open one pull request from
+2. When a batch is done, bring `next` onto `origin/main`, push it, and open one pull request from
    `next` to `main`: one a batch, not one a fix. CI runs everything on it. Watch it until it settles.
-3. Green: merge it with a merge commit. Red: fix it and push to `next` again (`--force-with-lease`
-   is fine there).
+3. Green: merge it with a merge commit, and start the next batch from the new `origin/main`. Red:
+   fix it and push to `next` again (`--force-with-lease` is fine there).
 4. Deploy only what is on `main`.
 
 `make check` still runs everything on one machine. It is for the rare case that needs it: CI is

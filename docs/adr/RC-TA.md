@@ -2823,8 +2823,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-29.** The server's database has a write-ahead log and waits for the disk at checkpoints
   only (ADR-0032); an idle connection is kept for 75 s.
 - **2026-12-29.** A memory limit reached on one system does not bar a node of another (ADR-0031,
-  amending ADR-0020); a node ends a task the server answers ten heartbeats in a row for with `403`
-  or `404`; storing a pass stops a viewing copy that is being made, which is made again later (no
+  amending ADR-0020); a node ends a task the server answers with `401`, `403` or `404` for ten heartbeats
+  in a row and two leases; storing a pass stops a viewing copy that is being made, which is made again later (no
   schema, protocol or stage version changes).
 - **2026-12-29.** A photograph is weak, and judged, on under 100 triangulated points or under a
   tenth of the median of the model's photographs; `sfm_stats.weak` says each judged round's limit

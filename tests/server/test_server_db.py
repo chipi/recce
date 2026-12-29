@@ -4,6 +4,8 @@ import sqlite3
 import time
 from contextlib import closing
 
+import pytest
+
 from recon.server import upgrade
 from recon.server.coordinator import SCHEMA_VERSION, Coordinator
 
@@ -67,3 +69,28 @@ def test_a_backup_holds_what_is_still_in_the_log(tmp_path):
 
     with closing(sqlite3.connect(tmp_path / "out" / "server.sqlite")) as copy:
         assert copy.execute("SELECT value FROM meta WHERE key='mark'").fetchone()[0] == "kept"
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        lambda c: c.unpair("n" * 12),
+        lambda c: c.set_paused("n" * 12, True),
+        lambda c: c.replace_token("n" * 64, "m" * 64),
+        lambda c: c.drop_stored_code(),
+        lambda c: c.retire_all_logins(),
+    ],
+    ids=["unpair", "pause", "replace", "code", "logins"],
+)
+def test_what_a_power_cut_must_not_bring_back_is_on_the_disk(tmp_path, end):
+    coord = Coordinator(tmp_path / "server.sqlite", time.time)
+    coord.add_token("n" * 64, "node", "node")
+    coord.add_token("m" * 64, "node", "node")
+    coord.keep_pairing_code("123456", "node", 300)
+    said = []
+    coord._db.set_trace_callback(said.append)
+
+    end(coord)
+
+    saved = [s for s in said if s == "COMMIT" or s.startswith("PRAGMA synchronous")]
+    assert saved == ["PRAGMA synchronous=full", "COMMIT", "PRAGMA synchronous=normal"]
