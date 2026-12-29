@@ -277,3 +277,14 @@ def test_a_limit_of_the_server_is_said_in_its_own_words(fclient, fake, path, sta
     job_id = fclient.post(f"{API}/projects/{pid}/full-pass", json={}).json()["job_id"]
     job = wait_for(fclient, pid, job_id)
     assert job["state"] == "failed" and said in job["error"], job["error"]
+
+
+def test_a_camera_solve_no_node_can_hold_is_said_in_its_own_words():
+    view = {"nodes": [_node("x3", ["sfm/colmap", "mesh/openmvs"], 8) | {"state": "offline"}]}
+    size = (2000, 3200, 3200 * 2400)
+    assert products.too_large(["mesh_dense"], False, {}, view, size) == (
+        "The camera solve needs about 29 GB for 2000 photographs; the largest node here has 8 GB"
+    )
+    # A node that holds it on one thread is enough, however slowly, and switched off counts too.
+    view["nodes"].append(_node("dgx", ["sfm/colmap", "mesh/openmvs"], 1000) | {"state": "offline"})
+    assert products.too_large(["mesh_dense"], False, {}, view, size) is None
