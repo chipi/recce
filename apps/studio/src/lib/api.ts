@@ -5,6 +5,7 @@ import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
 import type { PassRow } from './passes.ts';
+import type { Alignment } from './compare.ts';
 import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
@@ -901,6 +902,7 @@ export const api = {
   datasheet: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Datasheet>(`/projects/${id}/datasheet${ofPass(pass)}`, { signal }),
   scale: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Scale>(`/projects/${id}/scale${ofPass(pass)}`, { signal }),
   passes: (id: string, signal?: AbortSignal) => request<PassRow[]>(`/projects/${id}/passes`, { signal }),
+  passAlignment: (id: string, a: string, b: string, signal?: AbortSignal) => request<Alignment>(`/projects/${id}/passes/alignment?a=${enc(a)}&b=${enc(b)}`, { signal }),
   setPassPicture: (id: string, pass: string, jpeg: Blob) =>
     fetch(`${API_BASE}/projects/${id}/passes/${enc(pass)}/picture`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
   async passPictureUrl(id: string, pass: string): Promise<string | null> {

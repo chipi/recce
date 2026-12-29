@@ -3,7 +3,7 @@
   // around one ProjectStore. This page owns only the layout, the selection and the sheets.
   import { failedMark } from '#lib/placement.ts';
   import { withPass } from '#lib/passes.ts';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, type Camera, type Gap } from '#lib/api.ts';
   import { ProjectStore } from '#lib/project.svelte.ts';
@@ -31,6 +31,8 @@
   import StatusBar from '#lib/live/StatusBar.svelte';
   import Timeline from '#lib/Timeline.svelte';
   import PassesPanel from '#lib/live/PassesPanel.svelte';
+  import Compare3D from '#lib/live/Compare3D.svelte';
+  import type { PassRow } from '#lib/passes.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Icon from '#lib/Icon.svelte';
   import Stack from 'phosphor-svelte/lib/StackIcon';
@@ -173,6 +175,15 @@
     ].filter((c) => !earlier || !['measure', 'full', 'cancel', 'share'].includes(c.id));
   });
 
+  // Over the whole page, not inside the inspector: that is hidden in a narrow window.
+  let comparing = $state.raw<{ pair: PassRow[]; back: HTMLElement | undefined } | null>(null);
+  async function closeCompare() {
+    const back = comparing?.back;
+    comparing = null;
+    await tick();
+    back?.focus();
+  }
+
   function pickPhoto(key: string | null) {
     picked = key;
   }
@@ -217,6 +228,8 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if comparing}<Compare3D project={info.id} pair={comparing.pair} onclose={closeCompare} />{/if}
+
 <div class={['app', sheet && `sheet-${sheet}`]}>
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
@@ -254,7 +267,7 @@
       <WorkflowNote {info} />
       <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />
     {/if}
-    <PassesPanel {info} {store} />
+    <PassesPanel {info} {store} oncompare3d={(pair, back) => (comparing = { pair, back })} />
     {#if !earlier}
       <SharePanel bind:this={sharePanel} {store} />
       <ExportPanel {store} />

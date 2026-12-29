@@ -57,7 +57,7 @@ const DEFAULT_THEME: SceneTheme = {
 };
 
 /** Frees a removed object's GPU memory: geometries, materials and their textures. */
-function disposeObject(o: THREE.Object3D, keep?: Set<THREE.Texture>) {
+export function disposeObject(o: THREE.Object3D, keep?: Set<THREE.Texture>) {
   o.traverse((x) => {
     const m = x as THREE.Mesh;
     m.geometry?.dispose();
@@ -86,6 +86,58 @@ interface Marker {
 
 const camSig = (c: Camera, run: number) =>
   `${run}|${isConfirmed(c)}|${c.position?.x},${c.position?.y},${c.position?.z}|${c.orientation?.x},${c.orientation?.w}|${c.depth_m}|${c.intrinsics?.fx}|${c.turn}`;
+
+/** A glTF model as the views draw it: z up, unlit. `surface` colours one without colours. */
+export async function parseGlb(buf: ArrayBuffer, surface: string) {
+  const gltf = await new GLTFLoader().parseAsync(buf, '');
+  const root = gltf.scene;
+  // glTF is y up; the scene is z up.
+  root.rotation.x = Math.PI / 2;
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const hasColour = !!mesh.geometry.getAttribute('color');
+    const old = mesh.material;
+    // A textured mesh keeps its photograph; it is drawn unlit, like the vertex colours.
+    const map = ((Array.isArray(old) ? old[0] : old) as THREE.MeshStandardMaterial).map ?? null;
+    // Only the side that faced the phone is drawn: from outside a room the near walls vanish
+    // and the inside shows, like a dollhouse.
+    mesh.material = map
+      ? new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide })
+      : new THREE.MeshBasicMaterial({ vertexColors: hasColour, color: hasColour ? 0xffffff : surface, side: THREE.FrontSide });
+    for (const m of Array.isArray(old) ? old : [old]) {
+      if (map) (m as THREE.MeshStandardMaterial).map = null; // still in use
+      m.dispose();
+    }
+  });
+  return root;
+}
+
+/** A point cloud (.ply bytes, z up) as the views draw it. */
+export function parseCloud(buf: ArrayBuffer, surface: string) {
+  const geometry = new PLYLoader().parse(buf);
+  const colours = geometry.hasAttribute('color');
+  return new THREE.Points(geometry, new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: colours, color: colours ? 0xffffff : surface }));
+}
+
+/** A model's extent without its stray fragments: per axis, the middle of its vertices. */
+export function modelBox(root: THREE.Object3D): THREE.Box3 | null {
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  const v = new THREE.Vector3();
+  root.updateWorldMatrix(true, true);
+  root.traverse((o) => {
+    const drawn = o as THREE.Mesh;
+    const pos = drawn.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos) return;
+    const step = Math.max(1, Math.floor(pos.count / 20000));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(drawn.matrixWorld);
+      xs.push(v.x); ys.push(v.y); zs.push(v.z);
+    }
+  });
+  const got = trimmedBox(xs, ys, zs);
+  return got && new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
+}
 
 export class StudioScene {
   private renderer: THREE.WebGLRenderer;
@@ -711,27 +763,6 @@ export class StudioScene {
     this.grid.visible = gridShown(this.layers.grid, this.floorKnown, this.splat !== null);
   }
 
-  /** The model's extent without its stray fragments: per axis, the middle of its vertices. */
-  private modelBox(): THREE.Box3 | null {
-    const root = this.mesh ?? this.surface;
-    if (!root) return null;
-    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
-    const v = new THREE.Vector3();
-    root.updateMatrixWorld(true);
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      const pos = mesh.isMesh ? (mesh.geometry.getAttribute('position') as THREE.BufferAttribute) : null;
-      if (!pos) return;
-      const step = Math.max(1, Math.floor(pos.count / 20000));
-      for (let i = 0; i < pos.count; i += step) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-        xs.push(v.x); ys.push(v.y); zs.push(v.z);
-      }
-    });
-    const got = trimmedBox(xs, ys, zs);
-    return got && new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
-  }
-
   /** The matched points' extent while no model is drawn, without the few that lie far off: with
    * them a model that was still loading was drawn as a speck. */
   private cloudBox(): THREE.Box3 | null {
@@ -752,7 +783,8 @@ export class StudioScene {
   /** Frames the model once there is something to see; later calls only refit when asked. */
   fit(force = false) {
     if (this.fitted && !force) return;
-    let box = this.modelBox() ?? this.cloudBox();
+    const model = this.mesh ?? this.surface;
+    let box = (model && modelBox(model)) ?? this.cloudBox();
     if (!box) {
       box = new THREE.Box3();
       for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
@@ -966,34 +998,9 @@ export class StudioScene {
 
   // Surfaces
 
-  private async parseGlb(buf: ArrayBuffer) {
-    const gltf = await new GLTFLoader().parseAsync(buf, '');
-    const root = gltf.scene;
-    // glTF is y up; the scene is z up.
-    root.rotation.x = Math.PI / 2;
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const hasColour = !!mesh.geometry.getAttribute('color');
-      const old = mesh.material;
-      // A textured mesh keeps its photograph; it is drawn unlit, like the vertex colours.
-      const map = ((Array.isArray(old) ? old[0] : old) as THREE.MeshStandardMaterial).map ?? null;
-      // Only the side that faced the phone is drawn: from outside a room the near walls vanish
-      // and the inside shows, like a dollhouse.
-      mesh.material = map
-        ? new THREE.MeshBasicMaterial({ map, side: THREE.FrontSide })
-        : new THREE.MeshBasicMaterial({ vertexColors: hasColour, color: hasColour ? 0xffffff : this.theme.surface, side: THREE.FrontSide });
-      for (const m of Array.isArray(old) ? old : [old]) {
-        if (map) (m as THREE.MeshStandardMaterial).map = null; // still in use
-        m.dispose();
-      }
-    });
-    return root;
-  }
-
   /** The preview's surface from the device's depth; replaces and frees the previous one. */
   async setSurfaceGlb(buf: ArrayBuffer) {
-    const root = await this.parseGlb(buf);
+    const root = await parseGlb(buf, this.theme.surface);
     if (this.surface) {
       this.scene.remove(this.surface);
       disposeObject(this.surface);
@@ -1014,7 +1021,7 @@ export class StudioScene {
 
   /** The full pass's mesh: it takes the surface's place. */
   async setMeshGlb(buf: ArrayBuffer) {
-    const root = await this.parseGlb(buf);
+    const root = await parseGlb(buf, this.theme.surface);
     if (this.mesh) {
       this.scene.remove(this.mesh);
       disposeObject(this.mesh);
@@ -1057,19 +1064,15 @@ export class StudioScene {
 
   /** Shows the dense point cloud (.ply bytes, z up) in place of the mesh. */
   async setCloud(buf: ArrayBuffer) {
-    const geometry = new PLYLoader().parse(buf);
+    const object = parseCloud(buf, this.theme.surface);
     await this.setSplat(null);
-    const colours = geometry.hasAttribute('color');
-    const material = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: colours, color: colours ? 0xffffff : this.theme.surface });
-    const object = new THREE.Points(geometry, material);
     this.scene.add(object);
     if (this.mesh) this.mesh.visible = false;
     this.splat = {
       object,
       remove: () => {
         this.scene.remove(object);
-        geometry.dispose();
-        material.dispose();
+        disposeObject(object);
       }
     };
     this.showGrid();
@@ -1078,7 +1081,7 @@ export class StudioScene {
   /** Replaces the mesh shown (another product of the same pass). */
   async swapMeshGlb(buf: ArrayBuffer) {
     await this.setSplat(null);
-    const root = await this.parseGlb(buf);
+    const root = await parseGlb(buf, this.theme.surface);
     if (this.mesh) {
       this.scene.remove(this.mesh);
       disposeObject(this.mesh);
