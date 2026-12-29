@@ -173,7 +173,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
-| `GET /projects/{id}/findings` | | the Studio's own token; `{"reconstruction", "state", "measured", "unchecked", "possible", "not_computed", "rerun"}`: the coach's findings of the latest full pass, with no model; `measured` holds the measured findings shown by default (a named list), `unchecked` the other measured ones, `possible` what is not measured; `not_computed` says in plain words what was not assessed; a focal-length finding of a pass made with `sfm/colmap` before 19, or with no record, is left out and `rerun` says so, else it is null; the analysis and its kept copy are those of the coach's route below; while it runs the answer is `state: "computing"` with `retry_after_s`; 404 without a finished full pass |
+| `GET /projects/{id}/findings` | | the Studio's own token; `{"reconstruction", "state", "measured", "unchecked", "possible", "not_computed", "rerun"}`: the coach's findings of the latest full pass, with no model; `measured` holds the measured findings shown by default (a named list), `unchecked` the other measured ones, none with a cause guessed for one photograph in its evidence, `possible` what is not measured; `not_computed` says in plain words what was not assessed; a focal-length finding of a pass made with `sfm/colmap` before 19, or with no record, is left out and `rerun` says so, else it is null; the analysis and its kept copy are those of the coach's route below; while it runs the answer is `state: "computing"` with `retry_after_s`; 404 without a finished full pass |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
 | `POST /server` | `{"server", "token", "pin"?}` | Links the server, or replaces the link at that host and port, and makes it the default; as `GET /server`; `422` for an address that is no `http(s)` URL or holds a user or query, for a pin with an address that is not `https://`, or one that is not `sha256/<base64>`; `409` where this Studio is a member there |
@@ -224,7 +224,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /projects/{id}/measurements` | `{"reconstruction", "a", "b", "name"?, "pixel"?, "detail"?}` | `201` with the measurement; `404` for an unknown reconstruction; `409` past 2,000; `422` for points that are not three finite coordinates or are one point; the Studio's own token only |
 | `PATCH /projects/{id}/measurements/{mid}` | `{"name"?, "visible"?}` | The measurement; `404` for an unknown one; `422` for an empty name; the Studio's own token only |
 | `DELETE /projects/{id}/measurements/{mid}` | | `{"deleted"}`; `404` for an unknown one; the Studio's own token only |
-| `GET /projects/{id}/scale?reconstruction=` | | The [scale in force](#measurements-and-scale); phones may read |
+| `GET /projects/{id}/scale?reconstruction=` | | The [scale in force](#measurements-and-scale); phones may read, and are answered `403` when they name a reconstruction; a name is that of a finished full pass of the project, else `404` |
 | `PUT /projects/{id}/scale` | `{"reconstruction", "trust": "model" or "reference"}` | As `GET`; the Studio's own token only |
 | `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"?, "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
 | `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
@@ -1099,12 +1099,12 @@ and the `limits` say so; the Studio opens that pass ([which pass a route reads](
 
 A project shows its newest finished full pass; earlier ones stay on disk and can be read. `GET
 /projects/{id}/datasheet`, `/full-pass/cameras` and `/findings` take `?reconstruction=<id>`, and
-`/scale` takes it as it always has. One function of the Studio's service
-(`recon.service.passes.folder_of`) resolves it for the first three: without a name the newest, with
+`/scale` takes it too. One function of the Studio's service
+(`recon.service.passes.folder_of`) resolves it for all four: without a name the newest, with
 one that pass, and `404` "no such full pass of this project" for anything that is not a finished
 full pass in the project's own catalog with its folder there. The name only selects a catalog row;
 no path is made from it. A named pass is never answered with the preview's datasheet. A paired phone
-is answered `403` when it names a pass on the datasheet or the cameras: what the phone, a share, an
+is answered `403` when it names a pass on the datasheet, the cameras or the scale: what the phone, a share, an
 export and the project's card follow is the newest, and their routes take no name. In
 `full-pass/cameras` of a named pass `photographs` holds the project's photographs as they are now
 against that pass.
@@ -2704,3 +2704,6 @@ ADR (no RFC) once the first build confirms it:
   `sfm/colmap` 22).
 - **2026-12-28.** A node keeps a camera solve's matching database under a step key of its own, and a
   later solve there starts from it (ADR-0025; no schema, protocol or stage version changes).
+- **2026-12-29.** `GET /projects/{id}/scale?reconstruction=` refuses a paired phone and takes only a
+  finished full pass of the project; the Studio's findings repeat no guessed cause (coach 0.5; no
+  schema, protocol or stage version changes).

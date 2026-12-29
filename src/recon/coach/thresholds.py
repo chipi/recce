@@ -109,6 +109,12 @@ DIM_EV = 6.0
 DIM_SHARE = 0.8
 # A first guess: a change of exposure between neighbours, in stops, that shows in the texture.
 EXPOSURE_JUMP_EV = 1.0
+# A first choice from four real sets: jumps in 1 of 76 and 2 of 142 neighbouring pairs were noise,
+# so this share of the pairs, over three times those, makes the jumps a habit of the capture.
+EXPOSURE_JUMP_SHARE = 0.05
+# A first choice: one difference this large, in stops (eight times the light), is said however
+# rare. No set checked so far says where it should lie.
+EXPOSURE_JUMP_LARGE_EV = 3.0
 # A first guess: the faster shutter the menu names, as the fraction 1/250.
 FAST_SHUTTER_S = 1 / 250
 # First guesses for why the dark parts of a photograph are grey: the mesh's own colours there are
@@ -136,7 +142,8 @@ ROOT_SHARE = 0.5
 _GUESSED = (
     "SMEAR_HEAVY_PX SMEAR_MANY SMEAR_BLOCKS_SHARE ROOT_SHARE "
     "SMEAR_PX SMEAR_SHARE RATE_GAP_S SMEAR_LEAST TRACKS_SOFTNESS HANDHELD_SLACK DIM_EV "
-    "DIM_SHARE EXPOSURE_JUMP_EV SMUDGE_TURN_DEG FAST_SHUTTER_S PALE_WITHIN LAMP_CLIPPED "
+    "DIM_SHARE EXPOSURE_JUMP_EV EXPOSURE_JUMP_SHARE EXPOSURE_JUMP_LARGE_EV SMUDGE_TURN_DEG "
+    "FAST_SHUTTER_S PALE_WITHIN LAMP_CLIPPED "
     "LAMP_PITCH_DEG "
     "SUBJECT_HITS_KEPT "
     "FEW_VIEWS FEW_VIEWS_SHARE TARGET_VIEWS PATCH_SHARE PATCH_SMOOTH PATCH_EDGE SCENE_MOVED "

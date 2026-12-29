@@ -337,6 +337,7 @@ def soft_causes(f: Facts, keys: list[Key]) -> list[dict]:
         said[why].append(key[1])
     return [
         evidence(f"most likely {why}", ", ".join(names[:10]), "coach.lens and coach.exposure")
+        | {"guessed_cause": True}
         for why, names in said.items()
     ]
 
@@ -820,7 +821,8 @@ def exposure_jumps(f: Facts) -> list[dict]:
         if x is not None and y is not None and a[0] == b[0]
     ]
     jumps = [(a, b, d) for a, b, d in pairs if d > limit.EXPOSURE_JUMP_EV]
-    if not jumps:
+    large = any(round(d, 2) >= limit.EXPOSURE_JUMP_LARGE_EV for *_, d in jumps)
+    if not jumps or (len(jumps) < limit.EXPOSURE_JUMP_SHARE * len(pairs) and not large):
         return []
     keys = _ordered(f, {k for a, b, _ in jumps for k in (a, b)})
     facts_of = [
@@ -845,7 +847,7 @@ def exposure_jumps(f: Facts) -> list[dict]:
             ["lock-exposure"],
             keys,
             check=("neighbouring pairs with a jump in exposure", len(jumps), "fall", "pairs"),
-            guesses=("EXPOSURE_JUMP_EV",),
+            guesses=("EXPOSURE_JUMP_EV", "EXPOSURE_JUMP_SHARE", "EXPOSURE_JUMP_LARGE_EV"),
             share=len(keys) / max(f.given_count, 1),
         )
     ]
@@ -1011,6 +1013,8 @@ def one_height(f: Facts) -> list[dict]:
                 f"cameras, z; {distance[1]}",
             )
         ]
+    # Fired on 3 of the 4 real sets checked on 2026-12-29, each time truly and on a normal way to
+    # shoot, so it is not among the findings the Studio shows by default.
     return [
         finding(
             "cameras-at-one-height",
@@ -1203,6 +1207,32 @@ def parallel_views(f: Facts) -> list[dict]:
     ]
 
 
+def _pixel_size(camera: dict) -> tuple[int, ...] | None:
+    """The two sides of a solved camera's photographs, the shorter first: the solve does not move
+    the principal point from the middle."""
+    model, params = str(camera.get("model")), camera.get("params") or []
+    at = 1 if model.startswith(("SIMPLE_", "RADIAL")) else 2
+    if len(params) < at + 2:
+        return None
+    return tuple(sorted(round(2 * c) for c in params[at : at + 2]))
+
+
+def _lenses(cameras: list[dict]) -> list[dict]:
+    """`datasheet.sfm.cameras` with a camera turned on end counted once: the camera step groups
+    photographs by their size once upright. Cameras the files do not name stay apart."""
+    found: dict = {}
+    for i, c in enumerate(cameras):
+        size = _pixel_size(c)
+        same = tuple(c.get(k) for k in ("camera", "lens", "focal_mm", "body"))
+        key = (*same, size) if c.get("camera") and size else i
+        if key in found:
+            images = (found[key].get("images") or 0) + (c.get("images") or 0)
+            found[key] = found[key] | {"images": images}
+        else:
+            found[key] = c
+    return list(found.values())
+
+
 def focal_lengths(f: Facts) -> list[dict]:
     out = []
     focal = block(f.sheet, "focal") or block(block(f.sheet, "sfm"), "focal")
@@ -1227,7 +1257,7 @@ def focal_lengths(f: Facts) -> list[dict]:
                     guesses=("FOCAL_OFF_PRIOR",),
                 )
             )
-    cameras = block(f.sheet, "sfm").get("cameras") or []
+    cameras = _lenses(block(f.sheet, "sfm").get("cameras") or [])
     if len(cameras) > 1:
         out.append(
             finding(
@@ -1241,7 +1271,9 @@ def focal_lengths(f: Facts) -> list[dict]:
                         str(c.get("camera") or "unnamed camera"),
                         c.get("images"),
                         "datasheet.sfm.cameras",
-                        f"photographs at {c.get('focal_mm')} mm",
+                        f"photographs at {c['focal_mm']} mm"
+                        if c.get("focal_mm")
+                        else "photographs, focal length not stated",
                     )
                     for c in cameras
                 ],

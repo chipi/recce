@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.17 · 2026-12-29
+> Status · v0.18 · 2026-12-29
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -100,8 +100,11 @@ the pass and its photographs are being read.
 The service puts each finding in a group, and the page only draws the groups. A finding shown by
 default costs more when false than it gains when true, so the measured findings shown are a named
 list (`SHOWN_BY_DEFAULT` in `recon.service.findings_view`): photographs not placed, photographs left
-out, pieces, too few photographs, and size (unknown, or not checked, from GPS included). A finding
-is added after it has been looked at on real sets; the commit that adds it records by whom.
+out, pieces, too few photographs, size (unknown, or not checked, from GPS included), points the
+mesh misses and several lenses. A finding is added after it has been looked at on real sets; the
+commit that adds it records by whom. A photograph turned on end does not make a second lens. A
+change of exposure between neighbours is a finding only where it is common (5% of the pairs) or very
+large (3 stops). A cause guessed for one blurred photograph is not repeated here.
 
 - **Measured** findings on the list are shown plainly, with their evidence.
 - **"Not yet checked on real sets"** holds the other measured findings, closed until opened.
@@ -541,6 +544,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.18, 2026-12-29.** Points the mesh misses and several lenses are shown by default; a
+  photograph turned on end is the same lens; rare, small changes of exposure are no finding; no
+  guessed cause stands under a blurred photograph.
 - **v0.17, 2026-12-29.** One picture for each product and each stage that makes one, wherever the
   Studio names it.
 - **v0.16, 2026-12-28.** The passes of a project: their list on the Live page, an earlier pass opened

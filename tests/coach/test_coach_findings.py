@@ -5,6 +5,7 @@ import json
 import math
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -226,6 +227,61 @@ def test_the_lens(tmp_path):
     both = found(tmp_path / "b", change=off)
     assert values(both["focal-length-off-prior"])["solved"] == 1000.0
     assert "several-lenses" in both
+
+
+def _lenses(*cameras) -> dict | None:
+    facts_of = SimpleNamespace(sheet={"sfm": {"cameras": list(cameras)}}, given_count=50)
+    return next((f for f in findings.focal_lengths(facts_of) if f["id"] == "several-lenses"), None)
+
+
+def _solved(width=6000, height=4000, images=20, model="OPENCV", **said) -> dict:
+    """A camera as `datasheet.sfm.cameras` holds it: what a file does not say is left out."""
+    one = model in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL", "RADIAL")
+    focal = [3000.0] if one else [3000.0, 3000.0]
+    params = [*focal, width / 2, height / 2, 0.0]
+    return {"model": model, "params": params, "images": images} | said
+
+
+def test_a_camera_without_a_focal_length_is_said_so():
+    f = _lenses(_solved(images=40), _solved(width=4000, height=3000, images=2, camera="Sony A7"))
+    assert [(e["what"], e["value"], e["unit"]) for e in f["evidence"]] == [
+        ("unnamed camera", 40, "photographs, focal length not stated"),
+        ("Sony A7", 2, "photographs, focal length not stated"),
+    ]
+    assert "None" not in json.dumps(f)
+
+
+@pytest.mark.parametrize("model", ["OPENCV", "SIMPLE_RADIAL"])
+def test_a_camera_turned_on_end_is_the_same_lens(model):
+    said = {"camera": "Canon R5", "lens": "RF24", "focal_mm": 24.0}
+    upright = _solved(4000, 6000, 3, "SIMPLE_RADIAL", **said)
+    assert _lenses(_solved(6000, 4000, 20, model, **said), upright) is None
+    other = _solved(images=5, **said | {"focal_mm": 35.0})
+    f = _lenses(_solved(6000, 4000, 20, model, **said), upright, other)
+    assert f["title"] == "The capture holds 2 camera or lens settings."
+    assert [(e["value"], e["unit"]) for e in f["evidence"]] == [
+        (23, "photographs at 24.0 mm"),
+        (5, "photographs at 35.0 mm"),
+    ]
+    assert f["check"]["now"] == 5 and f["share"] == 0.1
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"camera": "A", "lens": "x"}, {"camera": "A", "lens": "y"}),
+        ({"camera": "A"}, {"camera": "B"}),
+        ({"camera": "A", "body": "1 of 2"}, {"camera": "A", "body": "2 of 2"}),
+        ({}, {}),  # nothing says the two are one camera
+    ],
+)
+def test_two_cameras_are_two_lenses(first, second):
+    assert _lenses(_solved(6000, 4000, **first), _solved(4000, 6000, **second))
+
+
+def test_another_pixel_size_is_another_lens():
+    said = {"camera": "A", "focal_mm": 24.0}
+    assert _lenses(_solved(6000, 4000, **said), _solved(6000, 3376, **said))
 
 
 def _holed(tmp_path, **how) -> dict:
@@ -540,6 +596,8 @@ def test_a_smeared_photograph_is_said_to_have_moved(tmp_path):
     f = _looked(tmp_path, smear)["blurred-photographs"]
     cause = next(k for k in values(f) if k.startswith("most likely"))
     assert "movement" in cause and values(f)[cause] == name(4)
+    marked = [e["what"] for e in f["evidence"] if e.get("guessed_cause")]
+    assert marked == [k for k in values(f) if k.startswith("most likely")]
 
 
 def test_a_soft_photograph_with_no_direction_is_left_open(tmp_path):

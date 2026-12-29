@@ -139,17 +139,37 @@ def test_the_findings_shown_by_default_are_a_named_list():
         "too-few-photographs",
         "size-unknown",
         "size-not-checked",
+        "mesh-misses-points",
+        "several-lenses",
     }
 
 
 def test_only_the_named_findings_are_shown_by_default():
-    ids = [*sorted(findings_view.SHOWN_BY_DEFAULT), "several-lenses"]
+    ids = [*sorted(findings_view.SHOWN_BY_DEFAULT), "cameras-at-one-height"]
     document = DOCUMENT | {"findings": [_finding(i, "measured", []) for i in ids]}
     found = findings_view.view(document)
     assert [f["id"] for f in found["measured"]] == ids[:-1]
-    assert [f["id"] for f in found["unchecked"]] == ["several-lenses"]
+    assert [f["id"] for f in found["unchecked"]] == ["cameras-at-one-height"]
     guessed = DOCUMENT | {"findings": [_finding("model-in-pieces", "estimate", [])]}
     assert findings_view.view(guessed)["measured"] == []
+
+
+def test_a_guessed_cause_of_a_photograph_is_not_repeated_in_the_studio():
+    measured = {"what": "photographs under the rule", "value": 2, "unit": "", "source": "s"}
+    guessed = {"what": "most likely movement", "value": "1.jpg", "unit": "", "source": "s"}
+    document = DOCUMENT | {
+        "findings": [
+            _finding(
+                "blurred-photographs",
+                "measured",
+                [],
+                evidence=[measured, guessed | {"guessed_cause": True}],
+            )
+        ]
+    }
+    (shown,) = findings_view.view(document)["unchecked"]
+    assert shown["evidence"] == [measured]
+    assert shown["photographs"] == [{"run_id": "run-a", "photo_id": "1.jpg"}]
 
 
 FOCAL = DOCUMENT | {
