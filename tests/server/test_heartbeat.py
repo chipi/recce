@@ -165,16 +165,29 @@ def test_a_refused_beat_stops_the_task(tmp_path):
     assert _beating(tmp_path, lambda r: httpx.Response(409), LEASE_S, lambda: False) is True
 
 
-@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("status", [401, 403, 404])
 def test_a_server_that_forgot_the_task_ends_it(tmp_path, status):
     asked = []
 
     def handler(request):
-        asked.append(1)
+        asked.append(time.monotonic())
         return httpx.Response(status)
 
     assert _beating(tmp_path, handler, LEASE_S, lambda: False) is True
-    assert len(asked) == runner.BEATS_REFUSED_END_TASK
+    assert len(asked) >= runner.BEATS_REFUSED_END_TASK
+    assert asked[-1] - asked[0] >= (runner.REFUSED_FOR_LEASES - 1) * LEASE_S
+
+
+def test_many_refusals_in_a_short_time_do_not_end_the_task(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "REFUSED_FOR_LEASES", 1000)
+    asked = []
+
+    def handler(request):
+        asked.append(1)
+        return httpx.Response(404)
+
+    many = runner.BEATS_REFUSED_END_TASK + 5
+    assert _beating(tmp_path, handler, LEASE_S, lambda: len(asked) >= many) is False
 
 
 def test_refusals_that_are_not_in_a_row_do_not_end_the_task(tmp_path, monkeypatch):
