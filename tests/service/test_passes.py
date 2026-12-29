@@ -4,6 +4,7 @@ of the project's own finished full passes."""
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 from test_pass_delivers import farm, studio, with_splat
 from test_points import API, project, sheet_of
 
@@ -191,3 +192,109 @@ def test_a_paired_phone_reads_the_newest_alone(studio, two):
         assert read(studio, two, route, **phone).status_code == 200
         assert read(studio, two, route, earlier, **phone).status_code == 403
     assert studio.get(f"{API}/projects/{two}/passes", **phone).status_code == 403
+
+
+REFUSED_PHONE = "only the Studio itself opens an earlier pass"
+
+
+def phone(studio) -> TestClient:
+    code = studio.post(f"{API}/pairing/start").json()["code"]
+    paired = TestClient(studio.app).post(f"{API}/pair", json={"code": code, "client_name": "p"})
+    return TestClient(studio.app, headers={"Authorization": f"Bearer {paired.json()['token']}"})
+
+
+def product_files(studio, pid, rec) -> list[str]:
+    folder = store_of(studio, pid).reconstruction(rec)
+    return [
+        f"recce/reconstructions/{rec}/products/{f.name}" for f in (folder / "products").iterdir()
+    ]
+
+
+def file(client, pid, path):
+    return client.get(f"{API}/projects/{pid}/files/{path}")
+
+
+def made(studio, pid, kind, status, name) -> str:
+    held = store_of(studio, pid)
+    rec, folder = held.new_reconstruction(kind)
+    (folder / "products").mkdir()
+    (folder / "products" / name).write_bytes(b"bytes")
+    held.set_reconstruction_status(rec, status)
+    return f"recce/reconstructions/{rec}/products/{name}"
+
+
+def refused_to_phone(client, pid, path):
+    answer = file(client, pid, path)
+    assert (answer.status_code, answer.json()["detail"]) == (403, REFUSED_PHONE), path
+
+
+def test_a_phone_reads_the_newest_passs_products_and_no_earlier_ones(studio, two):
+    newest, earlier = (row["id"] for row in passes(studio, two))
+    paired = phone(studio)
+
+    for path in product_files(studio, two, newest):
+        assert file(paired, two, path).content == file(studio, two, path).content
+    for path in product_files(studio, two, earlier):
+        refused_to_phone(paired, two, path)
+        assert file(studio, two, path).status_code == 200
+    # Whether an earlier pass holds a file is not told either.
+    refused_to_phone(paired, two, f"recce/reconstructions/{earlier}/products/none.ply")
+    gone = f"recce/reconstructions/{newest}/products/none.ply"
+    assert file(paired, two, gone).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "kind, status, name",
+    [
+        ("full", "running", "mesh.glb"),
+        ("full", "failed", "mesh.glb"),
+        ("preview", "running", "surface.glb"),
+        ("preview", "done", "surface.glb"),
+    ],
+)
+def test_a_phone_reads_no_unfinished_pass_and_no_preview(studio, two, kind, status, name):
+    newest = passes(studio, two)[0]["id"]
+    path = made(studio, two, kind, status, name)
+    paired = phone(studio)
+
+    refused_to_phone(paired, two, path)
+    assert file(studio, two, path).content == b"bytes"
+    assert file(paired, two, product_files(studio, two, newest)[0]).status_code == 200
+
+
+def test_a_phone_reads_no_product_file_of_a_project_without_a_full_pass(studio, pid):
+    path = made(studio, pid, "preview", "running", "surface.glb")
+
+    refused_to_phone(phone(studio), pid, path)
+
+
+def test_a_path_that_climbs_reaches_no_more(studio, two):
+    newest, earlier = (row["id"] for row in passes(studio, two))
+    name = product_files(studio, two, earlier)[0].rsplit("/", 1)[1]
+    paired = phone(studio)
+    up = f"recce/reconstructions/{newest}/products/%2E%2E/%2E%2E"
+
+    refused_to_phone(paired, two, f"{up}/{earlier}/products/{name}")
+    assert file(studio, two, f"{up}/{earlier}/products/{name}").status_code == 200
+    for outside in ("/%2E%2E/project.db", "/%2E%2E/%2E%2E/project.db"):
+        assert file(paired, two, up + outside).status_code == 404
+
+
+def test_an_agent_login_reads_no_product_file(studio, two):
+    path = product_files(studio, two, passes(studio, two)[0]["id"])[0]
+    body = {"name": "Mine", "scope": "read"}
+    token = studio.post(f"{API}/agent-logins", json=body).json()["token"]
+    agent = TestClient(studio.app, headers={"Authorization": f"Bearer {token}"})
+
+    assert file(agent, two, path).status_code == 403
+
+
+def test_a_phones_datasheet_names_no_earlier_pass(studio, two):
+    earlier = passes(studio, two)[1]["id"]
+
+    def named(client):
+        sheet = client.get(f"{API}/projects/{two}/datasheet").json()
+        return {p.get("previous") for p in sheet["product_states"]} - {None}
+
+    assert named(studio) == {earlier}
+    assert named(phone(studio)) == set()
