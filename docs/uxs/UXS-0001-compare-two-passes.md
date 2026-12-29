@@ -55,6 +55,7 @@ word "shown", never by colour alone.
 | Fit found | A flip keeps the camera where it is. "Lined up from the camera positions of N shared photographs." |
 | Some shared photographs disagree with the fit | The same, with how many are left out |
 | Few shared compared with the larger pass (under half) | The same, with the count |
+| No fit, and both passes at the phone's poses | "Both passes are in the phone's own frame." A flip keeps the camera where it is |
 | No fit | One sentence: why, with the numbers, and which recorded figures differ. A flip still works; each model is framed by itself and keeps its own view |
 
 A sentence for no fit reads: "These two passes cannot be lined up: their 12 shared camera positions

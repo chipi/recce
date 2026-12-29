@@ -94,6 +94,16 @@ def _fitted(source: np.ndarray, target: np.ndarray) -> tuple[dict, float] | None
     return fit, rms / wide if wide > 0 else (math.inf if rms > 0 else 0.0)
 
 
+def in_place(matched: int) -> dict:
+    return {
+        "scale": 1.0,
+        "rotation": np.eye(3).tolist(),
+        "translation": [0.0, 0.0, 0.0],
+        "rms": 0.0,
+        "matched": matched,
+    }
+
+
 def similarity(source: np.ndarray, target: np.ndarray) -> dict | None:
     """The similarity from `source` points onto the matching `target` ones. None when fewer than
     three span a plane, or the two do not fit one another."""
@@ -115,6 +125,7 @@ def between(a: list[dict], b: list[dict]) -> dict:
         "placed": {"a": len(a), "b": len(b)},
         "error_share": None,
         "error_limit": MAX_RMS_SHARE,
+        "same_frame": False,
     }
     if not a or not b:
         return said | {"why": "no_cameras"}
@@ -149,13 +160,7 @@ def from_preview(preview: list[dict], cameras: list[dict], own_frame: bool) -> d
     own refinement was brought back by the similarity it reports as `sim3_scale`)."""
     source, target = _shared(preview, cameras)
     if not own_frame:
-        return {
-            "scale": 1.0,
-            "rotation": np.eye(3).tolist(),
-            "translation": [0.0, 0.0, 0.0],
-            "rms": 0.0,
-            "matched": len(source),
-        }
+        return in_place(len(source))
     return similarity(source, target)
 
 
@@ -163,6 +168,11 @@ def own_frame(sheet: dict) -> bool:
     """Whether the pass solved its own cameras, in a frame of its own: photographs alone."""
     sfm = sheet.get("sfm") or {}
     return "upright" in sfm and not (sheet.get("mesh") or {}).get("poses")
+
+
+def phones_frame(sheet: dict) -> bool:
+    """Whether the pass stands at the phone's poses, as its mesh says."""
+    return bool((sheet.get("mesh") or {}).get("poses"))
 
 
 def frame(sheet: dict) -> dict:

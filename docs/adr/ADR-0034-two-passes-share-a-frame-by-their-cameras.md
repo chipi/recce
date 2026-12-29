@@ -30,4 +30,5 @@ one camera. Each pass of photographs alone has its own origin, turn and size.
 
 - A difference of a few millimetres can be the fit and not a change.
 - Passes that share fewer than three photographs, or whose shared cameras lie on a line, are not
-  lined up, also where both are in the phone's frame.
+  lined up. Two passes at the phone's poses are the exception: they share its frame, and are drawn as
+  they are.

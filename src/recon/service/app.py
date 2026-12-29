@@ -4208,7 +4208,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products, params, _ = _from_workflow(workflows, ref, adding["steps"], project)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
-        check_fits(project, link, wanted, params)
+        check_fits(project, link, wanted, params, adding=bool(add))
         rt = runtime(project)
         used = renditions.used_recipes(project)
         job_id = project.create_job(
@@ -4250,7 +4250,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         finally:
             client.close()
 
-    def check_fits(project: Project, link: dict, wanted: list[str], params: dict) -> None:
+    def check_fits(
+        project: Project, link: dict, wanted: list[str], params: dict, adding: bool
+    ) -> None:
         """409 when no node could ever hold a stage the pass cannot do without."""
         if (view := nodes_of(link)) is None:
             return
@@ -4260,7 +4262,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         except ServerError as exc:
             raise HTTPException(422, str(exc)) from exc
         wanted = job_products(wanted, has_depth)
-        if why := products_mod.too_large(wanted, has_depth, params, view, size):
+        if why := products_mod.too_large(wanted, has_depth, params, view, size, adding):
             raise HTTPException(409, why)
 
     def _adding(project: Project, ref: dict, add: list[str], link: dict) -> dict:

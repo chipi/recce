@@ -140,6 +140,8 @@ export function modelBox(root: THREE.Object3D): THREE.Box3 | null {
 }
 
 export class StudioScene {
+  /** Nothing is drawn while another view covers this one. */
+  paused = false;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
@@ -266,6 +268,7 @@ export class StudioScene {
     this.resize();
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
+      if (this.paused) return;
       if (this.pathsDirty) this.redrawPaths();
       this.controls.update();
       this.renderer.render(this.scene, this.camera);

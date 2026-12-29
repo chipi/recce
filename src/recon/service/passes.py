@@ -195,8 +195,11 @@ def _cameras(folder: Path) -> list[dict]:
 
 def alignment(a: Path, b: Path) -> dict:
     """How pass `b` lies in pass `a`'s frame, and which way is up in that frame."""
+    sheets = [products.document(f / "datasheet.json") for f in (a, b)]
     said = pass_cameras.between(_cameras(a), _cameras(b))
-    up_of = [pass_cameras.frame(products.document(f / "datasheet.json"))["up"] for f in (a, b)]
+    if said["fit"] is None and all(pass_cameras.phones_frame(sheet) for sheet in sheets):
+        said |= {"fit": pass_cameras.in_place(said["shared"]), "why": None, "same_frame": True}
+    up_of = [pass_cameras.frame(sheet)["up"] for sheet in sheets]
     up = None
     if up_of[0] == "+z":
         up = [0.0, 0.0, 1.0]

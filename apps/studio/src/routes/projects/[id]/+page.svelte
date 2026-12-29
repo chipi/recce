@@ -237,7 +237,7 @@
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />

@@ -40,6 +40,7 @@
     walk: walked,
     layers,
     stored = 0,
+    covered = false,
     onpick,
     onview,
     tools
@@ -55,6 +56,8 @@
     layers: Layers;
     /** Photographs the project holds, placed or not: the catalog's count. */
     stored?: number;
+    /** Another view covers this one. */
+    covered?: boolean;
     onpick: (key: string | null) => void;
     /** Turns the cameras or the coverage on and off. */
     onview?: (next: { cameras?: boolean; coverage?: boolean }) => void;
@@ -103,6 +106,9 @@
   });
 
   // Each effect pushes one whole value; the scene works out what changed.
+  $effect(() => {
+    if (scene) scene.paused = covered;
+  });
   $effect(() => {
     void prefs.theme;
     scene?.setTheme(sceneTheme());

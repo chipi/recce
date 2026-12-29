@@ -22,6 +22,8 @@ export interface Alignment {
   placed: { a: number; b: number };
   error_share: number | null;
   error_limit: number;
+  /** Both passes are at the phone's poses: nothing had to be fitted. */
+  same_frame: boolean;
   /** Up in A's frame, where a pass determined it. */
   up: number[] | null;
 }
@@ -73,6 +75,7 @@ export function fitWords(al: Alignment, differs: Difference[]): { text: string; 
     const which = differs.length ? `; they differ in ${listed(differs.map((d) => d.label.toLowerCase()))}` : '';
     return { text: `These two passes cannot be lined up: ${reason(al)}${which}.`, warn: null };
   }
+  if (al.same_frame) return { text: "Both passes are in the phone's own frame.", warn: null };
   const left = al.shared - al.fit.matched;
   const most = Math.max(al.placed.a, al.placed.b);
   const warn = [

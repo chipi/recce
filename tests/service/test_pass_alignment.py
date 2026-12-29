@@ -7,11 +7,13 @@ import pytest
 from test_fullpass import DATASHEET, start, wait_for
 from test_pass_cameras import PHOTO_ONLY, cameras_for, five, studio
 
+from recon.service import pass_cameras
 from recon.service.auth import AGENT_ROUTES, ROUTES
 
 __all__ = ["studio"]  # fixture
 
 API = "/api/v1"
+PHONE = DATASHEET | {"mesh": {"triangles": 5, "poses": "prior"}}
 ROUTE = ("GET", "/api/v1/projects/{project_id}/passes/alignment")
 
 # The later pass's frame: the earlier one's, turned, scaled and shifted.
@@ -169,3 +171,32 @@ def test_the_route_is_the_studios_own_and_reads_only(studio, tmp_path):
     )
     aligned(client, pid, a, b)
     assert {p: p.stat().st_mtime_ns for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_two_passes_at_the_phones_poses_share_a_frame_without_cameras(studio, tmp_path):
+    client, app, fake = studio
+    none = changed(lambda cameras: [])
+
+    pid, a, b = two_passes(
+        client, fake, app, tmp_path, first=none, second=none, sheets=(PHONE, PHONE)
+    )
+
+    got = aligned(client, pid, a, b)
+    assert (got["same_frame"], got["why"]) == (True, None)
+    assert got["fit"]["scale"] == 1 and got["fit"]["rotation"] == np.eye(3).tolist()
+    assert got["fit"]["translation"] == [0, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("sheet", "phones"),
+    [
+        ({"mesh": {"poses": "prior"}}, True),
+        ({"mesh": {"poses": "preview"}}, True),
+        ({"mesh": {"poses": None}, "sfm": {"registered": 5, "upright": {}}}, False),
+        ({"mesh": {"poses": None}, "sfm": {"registered": 5}}, False),
+        ({}, False),
+    ],
+    ids=["the phone's", "refined", "photographs", "photographs, old", "no datasheet"],
+)
+def test_which_passes_stand_at_the_phones_poses(sheet, phones):
+    assert pass_cameras.phones_frame(sheet) is phones

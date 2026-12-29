@@ -214,6 +214,7 @@ def test_a_product_too_large_for_every_node_suggests_the_cameras_alone(wanted, s
     said = products.too_large([wanted], False, {}, view, size)
 
     assert said.endswith("The cameras alone fit: run them with the workflow Cameras only.")
+    assert "Cameras only" not in products.too_large([wanted], False, {}, view, size, adding=True)
     assert "Cameras only" not in products.too_large([wanted], True, {}, view, size)
 
 

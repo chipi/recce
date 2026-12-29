@@ -168,10 +168,15 @@ def _required(wanted: list[str], has_depth: bool) -> list[str]:
 
 
 def too_large(
-    wanted: list[str], has_depth: bool, params: dict, view: dict, size: tuple[int, int, int]
+    wanted: list[str],
+    has_depth: bool,
+    params: dict,
+    view: dict,
+    size: tuple[int, int, int],
+    adding: bool = False,
 ) -> str | None:
     """Why no linked node can ever run a required stage for this set; None when one can, or when
-    none has the stage at all (the server says that)."""
+    none has the stage at all (the server says that). `adding`: to a pass that has its cameras."""
     targets = params.get("targets") or {}
     for stage in _required(wanted, has_depth):
         named = targets.get(stage)
@@ -187,7 +192,8 @@ def too_large(
                 f"{_WHAT[stage]} needs about {math.ceil(need)} GB for {size[0]} photographs;"
                 f" the largest node here has {largest:g} GB"
             )
-            if not has_depth and stage != "sfm/colmap" and _solvable(view, targets, size, params):
+            alone = not has_depth and not adding and stage != "sfm/colmap"
+            if alone and _solvable(view, targets, size, params):
                 said += ". The cameras alone fit: run them with the workflow Cameras only."
             return said
     return None

@@ -96,6 +96,16 @@ def test_cameras_the_server_has_dropped_are_solved_again(app, owner):
     assert node.run() == ["sfm/colmap", "splat/brush", "datasheet/full"]
 
 
+def test_from_scratch_is_stronger_than_keeping_the_cameras(app, owner):
+    node = Worker(app)
+    _job(owner, {"products": [], "guided": "off"})
+    node.run()
+
+    _job(owner, {"products": ["splat"], "keep_cameras": True, "from_scratch": True})
+
+    assert "sfm/colmap" in node.run()
+
+
 @pytest.mark.parametrize(("keep", "solved_again"), [(True, False), (False, True)])
 def test_adding_keeps_cameras_matched_the_faster_way(app, owner, keep, solved_again):
     """Without `keep_cameras` a faster solve is taken only while no node can match the thorough

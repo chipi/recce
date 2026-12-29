@@ -51,7 +51,7 @@ test('a full mesh that is too large is never loaded', () => {
 });
 
 const fit = { scale: 2, rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], translation: [1, 2, 3], rms: 0.01, matched: 178 };
-const al = (over: Partial<Alignment> = {}): Alignment => ({ a: 'a', b: 'b', fit, why: null, shared: 178, placed: { a: 180, b: 196 }, error_share: null, error_limit: 0.2, up: null, ...over });
+const al = (over: Partial<Alignment> = {}): Alignment => ({ a: 'a', b: 'b', fit, why: null, shared: 178, placed: { a: 180, b: 196 }, error_share: null, error_limit: 0.2, same_frame: false, up: null, ...over });
 const differs = [{ label: 'Placed', a: '1', b: '2' }, { label: 'Dense mesh', a: 'made', b: 'failed' }];
 
 test('a fit says how many photographs it is from', () => {
@@ -90,4 +90,9 @@ test('A, B and F act, but not while typing or with a modifier', () => {
   assert.equal(keyAction('x', free), null);
   assert.equal(keyAction('a', { ...free, typing: true }), null);
   assert.equal(keyAction('a', { ...free, chord: true }), null);
+});
+
+test('two passes at the phone\'s poses are not said to be fitted', () => {
+  const said = fitWords(al({ same_frame: true, shared: 0, placed: { a: 0, b: 0 }, fit: { ...fit, matched: 0 } }), []);
+  assert.deepEqual(said, { text: "Both passes are in the phone's own frame.", warn: null });
 });

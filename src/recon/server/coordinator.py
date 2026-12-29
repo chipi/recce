@@ -1313,7 +1313,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if stored and (hit := self._stored(stage, inputs, thorough, member_id)[0]):
                 guided, note = "required", None
             # A product added to a pass stands on the cameras the person has seen.
-            elif spec.get("keep_cameras"):
+            elif stored and spec.get("keep_cameras"):
                 faster = params | {"guided": "off"}
                 if hit := self._stored(stage, inputs, faster, member_id)[0]:
                     guided, note = "off", _KEPT_CAMERAS
