@@ -486,15 +486,15 @@
   .side { --switch: var(--pc); }
   .fixed { color: var(--text-faint); }
   .fixed.on { color: var(--pc); }
-  .detail { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-strong); border-left: 3px solid var(--pc); border-radius: var(--r-3); background: var(--bg-panel); }
+  .detail { display: grid; gap: var(--sp-2); width: 100%; max-width: 780px; padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border-strong); border-left: 3px solid var(--pc); border-radius: var(--r-3); background: var(--bg-panel); }
   .about { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
   .about h2 { font-size: var(--fs-lg); align-items: center; }
-  .about .note { margin: 0; flex: 1 1 200px; }
+  .about .note { margin: 0; flex: 1 1 160px; }
   .kind { font-size: var(--fs-xs); color: var(--pc); }
   /* One line a setting: its name, its control, why one would change it. */
   .fields { display: grid; }
-  .row { display: grid; grid-template-columns: 120px 240px minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); align-items: center; min-height: 44px; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
-  .row > :global(.input) { width: 100%; }
+  .row { display: grid; grid-template-columns: 110px 200px minmax(0, 1fr); gap: 2px var(--sp-4); align-items: center; min-height: 36px; padding: 3px 0; border-top: 1px solid var(--border); }
+  .row > :global(.input) { width: 100%; height: 28px; }
   .only { font-size: var(--fs-md); }
   .lbl { color: var(--text-dim); font-size: var(--fs-sm); }
   .why { color: var(--text-faint); font-size: var(--fs-xs); }
