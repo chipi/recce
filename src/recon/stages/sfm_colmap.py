@@ -70,17 +70,6 @@ MAX_OFFSET_M = 1e6
 # A pass that places under this share of what the live preview placed is warned of.
 FAR_FEWER = 0.5
 
-# OpenMVS's sizes for a capture with depth, whose working size is the preview's.
-_DEPTH_DENSE = {"mesh_dense": {"resolution_level": 1}}
-
-
-def dense_sizes(has_depth: bool | None, long_side: int) -> dict:
-    """What OpenMVS is given when the job says nothing. Without depth nothing is capped below the
-    photographs it receives; it still densifies at half of it (level 1)."""
-    if has_depth is not False:
-        return _DEPTH_DENSE
-    return {"mesh_dense": {"resolution_level": 1, "max_resolution": long_side}}
-
 
 def shots(inputs: dict[str, Path], mode: str) -> list[sfm.Shot]:
     snapshot = _load(inputs, "preview")
@@ -377,7 +366,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     for path in (undistorted / "images").iterdir():
         with Image.open(path) as im:
             long_side = max(long_side, *im.size)
-    result["dense"] = dense_sizes(working.get("depth"), long_side)
+    result["dense"] = memory.dense_sizes(working.get("depth"), long_side)
     result["features"], result["image_long_side"] = features, long_side
     (undistorted / "working.json").write_text(json.dumps(result["dense"]))
     tar = workdir / "sfm.tar"
@@ -418,9 +407,10 @@ def unpack(tar: Path, into: Path) -> Path:
 
 
 def sizes(model: Path, product: str) -> dict:
-    """A dense stage's settings from the model it was given (see `dense_sizes`)."""
+    """A dense stage's settings from the model it was given (see `memory.dense_sizes`)."""
     path = model / "working.json"
-    return (json.loads(path.read_text()) if path.is_file() else _DEPTH_DENSE)[product]
+    found = json.loads(path.read_text()) if path.is_file() else memory.dense_sizes(None, 0)
+    return found[product]
 
 
 def use_look(model: Path) -> None:
@@ -431,4 +421,4 @@ def use_look(model: Path) -> None:
         (model / "images_look").rename(model / "images")
 
 
-__all__ = ["dense_sizes", "run", "shots", "sizes", "unpack", "use_look"]
+__all__ = ["run", "shots", "sizes", "unpack", "use_look"]

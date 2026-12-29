@@ -5,4 +5,4 @@ or an agent may word the analysis; it adds no figure to it (RFC-0024)."""
 
 from __future__ import annotations
 
-COACH_VERSION = "0.5"
+COACH_VERSION = "0.6"

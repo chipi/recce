@@ -377,10 +377,34 @@ _UNCONFIRMED = (
 )
 
 
+_NAME_ALONE = "The lens type rests on the maker's name alone."
+
+
+@pytest.mark.parametrize(
+    ("why", "said", "not_said"),
+    [
+        ("no preview", _NAME_ALONE, _UNCONFIRMED),
+        ("preview rebuilding", _UNCONFIRMED, _NAME_ALONE),
+        ("nothing placed in the preview", _UNCONFIRMED, _NAME_ALONE),
+        ("no model in the stored preview", _UNCONFIRMED, _NAME_ALONE),
+        ("the stored preview's database was locked", _UNCONFIRMED, _NAME_ALONE),
+    ],
+)
+def test_the_guessed_lens_line_presumes_no_preview_where_there_was_none(
+    tmp_path, why, said, not_said
+):
+    camera = {"camera": "GoPro HERO10", "chosen_by": "camera maker", "model": "OPENCV_FISHEYE"}
+    stats = {"images": 9, "cameras": [camera], "preview": {"sent": False, "why": why}}
+
+    limits = _sheet_of(tmp_path, stats, 9)["limits"]
+
+    assert said in limits and not_said not in limits
+
+
 @pytest.mark.parametrize(
     ("chosen_by", "preview", "said"),
     [
-        ("camera maker", {"sent": False, "why": "no preview"}, True),
+        ("camera maker", {"sent": False, "why": "preview rebuilding"}, True),
         ("camera maker", None, False),
         ("camera maker", {"placed": 1, "photos": 9, "model": "SIMPLE_RADIAL"}, False),
         ("lens name", {"sent": False, "why": "no preview"}, False),

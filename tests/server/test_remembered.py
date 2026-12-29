@@ -305,6 +305,52 @@ def test_a_whole_mesh_is_reused_without_a_word(server):
     assert _task_of(server, job)["state"] == "done" and _note(server, job) is None
 
 
+# the asked size is the node's: photographs alone are not held to OpenMVS's 2,560 px
+
+
+def _large_pass(server, depth_maps):
+    """A dense mesh of 100 photographs at 6,400 px: a node makes depth maps of 3,200 px from
+    photographs alone (80.8 GB), of 2,560 px beside depth (64.2 GB)."""
+    coord = server.app.state.coordinator
+    spec = {
+        "kind": "full_pass",
+        "recipe": "e2e-1",
+        "products": [],
+        "counts": {"photos": 100, "depth_maps": depth_maps},
+        "long_side": 6400,
+    }
+    job = coord.create_job(spec, {}, {})
+    base = {"inputs": {}, "params": {"job_id": job, "counts": spec["counts"], "fusion": None}}
+    coord._db.execute("DELETE FROM tasks WHERE job_id=?", (job,))
+    coord._db.execute(
+        "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps({"_datasheet": base}), job)
+    )
+    coord._add_task(job, 0, "mesh/openmvs", {}, {})
+    coord._db.commit()
+    return job
+
+
+@pytest.mark.parametrize(("depth_maps", "taken"), [(0, False), (100, True)])
+def test_a_large_working_size_is_left_for_a_node_that_holds_it(server, depth_maps, taken):
+    small = _dense_node(server, "x3", 70)
+    _dense_node(server, "dgx", 128)
+    _large_pass(server, depth_maps)
+    assert bool(_lease(server, small)) is taken
+
+
+def test_a_reduced_large_mesh_is_not_reused_over_a_node_that_holds_the_asked_size(server):
+    x3 = _dense_node(server, "x3", 70)
+    _large_pass(server, 0)
+    _finish(server, x3, _lease(server, x3), REDUCED)
+    _dense_node(server, "mac", 70)
+    again = _large_pass(server, 0)
+    assert _task_of(server, again)["state"] == "done"
+    assert "80.82 GB" in _note(server, again)
+    _dense_node(server, "dgx", 128)
+    job = _large_pass(server, 0)
+    assert _task_of(server, job)["state"] == "queued"
+
+
 # the matching
 
 

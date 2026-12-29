@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ..stages import RESTARTED, STAGES, Stage
+from ..stages import RESTARTED, STAGES, Stage, memory
 from . import faults, logs
 from .accounting import Accounting
 from .cleanup import Cleanup
@@ -823,6 +823,14 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             )
         )
 
+    @staticmethod
+    def _asked_gb(spec: dict, stage: str, photos: int, long_side: int, params: dict) -> float:
+        """What the asked size needs, the dense mesh with the sizes its node will give it."""
+        if stage == "mesh/openmvs":
+            has_depth = bool((spec.get("counts") or {}).get("depth_maps", 1))
+            params = memory.dense_sizes(has_depth, long_side)["mesh_dense"] | params
+        return STAGES[stage].memory_gb(photos, long_side, params)
+
     def _left_for_roomier(self, task: sqlite3.Row, node: _Node) -> bool:
         """Whether the stage would reduce its size on this node and another has the memory for the
         asked one. That is judged with the stage's default parameters: a queued task's own are not
@@ -830,7 +838,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         stage = STAGES[task["stage"]]
         if stage.least is None or node.memory_gb is None or task["photos"] is None:
             return False
-        asked = stage.memory_gb(task["photos"], task["long_side"] or 0)
+        asked = self._asked_gb(
+            self._spec(task["job_id"]), task["stage"], task["photos"], task["long_side"] or 0, {}
+        )
         if asked <= node.memory_gb:
             return False
         return any(
@@ -1275,8 +1285,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if stage != "mesh/openmvs" or spec is None or not self._reduced(row):
                 return row, None
             counts = spec.get("counts") or {}
-            asked = STAGES[stage].memory_gb(
-                counts.get("photos", 0), spec.get("long_side", 0), params
+            asked = self._asked_gb(
+                spec, stage, counts.get("photos", 0), spec.get("long_side", 0), params
             )
             if not self._makes_asked(spec, stage, asked, row, member_id):
                 return row, (

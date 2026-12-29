@@ -2,8 +2,13 @@
 `working` block, the poses it uses and what the preview found, so that nothing else of the snapshot
 is in the solve's cache key."""
 
+import contextlib
 import json
 import logging
+import sqlite3
+import subprocess
+import sys
+import time
 
 import pycolmap
 import pytest
@@ -118,6 +123,46 @@ def test_without_a_database_to_read_no_evidence_is_sent_and_why(tmp_path, conten
 
     assert "evidence" not in said
     assert said["preview"] == {"sent": False, "why": "no model in the stored preview"}
+
+
+def test_a_locked_database_is_not_waited_on_for_long_and_is_said(tmp_path):
+    _stored_preview(tmp_path)
+    with contextlib.closing(sqlite3.connect(tmp_path / "database.db")) as writer:
+        # COLMAP's own journal mode, WAL, lets a reader in beside a writer.
+        writer.execute("pragma journal_mode=delete")
+        writer.execute("begin exclusive")
+        began = time.monotonic()
+        said = fp.solve_document(_without_lens(), WORKING, folder=lambda: tmp_path)
+        took = time.monotonic() - began
+
+    assert said["preview"] == {"sent": False, "why": "the stored preview's database was locked"}
+    assert took < 3
+
+
+_KILLED_STUDIO = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("pragma journal_mode=wal")
+db.execute("pragma wal_autocheckpoint=0")
+db.execute("update cameras set model = model")
+db.execute("create table made_after (x)")
+db.commit()
+os._exit(0)
+"""
+
+
+@pytest.mark.parametrize("shm", [True, False])
+def test_the_database_a_killed_studio_left_in_wal_mode_is_read(tmp_path, shm):
+    _stored_preview(tmp_path)
+    database = tmp_path / "database.db"
+    subprocess.run([sys.executable, "-c", _KILLED_STUDIO, str(database)], check=True)  # noqa: S603
+    assert (tmp_path / "database.db-wal").stat().st_size > 0
+    if not shm:
+        (tmp_path / "database.db-shm").unlink()
+
+    said = fp.solve_document(_without_lens(), WORKING, folder=lambda: tmp_path)
+
+    assert said["evidence"] == {"placed": 2, "photos": 4, "model": "SIMPLE_RADIAL"}
 
 
 @pytest.mark.parametrize(
