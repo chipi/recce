@@ -2,8 +2,9 @@
 
 Inputs by name: `poses`, `intrinsics`, `preview` and `image/<id>` (the working copies), as
 mesh/tsdf takes them, and `look/<id>` where a photograph has a look copy for texture and splat.
-It runs on as many threads as the node's memory holds (recon.stages.memory), and fails before it
-starts when that is none.
+Feature extraction and guided matching run on as many threads as the node's memory holds, every
+other step on the node's (recon.stages.memory); it fails before it starts when the need does not
+fit.
 The intrinsics are for the photograph as taken; the working copy is smaller, so they are scaled by
 the ratio of widths. Params: `features` (8,000), `camera_model` (else chosen per camera),
 `sift` (`standard`; `thorough` pools descriptors over sizes, on the processor). Output
