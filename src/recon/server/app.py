@@ -629,6 +629,12 @@ def _job_settings(params: dict) -> dict:
             raise ParamError("params.from_scratch must be true or false")
         if wanted:
             found["from_scratch"] = True
+    if "keep_cameras" in params:
+        wanted = params.pop("keep_cameras")
+        if not isinstance(wanted, bool):
+            raise ParamError("params.keep_cameras must be true or false")
+        if wanted:
+            found["keep_cameras"] = True
     if "workflow" in params:
         ref = params.pop("workflow")
         if not (
@@ -694,8 +700,6 @@ def _products(params: dict, has_depth: bool) -> list[str]:
     if not has_depth:
         if "mesh_textured" in products or "mesh" in products:
             raise HTTPException(400, "the fused mesh needs depth; these photographs have none")
-        if not products:
-            raise HTTPException(400, "without depth, ask for mesh_dense or splat")
     elif not products:
         raise HTTPException(400, f"params.products: ask for at least one of {list(PRODUCTS)}")
     return products
@@ -806,6 +810,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "holdings",
                 "from_scratch",
                 "positions",
+                "cameras_only",
             ],
             "scheme": scheme,
             "fingerprint": pin,
@@ -1025,6 +1030,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         }
         spec = {"kind": body.kind, "recipe": body.recipe, "counts": counts, "products": products}
         spec |= settings | _labelled(body.project)
+        # Empty only without depth (`_products`).
+        spec |= {} if products else {"cameras_only": True}
         warnings += _mark_extras(spec, extras_asked)
         side, pixels = _image_size(mesh_inputs, store)
         if side:
