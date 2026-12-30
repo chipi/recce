@@ -306,6 +306,7 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     port: int | None,
     tls: TlsIdentity | None,
     agent_dist: Path | None,
+    more_of_nodes: Callable[[Path, list[dict]], dict] = lambda home, rows: {},
 ) -> None:
     home = links.home
 
@@ -628,11 +629,12 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     @api.get("/nodes")
     def nodes_list() -> dict:
         built = install.manifest(agent_dist or install.default_dist())
+        rows = links.all_nodes()
         return {
-            "servers": links.all_nodes(),
+            "servers": rows,
             "studio_build": built and built.get("build"),
             "this_computer": local.status(home),
-        }
+        } | more_of_nodes(home, rows)
 
     @api.post("/nodes/{node_id}/commands", dependencies=owner)
     def node_command(node_id: str, body: CommandBody, server: str | None = None) -> dict:

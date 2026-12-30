@@ -109,6 +109,7 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
     verifying: set,
     passes: dict,
     open_root: Callable[[], Path],
+    downloading: Callable[[], list[str]] = list,
 ) -> None:
     def catalog_of(folder: Path):
         for catalog in catalogs.all():
@@ -267,6 +268,9 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
             if sending:
                 add("full_pass_send", "Sending a full pass of {project} to its server",
                     control.project)  # fmt: skip
+
+        for title in downloading():
+            add("program_download", f"Recce is downloading {title}")
 
         # Asked of the server itself: it holds passes of catalogs that are not open here.
         compute = local.active(catalogs.home)
