@@ -60,6 +60,7 @@ from .coordinator import (
 from .housekeeping import CommandError
 from .members import (
     OWNER,
+    Claim,
     FailureLimit,
     PairingGuard,
     RemovedError,
@@ -716,6 +717,17 @@ def _taken_params(stages: tuple[str, ...]) -> set[str]:
     return taken | (set(SFM_JOB_PARAMS) if "sfm/colmap" in stages else set())
 
 
+async def _claimed(coord: Coordinator, claim: Claim | None, chunks):
+    """An upload's bytes. What it announced is held for it already, so that uploads side by side
+    share the member's room; past that it asks for more as it grows."""
+    total = 0
+    async for chunk in chunks:
+        total += len(chunk)
+        if claim is not None and total > claim.bytes:
+            await asyncio.to_thread(coord.claim_room, claim, total)
+        yield chunk
+
+
 def create_app(  # noqa: C901 -- one closure holds the route table
     config: ServerConfig | None = None, clock: Callable[[], float] = time.time
 ) -> FastAPI:
@@ -937,16 +949,24 @@ def create_app(  # noqa: C901 -- one closure holds the route table
         member = who.member_id
         known = bool(member and await asyncio.to_thread(coord.granted, member, [sha256]))
         grants = await asyncio.to_thread(grants_uploads, request)
-        if grants and not known:
-            await asyncio.to_thread(coord.check_room, member, size)
+        claim = Claim(member, sha256) if grants and member and not known else None
         try:
-            await store.put_stream(sha256, request.stream(), cap, cfg.max_image_bytes, known)
-        except HashMismatchError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except LimitError as exc:
-            raise HTTPException(413, str(exc)) from exc
-        # Sending the bytes proves the sender has them.
-        kept = await asyncio.to_thread(coord.accept_upload, sha256, member, who.token_sha, grants)
+            if claim is not None:
+                await asyncio.to_thread(coord.claim_room, claim, size)
+            chunks = _claimed(coord, claim, request.stream())
+            try:
+                await store.put_stream(sha256, chunks, cap, cfg.max_image_bytes, known)
+            except HashMismatchError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except LimitError as exc:
+                raise HTTPException(413, str(exc)) from exc
+            # Sending the bytes proves the sender has them.
+            kept = await asyncio.to_thread(
+                coord.accept_upload, sha256, member, who.token_sha, grants, claim
+            )
+        finally:
+            if claim is not None:
+                coord.end_claim(claim)
         if not kept:
             raise HTTPException(403, "this token's uploads are taken only while it holds a task")
         return Response(status_code=201)
