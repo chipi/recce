@@ -146,7 +146,8 @@ What the scene (§surfaces/live) shows follows what the project has.
 - While a splat loads or its copy is made, a mesh of the pass is in view where it has one.
 - A splat is looked at from a photograph, where the cameras drawn are in the splat's frame. At first
   it is one that holds much of the subject near the middle of its picture, from no farther than is
-  usual, among its neighbours; once the timeline is on a photograph, it is that one.
+  usual, among its neighbours; it is chosen once for the splat that is loaded, so that photographs
+  arriving do not move the view; once the timeline is on a photograph, it is that one.
 - A pass that placed cameras and holds no product is drawn with its cameras and their points, and one
   line says so: "This pass holds 38 cameras and 40,204 points. A dense mesh or a splat can be added
   above." The cameras are drawn at a size read in the whole. The person's own choice for the camera

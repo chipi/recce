@@ -9,7 +9,7 @@
   import { scaleBar } from '../stats.ts';
   import { fitPhoto, passMissed, splatStands, standCamera, standOf } from '../pass.ts';
   import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
-  import { bestStand, refit, type Stand } from '../sceneFit.ts';
+  import { bestStand, keptStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
   import { passOfPath, viewPicture, withPass } from '../passes.ts';
@@ -364,14 +364,18 @@
   // A splat reads well only from near where a photograph was taken, with the camera of the frame the
   // splat was trained in: from one that sees much of the subject, and from the photograph the
   // timeline is on once it is on one.
+  const firstStand = keptStand();
   const shownPhoto = $derived.by(() => {
     if (shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return null;
-    if (!cursorKeys) {
-      const stands = store.drawnCams
-        .filter((c) => store.ownPass || !passMissed(store.pass, camKey(c)))
-        .map(standOf)
-        .filter((s): s is Stand => !!s);
-      const best = bestStand(stands, store.drawnPoints.xyz);
+    if (!cursorKeys && drawnPath) {
+      // The light and the full splat of a pass are one product.
+      const best = firstStand(passOfPath(drawnPath) ?? drawnPath, () => {
+        const stands = store.drawnCams
+          .filter((c) => store.ownPass || !passMissed(store.pass, camKey(c)))
+          .map(standOf)
+          .filter((s): s is Stand => !!s);
+        return bestStand(stands, store.drawnPoints.xyz);
+      });
       if (best) return best;
     }
     const walk = cursorKeys ?? walkKeys;

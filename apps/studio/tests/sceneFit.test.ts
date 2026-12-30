@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestStand, cameraSize, fitDistance, refit, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot, type Stand } from '../src/lib/sceneFit.ts';
+import { bestStand, cameraSize, fitDistance, keptStand, refit, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot, type Stand } from '../src/lib/sceneFit.ts';
 import { passCamera, standOf } from '../src/lib/pass.ts';
 
 type V3 = [number, number, number];
@@ -231,4 +231,27 @@ test('of many photographs over a tray, the one stood at has the middle of it in 
   const along = (axis: V3) => v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
   const off = Math.max(Math.abs(along(best.right) / along(best.forward) / best.half[0]), Math.abs(along(best.down) / along(best.forward) / best.half[1]));
   assert.ok(off < 0.35, `${best.key}: ${off.toFixed(2)}`);
+});
+
+test('the camera size of a large set is not every camera against every other', () => {
+  let read = 0;
+  const many = Array.from({ length: 4000 }, (_, i) => {
+    const x = i % 100;
+    return Object.defineProperty([0, Math.floor(i / 100), 0] as unknown as V3, 0, { get: () => ((read += 1), x) });
+  });
+  // Neighbours one apart: eight tenths of that, within the bounds of a diagonal of 40.
+  assert.equal(cameraSize(many, 40), 0.8);
+  assert.ok(read < 4000 * 1000, `${read} reads`);
+});
+
+test('the photograph to look from is chosen once for a product that is loaded', () => {
+  const kept = keptStand();
+  const asked: string[] = [];
+  const choose = (key: string | null) => () => (asked.push(String(key)), key);
+  // Nothing to choose from yet: asked again.
+  assert.equal(kept('rec-a', choose(null)), null);
+  assert.equal(kept('rec-a', choose('first')), 'first');
+  assert.equal(kept('rec-a', choose('better, of the photographs since')), 'first');
+  assert.equal(kept('rec-b', choose('other')), 'other');
+  assert.deepEqual(asked, ['null', 'first', 'other']);
 });
