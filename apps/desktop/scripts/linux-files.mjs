@@ -36,7 +36,7 @@ Exec=${INSTALL_DIR}/${EXECUTABLE}
 Icon=${EXECUTABLE}
 Terminal=false
 Categories=Graphics;Photography;
-StartupWMClass=Recce Studio
+StartupWMClass=${EXECUTABLE}
 `;
 
 // Ubuntu 24.04 lets only a program with a profile make the namespaces Chromium's sandbox is made of.

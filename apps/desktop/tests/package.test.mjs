@@ -41,6 +41,8 @@ test('the menu entry starts the app with no argument, which the app would refuse
   const entry = desktopEntry();
   assert.match(entry, new RegExp(`\\nExec=${INSTALL_DIR}/${EXECUTABLE}\\n`));
   assert.match(entry, new RegExp(`\\nIcon=${EXECUTABLE}\\n`));
+  // The class the window carries, seen with xprop: else a dock shows it as a program of its own.
+  assert.match(entry, new RegExp(`\\nStartupWMClass=${EXECUTABLE}\\n`));
   assert.doesNotMatch(entry, /%[fFuU]|--/);
 });
 
