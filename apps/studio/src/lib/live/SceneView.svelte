@@ -449,6 +449,11 @@
   let roughWanted: string | null = null;
   async function loadRough(rule: NonNullable<NonNullable<PlanState['block']>['rough']>) {
     roughWanted = rule.url;
+    // Another pass's surface must not lie under this one's marks while it loads.
+    if (rough && rough.url !== rule.url) {
+      scene?.setRough(null, null);
+      rough = null;
+    }
     try {
       const buf = await api.file(store.id, roughFile(rule.url));
       if (!scene || roughWanted !== rule.url) return;

@@ -55,7 +55,6 @@
   const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 
   async function load(s: StudioScene) {
-    s.upKnown = upKnown;
     try {
       if (block.rough) {
         onload('Loading the surface');
@@ -84,7 +83,12 @@
     scene = s;
     s.setLayers({ surface: true, cameras: false, gaps: false, points: false });
     s.onFrame = () => (tick += 1);
-    void untrack(() => load(s));
+    // Framed from the cameras and places at once, so that the marks read while the surface loads.
+    untrack(() => {
+      s.upKnown = upKnown;
+      frame();
+      void load(s);
+    });
   }
 
   $effect(() => {
