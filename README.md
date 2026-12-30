@@ -67,8 +67,9 @@ One computer can be all of them: the Studio, a server and a node run side by sid
 
 ## Quick start
 
-Recce runs from a checkout. It needs Python 3.12 or newer with [`uv`](https://docs.astral.sh/uv/),
-and Node for the Studio's pages.
+Recce runs from a checkout, on a Mac with Apple silicon or on x86-64 Linux. It needs `git`, `make`,
+Python 3.12 or newer with [`uv`](https://docs.astral.sh/uv/), and Node.js 22.17 or newer for the
+Studio's pages.
 
 ```sh
 git clone https://github.com/chipi/recce.git && cd recce
@@ -98,8 +99,8 @@ Its known limits:
 - Moving a catalog's storage between disks is tested in the suite only, not yet on a real second
   disk.
 
-Version 2 runs Recce over a ladder of public sets, from 40 photographs to 10,000, and tunes it
-until each one works well; the plan is among the [working notes](docs/wip/index.md).
+Version 0.2 is in work and not released. The plan for it is among the
+[working notes](docs/wip/index.md).
 
 ## Documentation
 

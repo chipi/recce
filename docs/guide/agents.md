@@ -31,7 +31,7 @@ acts yet, so choose `read`. The command writes the token to standard output, onc
 file only you can read.
 
 ```bash
-(umask 077; recon studio --agent-login my-agent --scope read > ~/.recce-agent-token)
+(umask 077; uv run recon studio --agent-login my-agent --scope read > ~/.recce-agent-token)
 ```
 
 The Studio can be running. With a Studio folder other than the default, add the same `--home` the
@@ -53,6 +53,7 @@ refused at its next call.
 ## Add it to your MCP client
 
 Most MCP clients take a list of servers in a configuration file, in this form. Use full paths.
+`recon` is at `.venv/bin/recon` in the Recce folder.
 
 ```json
 {
