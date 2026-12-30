@@ -61,7 +61,7 @@ flowchart LR
 | Recce server | Takes a full pass, splits it into tasks, keeps the results | `src/recon/server` |
 | Render node | Pulls tasks from a server and runs them | `src/recon/agent` |
 | iPhone capture app | Captures with ARKit and uploads to a Studio | `apps/ios` |
-| Desktop app | The Studio in an Electron shell, for Apple silicon Macs | `apps/desktop` |
+| Desktop app | The Studio in an Electron shell with a server and a node of its own, for Apple silicon Macs and Linux | `apps/desktop` |
 
 One computer can be all of them: the Studio, a server and a node run side by side on a laptop.
 

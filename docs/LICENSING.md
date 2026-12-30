@@ -77,6 +77,33 @@ three.js (MIT, npm package `three`) is copied unmodified into
 `src/recon/share/viewer/vendor/three/`, with its licence, by `scripts/vendor_three.py`. It ships in
 the wheel, and the gateway serves it, licence included, to the share page.
 
+## Bundled with the desktop app
+
+The packages of the desktop app are the first binaries the project distributes. Each carries
+CPython (python-build-standalone), every wheel `uv.lock` names for its system, Electron with
+Chromium and FFmpeg, and the Studio's assets above. The build writes the list, with what is not
+permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
+(`scripts/bundle_licences.py`); each licence text stays where its package puts it.
+
+| Not permissive | Where | Terms |
+|---|---|---|
+| FFmpeg libraries | OpenCV's wheel; Electron | LGPL-2.1-or-later, linked dynamically |
+| libheif, libde265 | pi-heif's wheel | LGPL-3.0, linked dynamically |
+| LibRaw | rawpy's wheel | LGPL-2.1 or CDDL-1.0 |
+| GEOS | shapely's wheel | LGPL-2.1 |
+| libgfortran, libgcc, libquadmath, libgomp | SciPy's and others' wheels | GPL-3.0 with the GCC runtime exception; LGPL |
+| certifi | Python package | MPL-2.0 |
+| IBM Plex | the web UI | OFL-1.1 |
+| **SuiteSparse CHOLMOD, supernodal module** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
+
+The last one is open and blocks calling the packages permissive. pycolmap's wheel holds the names
+of CHOLMOD's supernodal routines (`cholmod_super_*`) and its licence file lists COLMAP's BSD terms
+only. It is found by the names in the file, not by its symbol table or build recipe. If it is linked
+there, rule 1 is not kept: the engine imports pycolmap, and a distributed package would fall under
+the GPL as a whole. **The owner decides before a package is published**: confirm with pycolmap's
+build, build pycolmap without the module, or distribute on GPL terms. The LGPL obligations (the
+licence text and the means to replace the library) have not been reviewed either.
+
 ## Open points
 
 - Refractive COLMAP (the main underwater candidate) is New BSD (verified 2026-11-24); it has no

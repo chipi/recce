@@ -29,9 +29,9 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/capture-app | Capture app | Takes photographs with ARKit's pose, intrinsics and depth; sends each to a Studio as it is taken; sends photographs taken elsewhere from the photo library or Files | `apps/ios/` | Built. Pairs by the Studio's QR code, pinning its certificate, or by a typed address and code; [what it sends in the background](#the-phones-sending) |
 | §components/studio-engine | Studio engine | The person's workbench service: projects, runs, photographs, the preview, the gap list, import from a folder, full passes and shares as a client; keeps the catalogs, one open; serves the built UI | `src/recon/service/`, `src/recon/project/`, `recon studio` | Built (contract 2) |
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
-| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app signed ad hoc; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)). In it, phones are switched on from the tray or app menu or the pairing page's button, the page's bridge (`window.recceDesktop`) has only `phones`, and the packaged app starts with no command-line switch |
+| §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app for Mac (signed ad hoc) and for Linux; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)). In it, phones are switched on from the tray or app menu or the pairing page's button, the page's bridge (`window.recceDesktop`) has only `phones`, and the packaged app starts with no command-line switch |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets, the task's earlier attempts, members' file rules and [each node's measured speed](#which-node-runs-a-task), not cost; the web module is not built |
-| §components/local-compute | Local compute | The server and node a Studio runs for itself on the same computer: started, linked, watched and stopped with it ([contract](#contractslocal-compute)) | `src/recon/local/`, `recon studio --local-compute` | Built; the desktop app does not pass the flag yet and the UI shows nothing of it |
+| §components/local-compute | Local compute | The server and node a Studio runs for itself on the same computer: started, linked, watched and stopped with it ([contract](#contractslocal-compute)) | `src/recon/local/`, `recon studio --local-compute` | Built; the desktop app passes the flag |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
@@ -2669,6 +2669,12 @@ installs or removes a program.
 A full pass on the local link is refused (`409`, with the sentence) when the pair has failed or no
 Studio runs it. Stop order: the node, which hands its task back (15 s), then the server (8 s).
 
+A stop of the Studio takes at most the sum of the limits in `recon/service/stopping.py`: open
+requests 3 s, the supervisor's thread 10 s, node 15 s, server 8 s, the coach 30 s, imports 10 s.
+The desktop shell kills it after 100 s (`apps/desktop/lib/limits.mjs`), and a Studio whose shell was
+killed ends itself 10 s after its worst case; a test holds them in order. Every Python the app
+starts, stages included, runs isolated as the Studio's does (`recon.supervised.interpreter`).
+
 ## Constraints
 
 Non-negotiables. A change to one needs an ADR that supersedes it (RC-04 §1 holds the rationale).
@@ -2700,7 +2706,7 @@ Locked choices. "Decided" names who decided and when; an ADR number replaces it 
 | §stack/dense | Dense, mesh, texture, splat | PatchMatch (CUDA, HIP), Delaunay and TSDF meshing, mvs-texturing, gsplat on CUDA, Brush on the laptop | RC-04 §2.3 | TSDF mesh built; the rest planned |
 | §stack/service | Engine service | FastAPI on Uvicorn; JSON over HTTP; server-sent events | RC-04 §2.4 | Built |
 | §stack/ui | Web UI | SvelteKit 3, Svelte 5, Vite 8, static build; three.js | owner, 2026-12-22 | Built |
-| §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Built in `apps/desktop/`; the packaged app is signed ad hoc, signing and notarisation have not run (RFC-0023) |
+| §stack/shell | Studio shell | Electron; macOS first | owner, 2026-11-27 and 2026-12-22 | Built in `apps/desktop/`; the packaged app is signed ad hoc, and as a `.dmg`, `.deb` and `.tar.gz`; signing and notarisation have not run (RFC-0023) |
 | §stack/capture | Capture app | Swift and SwiftUI, ARKit, iOS 17 target | owner, 2026-12-22 | Built |
 | §stack/stores | Stores | SQLite catalog per project (`catalog.sqlite3`), SQLite coordinator (`server.sqlite`), content-addressed blobs, Parquet for large tables | RC-04 §2.5 | Catalog, coordinator and blobs built; Parquet planned |
 | §stack/protocol | Agent protocol | Own pull protocol, 60 s leases (a lapsed long task is kept for its holder, ADR-0029), three attempts, tasks named by cache key | RC-04 §3.3 | Built |
@@ -2817,6 +2823,9 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** The desktop app starts its Studio with `--local-compute`; its packages for Mac and
+  Linux are built by one command ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)), and the stop
+  limits are in [contracts/local-compute](#contractslocal-compute).
 - **2026-12-30.** `recon studio --local-compute` runs a server and a node on the same computer and
   links them: [contracts/local-compute](#contractslocal-compute), the activity kind `local_pass`
   ([ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md)).
