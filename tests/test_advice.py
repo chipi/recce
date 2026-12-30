@@ -125,3 +125,9 @@ def test_the_words_of_a_finding_and_of_a_place_are_public():
     words = advice.place_words()
     words.clear()  # a copy: the advice keeps its own
     assert advice.place_words()["not_seen"] == "with a hidden side"
+
+
+def test_beside_a_full_pass_the_preview_does_not_say_that_nothing_is_left():
+    snapshot = {"cameras": _cams()} | MEASURED
+    out = advice.advise(snapshot, {"gaps": []}, datasheet={"kind": "full"})
+    assert out["summary"] == "The preview has no open place."

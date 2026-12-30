@@ -358,7 +358,7 @@
       <ol>
         <li><b>Pair the phone.</b> <a href="/pairing">Pair a phone</a> shows a six-digit code for the capture app.</li>
         <li><b>Walk the place.</b> Each photograph lands in a project as it is taken, placed at once.</li>
-        <li><b>Follow the gap list.</b> It says where to stand and what to shoot next.</li>
+        <li><b>Follow the advice.</b> The gap list while you photograph, "Before the next pass" after a full pass.</li>
       </ol>
       <a class="btn" href="/pairing"><Icon of={DeviceMobile} />Pair a phone</a>
     </div>

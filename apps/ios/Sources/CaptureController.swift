@@ -412,12 +412,16 @@ final class CaptureController: NSObject, ObservableObject, ARSessionDelegate {
             fellBehind = false
             Prefs.uploadLater = false
         }
-        if !Prefs.uploadLater, app.queue.waiting > Self.switchToLaterAfter {
+        // Photographs kept for Wi-Fi have not fallen behind: they neither hold the capture back nor change
+        // the person's own choice of Live or Later.
+        let forWiFi = app.queue.currentWaits
+        if !Prefs.uploadLater, !forWiFi, app.queue.waiting > Self.switchToLaterAfter {
             Prefs.uploadLater = true
             fellBehind = true
             note = "The upload fell behind: frames are stored on the phone and sent when they can be."
         }
-        guard Self.mayTake(later: Prefs.uploadLater, waiting: app.queue.waiting, held: app.queue.heldCurrent != nil)
+        let held = app.queue.heldCurrent != nil || forWiFi
+        guard Self.mayTake(later: Prefs.uploadLater, waiting: app.queue.waiting, held: held)
         else { pacing = "waiting for upload"; return }
         guard frame.timestamp - lastKeptAt >= 1 / rate else { return }
         if let last = lastKept, !Self.moved(from: last, to: frame.camera.transform) { pacing = "move to take the next"; return }

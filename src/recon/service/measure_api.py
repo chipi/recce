@@ -18,6 +18,7 @@ from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
+from recon.service import pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -113,6 +114,29 @@ def sized_limits(limits: object) -> list[str]:
     return [str(text).replace(_UNSIZED, "") for text in limits if text != _UNCHECKED]
 
 
+# What a full pass's datasheet says about photographs to take, which "Before the next pass" says
+# (recon.next_pass): sentence as stored -> what stays of it.
+_TAKING = {
+    " These photographs all look the same way: add photographs tilted 20 to 30 degrees.": (
+        " These photographs all look the same way."
+    ),
+    " Add photographs tilted 20 to 30 degrees.": "",
+    " Add photographs that look at the subject from other angles.": "",
+}
+
+
+def told_once(limits: object) -> list[str]:
+    """A full pass's limits without their advice on what to photograph."""
+    if not isinstance(limits, list):
+        return []
+    out = []
+    for text in map(str, limits):
+        for said, kept in _TAKING.items():
+            text = text.replace(said, kept)
+        out.append(text)
+    return out
+
+
 def presented(sheet: dict, found: dict) -> dict:
     """A datasheet as the Studio shows it: the scale in force over the file's `scale`, the file's
     own kept as `scale.model`. `found` is `Scales.effective` of the sheet's reconstruction."""
@@ -131,6 +155,8 @@ def presented(sheet: dict, found: dict) -> dict:
     if by_reference:
         scale_block["state"] = found["state"]
         out["limits"] = sized_limits(sheet.get("limits"))
+    if sheet.get("kind") == "full" and "limits" in out:
+        out["limits"] = told_once(out["limits"])
     return out
 
 
@@ -373,6 +399,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         found = scales(project_id)
         rec = known(found, body.reconstruction)
         measure.set_trust(found.project, rec, body.trust)
+        pass_record.note_scale(found.project, rec)
         said = "the model's own scale" if body.trust == "model" else "the distances given"
         found.project.log(f"scale of {rec}: {said}")
         return found.answer(rec)
@@ -403,6 +430,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             },
         )
         found.project.log(f"scale reference on {rec}: {said}")
+        pass_record.note_scale(found.project, rec)
         return {"id": rid, "scale": found.answer(rec)}
 
     @router.get("/projects/{project_id}/scale-references")
@@ -414,8 +442,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
     @router.delete("/projects/{project_id}/scale-references/{rid}", dependencies=owner)
     def reference_delete(project_id: str, rid: str) -> dict:
         project = project_of(project_id)
+        of = {r["reconstruction"] for r in measure.references(project) if r["id"] == rid}
         if not measure.delete_reference(project, rid):
             raise HTTPException(404, "no such reference")
+        for rec in of:
+            pass_record.note_scale(project, rec)
         project.log(f"removed scale reference {rid}")
         return {"deleted": rid}
 

@@ -65,8 +65,14 @@ A failed pass shows on the **Jobs** tab. Its message starts with how many photog
 ## What it holds, and what to shoot next
 
 **What it holds** counts the photographs joined, the separate pieces, the mesh triangles and the
-extent. The extent is in metres only when the size is known, otherwise in model units. **What to
-shoot next** is the [gap list](first-project.md#follow-the-gap-list).
+extent. The extent is in metres only when the size is known, otherwise in model units.
+
+**What to shoot next** is "Before the next pass", the same numbered things the phone and the live
+view show, with a link to the plan on the model. If you added photographs since the pass, it says
+how many. In a report of a preview it is the [gap list](first-project.md#follow-the-gap-list).
+
+**What the pass found** explains the result. It asks for no photographs: those are all under What to
+shoot next.
 
 ## The size
 

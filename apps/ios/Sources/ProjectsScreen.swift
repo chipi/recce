@@ -44,6 +44,7 @@ struct ProjectsScreen: View {
                     Button { open(banner.opens) } label: { PhoneLine(text: banner.line) }
                         .buttonStyle(.plain)
                 }
+                if !app.isDemo { WaitingCards(queue: queue, sends: sends) }
                 if query.isEmpty { recentRow }
                 if app.projects.isEmpty {
                     if app.unreachable == nil {
@@ -134,7 +135,7 @@ struct ProjectsScreen: View {
     }
 
     private var banners: [WorkBanner] {
-        WorkBanner.all(send: app.isDemo ? nil : sends.record.map(\.state), waiting: queue.waitingByProject(),
+        WorkBanner.all(send: app.isDemo ? nil : sends.state, waiting: queue.waitingByProject(),
                        listed: app.projects.map(\.id))
     }
 

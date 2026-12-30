@@ -10,7 +10,7 @@ it where you want.
 3. Choose what it holds:
     - **Everything**: originals, passes, products and the projects' settings.
     - **Without what can be made again**: originals, records, measurements and settings. The
-      results of passes are left out; a new pass makes them again.
+      results of passes are left out; a new pass makes them again. What each pass was made with stays in.
 4. Press **Download the backup**.
 
 The file is written while your browser saves it, so it takes as long as the download. Keep the

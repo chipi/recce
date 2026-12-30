@@ -33,7 +33,11 @@ MIT stays honest only if nothing more restrictive is pulled into the MIT code. T
 1. **Copyleft tools run as separate processes, never as imports.** darktable (GPL, for the develop
    stage, possibly through Chemigram), OpenMVS and OpenSplat (AGPL), PyMeshLab (GPL-3.0): if used
    at all, they are optional plug-ins invoked as external programs, installed by the user,
-   never vendored, never imported into the engine's Python process.
+   never vendored, never imported into the engine's Python process. Installed by the user includes
+   one click in the app: a build lists OpenMVS (AGPL-3.0) and Brush (Apache-2.0) at fixed
+   versions, and fetches them from their makers' own release pages only when the person asks
+   ([ADR-0044](adr/ADR-0044-two-programs-are-fetched-from-their-makers.md)). Recce ships and
+   mirrors neither. Whether fetching an AGPL program this way carries a duty is not reviewed.
 2. **Restricted model weights are never shipped.** Non-commercial or custom-licensed weights —
    VGGT-1B, Pi3/Pi3X, MASt3R/DUSt3R, MapAnything's CC-BY-NC checkpoint, SAM 3, SuperPoint — are
    optional plug-ins the user downloads under the weights' own terms. Each plug-in states its

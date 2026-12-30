@@ -20,8 +20,15 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and "i" for what each element means. The rate and End controls grow with the text size and move under the shutter when they no longer fit beside it; the top bar and the counts stay compact |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | This run: what reached the Studio, how it placed the photographs, why it held the rest. The project so far: its advice and the open gaps, on a floor map with the chosen gap's card, its photograph outlined and "Show me" |
-| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate |
+| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate, and Send photographs over mobile data (off) |
 | Results | A project's finished full pass, from its screen: the Studio's page for a phone, full screen |
+
+**Over Wi-Fi only** (`Sources/MobileData.swift`). Every upload of a photograph or a video, in front and behind
+it, carries the system's own limits: `allowsCellularAccess`, `allowsExpensiveNetworkAccess` (a hotspot) and
+`allowsConstrainedNetworkAccess` (Low Data Mode), all false unless the person turned the setting on (then only
+Low Data Mode holds) or tapped **Send now** for that batch. A task with the system keeps the limits it was made
+with, so a change of the setting, and a launch that finds tasks made under another rule, cancels them and hands
+the files over again from the bodies kept. `NWPathMonitor` is read for the words only.
 
 **Projects first** (`Sources/ProjectsScreen.swift`, `Sources/ProjectScreen.swift`, and what they say in
 `Sources/Projects.swift`). Opening a project chooses it for capture and uploads. The app keeps the open project

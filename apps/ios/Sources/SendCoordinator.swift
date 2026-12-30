@@ -12,6 +12,7 @@ struct UploadJob: Equatable {
     let sendID: String
     let index: Int
     let serial: Int
+    var network = NetworkRule.wifiOnly
 }
 
 /// The system's background uploader, or a stand-in for it in tests.
@@ -74,6 +75,8 @@ final class SendCoordinator: ObservableObject {
     private let host: SendHost
     private let policy: RetryPolicy
     private let window: PreparationWindow
+    private let network: NetworkWatch
+    private let defaults: UserDefaults
     /// The waits before each further try of the finish, and before each look at the running import.
     private let delays: [TimeInterval]
     private let checks: [TimeInterval]
@@ -95,13 +98,16 @@ final class SendCoordinator: ObservableObject {
          window: PreparationWindow = PreparationWindow(), delays: [TimeInterval] = [1, 3, 9],
          checks: [TimeInterval] = Array(repeating: 1, count: 60),
          frameChecks: [TimeInterval] = Array(repeating: 3, count: 2400),
-         outages: [TimeInterval] = Array(repeating: 5, count: 1440), now: Date = Date()) {
+         outages: [TimeInterval] = Array(repeating: 5, count: 1440), now: Date = Date(),
+         network: NetworkWatch? = nil, defaults: UserDefaults = .standard) {
         self.store = store
         self.transport = transport
         self.client = client
         self.host = host ?? SendHost()
         self.policy = policy
         self.window = window
+        self.network = network ?? NetworkWatch()
+        self.defaults = defaults
         self.delays = delays
         self.checks = checks
         self.frameChecks = frameChecks
@@ -119,7 +125,49 @@ final class SendCoordinator: ObservableObject {
                 flowing = sent
             }
         }
+        self.network.onChange { [weak self] in self?.objectWillChange.send() }
         work = Task { await recover() }
+    }
+
+    // MARK: Mobile data
+
+    private var rule: NetworkRule { NetworkRule.of(batchAllowed: record?.mobile == true, defaults: defaults) }
+
+    /// What of this send waits for another network; nil when nothing does.
+    var mobileWait: MobileWait? {
+        guard let record, !record.isDone, record.full == nil, let why = rule.waits(on: network.path)
+        else { return nil }
+        return record.waiting(why)
+    }
+
+    /// The send's line on the projects and project screens.
+    var state: SendState? {
+        guard var state = record?.state else { return nil }
+        if let wait = mobileWait { state.line += " · " + wait.why.inLine }
+        return state
+    }
+
+    /// The person's tap: this send, and no other, goes over the network there is.
+    func sendNowOverMobile() {
+        update { $0.mobile = true }
+        rehand()
+    }
+
+    /// The setting was changed. Turning it off takes back this send's permission too.
+    func mobileSettingChanged() {
+        if !defaults.bool(forKey: Prefs.mobileDataKey) { update { $0.mobile = nil } }
+        rehand()
+    }
+
+    /// What is on its way was made under another rule: it is cancelled and handed over again.
+    private func rehand() {
+        guard var current = record, !current.isDone else { return }
+        let gone = current.takeBack()
+        record = current
+        save()
+        transport.cancel(gone)
+        handOver()
+        kick()
     }
 
     var isSending: Bool { starting || record.map { !$0.isDone } ?? false }
@@ -334,8 +382,14 @@ final class SendCoordinator: ObservableObject {
     }
 
     private func recover() async {
-        let tasks = await transport.tasks()
+        var tasks = await transport.tasks()
+        // A task made for another network than now allowed, as by a build from before the setting, is
+        // cancelled: its file is handed over again from the body kept.
+        let stale = tasks.filter { task in task.network.map { $0 != rule } ?? false }
+        transport.cancel(stale)
+        tasks.removeAll { stale.contains($0) }
         if var current = record {
+            for task in stale where task.sendID == current.id { current.outdated(task) }
             let leftover = current.relaunched(tasks: tasks, bodies: store.bodyIndices(sendID: current.id))
             record = current
             save()
@@ -408,7 +462,7 @@ final class SendCoordinator: ObservableObject {
             let task = transport.start(UploadJob(
                 url: url, token: client.token, contentType: UploadBody.contentType(boundary: boundary),
                 body: store.body(sendID: current.id, index: item.index, video: current.isVideo), earliest: item.notBefore,
-                sendID: current.id, index: item.index, serial: serial))
+                sendID: current.id, index: item.index, serial: serial, network: rule))
             current.started(item.index, task: task)
             handed = true
         }

@@ -54,6 +54,8 @@
       <p class="note">
         {#if !store.s.received}
           Gaps appear once photographs arrive.
+        {:else if store.pass}
+          No open gaps in the preview.
         {:else if store.s.surface}
           No open gaps: every part the photographs reached is covered.
         {:else}

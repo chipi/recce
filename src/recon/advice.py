@@ -384,10 +384,16 @@ def _placed(cams: list[dict], held: list[dict]) -> str:
 
 
 def _summary(
-    items: list[dict], kind: str, snapshot: dict, gaps: dict, cams: list[dict], held: list[dict]
+    items: list[dict],
+    kind: str,
+    snapshot: dict,
+    gaps: dict,
+    cams: list[dict],
+    held: list[dict],
+    passed: bool,
 ) -> str:
     """What is left to do, and "covered" only for a surface that was measured and has no open
-    place."""
+    place, and only while no full pass stands: that one says what is left (recon.next_pass)."""
     counts = gap_counts(gaps)
     measured = bool(snapshot.get("surface"))
     said = []
@@ -401,7 +407,12 @@ def _summary(
     if items:
         things = _count(len(items), "thing", "things")
         said.append(f"{things} to do differently on your next {_NEXT[kind]}. Start with the first.")
-    return " ".join(filter(None, said)) or "Nothing to change: what you photographed is covered."
+    nothing = (
+        "The preview has no open place."
+        if passed
+        else "Nothing to change: what you photographed is covered."
+    )
+    return " ".join(filter(None, said)) or nothing
 
 
 def _parallel(datasheet: dict | None) -> list[Finding]:
@@ -445,5 +456,5 @@ def advise(
             }
         )
     items.sort(key=lambda i: i["priority"])
-    summary = _summary(items, kind, snapshot, gaps, cams, held)
+    summary = _summary(items, kind, snapshot, gaps, cams, held, datasheet is not None)
     return {"kind": kind, "summary": summary, "items": items, "photos": len(cams)}

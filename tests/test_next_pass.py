@@ -475,3 +475,27 @@ def test_a_side_is_compared_through_the_way_between_the_frames():
     }
     said = next_pass.block(walked([a + 90 for a in range(0, 360, 12)]), before, fit=quarter)
     assert [f["id"] for f in said["fixed"]] == ["side:run-a/020.jpg"]
+
+
+def test_too_few_photographs_with_no_place_to_name_is_one_thing_about_the_whole_set():
+    said = next_pass.block(seen(rough=[], too_few=True))
+    [thing] = said["things"]
+    assert thing["id"] == "too-few" and said["headline"] is None
+    assert thing["do"] == "Go round twice more, once lower and once higher."
+    assert thing["why"] == "Too few photographs see much of it."
+
+
+def test_a_place_that_is_named_already_says_that_photographs_are_too_few():
+    assert kinds(next_pass.block(seen(rough=[rough_place(3.0)], too_few=True))) == ["thin"]
+    assert kinds(next_pass.block(seen(thin=[[1.0, 4.0, 1.5]], too_few=True))) == ["thin"]
+
+
+def test_too_few_still_to_do_keeps_its_number():
+    before = seen(rough=[], too_few=True, name="full-a")
+    said = next_pass.block(seen(rough=[], too_few=True), before, None)
+    assert [(t["number"], t["state"]) for t in said["things"]] == [(1, "open")]
+
+
+def test_nothing_is_not_said_of_a_pass_older_than_its_photographs():
+    said = next_pass.block(seen(added=2))
+    assert said["things"] == [] and said["headline"] is None and said["added"]

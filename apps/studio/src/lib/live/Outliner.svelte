@@ -63,7 +63,7 @@
     // Without a phone's depth the preview draws no surface: there is no layer to show.
     ...(fullMesh || !store.cameraOnly ? [surface] : []),
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
-    { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) },
+    ...(store.previewAdvises ? [{ key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) }] : []),
     { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() },
     { key: 'grid' as const, label: 'Floor grid', swatch: 'var(--grid-major)', count: '' }
     ];
@@ -78,7 +78,7 @@
       <span class={['eye', !r.count && 'push']}><Icon of={isOn(r.key) ? Eye : EyeSlash} /></span>
     </button>
   {/each}
-  {#if store.gapView.hidden}<p class="note">Gaps are shown in the preview only</p>{/if}
+  {#if store.gapView.hidden && store.previewAdvises}<p class="note">Gaps are shown in the preview only</p>{/if}
 </Panel>
 
 {#if res.pass !== 'none'}

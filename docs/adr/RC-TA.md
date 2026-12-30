@@ -35,6 +35,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 | §components/mcp-server | MCP server | `recon mcp`, on stdio, for a person's own agent: a client of the Studio's HTTP API with an [agent login](#agent-logins), holding no logic of its own | `src/recon/mcp_server.py` | Partial: the read tools of [RFC-0024](../rfc/RFC-0024-ai-pathways.md) are built; no acting tool |
+| §components/programs | Programs | The list of programs a build may fetch for a person, and fetching, checking and unpacking them ([contract](#contractsprograms)) | `src/recon/tools/` | Partial: the list and the installer are built; nothing calls them |
 
 Components RC-04 names that no code holds yet: the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
@@ -308,7 +309,8 @@ measured (the snapshot has one) and no gap is open. Without a surface it says co
 measured, and how many photographs the preview placed. With open gaps of any kind it counts the places and
 names the largest kinds; closed gaps do not count. When the latest full pass's `datasheet.json` has
 `focal.state` `"undetermined"` (the photographs all look the same way), the first item, `tilt`, asks
-for a round with the camera tilted.
+for a round with the camera tilted. With nothing to count beside a full pass, `summary` says only that the preview has
+no open place: what is left is that pass's to say.
 
 The advice is computed at each request. A gap list is stored in the reconstruction's `gaps.json`
 with its words. A stored gap without `text.short` is worded again when it is read
@@ -501,6 +503,22 @@ was recorded (`422`). An entry of `recce/missing.json` with `found_sha256` is a 
 [backup](#backups-of-a-catalog) took as it was: it is accepted only with that hash, and marked
 `mismatch`. An import passes over `__MACOSX/` and `.DS_Store`.
 
+#### The record of a pass
+
+[ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md). `made_with.json` beside each
+pass holds, under `format: 1`, everything that was chosen for it; the ADR lists its keys.
+`service/pass_record.py` writes it: `begin` when the job starts (the workflow and every step as
+resolved, the runs and their develop recipes), `finish` when the pass is stored (the photographs
+sent and left out, the job's parameters, every stage's version and parameters, the working size,
+the scale, what was carried). A distance given or removed rewrites its `scale`. An export without
+results and a lean backup hold the records and no result. No route serves it whole; it is a file of
+the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
+beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
+
+A release leaves a project, a server database and a node's settings under
+`tests/fixtures/releases/<release>/`, made once by `scripts/make_release_fixture.py`;
+`tests/test_release_fixtures.py` opens every one with today's code.
+
 #### Backups of a catalog
 
 [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md). The Studio's own token only.
@@ -564,7 +582,7 @@ an agent is answered, as for a phone. At most 32 logins; removing one ends it at
 | `GET /agent-view/projects/{id}` | | `{"about", "project", "runs" (the last 20), "runs_total", "latest_full_pass", "latest_preview", "running_job", "jobs" (the last 10), "jobs_total"}`; not the log |
 | `GET /agent-view/projects/{id}/quality` | | `{"about", "report", "scale_statement", "statements", "statements_total"}`: the datasheet without its provenance (server and nodes), inputs, per-photograph records, `frame.georeference` and every `gps` block (`scale.gps` and `sfm.gps` included) |
 | `GET /agent-view/projects/{id}/gaps?kind=&cursor=&limit=` | | `{"about", "frame", "viewpoints_are", "gaps", "total", "cursor", "next_cursor"}`, the preview's list; pages of 20, at most 50; a gap's photographs are cut to 20 |
-| `GET /agent-view/projects/{id}/advice` | | `{"about", "advice"}` |
+| `GET /agent-view/projects/{id}/advice` | | with a finished full pass, `{"about", "before_the_next_pass": {"state_of_analysis", "title", "change", "added", "headline", "note", "cannot_tell", "things": [{"number", "state", "do", "why", "where", "places", "photograph"}], "fixed"}}`, the block of `next-pass`; without one, `{"about", "advice"}`, the preview's |
 | `GET /agent-view/projects/{id}/photos?status=&run=&cursor=&limit=` | | `{"about", "placement_known", "not_placed", "photographs", "total", "cursor", "next_cursor"}`; `status` is `unplaced`, `held` or `attention`; pages of 50, at most 100 |
 | `GET /agent-view/projects/{id}/photos/{run_id}/{photo_id}` | | `{"about", "photograph"}`: the row, camera and exposure, the preview's state, what the inventory says of its files; no picture |
 | `GET /agent-view/projects/{id}/jobs/{job_id}` | | `{"about", "job"}`: state, stages, why it waits, warnings, photographs left out (first 100), the error |
@@ -2612,6 +2630,22 @@ task in such a folder. The OpenMVS container runs with `--network none`, `--cap-
 folder writable, under the owner's memory and thread limits; OpenMVS installed on the node runs
 without a container.
 
+### contracts/programs
+
+[ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). `recon.tools`, for the app on a
+person's own computer. Built; no route, stage or agent calls it.
+
+| What | Holds |
+|---|---|
+| `recon/tools/downloads.json` | `{"schema": 1, "programs": {name: {"title", "version", "licence", "page", "platforms": {platform: {"url", "size", "sha256", "format": "zip" or "tar.xz", "executables", "bin", "unpacked_size"}}}}}`. Platforms are named as `scripts/dist_platforms.py` names them, and `windows-x86_64` |
+| `<home>/tools/<name>/<version>/installed.json` | Written last: `{"schema": 1, "program", "version", "platform", "sha256": of the archive, "files": {path: size}}` |
+| `state(home)` | Per listed program: whether there is a download for this computer, whether this build's version is installed, the bytes of an unfinished download, other versions on the disk |
+| `install(name, home, progress, cancel)` | The folder of the programs. `progress(phase, done, total)` with `downloading`, `checking`, `installing`; `cancel` is a `threading.Event` |
+| `bin_dir(name, home)`, `remove(name, home)` | The folder, or none; every version and unfinished download Recce put there |
+
+Each failure is a `ProgramError` whose text is one sentence for a person. One process at a time
+installs or removes a program.
+
 ## Constraints
 
 Non-negotiables. A change to one needs an ADR that supersedes it (RC-04 §1 holds the rationale).
@@ -2741,6 +2775,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
 | [ADR-0041](ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md) | The principal point is found where the photographs tell it | Accepted; built, run on ETH3D sets and a surveyed set outside a node |
+| [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
+| [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
 
 ### Decisions awaiting an ADR
 
@@ -2760,6 +2796,13 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** The camera solve from photographs alone finds each camera's principal point where
   the photographs tell it; `sfm.cameras` gains `width`, `height` and `centre` (ADR-0041,
   `sfm/colmap` 26).
+- **2026-12-30.** A build lists the OpenMVS and Brush a person may fetch, and `recon.tools` installs
+  them: [contracts/programs](#contractsprograms),
+  [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). Nothing calls it yet.
+- **2026-12-30.** `made_with.json` is [the record of a pass](#the-record-of-a-pass): everything that
+  was chosen, under `format: 1`. It goes with an export without results and with a lean backup, and
+  the server's `made_by` says each stage's version (ADR-0042). The iPhone app sends photographs and
+  videos over Wi-Fi only, unless told otherwise.
 - **2026-12-30.** A catalog is backed up as one streamed zip and brought back project by project:
   four [routes](#backups-of-a-catalog) of the Studio's own token, the activity kind `backup`, and
   `found_sha256` in an export's `recce/missing.json`
@@ -2768,6 +2811,11 @@ ADR (no RFC) once the first build confirms it:
   on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
   below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage
   version changes).
+- **2026-12-30.** What to photograph is said once: the agent view's `advice` answers with the
+  block of `next-pass` once a full pass stands, its `gaps` carry no instruction and say `not_tasks`
+  while no photograph is newer than that pass, and its `coach` and the Studio's `findings` leave out
+  what asks for photographs; a full pass's limits are served and shared without their advice to add
+  photographs ([RC-IA](../uxs/RC-IA.md#before-the-next-pass)).
 - **2026-12-30.** `next-pass` gives a fixed task's places, and with `map=true` the photographs'
   positions in 3D and `plan_page`, for the plan drawn before the next pass
   ([RC-IA](../uxs/RC-IA.md#the-plan-before-the-next-pass)).

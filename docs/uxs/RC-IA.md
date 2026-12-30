@@ -116,15 +116,15 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 - **A focal-length finding of an older camera solve** (`sfm/colmap` before 19, or a pass that does
   not record its version) is left out. One line stands in its place: "This pass was made with an
   older camera solve: run it again to see whether its focal length is determined."
-- **Live page, "Next capture":** where [Before the next pass](#before-the-next-pass) has no answer
-  (an opened earlier pass, an older service), and only for a project with no live preview, at most three findings from
-  the list, each with its instruction and one line of evidence, and a link to the report. With none
-  of them it says "The report lists what was found" and links there. It never shows an unchecked
-  finding or a possible cause. A project with a preview shows the preview's advice alone. A pass
-  that is out of date is said to be.
-- **Report, "What to shoot next":** every group: the listed findings in full, then the unchecked
-  ones, then the possible causes. Open gaps of a preview stay above them; "No open gaps" gives way
-  to the findings.
+- **A finding explains and does not ask.** It gives no instruction to photograph: what to
+  photograph is [Before the next pass](#before-the-next-pass) alone. An instruction about a pass to
+  run or a distance to measure stays. The number of photographs to add is not shown, and a full
+  pass's limits are shown without their advice to add photographs.
+- **Live page, "Next capture":** findings stand there where [Before the next
+  pass](#before-the-next-pass) has no answer: an opened earlier pass, or a block that did not load.
+  At most three from the list, each with one line of evidence, and a link to the report.
+- **Report, "What the pass found":** every group: the listed findings in full, then the unchecked
+  ones, then the possible causes. It stands under "What to shoot next".
 - **Library, details:** the findings that name the photograph, the unchecked ones closed until
   opened. A finding lists at most 50 photographs.
 - A size given by hand since the pass takes back the findings that say the model has none.
@@ -258,8 +258,8 @@ of options changed.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
   says "Showing the pass of 27 Dec, 09:00. The newest is 28 Dec, 14:30." with **Back to the newest**.
   The view, the datasheet, the findings, the size statement and the pass's numbers are that pass's;
-  the gap list and the "Next capture" advice of a live preview stay the preview's, and the report
-  leaves the preview's gaps out. What would change or publish something is not there: adding a
+  there is no gap list, gap pin or preview advice, and "Next capture" and the report say that
+  Before the next pass is said for the newest pass. What would change or publish something is not there: adding a
   product, starting or cancelling a full pass, share, export, measuring, the workflow note and
   protection. The project's picture is not taken from it; the pass's own picture is. Jobs, Shares and the other tabs are of the
   project and leave the pass behind.
@@ -293,6 +293,25 @@ and "Show all". Under the heading it says where this comes from, the preview (be
 "not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+### Mobile data
+
+Photographs and videos, a capture's depth with them, go over Wi-Fi only, unless the person turns on
+**Send photographs over mobile data** in Settings. It is off on a new and on an older install.
+Everything else (the lists, the advice, starting a pass) goes over any network. A phone's hotspot
+counts as mobile data. In Low Data Mode files wait whether the setting is on or off.
+
+| Where | What shows while files wait |
+|---|---|
+| Projects, a project, the send's own screen, the end of a run, the capture screen | **Waiting for Wi-Fi** (or **Waiting: Low Data Mode is on**), the project, how many and how much, and **Send now over mobile data (1.2 GB)** (or **Send now despite Low Data Mode (1.2 GB)**). The size says "about" while some files are not read yet |
+| The same, the first time | One sentence: why they wait, and that Settings changes it |
+| The line of a send, and of a run on this phone | ends "waiting for Wi-Fi" |
+| The capture screen's count | "12 for Wi-Fi" |
+| The start of a capture with only mobile data | Asked once: **Send as I capture** or **Keep for Wi-Fi**. The preview is the point of capturing, and it needs the photographs as they are taken |
+
+**Send now** holds for what waits: that send, or those runs, and no later one. Turning the setting
+off takes every such permission back. While photographs of a capture wait for Wi-Fi, Video goes on
+taking frames and the Live or Later choice stays as the person set it.
 
 ### Before the next pass
 
@@ -338,8 +357,23 @@ The block is answered from what the pass brought along and does not wait for the
 coach finds joins a later answer, and until then "Nothing found so far. The pass is still being
 read." stands where nothing is found. A pass that kept no rough surface says so.
 
-In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
-opened earlier pass, and an older service, keep that panel's earlier forms.
+**One list.** Once a full pass stands, these are the only things said to photograph, with the same
+numbers, words and order:
+
+| Where | What it shows |
+|---|---|
+| Live page, "Next capture" | The block. The gap list, its pins, its count, "Next gap" and the preview's advice are not there |
+| Report, "What to shoot next" | The block's things with "Show all", what was fixed, and a link to the plan on the model. Without a full pass, the preview's open gaps |
+| Phone, a project's screen and the plan's page | The block |
+| An agent's `capture_advice` | The block |
+| An agent's `list_gaps` | The preview's places without instructions, and that they are not the pass's tasks |
+
+**While photographs arrive for the next pass** the block stays, in every place, and says how many were
+added: they are being taken from its things. **Numbers from: Preview** in the Studio shows the
+preview's list and pins in its place; the two never stand together. With photographs added and
+nothing left to do the block does not claim that nothing more is needed: no pass has looked at them.
+Where no place says which part is in too few photographs, although the pass shows
+that much of it is, one thing says so about the whole set.
 
 ### The plan before the next pass
 
@@ -741,6 +775,10 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.34, 2026-12-30.** What to photograph is said once: with a finished pass, "Before the next
+  pass" in the Studio's Live page, the report, the phone and what an agent reads; the preview's gap
+  list only without a pass or when its numbers are chosen; findings explain
+  and do not ask (owner).
 - **v0.33, 2026-12-30.** Back up a catalog as one download, and import a backup, on each catalog
   card in Settings.
 - **v0.32, 2026-12-30.** One stray photograph from another lens is not "several lenses", in the

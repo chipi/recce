@@ -73,6 +73,8 @@ struct RunRecord: Codable, Equatable {
     var inventory: RunInventory?
     /// Nothing was taken: the run is removed at the Studio instead of ended.
     var empty: Bool?
+    /// The person's own word for this run over mobile data: yes or no; nil while not asked.
+    var mobile: Bool?
     /// The Studio the run was made on (its pin, else its address) and its name; nil from older builds.
     var studio: String?
     var studioName: String?
@@ -111,6 +113,7 @@ extension RunRecord {
         empty = try c.decodeIfPresent(Bool.self, forKey: .empty)
         studio = try c.decodeIfPresent(String.self, forKey: .studio)
         studioName = try c.decodeIfPresent(String.self, forKey: .studioName)
+        mobile = try c.decodeIfPresent(Bool.self, forKey: .mobile)
     }
 }
 
@@ -203,6 +206,12 @@ class UploadQueue: ObservableObject {
     @Published private(set) var heldElsewhere: String?
     /// What the capture screen says while the current run is held.
     @Published private(set) var heldCurrent: String?
+    /// The photographs that wait for another network.
+    @Published private(set) var mobileWait: MobileWait?
+    /// The current run waits for another network: frames are kept without holding the capture back.
+    @Published private(set) var currentWaits = false
+    /// A capture began with only mobile data there: the person is asked once how its photographs go.
+    @Published var asksMobile: String?
     /// What became of each run's photographs, once there is something to say.
     @Published private(set) var tallies: [String: RunTally] = [:]
 
@@ -238,6 +247,10 @@ class UploadQueue: ObservableObject {
     private let host: SendHost
     private let policy: RetryPolicy
     private let window: PreparationWindow
+    private let network: NetworkWatch
+    private let defaults: UserDefaults
+    /// The files' sizes, by photograph folder: asked for on every change of the queue.
+    private var sizes: [URL: Int64] = [:]
     /// Behind the front: photographs go only by the background uploader.
     private var away = false
     /// False after a launch behind the front until the system has delivered every answer it held: a photograph
@@ -260,12 +273,16 @@ class UploadQueue: ObservableObject {
     private var lastSerial = 0
 
     init(firstDelay: TimeInterval = 1.0, transport: UploadTransport? = nil, host: SendHost? = nil,
-         policy: RetryPolicy = RetryPolicy(), window: PreparationWindow = PreparationWindow()) {
+         policy: RetryPolicy = RetryPolicy(), window: PreparationWindow = PreparationWindow(),
+         network: NetworkWatch? = nil, defaults: UserDefaults = .standard) {
         self.firstDelay = firstDelay
         self.transport = transport
         self.host = host ?? SendHost()
         self.policy = policy
         self.window = window
+        self.network = network ?? NetworkWatch()
+        self.defaults = defaults
+        self.network.onChange { [weak self] in self?.networkChanged() }
         guard let transport else { return }
         away = !self.host.isInFront()
         settled = !away
@@ -354,6 +371,86 @@ class UploadQueue: ObservableObject {
         sent = 0
         rejected = 0
         counts()
+        if record.mobile == nil, !defaults.bool(forKey: Prefs.uploadLaterKey), waits(record.runID) != nil {
+            asksMobile = record.runID
+        }
+    }
+
+    // MARK: Mobile data
+
+    private func rule(_ runID: String) -> NetworkRule {
+        NetworkRule.of(batchAllowed: records[runID]?.mobile == true, defaults: defaults)
+    }
+
+    private func waits(_ runID: String) -> NetworkWait? { rule(runID).waits(on: network.path) }
+
+    private func allowMobile(_ runID: String, _ yes: Bool) {
+        guard var r = records[runID] else { return }
+        r.mobile = yes
+        records[runID] = r
+        r.save()
+    }
+
+    /// The answer to the question at the start of a capture.
+    func answerMobile(runID: String, send: Bool) {
+        asksMobile = nil
+        allowMobile(runID, send)
+        rulesChanged()
+    }
+
+    /// The person's tap: what waits now goes over the network there is.
+    func sendNowOverMobile() {
+        for runID in Set(items.map(\.runID)) where waits(runID) != nil { allowMobile(runID, true) }
+        rulesChanged()
+    }
+
+    /// The setting was changed. Turning it off takes back every batch's permission too.
+    func mobileSettingChanged() {
+        if !defaults.bool(forKey: Prefs.mobileDataKey) {
+            for r in records.values where r.mobile == true { allowMobile(r.runID, false) }
+        }
+        rulesChanged()
+    }
+
+    /// What is on its way was made under another rule: it is called off and handed over again.
+    private func rulesChanged() {
+        if !ending { stop() }
+        callOff(handed.values.map(\.task))
+        handed = [:]
+        counts()
+        topUp()
+        pump()
+    }
+
+    private func networkChanged() {
+        // What was said of a send that failed on the network now gone says nothing of this one.
+        if items.contains(where: { waits($0.runID) != nil }) { lastError = nil }
+        counts()
+        topUp()
+        pump()
+    }
+
+    private func bytes(of photo: QueuedPhoto) -> Int64 {
+        if let known = sizes[photo.dir] { return known }
+        let files = [photo.imageURL, photo.depthURL, photo.confidenceURL].compactMap { $0 }
+        let total = files.reduce(Int64(0)) {
+            $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        if total > 0 { sizes[photo.dir] = total }
+        return total
+    }
+
+    private func countWaiting() {
+        let kept = items.filter { !held.contains($0.runID) && !elsewhere($0.runID) && waits($0.runID) != nil }
+        let why = kept.first.flatMap { waits($0.runID) }
+        let names = Set(kept.compactMap { records[$0.runID]?.projectName })
+        let found = why.map {
+            MobileWait(why: $0, count: kept.count, bytes: kept.reduce(0) { $0 + bytes(of: $1) },
+                       project: names.count == 1 ? names.first : nil)
+        }
+        if found != mobileWait { mobileWait = found }
+        let current = currentRunID.map { waits($0) != nil } ?? false
+        if current != currentWaits { currentWaits = current }
     }
 
     func resume(runID: String) {
@@ -477,6 +574,8 @@ class UploadQueue: ObservableObject {
         r.ended = true
         records[runID] = r
         r.save()
+        // A question left open with the capture is not put to the next one.
+        if asksMobile == runID { asksMobile = nil }
         if currentRunID == runID { currentRunID = nil }
         counts()
         pump()
@@ -660,7 +759,7 @@ class UploadQueue: ObservableObject {
             out[at].waiting += waiting
             out[at].rejected += rejected
             out[at].damaged += damaged
-            out[at].held = out[at].held ?? heldNote(runID: r.runID)
+            out[at].held = out[at].held ?? heldNote(runID: r.runID) ?? waits(r.runID)?.inLine
         }
         return out
     }
@@ -672,6 +771,7 @@ class UploadQueue: ObservableObject {
     }
 
     private func counts() {
+        countWaiting()
         waiting = items.filter { $0.runID == currentRunID }.count
         waitingElsewhere = items.count - waiting
         let others = Set(items.map(\.runID)).subtracting([currentRunID].compactMap { $0 })
@@ -692,7 +792,9 @@ class UploadQueue: ObservableObject {
     private func run(generation mine: Int) async {
         var delay = firstDelay
         while let client, !Task.isCancelled, !StudioStanding.shared.blocks {
-            if !away, let photo = items.first(where: { !held.contains($0.runID) && !elsewhere($0.runID) }) {
+            if !away, let photo = items.first(where: {
+                !held.contains($0.runID) && !elsewhere($0.runID) && waits($0.runID) == nil
+            }) {
                 // A photograph is never dropped for want of a record: it is read again, else it waits.
                 guard let r = records[photo.runID] ?? RunRecord.load(runID: photo.runID) else {
                     held.insert(photo.runID); counts(); continue
@@ -703,7 +805,7 @@ class UploadQueue: ObservableObject {
                     let declared = await entries(of: photo)
                     if Task.isCancelled { break }
                     let ack = try await client.uploadPhoto(projectID: r.projectID, runID: r.runID, photo: photo,
-                                                           sent: declared)
+                                                           sent: declared, network: rule(r.runID))
                     if Task.isCancelled { break }
                     // A background answer for it may have arrived meanwhile.
                     if !items.contains(photo) { continue }
@@ -967,12 +1069,19 @@ class UploadQueue: ObservableObject {
         guard let transport else { return }
         let tasks = await transport.tasks()
         recovered = true
+        // A task made for another network than its run's now, as by a build from before the setting, is
+        // called off: the photograph is handed over again.
+        let stale = tasks.filter { task in
+            task.network.map { $0 != rule(Self.runID(of: task)) } ?? false
+        }
+        callOff(stale)
+        let kept = tasks.filter { !stale.contains($0) }
         guard away else {
             let ours = Set(handed.values.map(\.task.label))
-            callOff(tasks.filter { !ours.contains($0.label) })
+            callOff(kept.filter { !ours.contains($0.label) })
             return sweepBodies()
         }
-        for task in tasks where !answered.contains(task.label) {
+        for task in kept where !answered.contains(task.label) {
             let key = Self.key(Self.runID(of: task), task.index)
             let body = QueuedPhoto.dir(runID: Self.runID(of: task), index: task.index)
                 .appendingPathComponent(Self.bodyName)
@@ -1042,7 +1151,8 @@ class UploadQueue: ObservableObject {
                     StudioClient.photosPath(projectID: r.projectID, runID: r.runID)),
                 token: client.token, contentType: contentType, body: body, earliest: again?.earliest,
                 sendID: TransportSplit.livePrefix + photo.runID, index: photo.index,
-                serial: serial(damaged: damagedSends[photo.dir] ?? 0, tries: again?.tries ?? 0))
+                serial: serial(damaged: damagedSends[photo.dir] ?? 0, tries: again?.tries ?? 0),
+                network: rule(photo.runID))
             let id = transport.start(job)
             handed[key] = (TransportTask(id: id, sendID: job.sendID, index: job.index, serial: job.serial), bytes)
         }

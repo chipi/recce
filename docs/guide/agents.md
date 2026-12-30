@@ -12,13 +12,13 @@ start, change or delete anything.
 | `list_projects` | Your projects: name, tags, photograph count, the share the last full pass placed |
 | `project_state` | One project's runs, latest reconstructions and jobs |
 | `quality_report` | The quality report's figures and its statements of what it does not know |
-| `list_gaps` | The places the photographs do not cover well, with what to shoot and where from |
-| `capture_advice` | What to change in the next capture |
+| `list_gaps` | The places the live preview's photographs do not cover well. After a full pass they carry no instruction |
+| `capture_advice` | What to photograph next: after a full pass, "Before the next pass" as the Studio shows it |
 | `list_photos` | Photographs, a page at a time, with those not placed and why |
 | `photo` | One photograph's details: camera, exposure and why it is not placed |
 | `job` | One job's state, why it waits, its warnings and its error |
 | `list_nodes` | Your servers and render nodes, and what is queued |
-| `coach_analysis` | The coach's analysis of the latest full pass: a plan of what to shoot or run differently, each step with the number that should change, and the findings behind it. It is computed on request and may answer "being computed" first |
+| `coach_analysis` | The coach's analysis of the latest full pass: a plan of what to run differently or measure, each step with the number that should change, and the findings behind it. It is computed on request and may answer "being computed" first |
 
 The gap list is the live preview's, not one computed from a full pass. A gap's viewpoints are
 candidates: Recce does not know where a person or a robot can stand. When the size of a model is
@@ -31,7 +31,7 @@ acts yet, so choose `read`. The command writes the token to standard output, onc
 file only you can read.
 
 ```bash
-(umask 077; recon studio --agent-login my-agent --scope read > ~/.recce-agent-token)
+(umask 077; uv run recon studio --agent-login my-agent --scope read > ~/.recce-agent-token)
 ```
 
 The Studio can be running. With a Studio folder other than the default, add the same `--home` the
@@ -53,6 +53,7 @@ refused at its next call.
 ## Add it to your MCP client
 
 Most MCP clients take a list of servers in a configuration file, in this form. Use full paths.
+`recon` is at `.venv/bin/recon` in the Recce folder.
 
 ```json
 {

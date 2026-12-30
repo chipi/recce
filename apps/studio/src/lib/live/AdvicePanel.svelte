@@ -1,8 +1,8 @@
 <script lang="ts">
-  // What to change in the next capture. With a finished full pass it is what the phone shows too,
-  // "Before the next pass". Else it is the preview's advice (recon.advice), refreshed when the
-  // gaps or the held photographs change; without a preview, the pass's findings shown by default.
-  // An opened earlier pass keeps to those two. Never two lists.
+  // What to photograph next, one list at a time. With a finished full pass it is what the phone
+  // shows too, "Before the next pass". While the preview advises (results.previewAdvises) it is the
+  // preview's advice (recon.advice), refreshed when the gaps or the held photographs change. A pass
+  // without the block, an earlier one among them, is explained by its findings.
   import { api, type Advice, type CaptureKind } from '../api.ts';
   import { adviceNote } from '../results.ts';
   import { withPass } from '../passes.ts';
@@ -24,7 +24,7 @@
   let chosen = $state<CaptureKind | undefined>(undefined);
   let advice = $state<Advice | null>(null);
   let failed = $state('');
-  const from = $derived(adviceNote(store.results, store.pass));
+  const from = $derived(adviceNote(store.pass));
 
   let findings = $state.raw<Findings | null>(null);
   let findingsFailed = $state('');
@@ -34,7 +34,9 @@
 
   let next = $state.raw<NextPassAnswer | null>(null);
   const all = $derived(shared.all);
-  const plan = $derived(next && next.state !== 'none' ? next : null);
+  let nextFailed = $state(false);
+  const plan = $derived(!store.previewAdvises && next && next.state !== 'none' ? next : null);
+  const explained = $derived(!store.previewAdvises && !plan && (store.named !== null || nextFailed || next?.state === 'none'));
   // The view draws what the panel reads.
   $effect(() => {
     const block = plan?.state === 'ready' ? plan : null;
@@ -50,20 +52,22 @@
     void passId;
     void store.scaleState;
     void store.camList.length;
-    if (store.named !== null || !passId) {
+    nextFailed = false;
+    if (store.named !== null || store.datasheet?.kind !== 'full') {
       next = null;
       return;
     }
     const ctrl = new AbortController();
-    // An older Studio, or a pass that cannot be read: the panel stays as it was.
     watchNextPass(() => api.nextPass(store.id, ctrl.signal), (a) => (next = a), ctrl.signal).catch(() => {
-      if (!ctrl.signal.aborted) next = null;
+      if (ctrl.signal.aborted) return;
+      next = null;
+      nextFailed = true;
     });
     return () => ctrl.abort();
   });
 
   $effect(() => {
-    if (!store.noPreview || plan) return;
+    if (!explained) return;
     // A new pass has its own findings; a size given by hand takes back those about the size.
     void passId;
     void store.scaleState;
@@ -79,7 +83,7 @@
   const version = $derived(`${store.openGaps.length}:${store.s.held.length}:${store.camList.length}`);
   $effect(() => {
     // Without a preview the advice has nothing to work from.
-    if (store.noPreview || plan) return;
+    if (!store.previewAdvises) return;
     void version;
     const ctrl = new AbortController();
     api
@@ -95,7 +99,7 @@
   });
 </script>
 
-<Panel title="Next capture" meta={plan ? (plan.state === 'ready' && plan.things.length ? `${plan.things.length} to do` : '') : store.noPreview ? (ready?.measured.length ? `${ready.measured.length} found` : '') : advice?.items.length ? `${advice.items.length} to change` : ''}>
+<Panel title="Next capture" meta={plan ? (plan.state === 'ready' && plan.things.length ? `${plan.things.length} to do` : '') : !store.previewAdvises ? (explained && ready?.measured.length ? `${ready.measured.length} found` : '') : advice?.items.length ? `${advice.items.length} to change` : ''}>
   {#if plan?.state === 'computing'}
     <p class="note" role="status">Reading the full pass and its photographs. A large set takes a few minutes.</p>
   {:else if plan}
@@ -140,9 +144,16 @@
     {/if}
     {#if plan.note}<p class="note more">{plan.note}</p>{/if}
     <p class="note more">{plan.cannot_tell.join(' ')}</p>
-  {:else if store.noPreview}
-    <p class="note">From the full pass: this project has no live preview.</p>
-    {#if store.results.pass === 'stale'}<p class="note">{store.results.note}</p>{/if}
+  {:else if !store.previewAdvises && !explained}
+    <p class="note" role="status">Reading the full pass and its photographs. A large set takes a few minutes.</p>
+  {:else if explained}
+    {#if store.named !== null}
+      <p class="note">This is an earlier pass. <a href={`/projects/${store.id}`}>Before the next pass is said for the newest one.</a></p>
+    {:else if nextFailed}
+      <p class="note">Before the next pass did not load.</p>
+    {/if}
+    <p class="note">What the pass found{store.noPreview ? '. This project has no live preview.' : ''}</p>
+    {#if store.noPreview && store.results.pass === 'stale'}<p class="note">{store.results.note}</p>{/if}
     {#if findingsFailed}
       <p class="note">The findings did not load: {findingsFailed}</p>
     {:else if !ready}
@@ -166,6 +177,11 @@
     {/if}
   {:else}
   {#if from}<p class="note">{from}</p>{/if}
+  {#if store.results.pass === 'stale'}
+    <p class="note">Photographs are newer than the full pass. <a href={`/projects/${store.id}/report`}>What it asked for is in the quality report.</a></p>
+  {:else if from}
+    <p class="note">For Before the next pass, set Numbers from to Full pass.</p>
+  {/if}
   <div class="kinds" role="radiogroup" aria-label="Capture kind">
     {#each kinds as k (k.id)}
       <button class="chip" role="radio" aria-checked={(chosen ?? advice?.kind) === k.id} onclick={() => (chosen = k.id)}>{k.label}</button>

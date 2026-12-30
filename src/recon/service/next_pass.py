@@ -180,6 +180,7 @@ def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Se
             if isinstance(o, dict)
         ),
         lenses="several-lenses" in shown,
+        too_few="too-few-photographs" in shown,
         surface=bool(mesh.get("triangles"))
         and not any(n["what"] == _NO_VIEWS for n in document["not_assessed"]),
         rough=_rough_places(folder, cameras),
@@ -228,6 +229,59 @@ def _coached(
     return found, found is None
 
 
+def answer(
+    project_id: str, project: Project, coaching: agent_view.Coaching, plan: bool = False
+) -> dict:
+    """The one block "Before the next pass", for every surface that says what to photograph;
+    {"state": "none"} without a finished full pass."""
+    folder = passes.folder_of(project, None)
+    if folder is None or not (folder / "datasheet.json").is_file():
+        return {"state": "none"}
+    try:
+        project.layout.require("results")
+        project.layout.require("originals")
+    except LocationError as exc:
+        raise HTTPException(503, "the project's files are not there") from exc
+    try:
+        older = _earlier(project, folder)
+        found, pending = _coached(coaching, project, folder)
+        before, earlier_pending = _coached(coaching, project, older) if older else (None, False)
+        pending = pending or earlier_pending
+        seen = _seen(project, folder, found)
+        standing = placement.standing(project, folder)
+        seen.added = (standing or {}).get("added", 0)
+        last = fit = None
+        if older:
+            last = _seen(project, older, before)
+            fit = passes.alignment(folder, older)["fit"]
+        seen.unread = found is None or (older is not None and before is None)
+        block = next_pass.block(seen, last, fit)
+        block["rough"] = None
+        if seen.rough is not None:
+            address = f"/api/v1/projects/{project_id}/files/recce/reconstructions"
+            block["rough"] = {
+                "url": f"{address}/{folder.name}/{_SURFACE.as_posix()}",
+                "few_views": rough.FEW_VIEWS,
+                "narrow_deg": rough.NARROW_DEG,
+            }
+        if pending:
+            block["more"] = {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
+        if plan:
+            frame = pass_cameras.frame(products.document(folder / "datasheet.json"))
+            block |= {"frame": frame, "map": next_pass.plan_map(seen)}
+            # The plan's page is served beside this route, and marks each photograph in 3D.
+            block["plan_page"] = True
+            block["cameras"] = [
+                {k: c[k] for k in ("run_id", "photo_id")}
+                | {"position": [round(float(v), 3) for v in c["position"]]}
+                for c in seen.cameras
+            ]
+    except Exception as exc:  # whatever a damaged file raises: the answer names no path
+        log.warning("no next-pass block for %s", folder.name, exc_info=True)
+        raise HTTPException(500, "the analysis of this pass failed") from exc
+    return {"state": "ready"} | block
+
+
 def add_routes(
     api: APIRouter,
     *,
@@ -236,50 +290,4 @@ def add_routes(
 ) -> None:
     @api.get("/projects/{project_id}/next-pass")
     def next_pass_block(project_id: str, plan: bool = Query(False, alias="map")) -> dict:
-        project = project_of(project_id)
-        folder = passes.folder_of(project, None)
-        if folder is None or not (folder / "datasheet.json").is_file():
-            return {"state": "none"}
-        try:
-            project.layout.require("results")
-            project.layout.require("originals")
-        except LocationError as exc:
-            raise HTTPException(503, "the project's files are not there") from exc
-        try:
-            older = _earlier(project, folder)
-            found, pending = _coached(coaching, project, folder)
-            before, earlier_pending = _coached(coaching, project, older) if older else (None, False)
-            pending = pending or earlier_pending
-            seen = _seen(project, folder, found)
-            standing = placement.standing(project, folder)
-            seen.added = (standing or {}).get("added", 0)
-            last = fit = None
-            if older:
-                last = _seen(project, older, before)
-                fit = passes.alignment(folder, older)["fit"]
-            seen.unread = found is None or (older is not None and before is None)
-            block = next_pass.block(seen, last, fit)
-            block["rough"] = None
-            if seen.rough is not None:
-                address = f"/api/v1/projects/{project_id}/files/recce/reconstructions"
-                block["rough"] = {
-                    "url": f"{address}/{folder.name}/{_SURFACE.as_posix()}",
-                    "few_views": rough.FEW_VIEWS,
-                    "narrow_deg": rough.NARROW_DEG,
-                }
-            if pending:
-                block["more"] = {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
-            if plan:
-                frame = pass_cameras.frame(products.document(folder / "datasheet.json"))
-                block |= {"frame": frame, "map": next_pass.plan_map(seen)}
-                # The plan's page is served beside this route, and marks each photograph in 3D.
-                block["plan_page"] = True
-                block["cameras"] = [
-                    {k: c[k] for k in ("run_id", "photo_id")}
-                    | {"position": [round(float(v), 3) for v in c["position"]]}
-                    for c in seen.cameras
-                ]
-        except Exception as exc:  # whatever a damaged file raises: the answer names no path
-            log.warning("no next-pass block for %s", folder.name, exc_info=True)
-            raise HTTPException(500, "the analysis of this pass failed") from exc
-        return {"state": "ready"} | block
+        return answer(project_id, project_of(project_id), coaching, plan)

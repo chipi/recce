@@ -9,7 +9,8 @@ You need a [running Studio](install.md). For a full pass you also need a
 1. On **Projects**, under **New project**, type the name of the place (at most 30 characters).
 2. Choose a **Workflow**. It decides what a full pass makes ([workflows](workflows.md)):
    **Camera photographs** for JPEG or HEIC from a camera, **Action camera**, **DSLR RAW**,
-   **iPhone with LiDAR** for the Recce phone app, and so on.
+   **iPhone with LiDAR** for the Recce phone app, and so on. The list starts at
+   **iPhone with LiDAR**, so change it for photographs from a camera.
 3. Press **Create project**.
 
 You can change the workflow later from the project card's menu, **Workflow…**.
@@ -90,15 +91,18 @@ model made from photographs alone, and over a splat or a point cloud, until you 
 
 ## Follow the gap list
 
+While you photograph, the advice is the preview's. After a full pass it is **Before the next
+pass**, in the same place, and the gap list steps aside until you add photographs or set **Numbers
+from** to **Preview**.
+
 The **Gap list** says what to shoot, why and where, worst first. **Show in 3D** points at the
 place and **G** goes to the next gap. **Next capture** above it gives general changes for your
 kind of capture: **Phone**, **Drone**, **Diver** or **Camera**.
 
 A project whose photographs the preview never placed has no live preview: the timeline then shows
-the full pass's photographs, and **Next capture** and the **Gap list** say what they would hold.
+the full pass's photographs, and **Next capture** shows Before the next pass.
 
-The gap list comes from the preview. Shoot what it asks, add the photographs to the same project,
-and run another full pass.
+Shoot what is asked, add the photographs to the same project, and run another full pass.
 
 ## Sort out photographs
 

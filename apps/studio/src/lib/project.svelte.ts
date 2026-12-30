@@ -7,7 +7,7 @@ import { fromEngine, fromGps, isMetric, median, stat } from './stats.ts';
 import { copyStep, makingCopy } from './products.ts';
 import { camKey, fullMeshProduct, heldKey, isConfirmed } from './model.ts';
 import { noPreview, drawnCameras, drawnGaps, drawnPoints, ownPass, type PassView } from './pass.ts';
-import { results, sourceLabel, type Source } from './results.ts';
+import { previewAdvises, results, sourceLabel, type Source } from './results.ts';
 
 export class ProjectStore {
   readonly id: string;
@@ -50,8 +50,6 @@ export class ProjectStore {
   // A full pass stands and the preview placed nothing (`noPreview` in pass.ts).
   readonly noPreview = $derived(this.loaded && noPreview(this.pass, this.placed.length, !!this.s.rebuilding));
   // Without a preview its list speaks of nothing: no count, card or pin of it is shown.
-  readonly openGaps = $derived(this.noPreview ? [] : this.s.gaps.filter((g) => g.status?.state !== 'closed'));
-  readonly closedGaps = $derived(this.s.gaps.filter((g) => g.status?.state === 'closed'));
   readonly latPlaced = $derived(stat(this.s.latPlaced) ?? fromEngine(this.s.engineLatency?.received_to_placed));
   readonly latGaps = $derived(stat(this.s.latGaps) ?? fromEngine(this.s.engineLatency?.received_to_gaps_updated));
   /** The one answer to the size of the model shown (GET /scale): every surface reads this. */
@@ -84,6 +82,17 @@ export class ProjectStore {
       this.named !== null
     )
   );
+  /** Else "Before the next pass" says what to photograph, and no gap is listed or pinned. */
+  readonly previewAdvises = $derived(
+    previewAdvises({
+      stands: this.pass !== null || this.datasheet?.kind === 'full',
+      noPreview: this.noPreview,
+      named: this.named !== null,
+      choice: this.chosenSource
+    })
+  );
+  readonly openGaps = $derived(this.previewAdvises ? this.s.gaps.filter((g) => g.status?.state !== 'closed') : []);
+  readonly closedGaps = $derived(this.s.gaps.filter((g) => g.status?.state === 'closed'));
   readonly sourceLabel = $derived(sourceLabel(this.results.source, this.pass?.photographs?.made_at));
   /** The mean the pass's datasheet states; the preview's is a median over its photographs. */
   readonly passReprojection = $derived.by(() => {
