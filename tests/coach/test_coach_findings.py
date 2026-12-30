@@ -251,6 +251,23 @@ def test_a_camera_without_a_focal_length_is_said_so():
     assert "None" not in json.dumps(f)
 
 
+@pytest.mark.parametrize(
+    ("most", "others", "said"),
+    [
+        (20, [20], True),  # two cameras used half and half
+        (37, [3], True),
+        (77, [1], False),  # one stray file: a map, another camera
+        (76, [1, 1], False),  # two strays of different kinds
+        (8, [1], False),
+        (5, [4] * 8, True),  # a zoom moved through: no one setting is large
+    ],
+)
+def test_a_second_lens_is_said_when_it_is_a_real_part_of_the_set(most, others, said):
+    cameras = [_solved(images=most, camera="A", focal_mm=24.0)]
+    cameras += [_solved(images=n, camera="A", focal_mm=25.0 + i) for i, n in enumerate(others)]
+    assert (_lenses(*cameras) is not None) is said
+
+
 @pytest.mark.parametrize("model", ["OPENCV", "SIMPLE_RADIAL"])
 def test_a_camera_turned_on_end_is_the_same_lens(model):
     said = {"camera": "Canon R5", "lens": "RF24", "focal_mm": 24.0}

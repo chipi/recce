@@ -2985,3 +2985,6 @@ ADR (no RFC) once the first build confirms it:
   and the picture of the newest pass with a product after a pass without one.
 - **2026-12-30.** The project's history names the paired phone that started or stopped a pass.
 - **2026-12-30.** A project's export leaves out the viewing copies of the dense mesh and the splat.
+- **2026-12-30.** Several lenses are a finding only where the photographs of all but the most used
+  one are two or more and 1 in 25 of the set (coach 0.8; no schema, protocol or stage version
+  changes).

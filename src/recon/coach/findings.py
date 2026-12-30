@@ -1257,6 +1257,13 @@ def _lenses(cameras: list[dict]) -> list[dict]:
     return kept
 
 
+def _a_part_of_the_set(cameras: list[dict]) -> bool:
+    """Whether the photographs not taken with the most used lens are more than strays."""
+    counts = [c.get("images") or 0 for c in cameras]
+    others = sum(counts) - max(counts, default=0)
+    return others >= limit.LENS_LEAST and others >= limit.LENS_SHARE * sum(counts)
+
+
 def focal_lengths(f: Facts) -> list[dict]:
     out = []
     focal = block(f.sheet, "focal") or block(block(f.sheet, "sfm"), "focal")
@@ -1282,7 +1289,7 @@ def focal_lengths(f: Facts) -> list[dict]:
                 )
             )
     cameras = _lenses(block(f.sheet, "sfm").get("cameras") or [])
-    if len(cameras) > 1:
+    if _a_part_of_the_set(cameras):
         out.append(
             finding(
                 "several-lenses",

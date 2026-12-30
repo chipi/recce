@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.31 · 2026-12-30
+> Status · v0.32 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -103,7 +103,9 @@ default costs more when false than it gains when true, so the measured findings 
 list (`SHOWN_BY_DEFAULT` in `recon.service.findings_view`): photographs not placed, photographs left
 out, pieces, too few photographs, size (unknown, or not checked, from GPS included), points the
 mesh misses and several lenses. A finding is added after it has been looked at on real sets; the
-commit that adds it records by whom. A photograph turned on end does not make a second lens. A
+commit that adds it records by whom. A photograph turned on end does not make a second lens. A second lens is said from two photographs
+and 1 in 25 of the set on, counted over every lens but the most used one: one stray file does not
+make one. A
 change of exposure between neighbours is a finding only where it is common (5% of the pairs) or very
 large (3 stops). A cause guessed for one blurred photograph is not repeated here.
 
@@ -725,6 +727,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.32, 2026-12-30.** One stray photograph from another lens is not "several lenses", in the
+  findings or before the next pass.
 - **v0.31, 2026-12-30.** A resting render node says why it takes no work; default memory is said.
 - **v0.30, 2026-12-30.** The plan before the next pass is drawn in 3D, on the Live page behind a
   Plan switch and on the phone as a picture from above that opens a page of its own (owner).
