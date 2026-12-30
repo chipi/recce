@@ -11,6 +11,7 @@ struct EndRunView: View {
                 Text("RUN ENDED").font(.caption2.monospaced()).tracking(2).foregroundStyle(Ink.dim)
                 if let s { EndTitle(queue: app.queue, summary: s) }
                 SendingLine(queue: app.queue)
+                QueueWaitCard(queue: app.queue)
                 section("This run")
                 HStack(spacing: 10) {
                     stat("\(s?.taken ?? 0)", "taken")
@@ -138,7 +139,7 @@ struct SendingLine: View {
     var body: some View {
         if queue.waitingElsewhere > 0 {
             HStack(spacing: 8) {
-                if queue.heldElsewhere == nil { ProgressView().tint(.white) }
+                if queue.heldElsewhere == nil && queue.mobileWait == nil { ProgressView().tint(.white) }
                 Text("\(queue.waitingElsewhere) still on the phone · "
                      + (queue.heldElsewhere ?? "the run ends at the Studio when they arrive"))
                     .font(.footnote).foregroundStyle(Ink.dim)

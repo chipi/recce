@@ -59,7 +59,7 @@ struct ProjectScreen: View {
 
     private func content(_ project: ProjectSummary) -> some View {
         let blocks = ProjectBlocks(
-            project: project, detail: detail, phone: phone, size: size, send: app.isDemo ? nil : sends.record.map(\.state),
+            project: project, detail: detail, phone: phone, size: size, send: app.isDemo ? nil : sends.state,
             waiting: queue.waitingByProject(), keptVideos: app.isDemo ? (0, 0) : sends.keptVideos(projectID: project.id),
             reachable: app.unreachable == nil, busy: app.busy)
         return VStack(alignment: .leading, spacing: 16) {
@@ -80,6 +80,7 @@ struct ProjectScreen: View {
             MessageLine(text: app.unreachable)
             if app.message != app.unreachable { MessageLine(text: app.message) }
             MessageLine(text: app.catalogNotice)
+            if !app.isDemo { WaitingCards(queue: queue, sends: sends) }
             resultsBlock(blocks, project)
             addBlock(blocks)
             if !blocks.onThisPhone.isEmpty {

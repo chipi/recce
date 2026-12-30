@@ -62,6 +62,12 @@ struct TransportTask: Equatable {
     let sendID: String
     let index: Int
     let serial: Int
+    /// What the system's task may travel over, where it says; not part of which task it is.
+    var network: NetworkRule?
+
+    static func == (a: TransportTask, b: TransportTask) -> Bool {
+        (a.id, a.sendID, a.index, a.serial) == (b.id, b.sendID, b.index, b.serial)
+    }
 
     /// Carried in the task's description, which the system keeps with the task.
     var label: String { "\(sendID)|\(index)|\(serial)" }
@@ -224,6 +230,8 @@ struct SendRecord: Codable, Equatable {
     var full: StudioFull?
     /// The Studio the upload was opened on (its pin, else its address).
     var studio: String?
+    /// The person's "send now over mobile data", for this send alone.
+    var mobile: Bool?
 
     var isDone: Bool { outcome != nil }
     /// A send holds photographs or videos, never both.
@@ -354,6 +362,39 @@ struct SendRecord: Codable, Equatable {
         return true
     }
 
+    /// What is with the uploader is taken back, to be handed over again as new tasks: the old ones are
+    /// returned, to be cancelled. A late success of one of them still counts.
+    mutating func takeBack() -> [TransportTask] {
+        var gone: [TransportTask] = []
+        for at in items.indices {
+            guard case .uploading(let task) = items[at].state else { continue }
+            gone.append(TransportTask(id: task, sendID: id, index: items[at].index, serial: items[at].serial))
+            items[at].serial += 1
+            items[at].state = .prepared
+            items[at].notBefore = nil
+        }
+        return gone
+    }
+
+    /// A task of an earlier launch is cancelled: what it still answers says nothing.
+    mutating func outdated(_ task: TransportTask) {
+        change(task.index) { if $0.serial == task.serial { $0.serial += 1 } }
+    }
+
+    /// The files still to go, and how much that is: where some are not read yet, at the others' size.
+    func waiting(_ why: NetworkWait) -> MobileWait? {
+        let left = items.filter { !$0.state.isFinal }
+        guard !left.isEmpty else { return nil }
+        let sizes = left.compactMap(\.bytes)
+        let known = sizes.reduce(Int64(0)) { $0 + Int64($1) }
+        let unknown = Int64(left.count - sizes.count)
+        let all = items.compactMap(\.bytes)
+        let mean = all.isEmpty ? 0 : Int64(all.reduce(0, +) / all.count)
+        return MobileWait(why: why, count: left.count, bytes: known + unknown * mean,
+                          approximate: unknown > 0 && mean > 0, noun: isVideo ? "video" : "photograph",
+                          project: projectName.isEmpty ? nil : projectName)
+    }
+
     /// Nothing is handed over until the person decides; what was going goes again from its body.
     mutating func wait(for full: StudioFull) {
         self.full = full
@@ -470,6 +511,13 @@ struct SendRecord: Codable, Equatable {
         return report
     }
 
+    /// As `note`, where nothing leaves the phone for want of another network.
+    func note(waiting wait: MobileWait?) -> String? {
+        guard wait != nil, note != nil else { return note }
+        if toPrepare == 0 { return "All are prepared. They are sent when the wait is over." }
+        return "Keep Recce open while it prepares the rest. They are sent when the wait is over."
+    }
+
     /// What goes on without the app in front.
     var note: String? {
         guard !isDone, full == nil, held + toPrepare > 0 else { return nil }
@@ -535,6 +583,7 @@ extension SendRecord {
         owner = try c.decodeIfPresent(String.self, forKey: .owner)
         full = try? c.decodeIfPresent(StudioFull.self, forKey: .full)
         studio = try c.decodeIfPresent(String.self, forKey: .studio)
+        mobile = try c.decodeIfPresent(Bool.self, forKey: .mobile)
     }
 }
 

@@ -29,6 +29,7 @@ from recon.project.store import (
     VIEW_COPIES,
     ProjectError,
     ProjectStore,
+    is_record,
     is_temporary,
     needed_files,
     now_iso,
@@ -159,7 +160,6 @@ def _records_of(database: Path, lean: bool) -> tuple[bytes, dict, dict, set[str]
             for r in conn.execute("select id from reconstructions where status is not 'running'")
         }
         if lean:
-            kept = set()
             conn.execute("update reconstructions set status = 'lost'")
         else:
             conn.execute("update reconstructions set status = 'lost' where status = 'running'")
@@ -209,6 +209,8 @@ def _never(relative: str) -> bool:
 
 
 def _lean_skips(relative: str) -> bool:
+    if is_record(relative):  # by it a result can be made again (ADR-0042)
+        return False
     return relative.startswith((_RECONSTRUCTIONS, "recce/thumbs/"))
 
 
@@ -435,7 +437,8 @@ class Backup:
 
         results = (
             "- not the results of passes (models, point clouds, splats): a new pass makes them"
-            " again, and measurements made on a model show again only on its pass"
+            " again, and measurements made on a model show again only on its pass. What each"
+            " pass was made with is in here (made_with.json)"
             if self.lean
             else "- the results of passes, with their models and measurements"
         )

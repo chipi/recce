@@ -25,6 +25,9 @@ enum Prefs {
     static let catalogKey = "openCatalog"
     static let uploadLaterKey = "uploadLater"
     static let pinUnconfirmedKey = "pinUnconfirmed"
+    /// Off unless the person turns it on, an install from before the setting included.
+    static let mobileDataKey = "sendOverMobileData"
+    static let mobileDataExplainedKey = "mobileDataExplained"
 
     /// Upload later: Video keeps frames whatever the queue holds; the phone stores them until they are sent.
     static var uploadLater: Bool {

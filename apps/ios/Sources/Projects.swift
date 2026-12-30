@@ -233,7 +233,7 @@ struct PhoneWaiting: Equatable {
 struct SendState: Equatable {
     let projectID: String
     let projectName: String
-    let line: String
+    var line: String
 }
 
 /// A line on the Projects screen for work the phone still holds.

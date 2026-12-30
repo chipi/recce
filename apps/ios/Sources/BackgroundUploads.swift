@@ -33,6 +33,7 @@ final class BackgroundTransport: NSObject, UploadTransport {
     func start(_ job: UploadJob) -> Int {
         var request = URLRequest(url: job.url)
         request.httpMethod = "POST"
+        job.network.apply(to: &request)
         StudioClient.identify(&request, token: job.token)
         request.setValue(job.contentType, forHTTPHeaderField: "Content-Type")
         let task = session.uploadTask(with: request, fromFile: job.body)
@@ -45,7 +46,11 @@ final class BackgroundTransport: NSObject, UploadTransport {
     func tasks() async -> [TransportTask] {
         await session.allTasks
             .filter { $0.state == .running || $0.state == .suspended }
-            .compactMap { TransportTask(id: $0.taskIdentifier, label: $0.taskDescription) }
+            .compactMap { task in
+                var found = TransportTask(id: task.taskIdentifier, label: task.taskDescription)
+                found?.network = task.originalRequest.map { NetworkRule(of: $0) }
+                return found
+            }
     }
 
     func cancel(_ tasks: [TransportTask]) {
@@ -120,7 +125,10 @@ extension BackgroundTransport: URLSessionDataDelegate {
         let label = task.taskDescription
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let failure = error.map { $0 as NSError }
-        let droppedBySystem = failure?.userInfo[NSURLErrorBackgroundTaskCancelledReasonKey] != nil
+        // A task that waited out its week for Wi-Fi never left: that is no failed try.
+        let neverLeft = failure?.code == NSURLErrorTimedOut && task.countOfBytesSent == 0
+            && task.originalRequest?.allowsExpensiveNetworkAccess == false
+        let droppedBySystem = failure?.userInfo[NSURLErrorBackgroundTaskCancelledReasonKey] != nil || neverLeft
         // An answer from elsewhere vouches for nothing: no photograph is deleted on its word.
         let moved = task.currentRequest?.url.map { !Redirect.follows(from: task.originalRequest?.url, to: $0) } ?? false
         let why = moved ? "the upload was redirected away from the Studio" : error?.localizedDescription
@@ -199,9 +207,15 @@ enum Sends {
     private static let session = URLSession(configuration: .default, delegate: pinning, delegateQueue: nil)
 
     static let coordinator = SendCoordinator(store: .standard, transport: split.staged, client: { client() },
-                                             host: .application)
+                                             host: .application, network: .shared)
 
-    static let queue = UploadQueue(transport: split.live, host: .application)
+    static let queue = UploadQueue(transport: split.live, host: .application, network: .shared)
+
+    /// The person turned "Send photographs over mobile data" on or off.
+    static func mobileSettingChanged() {
+        coordinator.mobileSettingChanged()
+        queue.mobileSettingChanged()
+    }
 
     /// The paired Studio as runs remember it: a queue that sends must know it, or it would send another's runs.
     static func studio() -> (identity: String, name: String?) {

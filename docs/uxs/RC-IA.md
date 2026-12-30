@@ -294,6 +294,25 @@ and "Show all". Under the heading it says where this comes from, the preview (be
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
 
+### Mobile data
+
+Photographs and videos, a capture's depth with them, go over Wi-Fi only, unless the person turns on
+**Send photographs over mobile data** in Settings. It is off on a new and on an older install.
+Everything else (the lists, the advice, starting a pass) goes over any network. A phone's hotspot
+counts as mobile data. In Low Data Mode files wait whether the setting is on or off.
+
+| Where | What shows while files wait |
+|---|---|
+| Projects, a project, the send's own screen, the end of a run, the capture screen | **Waiting for Wi-Fi** (or **Waiting: Low Data Mode is on**), the project, how many and how much, and **Send now over mobile data (1.2 GB)** (or **Send now despite Low Data Mode (1.2 GB)**). The size says "about" while some files are not read yet |
+| The same, the first time | One sentence: why they wait, and that Settings changes it |
+| The line of a send, and of a run on this phone | ends "waiting for Wi-Fi" |
+| The capture screen's count | "12 for Wi-Fi" |
+| The start of a capture with only mobile data | Asked once: **Send as I capture** or **Keep for Wi-Fi**. The preview is the point of capturing, and it needs the photographs as they are taken |
+
+**Send now** holds for what waits: that send, or those runs, and no later one. Turning the setting
+off takes every such permission back. While photographs of a capture wait for Wi-Fi, Video goes on
+taking frames and the Live or Later choice stays as the person set it.
+
 ### Before the next pass
 
 The phone is a field device: at the place, the person sends photographs, runs a pass, looks, and

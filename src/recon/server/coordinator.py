@@ -2293,6 +2293,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         made = {
             "server": self.identity,
             "stages": [*stages, {"stage": sheet["stage"], "node": node}],
+            # Beside the list, which older readers compare whole (ADR-0042).
+            "versions": {
+                r["stage"]: {
+                    k: v
+                    for k, v in json.loads(r["produced_by"]).items()
+                    if k in ("stage_version", "recce", "build") and v
+                }
+                for r in rows
+            },
         }
         # Inside `made_by`: a node of any version copies it, and refuses a parameter it lacks.
         if self._spec(sheet["job_id"]).get("from_scratch"):
