@@ -33,7 +33,7 @@ test('the Linux package says what it is and what it needs', () => {
   assert.match(control, /^Package: recce-studio\nVersion: 1\.0\.0\nArchitecture: amd64\n/);
   assert.match(control, /\nInstalled-Size: 12\n/);
   assert.match(control, /\nDepends: libc6 \(>= 2\.38\), /);
-  for (const needed of ['libegl1', 'libgl1', 'libgomp1', 'libnss3', 'libgbm1']) assert.ok(DEPENDS.includes(needed), needed);
+  for (const needed of ['libegl1', 'libgl1', 'libgomp1', 'libnss3', 'libgbm1', 'libusb-1.0-0']) assert.ok(DEPENDS.includes(needed), needed);
   assert.match(control, /\nDescription: .*\n( .*\n)+$/);
 });
 
@@ -52,6 +52,13 @@ test('the sandbox is set up, never switched off', () => {
   assert.match(postrm, /rm -f \/etc\/apparmor\.d\/recce-studio/);
   for (const text of [appArmorProfile(), postinst, postrm, sandboxScript(), desktopEntry()]) {
     assert.doesNotMatch(text, /no-sandbox|apparmor_restrict_unprivileged_userns/);
+  }
+});
+
+test('a profile is loaded only where AppArmor runs: elsewhere loading fails, and the script with it', () => {
+  for (const text of [debScripts().postinst, sandboxScript()]) {
+    assert.match(text, /aa-enabled --quiet/);
+    assert.ok(text.indexOf('aa-enabled --quiet') < text.indexOf('apparmor_parser --replace'));
   }
 });
 

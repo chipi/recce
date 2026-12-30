@@ -8,7 +8,7 @@ export const INSTALL_DIR = '/opt/recce-studio';
 export const DEPENDS = [
   'libc6 (>= 2.38)', 'libasound2t64 | libasound2', 'libatk-bridge2.0-0t64 | libatk-bridge2.0-0', 'libatk1.0-0t64 | libatk1.0-0',
   'libatspi2.0-0t64 | libatspi2.0-0', 'libcairo2', 'libcups2t64 | libcups2', 'libdbus-1-3', 'libdrm2', 'libegl1', 'libexpat1', 'libgbm1',
-  'libgl1', 'libglib2.0-0t64 | libglib2.0-0', 'libgomp1', 'libgtk-3-0t64 | libgtk-3-0', 'libnspr4', 'libnss3', 'libpango-1.0-0', 'libudev1',
+  'libgl1', 'libglib2.0-0t64 | libglib2.0-0', 'libgomp1', 'libgtk-3-0t64 | libgtk-3-0', 'libnspr4', 'libnss3', 'libpango-1.0-0', 'libudev1', 'libusb-1.0-0',
   'libx11-6', 'libxcb1', 'libxcomposite1', 'libxdamage1', 'libxext6', 'libxfixes3', 'libxkbcommon0', 'libxrandr2', 'xdg-utils'
 ];
 const RECOMMENDS = ['ca-certificates', 'libayatana-appindicator3-1', 'libnotify4'];
@@ -79,7 +79,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || { echo "run it with sudo: sudo $0" >&2; exit 1; }
 chown root:root "$here/chrome-sandbox"
 chmod 4755 "$here/chrome-sandbox"
-if [ -e /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null 2>&1; then
+if [ -e /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null 2>&1 && command -v aa-enabled >/dev/null 2>&1 && aa-enabled --quiet; then
   sed "s|${INSTALL_DIR}|$here|; s|profile ${EXECUTABLE} |profile ${EXECUTABLE}-unpacked |" "$here/resources/apparmor-profile" > /etc/apparmor.d/${PACKAGE}-unpacked
   apparmor_parser --replace --write-cache /etc/apparmor.d/${PACKAGE}-unpacked
 fi

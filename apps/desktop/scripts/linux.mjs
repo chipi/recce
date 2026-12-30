@@ -15,7 +15,7 @@ supported. After unpacking, set up Chromium's sandbox once:
     sudo ./install-sandbox.sh
 
 and start ./${EXECUTABLE} with no argument. The system needs GTK 3, NSS, libgbm, ALSA, libEGL,
-libGL and libgomp.
+libGL, libgomp and libusb-1.0.
 `;
 
 // What the package manager's files and folders need: readable by all, writable by root alone.
