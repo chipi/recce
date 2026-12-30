@@ -63,6 +63,18 @@ certificate from a public authority on a real domain and iPhone.
   or from Files, including a card reader.
 - **Results** shows a finished full pass. It needs the Studio started with `--ui`.
 
+## Mobile data
+
+Photographs and videos go over Wi-Fi only. They wait on the phone otherwise, and the app says how
+many and how much. A phone's hotspot counts as mobile data. Small things do not wait: lists,
+advice and starting a pass work over any network.
+
+- **Send now over mobile data** sends what waits, and only that.
+- **Settings**, **Send photographs over mobile data** sends over mobile data from then on.
+- In Low Data Mode photographs wait either way, until you send them now.
+- When you start a capture with only mobile data, the app asks once. Without the photographs the
+  Studio builds no preview, and shows no gaps.
+
 ## Try it without a Studio
 
 On a phone that is not paired, **Try without a Studio** opens a demo with one sample model.
@@ -71,5 +83,5 @@ Capture works, and nothing is kept or sent.
 ## Limits
 
 The app is checked in the iOS simulator. Several behaviours, among them connecting over Wi-Fi or
-Tailscale with the pinned key, sending with the phone locked and reading a card, are not yet
-verified on a real phone.
+Tailscale with the pinned key, sending with the phone locked, keeping to Wi-Fi and reading a card,
+are not yet verified on a real phone.

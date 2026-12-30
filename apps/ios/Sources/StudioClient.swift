@@ -222,9 +222,9 @@ struct StudioClient: Sendable {
 
     private func send(_ path: String, query: [URLQueryItem] = [], method: String = "POST", body: Data? = nil, file: URL? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 30,
-                      damaged: Set<String> = []) async throws -> Data {
+                      damaged: Set<String> = [], network: NetworkRule? = nil) async throws -> Data {
         let (status, data) = try await exchange(path, query: query, method: method, body: body, file: file,
-                                                contentType: contentType, timeout: timeout)
+                                                contentType: contentType, timeout: timeout, network: network)
         guard (200..<300).contains(status) else {
             throw Self.failure(status: status, data: data, damaged: damaged)
         }
@@ -259,11 +259,14 @@ struct StudioClient: Sendable {
     /// The answer whatever its status, for a route whose refusal carries more than a message.
     private func exchange(_ path: String, query: [URLQueryItem] = [], method: String = "POST", body: Data? = nil,
                           file: URL? = nil, contentType: String? = nil,
-                          timeout: TimeInterval = 30) async throws -> (Int, Data) {
+                          timeout: TimeInterval = 30,
+                          network: NetworkRule? = nil) async throws -> (Int, Data) {
         var url = base.appendingPathComponent(path)
         if !query.isEmpty { url.append(queryItems: query) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
+        // Only uploads of photographs name one: everything else is small and goes over any network.
+        network?.apply(to: &req)
         Self.identify(&req, token: token)
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         let data: Data
@@ -478,11 +481,12 @@ struct StudioClient: Sendable {
         return form
     }
 
-    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto,
-                     sent: [LedgerItem]) async throws -> PhotoAck {
+    func uploadPhoto(projectID: String, runID: String, photo: QueuedPhoto, sent: [LedgerItem],
+                     network: NetworkRule = .wifiOnly) async throws -> PhotoAck {
         let form = try Self.photoForm(photo, sent: sent)
         let data = try await send(Self.photosPath(projectID: projectID, runID: runID), body: form.body,
-                                  contentType: form.contentType, timeout: 120, damaged: Self.damagedCodes)
+                                  contentType: form.contentType, timeout: 120, damaged: Self.damagedCodes,
+                                  network: network)
         return try json(PhotoAck.self, data)
     }
 

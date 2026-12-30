@@ -101,6 +101,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.qualityKey) private var quality = 0.9
     @AppStorage(Prefs.rateKey) private var rate = 1.0
     @AppStorage(Prefs.uploadLaterKey) private var later = false
+    @AppStorage(Prefs.mobileDataKey) private var mobileData = false
     @Environment(\.dismiss) private var dismiss
     @State private var stored: [StoredRun] = []
     @State private var dropping: StoredRun?
@@ -131,6 +132,15 @@ struct SettingsView: View {
                         Text(later
                              ? "Video keeps frames whatever the connection; the phone stores them and sends them when it can. The Studio's results and gaps arrive as they are sent."
                              : "Video waits when more than five frames are waiting, so the Studio's results and gaps keep up. If the upload falls far behind, the app switches to Later.")
+                    }
+                    // The demo sends nothing, and changes nothing of how the phone's own is sent.
+                    if !app.isDemo {
+                        Section {
+                            Toggle("Send photographs over mobile data", isOn: $mobileData)
+                                .onChange(of: mobileData) { Sends.mobileSettingChanged() }
+                        } footer: {
+                            Text("Off: photographs and videos wait for Wi-Fi. A phone's hotspot counts as mobile data. In Low Data Mode they wait either way.")
+                        }
                     }
                     // The demo shows and deletes nothing of the phone's own.
                     if !app.isDemo {

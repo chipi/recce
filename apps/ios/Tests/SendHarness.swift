@@ -21,7 +21,9 @@ final class FakeTransport: UploadTransport {
     func start(_ job: UploadJob) -> Int {
         next += 1
         handed.append(job)
-        pending.append((TransportTask(id: next, sendID: job.sendID, index: job.index, serial: job.serial), job))
+        var task = TransportTask(id: next, sendID: job.sendID, index: job.index, serial: job.serial)
+        task.network = job.network
+        pending.append((task, job))
         return next
     }
 
@@ -62,6 +64,9 @@ final class SendHarness {
     var client: StudioClient
     private let window: PreparationWindow
     var free: Int64 = 1_000_000_000_000
+    /// What the phone is on, and the setting, for this harness alone.
+    let network = NetworkWatch()
+    let defaults = UserDefaults(suiteName: "send-\(UUID().uuidString)")!
 
     var store: SendStore { SendStore(root: root) }
     var record: SendRecord? { coordinator.record }
@@ -78,7 +83,8 @@ final class SendHarness {
         let host = SendHost(isInFront: { [weak self] in self?.inFront ?? true }, freeBytes: { [weak self] in self?.free ?? 0 })
         return SendCoordinator(store: store, transport: transport, client: { [weak self] in self?.client }, host: host,
                                policy: RetryPolicy(delays: [0, 0, 0]), window: window, delays: [0, 0, 0],
-                               checks: [0, 0], frameChecks: [0, 0], outages: [0, 0, 0, 0, 0])
+                               checks: [0, 0], frameChecks: [0, 0], outages: [0, 0, 0, 0, 0],
+                               network: network, defaults: defaults)
     }
 
     /// `surviving` is what the system still has of the tasks handed over before.
