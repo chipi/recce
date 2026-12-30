@@ -57,6 +57,8 @@ LIBRARIES = {
     "libdav1d": "BSD-2-Clause",
     "libvpx": "BSD-3-Clause",
     "libopenblas": "BSD-3-Clause",
+    "libopenblasp-r0": "BSD-3-Clause",
+    "libaom": "BSD-2-Clause",
     "libscipy_openblas": "BSD-3-Clause",
     "libscipy_openblas64_": "BSD-3-Clause",
     "liblzma": "0BSD",
@@ -142,9 +144,10 @@ def _licence(dist: Distribution) -> str:
 
 
 def _library(path: Path) -> str:
-    """`libheif-9f8e.so.1` and `libheif.1.23.0.dylib` are libheif."""
+    """`libheif-9f8e7d6c.so.1` and `libheif.1.23.0.dylib` are libheif; a wheel repaired twice
+    leaves two hashes."""
     name = path.name.split(".")[0]
-    return re.sub(r"-[0-9a-f]{4,}$", "", name)
+    return re.sub(r"(-[0-9a-f]{8})+$", "", name)
 
 
 def libraries(site: Path) -> list[dict]:

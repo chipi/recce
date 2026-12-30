@@ -59,8 +59,11 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
         {
             "heavy/.dylibs/libavcodec.63.dylib": "",
             "heavy/.dylibs/libmystery.1.dylib": "",
-            "heavy.libs/libheif-9f8e.so.1": "",
+            "heavy.libs/libheif-9f8e7d6c.so.1": "",
             "heavy/ext.cpython-312-x86_64-linux-gnu.so": "",
+            "heavy.libs/libgfortran-040039e1-0352e75f.so.5.0.0": "",
+            "heavy.libs/libopenblasp-r0-bda5cc1f.3.28.so": "",
+            "heavy.libs/libaom-3a1b2c4d.so.3": "",
         },
     )
     out = tmp_path / "out"
@@ -74,6 +77,8 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
     assert names["silent"]["permissive"] is None
     assert names["libavcodec"]["licence"].startswith("LGPL")
     assert names["libheif"]["permissive"] is False
+    assert names["libgfortran"]["permissive"] is False
+    assert names["libopenblasp-r0"]["permissive"] and names["libaom"]["permissive"]
     assert names["libmystery"]["permissive"] is None
     assert not [n for n in names if n.startswith("ext.")], "a Python extension is its package's"
     assert names["CPython"]["permissive"] is True and names["Electron"]["version"] == "1.2.3"
