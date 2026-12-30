@@ -392,14 +392,17 @@ meanings, not its layout or fonts (it uses the system font).
 
 | Screen | Holds |
 |---|---|
-| Pairing | Built: type the Studio's address and the six-digit code the Studio shows; the paired Studio's name. Planned (E2E-2): scan the Studio's QR code (addresses, one-time token, certificate fingerprint, RC-04 §5) instead of typing |
-| Capture | The camera full screen; one shutter button; photographs taken and acknowledged by the Studio; photographs queued while the connection is lost; ARKit's tracking state in words |
-| End of run | Send the run's manifest; the count that reached the Studio |
+| Pairing | The Studio's QR code, opened by the Camera app, or its address and six-digit code |
+| Projects, Project | The paired app's two levels: cards with the pass's outcome in the Studio's words; a project's results, the ways to add to it, what the phone holds and what to photograph next ([RC-IA](../../uxs/RC-IA.md#the-phone-app)) |
+| Capture | The camera full screen, with the coverage veil, the frame tally, the way to the next frame and the guide to the open gaps; photographs queued while the connection is lost; ARKit's tracking state |
+| End of run | What reached the Studio and how it placed the photographs; the advice and the open gaps |
+| Results | The Studio's page for a phone, full screen |
+
+A warning or a failure carries its words and a symbol, never its colour alone.
 
 Tracking state in words, from ARKit: normal ("Tracking"); limited, by its reason: excessive motion
 ("Move more slowly"), insufficient features ("Point at more detail"), initializing ("Starting"),
-relocalizing ("Finding its place"); not available ("Not tracking"). The
-coverage ring and live registration on the phone come with RC-M8, after the first version.
+relocalizing ("Finding its place"); not available ("Not tracking").
 
 ## 10. Accessibility
 

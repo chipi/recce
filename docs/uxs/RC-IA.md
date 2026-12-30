@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.26 · 2026-12-30
+> Status · v0.27 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -191,17 +191,16 @@ pieces the bed cuts it into, are said before the export.
 
 Where a full pass placed fewer photographs than it was given, the Report and the datasheet panel
 say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured, error-coloured
-under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
-on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
-its latest pass placed under 80%.
+where the pass is poor, which opens the Library on those photographs. A stage's warning stands under
+the stage on the job's card, and in the notifications. A project's card on Projects, in the Studio
+and on the phone, carries "Partial result" or "Poor result" after its latest pass.
 
 The engine judges a pass otherwise: it fails a solve from the photographs alone with no model or
 a handful of the photographs, and calls a pass partial under 95% placed, in more than one part or
 with a focal length it cannot check, marked poor under 65%
 ([RC-TA](../adr/RC-TA.md#the-outcome-of-a-pass)). The datasheet of a partial pass says so first
-among its limits, and a failed pass is a failed job with its reason. The 80% of the line and the
-mark is the Studio's and the phone app's own constant, which is to follow the engine; neither
-shows the outcome as such.
+among its limits, and a failed pass is a failed job with its reason. Neither the Studio nor the
+phone app has a threshold of its own.
 
 ## A pass with a failed product
 
@@ -262,9 +261,14 @@ in; a capture in progress opens first.
 | Surface | What it holds |
 |---|---|
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
-| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; "89% placed" after a full pass, with a warn mark under 80% |
+| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
-| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, date and "View results", or "No full pass yet. Start one in the Studio."); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held |
+| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; **Next capture** |
+
+**Next capture** on a project's screen is what to photograph next, for a person standing at the
+place: the first two items of advice and the two worst open gaps, as the end of a run shows them,
+and "Show all". Under the heading it says where this comes from, the preview (beside a full pass,
+"not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
 
@@ -291,13 +295,18 @@ At a site the question is whether the pass gave what the person came for.
   full screen with **Close**, the project's name and **Reload**. The screen stays awake. On low
   memory the results are unloaded and the screen says so.
 - **The view.** The model fills the screen. One finger orbits, two pan and pinch, **Fit** or a
-  double tap frames it. A splat is first seen from where a photograph was taken.
-- **The sheet.** The switch **Model · Points · Splat** holds what the pass has; a product still
-  being made or failed stays in it and says so. Under it: "139 of 155 photographs placed · size
-  unknown" and the pass's date, the first warning (out of date, a failed or skipped extra), and
-  **Light copy · load the full splat, 387 MB** for the product shown. A copy not made yet reads
+  double tap frames it. A model and its points are first seen from the side the photographs were
+  taken from, as in the Studio's views; a splat from where one photograph was taken.
+- **The sheet.** The switch holds what the pass has, under the Studio's names (**Mesh**, **Textured
+  mesh** or **Dense mesh**, **Points**, **Splat**); a product still being made or failed stays in it
+  and says so, a failed one by the step that failed. Under it: "139 of 155 photographs placed · size
+  unknown" and the pass's date, "Splat from an earlier pass" for a carried product, the first
+  warning (out of date, a failed or skipped extra), and **Light copy · load the full splat, 387 MB**
+  for the product shown, or "load the viewing copy of the dense mesh" where that is what loads. A copy not made yet reads
   **Preparing a light copy…**; one that cannot be made says why and offers the full file. A tap opens what the model is fit for,
   in the Report's words, and **Not placed: 16**, each photograph with its one sentence.
+- **A pass of cameras only** shows where the photographs were taken and the points they share, and
+  says that no mesh or splat was made.
 - **Without a full pass** the page says so, with the preview's count, and nothing else.
 
 ## Words that guide a capture
@@ -589,6 +598,10 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry
+  the pass's outcome, and the app's 80% line goes. The screen says a running or failed pass, sizes
+  from GPS, and what to photograph next. The results page shows a cameras-only pass, opens from the
+  photographed side, and names each product and step as the Studio does.
 - **v0.26, 2026-12-30.** The Live view and Compare in 3D open from the side the photographs were
   taken from, and Fit returns there (owner). While photographs arrive the view makes room for them
   and does not turn.
