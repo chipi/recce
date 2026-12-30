@@ -1,6 +1,10 @@
 # Easy start (0.2, point 4): plan
 
 > Draft of 2026-12-30, from reading the code; nothing in it was run unless it says so. The decisions are in the [version 2 plan](v2-plan-2026-12-26.md).
+>
+> Owner, 2026-12-30, after this was written: **Windows is 0.3**, so section 6, pieces W1, W2 and W10 and
+> every Windows row wait for it; a second computer in the app is not in 0.2; the Mac and Linux packages
+> use `hdiutil` and `dpkg-deb`; CI jobs on Mac and Linux run before a release or by hand.
 
 ## Recommendation
 

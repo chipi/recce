@@ -148,7 +148,6 @@ What to expect afterwards:
 | **Mobile data only when you allow it** | Not merged. Originals go over Wi-Fi only, on by default, and you can change it |
 | **The full record of a pass**: every option in plain values beside each result | Proposed, not merged |
 | **An easy start**: one app for Mac and Linux with the Studio, a server and a node in it, this computer doing the work, and OpenMVS and Brush downloaded at your click from their makers | Not merged. The plan records that the makers' OpenMVS 2.4.0 is less accurate than the build Recce uses now: on one set of 30 photographs, 48% of the mesh (Linux) and 49% (Mac) within 2 cm of a laser scan, against 65% |
-| **Windows**, marked a preview until it is tried | Not merged, and not run |
 
 ## To settle before this becomes the release
 
