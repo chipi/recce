@@ -3,6 +3,7 @@
 // is moved over by `from_preview`, or not drawn. A phone's pass shares the preview's frame and
 // draws as the preview does.
 import type { Camera, Gap, JobStage } from './api.ts';
+import type { Stand } from './sceneFit.ts';
 import { camKey, heldKey } from './model.ts';
 import type { PointBuffer } from './reducer.ts';
 import type { PassPhotographs } from './results.ts';
@@ -160,6 +161,22 @@ export function standCamera(pass: PassView | null, preview: Camera | null, key: 
     return found ? passCamera(found) : null;
   }
   return !passMissed(pass, key) && preview?.position ? preview : null;
+}
+
+/** A camera as the choice of a first view reads it; null without a pose or a lens. */
+export function standOf(c: Camera): Stand | null {
+  const k = c.intrinsics;
+  if (!c.position || !c.orientation || !k?.fx || !k.fy) return null;
+  const { x, y, z, w } = c.orientation;
+  // OpenCV camera axes in the world: the columns of the camera-to-world rotation.
+  return {
+    key: camKey(c),
+    position: [c.position.x, c.position.y, c.position.z],
+    right: [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+    down: [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+    forward: [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
+    half: [k.width / k.fx / 2, k.height / k.fy / 2]
+  };
 }
 
 /** The photograph Fit stands at in a splat: the chosen one when the pass placed it. */

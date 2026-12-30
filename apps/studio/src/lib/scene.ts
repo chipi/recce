@@ -3,7 +3,7 @@
 // Every setter is idempotent: the caller pushes the whole current value and the scene works out
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
-import { fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
+import { cameraSize, fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -16,6 +16,8 @@ import { prepare } from './raycast.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const FOV = 50;
+/** A camera's drawn depth per unit of `scale`. */
+const FRUSTUM = 0.4;
 
 /** Colours from the theme's tokens; three.js cannot read CSS variables. */
 export interface SceneTheme {
@@ -173,6 +175,7 @@ export class StudioScene {
   private fitted = false;
   private surfaceFramed = false;
   private scale = 0.25;
+  private isBare = false;
   private latest: string | null = null;
   private picked: string | null = null;
   private cursorKey: string | null = null;
@@ -293,6 +296,13 @@ export class StudioScene {
     controls.addEventListener('change', () => this.onViewChange?.());
     controls.addEventListener('start', () => (this.moved = true));
     return controls;
+  }
+
+  /** Cameras and points are all there is to see: the cameras are drawn to be read in the whole. */
+  set bare(on: boolean) {
+    if (on === this.isBare) return;
+    this.isBare = on;
+    this.sizeTo();
   }
 
   private setUp(up: THREE.Vector3) {
@@ -523,7 +533,7 @@ export class StudioScene {
     if (sig === this.frustumSig) return;
     this.frustumSig = sig;
     clearGroup(this.frustumGroup, new Set(this.frustumTextures.values()));
-    const depth = this.scale * 0.4;
+    const depth = this.scale * FRUSTUM;
     // Thumbnails come a few at a time; the cameras nearest the view's centre get theirs first.
     const target = this.controls.target;
     const order = [...this.markers].sort(
@@ -747,15 +757,25 @@ export class StudioScene {
   private sizeTo() {
     const b = new THREE.Box3();
     for (const m of this.markers.values()) b.expandByPoint(m.mesh.position);
-    let diag = b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length() * 2;
-    if (this.surface) diag = Math.max(diag, new THREE.Box3().setFromObject(this.surface).getSize(new THREE.Vector3()).length());
-    if (!(diag > 0)) return;
-    const scale = Math.min(0.5, Math.max(0.08, diag * 0.04));
+    let scale: number;
+    if (this.isBare) {
+      // A pass of photographs is in units of its own, often far larger than a room.
+      const whole = this.cloudBox()?.union(b) ?? b;
+      const diag = whole.isEmpty() ? 0 : whole.getSize(new THREE.Vector3()).length();
+      if (!(diag > 0)) return;
+      scale = cameraSize([...this.markers.values()].map((m) => m.mesh.position.toArray() as [number, number, number]), diag) / FRUSTUM;
+    } else {
+      let diag = b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length() * 2;
+      if (this.surface) diag = Math.max(diag, new THREE.Box3().setFromObject(this.surface).getSize(new THREE.Vector3()).length());
+      if (!(diag > 0)) return;
+      scale = Math.min(0.5, Math.max(0.08, diag * 0.04));
+    }
     // Only a real change redraws: the walk grows a little with every photograph.
     if (Math.abs(scale - this.scale) / this.scale < 0.1) return;
     this.scale = scale;
     for (const m of this.markers.values()) this.styleMarker(m);
     this.restyle();
+    if (this.layers.frusta) this.redrawFrusta();
   }
 
   setFloor(z: number | null | undefined) {
