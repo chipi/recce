@@ -92,10 +92,32 @@ final class ProjectCardTests: XCTestCase {
         XCTAssertEqual(ProjectCard(summary("p", pass: true)).mark, .fullPass)
     }
 
-    func testALowShareIsMarkedAsTheStudioDoes() {
-        XCTAssertEqual(ProjectCard(summary("p", pass: true, share: 0.62)).mark, .low(percent: 62))
-        XCTAssertEqual(ProjectCard(summary("p", pass: true, share: 0.8)).mark, .placed(percent: 80))
-        XCTAssertEqual(ProjectCard(summary("p", pass: true, share: 0.799)).mark, .low(percent: 80))
+    func testTheMarkFollowsTheStudiosOutcome() throws {
+        func card(_ outcome: String) throws -> ProjectCard {
+            ProjectCard(try decoded(ProjectSummary.self, """
+            {"id": "p", "name": "Boat", "has_full_pass": true, "placed_share": 0.7, "outcome": \(outcome)}
+            """))
+        }
+        let complete = try card(#"{"state": "complete", "poor": false, "reasons": []}"#)
+        XCTAssertEqual(complete.mark, .complete)
+        XCTAssertEqual(complete.mark?.words, "Complete")
+        XCTAssertEqual(complete.spoken, "Boat, complete")
+        let partial = try card(#"{"state": "partial", "poor": false, "reasons": ["14 were not placed"]}"#)
+        XCTAssertEqual(partial.mark?.words, "Partial result")
+        XCTAssertEqual(partial.spoken, "Boat, warning, partial result")
+        XCTAssertEqual(try card(#"{"state": "partial", "poor": true}"#).mark?.words, "Poor result")
+    }
+
+    func testWithoutAnOutcomeTheShareIsSaidAndNothingIsJudged() throws {
+        XCTAssertEqual(ProjectCard(summary("p", pass: true, share: 0.62)).mark, .placed(percent: 62))
+        // A state a newer Studio invents is not guessed at.
+        var other = summary("p", pass: true, share: 0.62)
+        other.outcome = Outcome(state: "splendid")
+        XCTAssertEqual(ProjectCard(other).mark, .placed(percent: 62))
+        // Nothing to mark without a pass, whatever is said.
+        var none = summary("p", pass: false)
+        none.outcome = Outcome(state: "complete")
+        XCTAssertNil(ProjectCard(none).mark)
     }
 
     func testWithoutAPictureThereIsAnInitialAndNothingToFetch() {
@@ -217,6 +239,57 @@ final class ProjectScreenTests: XCTestCase {
         XCTAssertEqual(SizeState().words, "size unknown")
     }
 
+    func testASizeFromGPSSaysSo() throws {
+        let sized = try decoded(SizeState.self, #"{"state": "metric-from-priors", "checked": false, "gps": true}"#)
+        XCTAssertEqual(sized.words, "size from the photographs' GPS")
+        XCTAssertEqual(SizeState(state: "metric-from-priors", gps: false).words, "size from the phone's positions")
+        XCTAssertEqual(SizeState(state: "scaled-by-markers", gps: true).words, "sized from markers")
+        XCTAssertEqual(SizeState(state: "from-reference", gps: true).words, "size from a given distance")
+        XCTAssertEqual(SizeState(state: "metric-checked", gps: true).words, "size checked")
+        XCTAssertEqual(SizeState(state: "arbitrary", gps: true).words, "size unknown")
+    }
+
+    private func answer(_ more: String, pass: String = "null") throws -> PhoneSummary {
+        try decoded(PhoneSummary.self, """
+        {"name": "Boat", "products": [], "warnings": [], "pass": \(pass)\(more)}
+        """)
+    }
+
+    func testARunningPassIsSaidWithItsProgress() throws {
+        let running = try answer(#", "running": true, "latest_job": {"state": "running", "progress": 0.404}"#)
+        XCTAssertEqual(blocks(summary("p"), phone: running).job, .init(text: "A full pass is running · 40%", failed: false))
+        let queued = try answer(#", "running": true, "latest_job": {"state": "queued", "progress": 0}"#)
+        XCTAssertEqual(blocks(summary("p"), phone: queued).job?.text, "A full pass is waiting to start.")
+        // A Studio that sends `running` alone.
+        XCTAssertEqual(blocks(summary("p"), phone: try answer(#", "running": true"#)).job?.text, "A full pass is running.")
+        XCTAssertNil(blocks(summary("p"), phone: try answer(#", "running": false"#)).job)
+        XCTAssertNil(blocks(summary("p"), phone: try answer("")).job)
+        XCTAssertNil(blocks(summary("p")).job)
+    }
+
+    func testAFailedPassIsSaidInTheStudiosWords() throws {
+        let failed = try answer(#", "running": false, "latest_job": {"state": "failed", "error": "No node can run it"}"#)
+        let got = blocks(summary("p"), phone: failed)
+        XCTAssertEqual(got.results, .noFullPass)
+        XCTAssertEqual(got.job, .init(text: "The last full pass failed: No node can run it", failed: true))
+        let silent = try answer(#", "latest_job": {"state": "failed", "error": ""}"#,
+                                pass: #"{"reconstruction": "rec-1", "made_at": null}"#)
+        XCTAssertEqual(blocks(summary("p", pass: true), phone: silent).job?.text,
+                       "The last full pass failed: no reason given")
+    }
+
+    func testTheProjectScreensMarkIsTheCards() throws {
+        let pass = #"{"reconstruction": "rec-1", "made_at": null}"#
+        let poor = try answer(#", "outcome": {"state": "partial", "poor": true, "reasons": []}"#, pass: pass)
+        XCTAssertEqual(blocks(summary("p", pass: true), phone: poor).mark, .poor)
+        var listed = summary("p", pass: true, share: 0.5)
+        listed.outcome = Outcome(state: "partial")
+        XCTAssertEqual(blocks(listed).mark, .partial)
+        XCTAssertEqual(blocks(listed, phone: try answer(#", "outcome": {"state": "complete"}"#, pass: pass)).mark, .complete)
+        XCTAssertNil(blocks(summary("p", pass: true, share: 0.5), phone: try answer("", pass: pass)).mark)
+        XCTAssertNil(blocks(listed, phone: try answer("")).mark)
+    }
+
     func testASendAndWaitingPhotographsOfThisProject() {
         let send = SendState(projectID: "p", projectName: "Kitchen2", line: "Sending 31 of 155 to Kitchen2")
         let waiting = [PhoneWaiting(projectID: "p", projectName: "Kitchen2", waiting: 12, rejected: 1),
@@ -248,5 +321,53 @@ final class WorkBannerTests: XCTestCase {
         let ended = SendState(projectID: "p", projectName: "Kitchen2", line: "No photographs were sent")
         XCTAssertEqual(WorkBanner.all(send: ended, waiting: [], listed: []).map(\.line),
                        ["Kitchen2: No photographs were sent"])
+    }
+}
+
+final class NextCaptureTests: XCTestCase {
+    private let utc = TimeZone(identifier: "UTC")!
+
+    private func advice(_ count: Int, photos: Int = 12) -> Advice {
+        let items = (0..<count).map {
+            Advice.Item(id: "a\($0)", priority: $0 + 1, short: nil, title: "Title \($0)", do: "Do", why: "Why")
+        }
+        return Advice(kind: "camera", summary: "", items: items, photos: photos)
+    }
+
+    private func gaps(_ count: Int) -> [GapItem] {
+        (0..<count).compactMap {
+            GapItem(json: ["id": "g\($0)", "status": ["state": "open"], "text": ["title": "Gap \($0)"]])
+        }
+    }
+
+    func testNothingToSayIsNoBlock() {
+        XCTAssertNil(NextCapture(advice: nil, gaps: [], hasPass: true, lastAdded: nil, all: false))
+        XCTAssertNil(NextCapture(advice: advice(0), gaps: [], hasPass: false, lastAdded: nil, all: false))
+    }
+
+    func testTheFirstFewAndThenAll() throws {
+        let few = try XCTUnwrap(NextCapture(advice: advice(3), gaps: gaps(5), hasPass: false, lastAdded: nil, all: false))
+        XCTAssertEqual(few.advice.map(\.id), ["a0", "a1"])
+        XCTAssertEqual(few.gaps.map(\.id), ["g0", "g1"])
+        XCTAssertEqual(few.total, 8)
+        XCTAssertTrue(few.cut)
+        let all = try XCTUnwrap(NextCapture(advice: advice(3), gaps: gaps(5), hasPass: false, lastAdded: nil, all: true))
+        XCTAssertEqual(all.advice.count, 3)
+        XCTAssertEqual(all.gaps.count, 5)
+        XCTAssertFalse(try XCTUnwrap(NextCapture(advice: advice(2), gaps: gaps(1), hasPass: false,
+                                                 lastAdded: nil, all: false)).cut)
+    }
+
+    func testItSaysWhereItComesFromAndHowOldItIs() throws {
+        let added = try XCTUnwrap(ProjectBlocks.date("2026-12-29T14:05:00Z"))
+        func source(_ a: Advice?, gaps count: Int = 0, pass: Bool, _ when: Date?) -> String? {
+            NextCapture(advice: a, gaps: gaps(count), hasPass: pass, lastAdded: when, all: false, timeZone: utc)?.source
+        }
+        XCTAssertEqual(source(advice(1), pass: false, added), "From the preview · photographs last added 29 Dec 14:05")
+        XCTAssertEqual(source(advice(1), pass: true, added),
+                       "From the preview, not the full pass · photographs last added 29 Dec 14:05")
+        XCTAssertEqual(source(nil, gaps: 1, pass: false, nil), "From the preview")
+        // No preview placed a photograph: what is left to say comes from the full pass.
+        XCTAssertEqual(source(advice(1, photos: 0), pass: true, nil), "From the full pass")
     }
 }

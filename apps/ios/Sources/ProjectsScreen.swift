@@ -232,14 +232,12 @@ struct ProjectCardView: View {
     }
 
     private func mark(_ mark: ProjectCard.Mark) -> some View {
-        var low = false
-        if case .low = mark { low = true }
-        return HStack(spacing: 4) {
-            Image(systemName: low ? "exclamationmark.triangle" : "cube")
+        HStack(spacing: 4) {
+            Image(systemName: mark.symbol)
             Text(mark.words)
         }
         .font(.caption)
-        .foregroundStyle(low ? Ink.warn : Ink.truth)
+        .foregroundStyle(mark.colour)
     }
 }
 

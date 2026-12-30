@@ -32,8 +32,15 @@ extension GapItem {
         return simd_distance(first, last) <= 0.16
     }
 
-    /// The card's tag: the Studio's label, else the kind.
-    var tag: String { label ?? kind.replacingOccurrences(of: "_", with: " ") }
+    /// The card's tag: the Studio's label, else, from an older Studio, its word for the kind.
+    var tag: String { label ?? Self.labels[kind] ?? "Gap" }
+
+    /// `recon.gaps.words.LABELS`.
+    private static let labels = [
+        "not_seen": "Hidden side", "no_depth": "Shiny spot", "few_photos": "Few photos",
+        "grazing": "Slanted view", "far": "Too far", "thin_angle": "One side",
+        "photo_not_joined": "Not used", "pose_disagreement": "Misplaced",
+    ]
 
     /// A card's lines: what to do, how many and from where, the measured place and why. No sentence twice.
     var lines: (title: String, instruction: String?, place: String?, why: String?) {
@@ -102,7 +109,7 @@ struct CaptureLegend: View {
             Entry(id: "Double chevron", symbol: "chevron.right.2", colour: Ink.warn,
                   meaning: "Toward the gap the NEXT line names, with its words and how far it is."),
             Entry(id: "Gap tags", symbol: "tag", colour: Ink.warn,
-                  meaning: "What kind of gap it is, such as Hidden side, Too far, Slanted view or Too few photos."),
+                  meaning: "What kind of gap it is, such as Hidden side, Too far, Slanted view or Few photos."),
             Entry(id: "Shading on surfaces", symbol: "square.filled.on.square",
                   meaning: "Dark: not seen. Half: seen once. Clear: seen twice or more."),
             Entry(id: "Yellow frame in the room", symbol: "viewfinder.rectangular", colour: Ink.warn,

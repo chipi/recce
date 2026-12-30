@@ -4,9 +4,6 @@ import SwiftUI
 struct EndRunView: View {
     @EnvironmentObject var app: AppState
 
-    private static let why = ["pose_not_solved": "the pose did not solve", "no_pairs_matched": "no photograph matched it",
-                              "too_few_matches": "too few matches", "not_checked": "not checked yet"]
-
     var body: some View {
         let s = app.summary
         ScrollView {
@@ -37,9 +34,7 @@ struct EndRunView: View {
                         Text("Confirmed \(s.confirmed) · placed from the phone's pose \(s.placed) · held \(s.held.values.reduce(0, +))")
                             .font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
                         if !s.held.isEmpty {
-                            Text("Held because " + s.held.sorted { $0.value > $1.value }
-                                .map { "\(Self.why[$0.key] ?? $0.key) (\($0.value))" }.joined(separator: ", ") + ".")
-                                .font(.footnote).foregroundStyle(Ink.dim)
+                            Text(HeldWords.sentence(s.held)).font(.footnote).foregroundStyle(Ink.dim)
                         }
                     }
                     .padding(16)
@@ -59,19 +54,7 @@ struct EndRunView: View {
                         }
                         .accessibilityLabel("Ask the Studio again")
                     }
-                    ForEach(advice.items) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.headline)
-                            Text(item.do).font(.subheadline)
-                            Text(item.why).font(.caption).foregroundStyle(Ink.dim)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .overlay(alignment: .leading) {
-                            (item.priority == 1 ? Ink.accent : Ink.faint).frame(width: 3)
-                        }
-                        .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 18))
-                    }
+                    ForEach(advice.items) { AdviceCard(item: $0) }
                 }
                 if let s { GapSection(projectID: s.projectID, atEndOfRun: s.gaps, you: s.you) }
                 // Not once the Studio has opened a catalog without this project.
@@ -113,6 +96,25 @@ struct EndRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(Color(red: 0.086, green: 0.102, blue: 0.129), in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+/// One thing to do differently, as the Studio words it.
+struct AdviceCard: View {
+    let item: Advice.Item
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).font(.headline)
+            Text(item.do).font(.subheadline)
+            Text(item.why).font(.caption).foregroundStyle(Ink.dim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .overlay(alignment: .leading) {
+            (item.priority == 1 ? Ink.accent : Ink.faint).frame(width: 3)
+        }
+        .background(Ink.panel, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
