@@ -51,6 +51,13 @@ after a first look as after a full pass.
   parts tinted, a numbered region at each place, spots a step to either side (suggested), and the
   photographs; on the phone's block also as a picture from above.
 
+**It is one thing.** Once a pass stands, the report, the Studio's Live page and what an agent reads
+show these same things, and nothing else asks for photographs: not the live preview's gap list, not
+a finding, not a line of the report. The preview's list is the advice while photographs are newer
+than the pass, in the view that watches them arrive
+([RC-IA](../uxs/RC-IA.md#before-the-next-pass)). The advice is worth as much as the model (owner,
+2026-12-30).
+
 ## What is left out
 
 | Left out | Why |

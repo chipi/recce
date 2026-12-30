@@ -308,7 +308,8 @@ measured (the snapshot has one) and no gap is open. Without a surface it says co
 measured, and how many photographs the preview placed. With open gaps of any kind it counts the places and
 names the largest kinds; closed gaps do not count. When the latest full pass's `datasheet.json` has
 `focal.state` `"undetermined"` (the photographs all look the same way), the first item, `tilt`, asks
-for a round with the camera tilted.
+for a round with the camera tilted. With nothing to count beside a full pass, `summary` says only that the preview has
+no open place: what is left is that pass's to say.
 
 The advice is computed at each request. A gap list is stored in the reconstruction's `gaps.json`
 with its words. A stored gap without `text.short` is worded again when it is read
@@ -544,7 +545,7 @@ an agent is answered, as for a phone. At most 32 logins; removing one ends it at
 | `GET /agent-view/projects/{id}` | | `{"about", "project", "runs" (the last 20), "runs_total", "latest_full_pass", "latest_preview", "running_job", "jobs" (the last 10), "jobs_total"}`; not the log |
 | `GET /agent-view/projects/{id}/quality` | | `{"about", "report", "scale_statement", "statements", "statements_total"}`: the datasheet without its provenance (server and nodes), inputs, per-photograph records, `frame.georeference` and every `gps` block (`scale.gps` and `sfm.gps` included) |
 | `GET /agent-view/projects/{id}/gaps?kind=&cursor=&limit=` | | `{"about", "frame", "viewpoints_are", "gaps", "total", "cursor", "next_cursor"}`, the preview's list; pages of 20, at most 50; a gap's photographs are cut to 20 |
-| `GET /agent-view/projects/{id}/advice` | | `{"about", "advice"}` |
+| `GET /agent-view/projects/{id}/advice` | | with a finished full pass, `{"about", "before_the_next_pass": {"state_of_analysis", "title", "change", "added", "headline", "note", "cannot_tell", "things": [{"number", "state", "do", "why", "where", "places", "photograph"}], "fixed"}}`, the block of `next-pass`; without one, `{"about", "advice"}`, the preview's |
 | `GET /agent-view/projects/{id}/photos?status=&run=&cursor=&limit=` | | `{"about", "placement_known", "not_placed", "photographs", "total", "cursor", "next_cursor"}`; `status` is `unplaced`, `held` or `attention`; pages of 50, at most 100 |
 | `GET /agent-view/projects/{id}/photos/{run_id}/{photo_id}` | | `{"about", "photograph"}`: the row, camera and exposure, the preview's state, what the inventory says of its files; no picture |
 | `GET /agent-view/projects/{id}/jobs/{job_id}` | | `{"about", "job"}`: state, stages, why it waits, warnings, photographs left out (first 100), the error |
@@ -2731,6 +2732,11 @@ ADR (no RFC) once the first build confirms it:
   on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
   below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage
   version changes).
+- **2026-12-30.** What to photograph is said once: the agent view's `advice` answers with the
+  block of `next-pass` once a full pass stands, its `gaps` carry no instruction and say `not_tasks`
+  while no photograph is newer than that pass, and its `coach` and the Studio's `findings` leave out
+  what asks for photographs; a full pass's limits are served and shared without their advice to add
+  photographs ([RC-IA](../uxs/RC-IA.md#before-the-next-pass)).
 - **2026-12-30.** `next-pass` gives a fixed task's places, and with `map=true` the photographs'
   positions in 3D and `plan_page`, for the plan drawn before the next pass
   ([RC-IA](../uxs/RC-IA.md#the-plan-before-the-next-pass)).
