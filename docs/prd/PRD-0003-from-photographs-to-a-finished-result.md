@@ -2,8 +2,8 @@
 
 > **Status:** Draft, nothing built. Mock-ups for desktop and phone come before any code.
 > Sources: the owner's ideas and decisions of 2026-12-30; three reviews of the whole system on the
-> same day ([v2 plan](../wip/v2-plan-2026-12-26.md)); tutorials of two commercial tools the owner
-> brought; the code named below.
+> same day ([v2 plan](../wip/v2-plan-2026-12-26.md)); tutorials of commercial tools the owner
+> brought, and [what others do](../wip/v3-plan-2026-12-26.md); the code named below.
 > Anchors: [PA §audiences/enthusiast](RC-PA.md), [§audiences/diver](RC-PA.md),
 > [§audiences/drone-crew](RC-PA.md), [§promises/no-return-trip](RC-PA.md),
 > [§principles/say-what-is-unknown](RC-PA.md)
@@ -42,6 +42,8 @@ place. Step 2 is that place, on the desktop and on the phone.
   on the first rough surface.
 - The preview's gap list, the coach's findings about photographs and the report's "What to shoot
   next" stop being lists of their own. What is right in them feeds step 2.
+- Other tools colour where photographs are missing. Recce says what to do: how many, from where, and
+  afterwards whether it helped. When nothing is missing it says so, plainly, and the way on is open.
 - Steps 3 to 6 give no advice about photographs. Where a hole shows, one line leads back to step 2.
 
 ## Going back
@@ -84,7 +86,7 @@ The same six steps with the same names. The phone is at the place, the desktop h
 | --- | --- | --- |
 | 1 | Take or choose photographs | Folders, cards, many at once |
 | 2 | **Its main step:** what is missing, where to stand, take it | The same plan, with room to examine |
-| 3 | Accept or adjust the proposed box with two fingers | Exact handles; select and delete |
+| 3 | Recce proposes the box; accept it or adjust it with two fingers | The same proposal, exact handles; select and delete |
 | 4 | Look, turn, go on | Look closely, close holes, choose how fine |
 | 5 | Look, turn, go on | Choose the look |
 | 6 | Share a link, a picture, a film | Every format |
