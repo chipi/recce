@@ -18,6 +18,7 @@ from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
+from recon.service import pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -398,6 +399,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         found = scales(project_id)
         rec = known(found, body.reconstruction)
         measure.set_trust(found.project, rec, body.trust)
+        pass_record.note_scale(found.project, rec)
         said = "the model's own scale" if body.trust == "model" else "the distances given"
         found.project.log(f"scale of {rec}: {said}")
         return found.answer(rec)
@@ -428,6 +430,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             },
         )
         found.project.log(f"scale reference on {rec}: {said}")
+        pass_record.note_scale(found.project, rec)
         return {"id": rid, "scale": found.answer(rec)}
 
     @router.get("/projects/{project_id}/scale-references")
@@ -439,8 +442,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
     @router.delete("/projects/{project_id}/scale-references/{rid}", dependencies=owner)
     def reference_delete(project_id: str, rid: str) -> dict:
         project = project_of(project_id)
+        of = {r["reconstruction"] for r in measure.references(project) if r["id"] == rid}
         if not measure.delete_reference(project, rid):
             raise HTTPException(404, "no such reference")
+        for rec in of:
+            pass_record.note_scale(project, rec)
         project.log(f"removed scale reference {rid}")
         return {"deleted": rid}
 

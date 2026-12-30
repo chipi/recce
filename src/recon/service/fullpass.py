@@ -52,7 +52,14 @@ from recon import decode, develop, gps, limits, pointcloud, side_by_side
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
-from recon.service import importing, pass_cameras, phone_copies, renditions, view_copies
+from recon.service import (
+    importing,
+    pass_cameras,
+    pass_record,
+    phone_copies,
+    renditions,
+    view_copies,
+)
 from recon.service import products as extras_mod
 from recon.service.preview_api import wire_pose
 from recon.service.servers_api import SHORT
@@ -445,6 +452,12 @@ def _prepare(
         return _upload_photo(project, own, photo, long_side, look, gone), own
 
 
+def _remember(project: Project, job_id: str | None, **said: object) -> None:
+    """Kept with the job's own record; a call without a job has none."""
+    if job_id is not None:
+        extras_mod.remember(project, job_id, **said)
+
+
 def _record_job(project: Project, job_id: str | None, rows: list[dict]) -> None:
     if job_id is None:
         return
@@ -650,6 +663,8 @@ def job_inputs(
         "depth": has_depth,
         "look_images": len(inputs.get("look_images", [])),
     }
+    went = pass_record.photos(sent.photos, sent.omitted, stored)
+    _remember(project, job_id, photos=went, working=working)
     # The datasheet stage reads the snapshot: what the model is made from travels in it.
     made_from = {"photos": sent.photos, "omitted": sent.omitted, "posed": len(poses)}
     said = {**snapshot, "working": working, "inputs": made_from}
@@ -841,6 +856,7 @@ def run_full_pass(
         "recipe": RECIPE,
         "params": {**FUSION_PARAMS, **params, "products": wanted},
     } | _label(project, client)
+    _remember(project, job_id, job_params=body["params"])
     resp = _retried(lambda: client.post("jobs", json=body), "POST job", safe=False)
     if resp.status_code not in (200, 201, 202):
         try:
@@ -1177,6 +1193,7 @@ def _describe(
             result["points"] = (base / "points.ply").as_posix()
     if previous := asked.get("previous"):
         carried = _carry_previous(project, previous, folder, datasheet, job_id, result)
+        asked["carried"] = carried
     # After the carry-over: a mesh carried from a pass that had no copy gets one here.
     with view_copies.ONE:
         extras_mod.add_mesh_view(folder, datasheet)
@@ -1398,6 +1415,7 @@ def _store_outputs(
     # As it came, where the Studio had nothing to add.
     same = datasheet == json.loads(datasheet_bytes)
     (folder / "datasheet.json").write_bytes(datasheet_bytes if same else _json_bytes(datasheet))
+    pass_record.finish(folder, asked, job, datasheet)
     project.set_reconstruction_status(rec_id, "done")
     phone_copies.after_pass(project, folder, datasheet)
     if job_id is not None:

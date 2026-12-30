@@ -137,6 +137,8 @@ _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 # The copies made only to be drawn, of the dense mesh and the splat: made again when asked for, so
 # an export does not carry them.
 VIEW_COPIES = ("mesh_dense_view.glb", "splat_view.ply")
+# What a pass was made with, beside it (ADR-0042).
+MADE_WITH_FILE = "made_with.json"
 
 
 def is_temporary(name: str) -> bool:
@@ -1145,6 +1147,32 @@ def needed_files(conn: sqlite3.Connection) -> dict[str, dict]:
     return needed
 
 
+def is_record(relative: str) -> bool:
+    """Whether a logical path is the record of a pass (ADR-0042): it goes into an export and a
+    backup also where the results do not, as by it they can be made again."""
+    parts = relative.split("/")
+    return parts[:2] == ["recce", "reconstructions"] and parts[3:] == [MADE_WITH_FILE]
+
+
+def _skipped(relative: str, skip: list[str]) -> bool:
+    return any(relative.startswith(f"{s}/") for s in skip) and not is_record(relative)
+
+
+def _held(project: "Project", kinds: list[str]) -> dict[str, Path]:
+    """The files an export of these kinds takes, the passes' records whatever they are."""
+    held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
+    return held if "results" in kinds else held | _records(project)
+
+
+def _records(project: "Project") -> dict[str, Path]:
+    try:
+        root = project.layout.root("results")
+        found = sorted(root.glob(f"recce/reconstructions/*/{MADE_WITH_FILE}"))
+    except layout.LocationError:  # a lean export is for when the results' disk is not there
+        return {}
+    return {path.relative_to(root).as_posix(): path for path in found}
+
+
 def _record_wrong(project: "Project", lost: list[dict]) -> None:
     """What an imported archive says it lacks, or holds damaged, is never shown as whole."""
     gone, damaged = [], []
@@ -1249,7 +1277,7 @@ class ProjectStore:
         try:
             needed = _snapshot(project, snapshot)
             lost = _gone_already(project, needed)
-            held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
+            held = _held(project, kinds)
             held.pop(MISSING_RECORD, None)
             expected = needed.keys() - {entry["file"] for entry in lost}
             if gone := sorted(expected - held.keys()):
@@ -1257,7 +1285,7 @@ class ProjectStore:
             with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
                 for relative in sorted(held, key=PurePosixPath):
                     path = held[relative]
-                    if any(relative.startswith(f"{s}/") for s in skip):
+                    if _skipped(relative, skip):
                         continue
                     if path.name.endswith(("-wal", "-shm")):
                         continue

@@ -502,6 +502,22 @@ was recorded (`422`). An entry of `recce/missing.json` with `found_sha256` is a 
 [backup](#backups-of-a-catalog) took as it was: it is accepted only with that hash, and marked
 `mismatch`. An import passes over `__MACOSX/` and `.DS_Store`.
 
+#### The record of a pass
+
+[ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md). `made_with.json` beside each
+pass holds, under `format: 1`, everything that was chosen for it; the ADR lists its keys.
+`service/pass_record.py` writes it: `begin` when the job starts (the workflow and every step as
+resolved, the runs and their develop recipes), `finish` when the pass is stored (the photographs
+sent and left out, the job's parameters, every stage's version and parameters, the working size,
+the scale, what was carried). A distance given or removed rewrites its `scale`. An export without
+results and a lean backup hold the records and no result. No route serves it whole; it is a file of
+the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
+beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
+
+A release leaves a project, a server database and a node's settings under
+`tests/fixtures/releases/<release>/`, made once by `scripts/make_release_fixture.py`;
+`tests/test_release_fixtures.py` opens every one with today's code.
+
 #### Backups of a catalog
 
 [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md). The Studio's own token only.
@@ -2733,6 +2749,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
+| [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
 
 ### Decisions awaiting an ADR
 
@@ -2749,6 +2766,10 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** `made_with.json` is [the record of a pass](#the-record-of-a-pass): everything that
+  was chosen, under `format: 1`. It goes with an export without results and with a lean backup, and
+  the server's `made_by` says each stage's version (ADR-0042). The iPhone app sends photographs and
+  videos over Wi-Fi only, unless told otherwise.
 - **2026-12-30.** A catalog is backed up as one streamed zip and brought back project by project:
   four [routes](#backups-of-a-catalog) of the Studio's own token, the activity kind `backup`, and
   `found_sha256` in an export's `recce/missing.json`

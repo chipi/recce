@@ -97,6 +97,7 @@ from recon.service import (
     measure_api,
     next_pass,
     pass_cameras,
+    pass_record,
     passes,
     pending,
     phone_address,
@@ -4238,13 +4239,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         # An addition makes what was named and what the pass holds, not all the workflow has on.
         has_depth = any(p["depth_file"] for p in project.photos())
         off = phone_passes.base_off(has_depth) if add else off
-        products, params, _ = _from_workflow(workflows, ref, project=project, off=off)
+        products, params, resolved = _from_workflow(workflows, ref, project=project, off=off)
         link, gone = server_of(ref)
         check_answers(link)
         check_computes_from_scratch(body, link)
         adding = _adding(project, ref, add, link, off) if add else {}
         if add:
-            products, params, _ = _from_workflow(workflows, ref, adding["steps"], project, off)
+            steps = adding["steps"]
+            products, params, resolved = _from_workflow(workflows, ref, steps, project, off)
+        # Read now: the workflow may be saved again or deleted while the pass runs.
+        used_workflow = workflows.get(ref["id"], ref["version"])
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
@@ -4256,6 +4260,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         )
         _record_from_scratch(project, job_id, body)
         products_mod.remember(project, job_id, server={"id": link["id"]})
+        chosen = pass_record.begin(project, ref, used_workflow, resolved)
+        products_mod.remember(project, job_id, chosen=chosen)
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
         if adding.get("had_pass"):
