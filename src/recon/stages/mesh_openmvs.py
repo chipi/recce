@@ -36,8 +36,10 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import trimesh
 from PIL import Image
+from scipy.spatial import cKDTree
 
 from recon import pointcloud, sfm
 from recon.agent.capabilities import OPENMVS_IMAGE, made_by, tool_path, total_memory_gb
@@ -52,6 +54,8 @@ _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
 _IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
 # What a container leaves the rest of the machine: this much, or this share if it is more.
 _SPARE_GB, _SPARE_SHARE = 2.0, 0.1
+# The model's z up turned to glTF's y up (recon.surface has the same, and imports Open3D).
+_Y_UP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=float)
 # What OpenMVS says of itself as each of its programs starts.
 _BANNER = re.compile(r"OpenMVS \S+ v(\d{1,4}\.\d{1,4}(?:\.\d{1,4})?)")
 # What ReconstructMesh leaves, what CutMesh makes of it, and what it says it left out.
@@ -515,6 +519,24 @@ def _runner(model: Path) -> tuple[list[str], str]:
     return prefix, "/w"
 
 
+def _turn_up(scene: trimesh.Scene, points: Path) -> None:
+    """The GLB is made y up, as glTF asks. Recce's image writes it so and the released 2.4.0 in the
+    model's own frame, under one version number, so the mesh is held against its cloud."""
+    header = pointcloud.header(points)
+    cloud = np.memmap(points, header.dtype, "r", header.offset, (header.count,))
+    cloud = cloud[:: max(1, header.count // 200_000)]
+    tree = cKDTree(np.column_stack([cloud["x"], cloud["y"], cloud["z"]]))
+    # Where the nodes put them: a GLB may be turned by a matrix on its node.
+    placed = (scene.graph[node] for node in scene.graph.nodes_geometry)
+    corners = np.vstack(
+        [trimesh.transform_points(scene.geometry[name].vertices, at) for at, name in placed]
+    )
+    corners = corners[:: max(1, len(corners) // 2000)]
+    turned_back = trimesh.transform_points(corners, np.linalg.inv(_Y_UP))
+    if np.median(tree.query(corners)[0]) < np.median(tree.query(turned_back)[0]):
+        scene.apply_transform(_Y_UP)
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     model = unpack(inputs["sfm_tar"], workdir)
     # Only the agent's own kept steps are believed: never a mark the model's tar brought.
@@ -567,11 +589,6 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     stats = _stats(said, steps, again) | ({"cut": cut} if cut else {})
     stats |= {"tool": tool} if tool else {}
     made["mesh_dense_stats"].write_text(json.dumps(stats))
-    # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
-    scene = trimesh.load(model / "mvs" / "scene_textured.glb")
-    out = workdir / "mesh_dense.glb"
-    scene.export(out)
-    made["mesh_dense_glb"] = out
     dense = model / "mvs" / "scene_dense.ply"
     if dense.is_file():
         try:
@@ -580,6 +597,13 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             log.warning("no point cloud: %s", exc)
         else:
             made["points_ply"] = workdir / "points.ply"
+    # OpenMVS leaves the texture beside the GLB: embedded here.
+    scene = trimesh.load(model / "mvs" / "scene_textured.glb")
+    if "points_ply" in made:
+        _turn_up(scene, made["points_ply"])
+    out = workdir / "mesh_dense.glb"
+    scene.export(out)
+    made["mesh_dense_glb"] = out
     return made
 
 

@@ -8,11 +8,13 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 import trimesh
 
 from recon.agent import Agent, capabilities
 from recon.stages import STAGES, child, external, memory, mesh_openmvs
+from recon.surface import ZUP_TO_YUP
 from test_dense_memory import _tar
 
 PROGRAMS = ("InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "TextureMesh")
@@ -50,6 +52,8 @@ if name == "InterfaceCOLMAP":
 if name == "DensifyPointCloud":
     open("scene_dense.mvs", "w").write("dense")
     ply("scene_dense.ply", b"vertex", 1000)
+    if os.path.isfile(os.path.join(here, "cloud.ply")):
+        open("scene_dense.ply", "wb").write(open(os.path.join(here, "cloud.ply"), "rb").read())
 if name == "ReconstructMesh":
     ply("scene_dense_mesh.ply", b"face", 1000)
 if name == "TextureMesh":
@@ -209,6 +213,26 @@ def test_the_image_is_named_by_the_commit_on_its_label(monkeypatch):
     monkeypatch.setattr(capabilities, "_image_said", lambda image: "sha256:cd34|<no value>")
     record, mark = capabilities.made_by("openmvs", Path(capabilities.OPENMVS_IMAGE))
     assert record["version"] is None and mark == "image sha256:cd34"
+
+
+@pytest.mark.parametrize("written", ["as the model is", "turned y up", "turned by its node"])
+def test_the_mesh_is_y_up_whichever_way_the_build_writes_it(tools, tmp_path, written):
+    """The released 2.4.0 writes the GLB in the model's frame, z up; Recce's image turns it by a
+    matrix on the GLB's node."""
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    mesh = trimesh.creation.box((1, 2, 3))
+    mesh.apply_translation((4, 5, 6))
+    trimesh.PointCloud(mesh.sample(2000, seed=1)).export(bin_ / "cloud.ply")
+    if written == "turned y up":
+        mesh.apply_transform(ZUP_TO_YUP)
+    scene = trimesh.Scene()
+    scene.add_geometry(mesh, transform=ZUP_TO_YUP if written == "turned by its node" else None)
+    scene.export(bin_ / "box.glb")
+    work = tmp_path / "work"
+    work.mkdir()
+    made = mesh_openmvs.run({"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work)
+    said = trimesh.load(made["mesh_dense_glb"], force="mesh")
+    assert said.bounds == pytest.approx(np.array([[3.5, 4.5, -6.0], [4.5, 7.5, -4.0]]), abs=1e-4)
 
 
 # limits without the container
