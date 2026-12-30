@@ -33,9 +33,12 @@ export function configureAuth(p: AuthProvider) {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The Studio's answer, where it says more than a sentence. */
+  detail: unknown;
+  constructor(status: number, message: string, detail: unknown = null) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -54,7 +57,7 @@ async function fail(res: Response): Promise<never> {
     /* no JSON body */
   }
   const text = typeof detail === 'string' ? detail : (detail as { message?: string })?.message ?? JSON.stringify(detail);
-  throw new ApiError(res.status, errorText(res.status, text));
+  throw new ApiError(res.status, errorText(res.status, text), detail);
 }
 
 /** A render node as the Recce server sees it (RFC-0020). */
@@ -107,7 +110,40 @@ export type ServerNodes = {
   queue: QueuedTask[];
   offered_stages: string[];
 };
-export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
+export type NodesView = {
+  servers: ServerNodes[];
+  studio_build?: string | null;
+  this_computer?: ThisComputer;
+  /** Only where this Studio computes: per stage, what a download would give this computer. */
+  programs?: Record<string, StageProgram>;
+};
+
+/** The server and node the Studio runs on its own computer (ADR-0043). */
+export type ThisComputer = {
+  state: 'off' | 'starting' | 'ready' | 'failed' | 'other_node';
+  reason: 'not_requested' | 'other_server' | 'removed' | 'unsupported' | null;
+  detail: string | null;
+  server_id: string | null;
+};
+
+export type StageProgram = { program: string; state: 'installed' | 'download' | 'unsuitable' | 'unavailable'; why: string };
+
+/** A program as the dialog offers it (ADR-0044). */
+export type NeededProgram = { name: string; title: string; purpose: string; version: string; licence: string; page: string; size: number };
+
+export type DownloadPhase = 'downloading' | 'checking' | 'installing' | 'starting';
+
+export type Program = NeededProgram & {
+  state: StageProgram['state'];
+  note: string;
+  warning: string;
+  unpacked_size: number;
+  installed: boolean;
+  partial: number;
+  older: { version: string; size: number }[];
+  download: { phase: DownloadPhase; done: number; total: number } | null;
+  error: { sentence: string; retry: boolean } | null;
+};
 /** What is set for the Studio as a whole, kept in its home and not in a browser. */
 /** `phones_run_passes` is absent from an older Studio. */
 export type StudioSettings = { rented_nodes: boolean; phones_run_passes?: boolean };
@@ -985,6 +1021,13 @@ export const api = {
   studioSettings: () => request<StudioSettings>('/studio-settings'),
   setStudioSettings: (settings: Partial<StudioSettings>) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
+  thisComputer: () => request<ThisComputer>('/this-computer'),
+  retryThisComputer: () => request<ThisComputer>('/this-computer/retry', { method: 'POST' }),
+  enableThisComputer: () => request<ThisComputer>('/this-computer/enable', { method: 'POST' }),
+  programs: () => request<{ programs: Program[] }>('/programs'),
+  downloadProgram: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}/download`, { method: 'POST' }),
+  cancelDownload: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}/download`, { method: 'DELETE' }),
+  removeProgram: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}`, { method: 'DELETE' }),
   nodeAction: (server: string, id: string, action: 'pause' | 'resume') =>
     request<unknown>(`/nodes/${enc(id)}/${action}?server=${enc(server)}`, { method: 'POST' }),
   unpairNode: (server: string, id: string) => request<unknown>(`/nodes/${enc(id)}?server=${enc(server)}`, { method: 'DELETE' }),

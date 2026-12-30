@@ -6,6 +6,9 @@
   import { auth } from '../auth.svelte.ts';
   import { after, before, shownSteps, startAt, summaryLines, TITLES, stateWord, type At } from '../setup.ts';
   import { setup } from '../setup.svelte.ts';
+  import { computer } from '../programs.svelte.ts';
+  import { computesHere } from '../programs.ts';
+  import ThisComputer from '../ThisComputer.svelte';
   import Icon from '../Icon.svelte';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
   import ArrowLeft from 'phosphor-svelte/lib/ArrowLeftIcon';
@@ -26,13 +29,14 @@
   const marks = { done: CheckCircle, skipped: MinusCircle, todo: CircleDashed, not_applicable: MinusCircle };
 
   const view = $derived(setup.view!);
-  let at = $state<At>(untrack(() => startAt(setup.view!, setup.again)));
+  const here = $derived(computesHere(computer.view));
+  let at = $state<At>(untrack(() => startAt(setup.view!, setup.again, computesHere(computer.view))));
   let error = $state('');
   let heading = $state<HTMLElement>();
 
-  const steps = $derived(shownSteps(view));
+  const steps = $derived(shownSteps(view, here));
   const current = $derived(steps.find((s) => s.id === at));
-  const back = $derived(before(view, at));
+  const back = $derived(before(view, at, here));
 
   // While "Close" or "Skip all" is on its way, nothing else of the flow answers.
   let leaving = $state(false);
@@ -59,7 +63,7 @@
   async function record(step: SetupStepId, state: 'done' | 'skipped') {
     await guarded(async () => {
       setup.view = await api.setupRecord(step, state);
-      await go(after(setup.view, step));
+      await go(after(setup.view, step, here));
     });
   }
   async function skipAll() {
@@ -103,6 +107,7 @@
         {at === 'summary' ? 'Ready' : { catalog: 'Where your projects live', permissions: 'Let the Studio read your photographs', rendering: 'Rendering', nodes: 'Render nodes', phone: 'Pair a phone' }[at]}
       </h1>
       {#if error}<p class="note err" role="alert">{error}</p>{/if}
+      {#if here && (at === 'catalog' || at === 'summary' || computer.view?.state === 'failed')}<ThisComputer />{/if}
       {#if at === 'catalog'}
         <CatalogStep done={() => record('catalog', 'done')} />
       {:else if at === 'permissions'}
@@ -119,7 +124,7 @@
         <PhoneStep done={(paired) => record('phone', paired ? 'done' : 'skipped')} />
       {:else}
         <ul class="summary">
-          {#each summaryLines(view) as l (l.id)}
+          {#each summaryLines(view, here) as l (l.id)}
             <li>
               <span class={['mark', l.state]}><Icon of={marks[l.state]} on={l.state === 'done'} /></span>
               <div>

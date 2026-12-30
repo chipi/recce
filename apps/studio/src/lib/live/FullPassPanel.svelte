@@ -4,6 +4,8 @@
   import { CAMERAS_ONLY, camerasOnly } from '../workflows.ts';
   import { api, type NodesView, type WorkflowSteps } from '../api.ts';
   import { chosenServer } from '../servers.ts';
+  import { hereFor } from '../programs.ts';
+  import { askFor } from '../programs.svelte.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import JobProgress from './JobProgress.svelte';
@@ -54,22 +56,27 @@
   const offered = $derived(target?.server?.reachable ? target.server.offered_stages : null);
   // A product shows as available only when a live node offers every stage it needs.
   const needs: Record<string, string[]> = { mesh_dense: ['sfm/colmap', 'mesh/openmvs'], splat: ['sfm/colmap', 'splat/brush'] };
+  // What a download gives this computer is not missing: it is asked for when the pass starts.
+  const here = $derived(hereFor(view, named));
+  const gets = (stage: string) => here[stage]?.state === 'download' || here[stage]?.state === 'installed';
   function missing(id: string) {
-    return offered === null ? [] : (needs[id] ?? []).filter((s) => !offered!.includes(s));
+    return offered === null ? [] : (needs[id] ?? []).filter((s) => !offered!.includes(s) && !gets(s));
   }
+  const why = (id: string) => (needs[id] ?? []).map((s) => here[s]).find((p) => p?.why)?.why;
+  const later = (id: string) => (needs[id] ?? []).some((s) => !offered?.includes(s) && here[s]?.state === 'download');
   let error = $state('');
   const job = $derived(store.s.job);
   const busy = $derived(job?.state === 'queued' || job?.state === 'running');
 
-  async function start(e: Event) {
-    e.preventDefault();
+  async function start(e?: Event) {
+    e?.preventDefault();
     error = '';
     try {
       const { job_id } = await api.fullPass(store.id);
       open = false;
       store.followJob(job_id);
     } catch (err) {
-      error = `The full pass did not start: ${(err as Error).message}`;
+      if (!askFor(err, () => start())) error = `The full pass did not start: ${(err as Error).message}`;
     }
   }
 
@@ -129,7 +136,7 @@
           <p class="note">These photographs carry no depth (an action camera, a DSLR): the model is built from the photographs alone, and its size is unknown until markers or a known distance set it.</p>
         {/if}
         {#each makes as p (p.id)}
-          <p class={['made', missing(p.id).length > 0 && 'off']}><ProductIcon name={p.id === 'mesh' ? (on('texture') ? 'textured' : 'fused') : p.id} /><b>{p.label}</b> <span class="faint">{missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : p.note}</span></p>
+          <p class={['made', missing(p.id).length > 0 && 'off']}><ProductIcon name={p.id === 'mesh' ? (on('texture') ? 'textured' : 'fused') : p.id} /><b>{p.label}</b> <span class="faint">{why(p.id) ?? (missing(p.id).length ? `No online node runs ${missing(p.id).join(' and ')}.` : later(p.id) ? `${p.note}. Needs a download, which you are asked about first.` : p.note)}</span></p>
         {:else}
           <p class="note">{steps === null ? 'The workflow decides the products.' : !hasDepth && camerasOnly({ ...steps, phone: { ...steps.phone, on: false } }) ? CAMERAS_ONLY : 'This workflow makes no product from these photographs: switch one on in Workflows.'}</p>
         {/each}
