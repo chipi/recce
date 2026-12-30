@@ -1,0 +1,84 @@
+"""The list of what the desktop app carries: every package and native library, on what terms, and
+which of those are not permissive."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bundle_licences.py"
+
+
+@pytest.fixture(scope="module")
+def licences():
+    spec = importlib.util.spec_from_file_location("bundle_licences", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _package(site: Path, name: str, lines: str, files: dict[str, str] | None = None) -> None:
+    info = site / f"{name}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n{lines}\n")
+    for relative, text in (files or {}).items():
+        (site / relative).parent.mkdir(parents=True, exist_ok=True)
+        (site / relative).write_text(text)
+    record = [f"{name}-1.0.dist-info/METADATA", *(files or {})]
+    (info / "RECORD").write_text("".join(f"{path},,\n" for path in record))
+
+
+@pytest.mark.parametrize(
+    "said,permissive",
+    [
+        ("MIT", True),
+        ("BSD-3-Clause AND 0BSD AND MIT AND Zlib", True),
+        ("Apache-2.0 OR BSD-3-Clause", True),
+        ("MIT OR GPL-2.0-only", True),
+        ("MPL-2.0 AND MIT", False),
+        ("LGPL-3.0", False),
+        ("GNU General Public License v3", False),
+        ("", None),
+        ("Some terms of our own", None),
+    ],
+)
+def test_terms_are_told_apart(licences, said, permissive):
+    assert licences.permissive(said) is permissive
+
+
+def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
+    site = tmp_path / "site"
+    _package(site, "plain", "License-Expression: MIT", {"plain/a.py": ""})
+    _package(site, "certs", "Classifier: License :: OSI Approved :: Mozilla Public License 2.0")
+    _package(site, "silent", "", {"silent/a.py": ""})
+    _package(
+        site,
+        "heavy",
+        "License: BSD-3-Clause",
+        {
+            "heavy/.dylibs/libavcodec.63.dylib": "",
+            "heavy/.dylibs/libmystery.1.dylib": "",
+            "heavy.libs/libheif-9f8e.so.1": "",
+            "heavy/ext.cpython-312-x86_64-linux-gnu.so": "",
+        },
+    )
+    out = tmp_path / "out"
+    found = licences.write(out, site, studio=None, electron="1.2.3")
+
+    said = json.loads((out / "third-party.json").read_text())
+    assert said == found
+    names = {e["name"]: e for e in said["components"]}
+    assert names["plain"]["permissive"] is True
+    assert names["certs"]["permissive"] is False
+    assert names["silent"]["permissive"] is None
+    assert names["libavcodec"]["licence"].startswith("LGPL")
+    assert names["libheif"]["permissive"] is False
+    assert names["libmystery"]["permissive"] is None
+    assert not [n for n in names if n.startswith("ext.")], "a Python extension is its package's"
+    assert names["CPython"]["permissive"] is True and names["Electron"]["version"] == "1.2.3"
+    text = (out / "THIRD-PARTY.md").read_text()
+    top = text.split("## Everything")[0]
+    for name in ("certs", "silent", "libavcodec", "libheif", "libmystery"):
+        assert f"| {name} " in top
+    assert "| plain " not in top
