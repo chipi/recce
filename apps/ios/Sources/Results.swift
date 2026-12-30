@@ -30,11 +30,12 @@ struct ResultsSite: Equatable {
         return "https://\(name)" + (port.map { ":\($0)" } ?? "")
     }
 
-    func page(projectID: String) -> URL? {
+    /// The results page of a project, or the plan's before its next pass.
+    func page(projectID: String, plan: Bool = false) -> URL? {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-_")
         guard let id = projectID.addingPercentEncoding(withAllowedCharacters: allowed), !id.isEmpty else { return nil }
-        return URL(string: "\(origin)/phone/projects/\(id)")
+        return URL(string: "\(origin)/phone/projects/\(id)" + (plan ? "/plan" : ""))
     }
 
     /// The phone's pages and the API, on the paired Studio; a link to anywhere else goes nowhere.
@@ -69,9 +70,10 @@ struct ResultsSite: Equatable {
     }
 }
 
-/// A project's results, full screen: the Studio's page for a phone.
+/// A project's results, or its plan before the next pass, full screen: the Studio's page for a phone.
 struct ResultsView: View {
     let project: ProjectSummary
+    var plan = false
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var load = 0
@@ -100,7 +102,7 @@ struct ResultsView: View {
                 say("The phone ran low on memory, so the results were unloaded. Reload shows them again.")
             } else if let problem {
                 say(problem)
-            } else if let site = app.resultsSite, let url = site.page(projectID: project.id) {
+            } else if let site = app.resultsSite, let url = site.page(projectID: project.id, plan: plan) {
                 ResultsWeb(site: site, url: url, failed: { problem = $0 }, gone: { unloaded = true })
                     .id(load)
                     .ignoresSafeArea(.container, edges: .bottom)

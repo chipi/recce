@@ -59,6 +59,38 @@ final class NextPassTests: XCTestCase {
         XCTAssertEqual(MarkedPhotograph.stood(wide, turn: 0).size, wide.size)
     }
 
+    private let planned = #"""
+    {"state": "ready", "top": 3, "plan_page": true, "map": {"cameras": [[0, -4], [1, -4]], "points": [[-2, 0, 90, 90, 90], [2, 1, 90, 90, 90]]},
+     "things": [{"id": "t1", "number": 1, "do": "Do.", "why": "Why.", "places": [
+                   {"place": {"centre": [1, 0, 0], "radius": 0.5}, "stand": [{"position": [1, -3, 0], "toward": [1, 0, 0], "suggested": true}]}, {"place": null}]},
+                {"id": "side", "kind": "side", "number": 2, "do": "Go round.", "why": "Why.", "places": [],
+                 "arc": {"centre": [0, 0, 0], "radius": 3, "from_deg": 0, "to_deg": 180, "mid": 90},
+                 "stand": [{"position": [0, 3, 0], "toward": [0, 0, 0], "suggested": true}]}],
+     "fixed": [{"id": "a", "number": 3, "do": "Did.", "places": [{"place": {"centre": [-1, 0, 0], "radius": 0.5}}]}]}
+    """#
+
+    func testThePlanFromAboveMarksThePlacesTheSideAndWhatWasFixed() throws {
+        let plan = try XCTUnwrap(PlanFromAbove(try decoded(planned)))
+        XCTAssertEqual(plan.marks.map(\.number), [1, 2, 3])
+        XCTAssertEqual(plan.marks.map(\.fixed), [false, false, true])
+        XCTAssertNil(plan.marks[1].radius, "a side is an arc, not a region")
+        XCTAssertEqual(plan.marks[1].at[1], 3, accuracy: 1e-9)
+        XCTAssertEqual(plan.stands.count, 2)
+        XCTAssertEqual(plan.arcs.first?.last?[0] ?? 0, -3, accuracy: 1e-9)
+        let size = CGSize(width: 400, height: 300)
+        for at in plan.photographs + plan.marks.map(\.at) + plan.arcs.flatMap({ $0 }) {
+            let spot = plan.spot(at, in: size)
+            XCTAssertTrue(CGRect(origin: .zero, size: size).contains(spot), "\(at)")
+        }
+        XCTAssertLessThan(plan.spot([0, 1], in: size).y, plan.spot([0, 0], in: size).y, "north is up")
+    }
+
+    func testOnlyAStudioThatServesThePlanOffersIt() throws {
+        XCTAssertEqual(PlanEntry(try ready(2)), .none, "an older Studio")
+        XCTAssertEqual(PlanEntry(try decoded(#"{"state": "ready", "plan_page": true, "map": null, "things": []}"#)), .button, "up is unknown")
+        guard case .picture = PlanEntry(try decoded(planned)) else { return XCTFail("no picture") }
+    }
+
     /// Draws the block with made-up data into `NEXT_RENDER_DIR`, to look at.
     @MainActor func testDrawsTheBlock() throws {
         guard let folder = ProcessInfo.processInfo.environment["NEXT_RENDER_DIR"],

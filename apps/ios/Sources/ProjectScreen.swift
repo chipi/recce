@@ -20,6 +20,7 @@ struct ProjectScreen: View {
     @State private var adding: AddPhotosView.Purpose?
     @State private var settings = false
     @State private var results: ProjectSummary?
+    @State private var plan: ProjectSummary?
     @StateObject private var passes = PassSender()
     /// Counts what was asked for, so that a pass started from here is followed.
     @State private var asked = 0
@@ -48,6 +49,7 @@ struct ProjectScreen: View {
             AddPhotosView(purpose: $0).environmentObject(app).environmentObject(sends)
         }
         .fullScreenCover(item: $results) { ResultsView(project: $0).environmentObject(app) }
+        .fullScreenCover(item: $plan) { ResultsView(project: $0, plan: true).environmentObject(app) }
         .alert(asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                presenting: asking) { wanted in
             Button(wanted.yes) { ask(wanted) }
@@ -125,7 +127,8 @@ struct ProjectScreen: View {
             capture: { Task { await app.startCapture() } },
             photographs: { app.catalogNotice = nil; adding = .photographs },
             start: { if let offer { asking = .start(offer, seen: blocks.seen) } },
-            show: { gap in Task { await app.startCapture(guided: true, gap: gap) } }
+            show: { gap in Task { await app.startCapture(guided: true, gap: gap) } },
+            open: { plan = project }
         ) { NextPicture(projectID: projectID, picture: $0) }
     }
 

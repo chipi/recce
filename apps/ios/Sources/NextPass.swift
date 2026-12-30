@@ -25,6 +25,51 @@ struct NextPass: Decodable, Equatable {
         var picture: Picture? = nil
         /// A gap of the live preview, which the capture screen can guide to.
         var gapId: String? = nil
+        var places: [Placed]? = nil
+        var stand: [Stand]? = nil
+        var arc: Arc? = nil
+    }
+
+    struct Region: Decodable, Equatable {
+        let centre: [Double]
+        let radius: Double
+    }
+
+    struct Stand: Decodable, Equatable {
+        let position: [Double]
+        let toward: [Double]
+    }
+
+    struct Placed: Decodable, Equatable {
+        var place: Region? = nil
+        var stand: [Stand]? = nil
+    }
+
+    /// A side never photographed: degrees counter-clockwise from the frame's x axis, seen from above.
+    struct Arc: Decodable, Equatable {
+        let centre: [Double]
+        let radius: Double
+        let fromDeg: Double
+        let toDeg: Double
+        let mid: Double
+
+        func point(_ degrees: Double) -> [Double] {
+            [centre[0] + radius * cos(degrees * .pi / 180), centre[1] + radius * sin(degrees * .pi / 180)]
+        }
+
+        var points: [[Double]] {
+            let span = (toDeg - fromDeg).truncatingRemainder(dividingBy: 360)
+            let open = span < 0 ? span + 360 : span
+            let steps = max(1, Int((open / 5).rounded(.up)))
+            return (0...steps).map { point(fromDeg + open * Double($0) / Double(steps)) }
+        }
+    }
+
+    /// The photographs and a thinned set of the points, seen from above; only where up is known.
+    struct Map: Decodable, Equatable {
+        let cameras: [[Double]]
+        /// x, y, red, green, blue.
+        let points: [[Double]]
     }
 
     /// "none" without a finished pass, "computing" while the Studio reads it, else "ready".
@@ -39,6 +84,9 @@ struct NextPass: Decodable, Equatable {
     var top: Int? = nil
     var note: String? = nil
     var cannotTell: [String]? = nil
+    var map: Map? = nil
+    /// This Studio serves the plan's page.
+    var planPage: Bool? = nil
 
     var all: [Thing] { things ?? [] }
 
@@ -52,6 +100,172 @@ extension NextPass.Thing {
         let id: String
         let number: Int
         let `do`: String
+        var places: [NextPass.Placed]? = nil
+    }
+}
+
+/// What the block shows of the plan: nothing from a Studio that serves no page for it.
+enum PlanEntry: Equatable {
+    case none
+    /// Up is unknown: there is no view from above, only the way into the model.
+    case button
+    case picture(PlanFromAbove)
+
+    init(_ block: NextPass) {
+        guard block.planPage == true else { self = .none; return }
+        if let plan = PlanFromAbove(block) { self = .picture(plan) } else { self = .button }
+    }
+}
+
+/// The plan from above: what is drawn and where, in the pass's x and y.
+struct PlanFromAbove: Equatable {
+    struct Mark: Equatable {
+        let number: Int
+        let fixed: Bool
+        let at: [Double]
+        /// Nil for a side, which is an arc and no region.
+        var radius: Double? = nil
+    }
+
+    let points: [[Double]]
+    let photographs: [[Double]]
+    let marks: [Mark]
+    let stands: [NextPass.Stand]
+    let arcs: [[[Double]]]
+    /// The smallest and largest x and y drawn.
+    let low: [Double]
+    let high: [Double]
+
+    init?(_ block: NextPass) {
+        guard let map = block.map else { return nil }
+        points = map.points.filter { $0.count >= 5 }
+        photographs = map.cameras
+        let shown = block.shown(all: false)
+        var marks: [Mark] = []
+        var stands: [NextPass.Stand] = []
+        for thing in shown {
+            if let arc = thing.arc {
+                marks.append(.init(number: thing.number, fixed: false, at: arc.point(arc.mid)))
+                stands += thing.stand ?? []
+                continue
+            }
+            for placed in thing.places ?? [] {
+                stands += placed.stand ?? []
+                if let region = placed.place {
+                    marks.append(.init(number: thing.number, fixed: false, at: region.centre, radius: region.radius))
+                }
+            }
+        }
+        for thing in block.fixed ?? [] {
+            for case let region? in (thing.places ?? []).map(\.place) {
+                marks.append(.init(number: thing.number, fixed: true, at: region.centre, radius: region.radius))
+            }
+        }
+        self.marks = marks
+        self.stands = stands
+        arcs = shown.compactMap { $0.arc?.points }
+        // The points' strays would leave the subject a speck: the middle of them, and all that is marked.
+        let kept: [[Double]] = photographs + marks.map(\.at) + stands.map(\.position) + arcs.flatMap { $0 }
+        var low: [Double] = [], high: [Double] = []
+        for axis in 0..<2 {
+            let sorted = points.map { $0[axis] }.sorted()
+            var values = kept.map { $0[axis] }
+            if !sorted.isEmpty {
+                let last = Double(sorted.count - 1)
+                values += [sorted[Int(last * 0.03)], sorted[Int(last * 0.97)]]
+            }
+            guard let least = values.min(), let most = values.max() else { return nil }
+            low.append(least)
+            high.append(most)
+        }
+        self.low = low
+        self.high = high
+    }
+
+    /// Where a point lies in a view of this size, x to the right and y up.
+    func spot(_ at: [Double], in size: CGSize, margin: CGFloat = 24) -> CGPoint {
+        let scale = scale(in: size, margin: margin)
+        return CGPoint(x: size.width / 2 + CGFloat(at[0] - (low[0] + high[0]) / 2) * scale,
+                       y: size.height / 2 - CGFloat(at[1] - (low[1] + high[1]) / 2) * scale)
+    }
+
+    func scale(in size: CGSize, margin: CGFloat = 24) -> CGFloat {
+        let wide = CGFloat(max(high[0] - low[0], 1e-6)), tall = CGFloat(max(high[1] - low[1], 1e-6))
+        return min((size.width - 2 * margin) / wide, (size.height - 2 * margin) / tall)
+    }
+}
+
+/// The plan from above on the block, large enough to be read outdoors.
+struct PlanFromAboveView: View {
+    let plan: PlanFromAbove
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Canvas { context, size in draw(context, size) }
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .background(Ink.panel, in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityElement()
+                .accessibilityLabel(spoken)
+            HStack(spacing: 14) {
+                key(Ink.accent, "your photographs")
+                key(Ink.warn, "needs more (measured)")
+                if !plan.stands.isEmpty { key(Ink.truth, "stand here (suggested)") }
+            }
+            .font(.caption).foregroundStyle(Ink.dim)
+        }
+    }
+
+    private var spoken: String {
+        let open = Set(plan.marks.filter { !$0.fixed }.map(\.number)).sorted().map(String.init)
+        return "The plan from above" + (open.isEmpty ? "" : ", with places " + open.joined(separator: ", "))
+    }
+
+    private func key(_ colour: Color, _ words: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(colour).frame(width: 9, height: 9)
+            Text(words)
+        }
+    }
+
+    private func draw(_ context: GraphicsContext, _ size: CGSize) {
+        func dot(_ centre: CGPoint, _ radius: CGFloat, _ colour: Color) {
+            context.fill(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius,
+                                                width: 2 * radius, height: 2 * radius)), with: .color(colour))
+        }
+        for p in plan.points {
+            dot(plan.spot(p, in: size), 1.4, Color(red: p[2] / 255, green: p[3] / 255, blue: p[4] / 255))
+        }
+        for mark in plan.marks {
+            guard let radius = mark.radius else { continue }
+            let centre = plan.spot(mark.at, in: size)
+            let r = max(14, CGFloat(radius) * plan.scale(in: size))
+            let ring = Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r))
+            let colour = mark.fixed ? Ink.truth : Ink.warn
+            context.fill(ring, with: .color(colour.opacity(0.16)))
+            context.stroke(ring, with: .color(colour), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+        }
+        for arc in plan.arcs {
+            var path = Path()
+            path.addLines(arc.map { plan.spot($0, in: size) })
+            context.stroke(path, with: .color(Ink.warn), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        }
+        for p in plan.photographs { dot(plan.spot(p, in: size), 3.5, Ink.accent) }
+        for stand in plan.stands {
+            let from = plan.spot(stand.position, in: size), to = plan.spot(stand.toward, in: size)
+            let away = max(hypot(to.x - from.x, to.y - from.y), 1)
+            var line = Path()
+            line.move(to: from)
+            line.addLine(to: CGPoint(x: from.x + (to.x - from.x) / away * 18, y: from.y + (to.y - from.y) / away * 18))
+            context.stroke(line, with: .color(Ink.truth), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            dot(from, 6, Ink.truth)
+        }
+        for mark in plan.marks {
+            let centre = plan.spot(mark.at, in: size)
+            dot(centre, 17, .black.opacity(0.6))
+            dot(centre, 15, mark.fixed ? Ink.truth : Ink.warn)
+            let words = mark.fixed ? "\(mark.number) ✓" : "\(mark.number)"
+            context.draw(Text(words).font(.system(size: mark.fixed ? 13 : 18, weight: .bold)).foregroundColor(.black), at: centre)
+        }
     }
 }
 
@@ -170,6 +384,8 @@ struct BeforeNextPass<Picture: View>: View {
     let photographs: () -> Void
     let start: () -> Void
     let show: (String) -> Void
+    /// Opens the plan in 3D, on the Studio's page.
+    var open: () -> Void = {}
     @ViewBuilder let picture: (NextPass.Picture) -> Picture
     @State private var showAll = false
     @Environment(\.dynamicTypeSize) private var type
@@ -182,6 +398,7 @@ struct BeforeNextPass<Picture: View>: View {
                 Label(added, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(Ink.warn)
             }
             if let headline = block.headline { Text(headline).font(.headline) }
+            planEntry
             ForEach(block.shown(all: false)) { card($0) }
             if block.cut {
                 Button { showAll = true } label: {
@@ -209,6 +426,29 @@ struct BeforeNextPass<Picture: View>: View {
                 .toolbar { Button("Done") { showAll = false } }
             }
         }
+    }
+
+    @ViewBuilder private var planEntry: some View {
+        switch PlanEntry(block) {
+        case .none:
+            EmptyView()
+        case .picture(let plan):
+            Button(action: open) { PlanFromAboveView(plan: plan) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the plan in 3D")
+            openButton
+        case .button:
+            openButton
+        }
+    }
+
+    private var openButton: some View {
+        Button(action: open) {
+            Label("Open the plan in 3D", systemImage: "rotate.3d").font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(Ink.raised, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func card(_ thing: NextPass.Thing) -> some View {
