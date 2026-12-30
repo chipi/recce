@@ -18,6 +18,12 @@
   import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
   import type { ProjectStore } from '../project.svelte.ts';
+  import { drawing, flight, groundZ, legend, planAvailable, planOn, roughFile, seenBy } from '../plan.ts';
+  import type { PlanState } from '../plan.svelte.ts';
+  import type { V3 } from '../nextPass.ts';
+  import PlanMarks from '../PlanMarks.svelte';
+  import PlanPicture from '../PlanPicture.svelte';
+  import MapTrifold from 'phosphor-svelte/lib/MapTrifoldIcon';
   import type { ThumbCache } from '../thumbs.ts';
   import Icon from '../Icon.svelte';
   import ProductIcon from '../ProductIcon.svelte';
@@ -44,7 +50,8 @@
     covered = false,
     onpick,
     onview,
-    tools
+    tools,
+    plan
   }: {
     store: ProjectStore;
     measurer: Measurer;
@@ -63,6 +70,8 @@
     /** Turns the cameras or the coverage on and off. */
     onview?: (next: { cameras?: boolean; coverage?: boolean }) => void;
     tools?: Snippet;
+    /** The plan before the next pass, which the panel's cards share. */
+    plan?: PlanState;
   } = $props();
 
   const info = projectInfo();
@@ -301,6 +310,8 @@
     }
   }
   function showProduct(kind: string) {
+    // The plan lies on the rough surface: a product asked for is shown instead.
+    if (planBlock && plan) plan.choice = false;
     if (kind !== chosenProduct) fullKind = null;
     chosenProduct = kind;
     failedPath = null;
@@ -426,11 +437,78 @@
     });
   });
   $effect(() => {
-    measurer.available = !store.named && shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
+    measurer.available = !roughReady && !store.named && shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
   });
+  // The plan before the next pass: its marks, and the rough surface under them.
+  const offeredPlan = $derived(plan?.block && planAvailable(plan.block) ? plan.block : null);
+  const planBlock = $derived(plan && planOn(plan.choice, bare, plan.block) ? plan.block : null);
+  const planCameras = $derived(
+    new Map(store.drawnCams.flatMap((c) => (c.position ? [[camKey(c), [c.position.x, c.position.y, c.position.z] as V3] as const] : [])))
+  );
+  let rough = $state.raw<{ url: string; ground: number } | null>(null);
+  let roughWanted: string | null = null;
+  async function loadRough(rule: NonNullable<NonNullable<PlanState['block']>['rough']>) {
+    roughWanted = rule.url;
+    try {
+      const buf = await api.file(store.id, roughFile(rule.url));
+      if (!scene || roughWanted !== rule.url) return;
+      scene.setRough(buf, rule);
+      const heights = scene.roughHeights();
+      rough = { url: rule.url, ground: groundZ(heights, 0) };
+    } catch (err) {
+      store.error = `The plan's surface did not load: ${(err as Error).message}`;
+    }
+  }
+  $effect(() => {
+    const rule = planBlock?.rough;
+    if (scene && rule && rule.url !== roughWanted) untrack(() => void loadRough(rule));
+  });
+  // A pass without a rough surface must not be drawn on the last one's.
+  $effect(() => {
+    if (!scene || !plan?.block || plan.block.rough) return;
+    scene.setRough(null, null);
+    roughWanted = null;
+    rough = null;
+  });
+  const roughReady = $derived(!!planBlock?.rough && rough?.url === planBlock.rough.url);
+  const drawn = $derived(
+    planBlock && plan
+      ? drawing(planBlock, { all: plan.all, lifted: plan.lifted, chosen: plan.chosen?.id ?? null, ground: roughReady ? rough!.ground : null }, planCameras)
+      : null
+  );
+  $effect(() => {
+    scene?.setPlan(drawn);
+  });
+  // Only a choice moves the view.
+  $effect(() => {
+    const chosen = plan?.chosen;
+    untrack(() => {
+      const thing = chosen && planBlock?.things.find((t) => t.id === chosen.id);
+      if (!thing || !scene) return;
+      const to = flight(thing, planCameras, upKnown(), scene.viewingFrom());
+      if (to) scene.flyTo(to.target, to.position, !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    });
+  });
+  const chosenThing = $derived(planBlock && plan?.chosen ? planBlock.things.find((t) => t.id === plan.chosen!.id) : undefined);
+  const shownSeeing = $derived(
+    chosenThing
+      ? seenBy(chosenThing).slice(0, 6).map((r) => {
+          const own = chosenThing.picture && camKey(chosenThing.picture) === camKey(r) ? chosenThing.picture : null;
+          return { key: camKey(r), ref: r, turn: own?.turn ?? store.cam(camKey(r))?.turn ?? 0, mark: own?.mark ?? null };
+        })
+      : []
+  );
+  const planLegend = $derived(drawn ? legend(drawn, roughReady) : []);
+  // The plan hides the cameras and the coverage: asking for either leaves it.
+  function leavePlan(next: { cameras?: boolean; coverage?: boolean }) {
+    if (plan) plan.choice = false;
+    onview?.(next);
+  }
+  const says = (id: string) => planBlock?.things.find((t) => t.id === id)?.do ?? planBlock?.fixed?.find((t) => t.id === id)?.do ?? '';
+
   const s = $derived(store.s);
   // The caption and the legend explain the coverage; with it off the view shows only the model.
-  const coverage = $derived(layers.cameras || layers.gaps);
+  const coverage = $derived((layers.cameras || layers.gaps) && !planBlock);
   const caption = $derived.by(() => {
     if (!s.received && !store.noPreview) return null;
     const res = store.results;
@@ -457,6 +535,9 @@
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
   {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
+  {#if scene && drawn && plan}
+    <PlanMarks {scene} marks={drawn.marks} tick={frameTick} lifted={plan.lifted} {says} onpick={(id) => plan.choose(id)} onlift={(id) => (plan.lifted = id)} />
+  {/if}
 
   <!-- In flow, one under the other: whatever height the toolbar takes, nothing lies beneath it. -->
   <div class="top">
@@ -493,10 +574,15 @@
           ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
         </div>
       {/if}
+      {#if offeredPlan && plan}
+        <div class="seg" role="group" aria-label="Plan">
+          <button aria-pressed={!!planBlock} onclick={() => (plan.choice = !planBlock)} title="What to photograph before the next pass, on the model (P)"><Icon of={MapTrifold} on={!!planBlock} /><span>Plan</span></button>
+        </div>
+      {/if}
       {#if onview}
         <div class="seg" role="group" aria-label="Show on the model">
-          <button aria-pressed={!!layers.frusta} onclick={() => onview({ cameras: !layers.frusta })} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
-          <button aria-pressed={coverage} onclick={() => onview({ coverage: !coverage })} title="What was seen and what is missing: dots, gap pins, legend (V)"><Icon of={MapPin} /><span>Coverage</span></button>
+          <button aria-pressed={!planBlock && !!layers.frusta} onclick={() => (planBlock ? leavePlan({ cameras: true }) : onview({ cameras: !layers.frusta }))} title="Each photograph as a camera with its picture (C)"><Icon of={VideoCamera} /><span>Cameras</span></button>
+          <button aria-pressed={coverage} onclick={() => (planBlock ? leavePlan({ coverage: true }) : onview({ coverage: !coverage }))} title="What was seen and what is missing: dots, gap pins, legend (V)"><Icon of={MapPin} /><span>Coverage</span></button>
         </div>
       {/if}
       <div class="seg" role="group" aria-label="View">
@@ -506,6 +592,9 @@
         <button onclick={() => viewFrom([1, 0, 0.35])}>Side</button>
       </div>
     </div>
+    {#if planBlock?.rough && !roughReady}
+      <p class="loading" role="status">Loading the plan's surface</p>
+    {/if}
     {#if asking}
       <div class="ask" role="dialog" aria-label="Add {asking.label.toLowerCase()}">
         <p>{asking.confirm}</p>
@@ -517,7 +606,7 @@
     {/if}
     {#if hasPass && !products.length && failedMark(store.datasheet?.product_states)}
       <p class="why">No surface was made. The cameras and their points are what this pass has.</p>
-    {:else if bare && store.pass}
+    {:else if bare && store.pass && !planBlock}
       <p class="why">{camerasOnlyLine(store.pass.cameras.length, store.pass.points?.length ?? null, offered.filter((a) => !a.reason).map((a) => a.label))}</p>
     {/if}
     {#each hasPass ? earlierNotes(store.datasheet?.product_states) : [] as note (note.text)}
@@ -575,7 +664,24 @@
     </EmptyState>
   {/if}
 
-  {#if s.received && coverage}
+  {#if planBlock}
+    <div class="planfoot">
+    {#if shownSeeing.length}
+      <ul class="seeing" aria-label="Photographs that see task {chosenThing!.number}">
+        {#each shownSeeing as p (p.key)}
+          <li>
+            <button onclick={() => onpick(p.key)} aria-pressed={picked === p.key}>
+              <PlanPicture load={() => thumbs.get(p.ref.run_id, p.ref.photo_id)} turn={p.turn} mark={p.mark} label="Photograph {p.ref.photo_id}" />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <ul class="legend" aria-label="What the plan shows">
+      {#each planLegend as l (l.id)}<li><i class={['dotk', `plan-${l.id}`]}></i>{l.text}</li>{/each}
+    </ul>
+    </div>
+  {:else if s.received && coverage}
     <ul class="legend" aria-label="What the scene shows">
       {#each confirmedRuns as r (r.id)}<li><i class="dotk" style:background={runVar(r.i)}></i>Confirmed by the images, {r.id}</li>{/each}
       {#if !store.cameraOnly}<li><i class="dotk hollow"></i>Placed by the phone only</li>{/if}
@@ -635,6 +741,17 @@
   .legend li { display: flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
   .dotk { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
   .dotk.hollow { background: none; border: 1.5px solid var(--unconfirmed); }
+  .plan-photos { background: var(--plan-photo); }
+  .plan-seen { background: var(--plan-seen); }
+  .plan-weak { background: var(--plan-weak); }
+  .plan-stand, .plan-fixed { background: var(--plan-stand); }
+  .planfoot { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); z-index: 2; pointer-events: none; }
+  .planfoot .legend { position: static; }
+  .seeing { margin: 0; padding: 0; list-style: none; display: flex; gap: var(--sp-2); overflow-x: auto; }
+  .seeing li { flex: none; pointer-events: auto; }
+  .seeing button { display: block; width: 112px; height: 84px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-2); background: var(--bg-label); cursor: pointer; }
+  .seeing button { display: grid; place-items: center; overflow: hidden; }
+  .seeing button[aria-pressed='true'] { border-color: var(--accent); }
   .scalebar { position: absolute; right: var(--sp-4); bottom: var(--sp-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); color: var(--text-dim); pointer-events: none; }
   .scalebar div { height: 6px; border: 1px solid var(--text-dim); border-top: 0; }
   @media (max-width: 760px) {
@@ -643,5 +760,6 @@
     .viewtools { align-self: stretch; justify-content: space-between; }
     .seg button span { display: none; }
     .legend { display: none; }
+    .planfoot { bottom: var(--sp-3); }
   }
 </style>

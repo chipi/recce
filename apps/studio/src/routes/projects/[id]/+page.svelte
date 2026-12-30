@@ -15,6 +15,8 @@
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
+  import { PlanState } from '#lib/plan.svelte.ts';
+  import { planAvailable, planOn } from '#lib/plan.ts';
   import type { Measurement } from '#lib/measure.ts';
   import SceneView from '#lib/live/SceneView.svelte';
   import Outliner from '#lib/live/Outliner.svelte';
@@ -57,6 +59,10 @@
   // Null until the person says: a pass of cameras only is then drawn with them.
   let cameraChoice = $state<boolean | null>(null);
   const bare = $derived(camerasOnly(store.datasheet, store.pass));
+  const plan = new PlanState();
+  function togglePlan() {
+    if (plan.block && planAvailable(plan.block)) plan.choice = !planOn(plan.choice, bare, plan.block);
+  }
   $effect(() => {
     const frusta = cameraChoice ?? bare;
     untrack(() => (layers = { ...layers, frusta }));
@@ -165,6 +171,7 @@
         hint: 'V',
         run: () => setView({ coverage: !(layers.cameras || layers.gaps) })
       },
+      { id: 'plan', label: 'Show or hide the plan before the next pass', hint: 'P', run: togglePlan },
       { id: 'next-gap', label: 'Next gap', hint: 'G', run: nextGap },
       { id: 'live', label: 'Follow the capture live', run: () => (cursor = null) },
       {
@@ -221,6 +228,7 @@
     if ((t instanceof Element && t.closest('input, textarea, select, [contenteditable]')) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'f') view?.fit();
     else if (e.key === 'g') nextGap();
+    else if (e.key === 'p') togglePlan();
     else if (e.key === 'm' && (measurer.available || measurer.tool.on)) measurer.send({ type: 'toggle' });
     else if (e.key === 'c') setView({ cameras: !layers.frusta });
     else if (e.key === 'v') setView({ coverage: !(layers.cameras || layers.gaps) });
@@ -246,7 +254,7 @@
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />
@@ -269,7 +277,7 @@
     {#if pickedCam}
       <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
     {/if}
-    <AdvicePanel {store} />
+    <AdvicePanel {store} shared={plan} onshow={() => narrow && (sheet = null)} />
     <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
     {#if !earlier}
       <WorkflowNote {info} />

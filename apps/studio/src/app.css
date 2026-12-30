@@ -28,6 +28,8 @@
   --gap-far: #5ce0e6; --gap-pose-disagreement: #ff4d4d; --gap-photo-not-joined: #ff4d4d;
   --gap-thin-angle: #e07be0; --gap-other: #9aa3b2;
   --unconfirmed: #8a93a3; --pin-stroke: #0c0f14; --pin-text: #0c0f14;
+  /* The plan before the next pass (UXS-0002): amber is measured, green suggested. */
+  --plan-weak: #ffb000; --plan-stand: #5ee0a0; --plan-photo: #7cc4ff; --plan-seen: #ffffff; --plan-ink: #171002;
   --sw-surface: linear-gradient(135deg, #b9a58a, #6f7f8f); --sw-points: linear-gradient(135deg, #c9a77a, #6f8fa8);
   /* The workflow's six phases; each is also text, so it holds 4.5:1 on its own tint. */
   --phase-input: #7cc4ff; --phase-prepare: #ffb36b; --phase-geometry: #b79cff; --phase-products: #5ee0a0;
@@ -56,6 +58,7 @@
   --gap-far: #1fb5bd; --gap-pose-disagreement: #e03535; --gap-photo-not-joined: #e03535;
   --gap-thin-angle: #c050c0; --gap-other: #7c8594;
   --unconfirmed: #7c8594; --pin-stroke: #ffffff; --pin-text: #10141a;
+  --plan-weak: #f0a000; --plan-stand: #0f9d5a; --plan-photo: #1f7ad6; --plan-seen: #161a21;
   --sw-surface: linear-gradient(135deg, #a8916f, #5f6f80); --sw-points: linear-gradient(135deg, #b8915e, #5f7f98);
   --phase-input: #155a9f; --phase-prepare: #8a4200; --phase-geometry: #5b35b0; --phase-products: #08663c;
   --phase-colour: #9c2670; --phase-deliver: #0a6065;
