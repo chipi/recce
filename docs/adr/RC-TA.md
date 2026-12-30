@@ -2315,7 +2315,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 26 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 27 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2330,6 +2330,14 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
 
 - `outcome`: `state` (`partial` or `complete`), `poor` and `reasons`
   ([the outcome of a pass](#the-outcome-of-a-pass)).
+- `sfm.cameras`: each camera's `model`, `params`, `width` and `height` as solved, and `centre`: what
+  became of its principal point
+  ([ADR-0041](ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md)). `refined`
+  says whether it was found from the photographs, or left in the middle for `why` (`behind a
+  housing's port`, `fisheye`, `focal length not determined`, `few photographs`, `not told`, `moved
+  too far`, `the adjustment failed`). `std` and `shift`, where it was tried, are its standard
+  deviation and how far it moved, both shares of the photograph's long side. A pass at version 25
+  or older holds every centre in the middle and states neither the size nor `centre`.
 - `focal`: `state` (`determined`, `from-prior`, `undetermined`), `pixels` and `prior_pixels` of the
   camera with most photographs, `relative_uncertainty` (null where the covariance is singular),
   `error_rise` (null where no re-fit is sound, and the state is then not `determined`),
@@ -2732,6 +2740,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
+| [ADR-0041](ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md) | The principal point is found where the photographs tell it | Accepted; built, run on ETH3D sets and a surveyed set outside a node |
 
 ### Decisions awaiting an ADR
 
@@ -2748,6 +2757,9 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** The camera solve from photographs alone finds each camera's principal point where
+  the photographs tell it; `sfm.cameras` gains `width`, `height` and `centre` (ADR-0041,
+  `sfm/colmap` 26).
 - **2026-12-30.** A catalog is backed up as one streamed zip and brought back project by project:
   four [routes](#backups-of-a-catalog) of the Studio's own token, the activity kind `backup`, and
   `found_sha256` in an export's `recce/missing.json`

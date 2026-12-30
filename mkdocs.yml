@@ -135,6 +135,7 @@ nav:
       - ADR-0038 A side never photographed is told from the cameras: adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md
       - ADR-0039 A render node fits the laptop it is on: adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md
       - ADR-0040 A catalog is backed up as one streamed zip: adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md
+      - ADR-0041 The principal point is found where the photographs tell it: adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
