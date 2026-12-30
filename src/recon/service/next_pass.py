@@ -232,6 +232,13 @@ def add_routes(
             if plan:
                 frame = pass_cameras.frame(products.document(folder / "datasheet.json"))
                 block |= {"frame": frame, "map": next_pass.plan_map(seen)}
+                # The plan's page is served beside this route, and marks each photograph in 3D.
+                block["plan_page"] = True
+                block["cameras"] = [
+                    {k: c[k] for k in ("run_id", "photo_id")}
+                    | {"position": [round(float(v), 3) for v in c["position"]]}
+                    for c in seen.cameras
+                ]
         except Exception as exc:  # whatever a damaged file raises: the answer names no path
             log.warning("no next-pass block for %s", folder.name, exc_info=True)
             raise HTTPException(500, "the analysis of this pass failed") from exc

@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.29 · 2026-12-30
+> Status · v0.30 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -38,6 +38,7 @@ model" card.
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
 | §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
+| §surfaces/plan | [The plan before the next pass](#the-plan-before-the-next-pass) | The Live view's Plan switch; the app's `/phone/projects/{id}/plan` | Built ([UXS-0002](UXS-0002-the-plan-before-the-next-pass.md)) |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
@@ -338,6 +339,41 @@ read." stands where nothing is found. A pass that kept no rough surface says so.
 In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
 opened earlier pass, and an older service, keep that panel's earlier forms.
 
+### The plan before the next pass
+
+The same things to do, drawn on the pass's model. Its look is
+[UXS-0002](UXS-0002-the-plan-before-the-next-pass.md).
+
+| Drawn | From | What it claims |
+|---|---|---|
+| The rough surface in its own colours, weak parts tinted amber | `rough.ply` and its `views` and `angle` against `few_views` and `narrow_deg` | Measured |
+| A numbered region at each place, the card's number | `things[].places[].place` | Measured: a region, not a point |
+| A side never photographed: an open amber arc at the foot of the surface, its number at the middle | `arc` | Measured from the cameras alone |
+| The photographs as small blue dots; those that see the chosen task apart | the pass's cameras | Measured |
+| Green "stand here" spots with a direction | `stand`, only where the answer has it | Suggested |
+| Fixed places in green with a tick | `fixed[].places` | Measured against the pass before |
+
+While the plan is open the view holds it alone: the rough surface takes the place of any product,
+also of a better one, and cameras, coverage and measuring are off. Choosing a product, Cameras or
+Coverage closes the plan. A pass without a rough surface keeps what the view draws and gets the
+marks. A task about the whole set, or about photographs the pass did not place, has no mark.
+
+**Studio.** A **Plan** switch in the view's toolbar (key `P`, and a command). It is on by itself
+after a pass of cameras only that has things to do, and off otherwise. With more than three tasks,
+the first three are marked until "Show all", which the panel and the view share. Pointing at a card,
+or reaching it with the keyboard, lifts its mark. A click on a card or a mark flies the view to the
+place from the side of the photographs that see it, and shows those photographs; a click on one
+opens it.
+
+**Phone.** The block [Before the next pass](#before-the-next-pass) shows the plan from above, from
+`map`, and opens `/phone/projects/{id}/plan` full screen: the same surface, marks and spots, turned
+with one finger. A card stands under it for one task (what to do, why as measured, the photograph
+with the place marked, or a side's two edge photographs), with numbers to pick a task and **Next**.
+The cards are there before the drawing, and a line says what is loading. A rough surface is under
+3 MB, so the page stays under 5 MB. Where up is not known there is no view from above, and the block
+keeps a button into the model. An older Studio serves no such page (`plan_page` is absent) and the
+app shows the cards alone; an older app ignores what is new.
+
 ### Starting a pass from the phone
 
 Only while the Studio's "Phones may start and stop passes" is on; it sits on the Pair a phone page,
@@ -582,6 +618,7 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 | `/projects/{id}?pass=`, `/projects/{id}/report?pass=` | [An earlier pass](#the-passes-of-a-project), read-only |
 | `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
 | `/phone/projects/{id}` | A project's results for the phone app, without the Studio's bars |
+| `/phone/projects/{id}/plan` | The plan before the next pass for the phone app, without the Studio's bars |
 
 The app is a single-page build with a fallback page, because project ids are runtime data. The API
 sits beside it at `/api/v1` ([RC-TA](../adr/RC-TA.md#contracts)).
@@ -680,12 +717,15 @@ flowchart LR
 
 A UXS specifies one surface's static appearance: tokens, layout, component states and
 accessibility. Behaviour belongs to an RFC. The first is
-[UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) (Draft). The mock-ups are the visual
+[UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) (Draft); then
+[UXS-0002 The plan before the next pass](UXS-0002-the-plan-before-the-next-pass.md) (Draft). The mock-ups are the visual
 ground truth, so a first UXS carries "Verified against prototype" only once checked against the running
 Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.30, 2026-12-30.** The plan before the next pass is drawn in 3D, on the Live page behind a
+  Plan switch and on the phone as a picture from above that opens a page of its own (owner).
 - **v0.29, 2026-12-30.** With a finished pass, the phone's project screen and the Live page say
   "Before the next pass": what to do, why, where, and what changed (owner). "+ Splat" and the other additions make only what they name and what the
   pass holds, not every product the workflow has on (owner). A project's card keeps the picture of

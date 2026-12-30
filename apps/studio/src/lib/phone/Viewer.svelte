@@ -8,6 +8,9 @@
   import { emptyPoints } from '../reducer.ts';
   import { framing, glbBox, isDoubleTap, openFrom, plyBox, type Box, type ProductId } from './results.ts';
 
+  // A page that draws more than a product takes the scene, and says what a double tap frames.
+  let { onready, refit }: { onready?: (scene: StudioScene) => void; refit?: () => void } = $props();
+
   let host: HTMLElement;
   let scene: StudioScene | undefined;
   let meshPath = '';
@@ -19,6 +22,7 @@
 
   export function fit() {
     if (!scene) return;
+    if (refit) return refit();
     if (!box) return scene.fit(true);
     scene.level();
     scene.viewFrom(openFrom(taken, box, upKnown));
@@ -93,6 +97,7 @@
     scene = s;
     // For automated screenshots.
     (window as unknown as { recceScene?: StudioScene }).recceScene = s;
+    onready?.(s);
 
     let last: { x: number; y: number; t: number } | null = null;
     let down: { x: number; y: number } | null = null;

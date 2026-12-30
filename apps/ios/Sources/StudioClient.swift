@@ -353,7 +353,9 @@ struct StudioClient: Sendable {
     }
 
     func nextPass(projectID: String) async throws -> NextPass {
-        try json(NextPass.self, try await send("projects/\(projectID)/next-pass", method: "GET"))
+        // With the view from above; an older Studio leaves it out.
+        try json(NextPass.self, try await send("projects/\(projectID)/next-pass",
+                                               query: [URLQueryItem(name: "map", value: "true")], method: "GET"))
     }
 
     /// The project's gap list now, as JSON; the same records `gaps_updated` carries.

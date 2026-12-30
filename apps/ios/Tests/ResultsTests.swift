@@ -33,6 +33,9 @@ final class ResultsTests: XCTestCase {
         XCTAssertEqual(try site().page(projectID: "../x")?.absoluteString,
                        "https://studio.local:8710/phone/projects/%2E%2E%2Fx")
         XCTAssertNil(try site().page(projectID: ""))
+        let plan = try XCTUnwrap(try site().page(projectID: "prj-abc", plan: true))
+        XCTAssertTrue(plan.path.hasSuffix("/phone/projects/prj-abc/plan"))
+        XCTAssertFalse(try site().leftPhonePages(plan))
     }
 
     func testNavigationStaysOnThePhonesPagesAndTheAPI() throws {

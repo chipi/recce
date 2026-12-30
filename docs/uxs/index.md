@@ -9,6 +9,7 @@ visual contract: tokens, layout, component states, accessibility. It never speci
 | UXS | Status |
 | --- | --- |
 | [UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) | Draft |
+| [UXS-0002 The plan before the next pass](UXS-0002-the-plan-before-the-next-pass.md) | Draft |
 
 Each carries a "Visual fidelity" field (drafted from textual descriptions, or verified
 against the prototype) and a "Boundary note" that sends behaviour to an RFC. The surfaces that need

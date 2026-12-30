@@ -979,7 +979,7 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
-  nextPass: (id: string, signal?: AbortSignal) => request<NextPassAnswer>(`/projects/${id}/next-pass`, { signal }),
+  nextPass: (id: string, signal?: AbortSignal, map = false) => request<NextPassAnswer>(`/projects/${id}/next-pass${map ? '?map=true' : ''}`, { signal }),
   findings: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Findings>(`/projects/${id}/findings${ofPass(pass)}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, products?: string[]) =>
