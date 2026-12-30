@@ -75,7 +75,8 @@ final class NextPassTests: XCTestCase {
         XCTAssertEqual(plan.marks.map(\.fixed), [false, false, true])
         XCTAssertNil(plan.marks[1].radius, "a side is an arc, not a region")
         XCTAssertEqual(plan.marks[1].at[1], 3, accuracy: 1e-9)
-        XCTAssertEqual(plan.stands.count, 2)
+        XCTAssertEqual(plan.focus, 1)
+        XCTAssertEqual(plan.stands.map(\.position), [[1, -3, 0]], "where to stand is drawn for the first task alone")
         XCTAssertEqual(plan.arcs.first?.last?[0] ?? 0, -3, accuracy: 1e-9)
         let size = CGSize(width: 400, height: 300)
         for at in plan.photographs + plan.marks.map(\.at) + plan.arcs.flatMap({ $0 }) {

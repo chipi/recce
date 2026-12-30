@@ -22,6 +22,8 @@ export interface PlanDrawing {
   /** The photographs that see the chosen task. */
   seen: V3[];
   lifted: string | null;
+  /** The one task drawn in full: the others are their number and a faint outline. */
+  focus: string | null;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -69,9 +71,15 @@ export function planMarks(block: NextPass, all: boolean, ground: number | null =
   return out;
 }
 
-/** "Stand here" spots, only those the answer gives; a side's lie on its arc's height. */
-export function planStands(block: NextPass, all: boolean, ground: number | null = null): Stand[] {
-  return shownThings(block, all).flatMap((thing) => {
+/** The task drawn in full: the one pointed at, else the chosen one, else the first. */
+export function focused(block: NextPass, all: boolean, lifted: string | null, chosen: string | null): string | null {
+  const shown = shownThings(block, all).map((t) => t.id);
+  return [lifted, chosen].find((id) => id !== null && shown.includes(id)) ?? shown[0] ?? null;
+}
+
+/** A task's "stand here" spots, only those the answer gives; a side's lie on its arc's height. */
+export function planStands(block: NextPass, focus: string | null, ground: number | null = null): Stand[] {
+  return block.things.filter((t) => t.id === focus).flatMap((thing) => {
     if (thing.arc) {
       const z = ground ?? thing.arc.centre[2];
       return (thing.stand ?? []).map((s) => ({ ...s, position: [s.position[0], s.position[1], z] as V3, toward: [s.toward[0], s.toward[1], z] as V3 }));
@@ -102,13 +110,15 @@ export function drawing(
   cameras: Map<string, V3>
 ): PlanDrawing {
   const chosen = block.things.find((t) => t.id === view.chosen);
+  const focus = focused(block, view.all, view.lifted, view.chosen);
   return {
     marks: planMarks(block, view.all, view.ground),
-    stands: planStands(block, view.all, view.ground),
+    stands: planStands(block, focus, view.ground),
     arcs: planArcs(block, view.all, view.ground),
     photos: [...cameras.values()],
     seen: chosen ? positions(seenBy(chosen), cameras) : [],
-    lifted: view.lifted
+    lifted: view.lifted,
+    focus
   };
 }
 

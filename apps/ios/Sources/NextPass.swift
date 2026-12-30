@@ -132,6 +132,9 @@ struct PlanFromAbove: Equatable {
     let marks: [Mark]
     let stands: [NextPass.Stand]
     let arcs: [[[Double]]]
+    /// The first task, drawn in full; the others are their number and a faint outline.
+    let focus: Int?
+    let sideFirst: Bool
     /// The smallest and largest x and y drawn.
     let low: [Double]
     let high: [Double]
@@ -143,14 +146,17 @@ struct PlanFromAbove: Equatable {
         let shown = block.shown(all: false)
         var marks: [Mark] = []
         var stands: [NextPass.Stand] = []
+        focus = shown.first?.number
+        sideFirst = shown.first?.arc != nil
         for thing in shown {
+            let first = thing.number == shown.first?.number
             if let arc = thing.arc {
                 marks.append(.init(number: thing.number, fixed: false, at: arc.point(arc.mid)))
-                stands += thing.stand ?? []
+                if first { stands += thing.stand ?? [] }
                 continue
             }
             for placed in thing.places ?? [] {
-                stands += placed.stand ?? []
+                if first { stands += placed.stand ?? [] }
                 if let region = placed.place {
                     marks.append(.init(number: thing.number, fixed: false, at: region.centre, radius: region.radius))
                 }
@@ -262,14 +268,16 @@ struct PlanFromAboveView: View {
             let centre = plan.spot(mark.at, in: size)
             let r = max(14, CGFloat(radius) * plan.scale(in: size))
             let ring = Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r))
-            let colour = mark.fixed ? Ink.truth : Ink.warn
-            context.fill(ring, with: .color(colour.opacity(0.16)))
+            let full = mark.fixed || mark.number == plan.focus
+            let colour = (mark.fixed ? Ink.truth : Ink.warn).opacity(full ? 1 : 0.35)
+            if full { context.fill(ring, with: .color(colour.opacity(0.16))) }
             context.stroke(ring, with: .color(colour), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
         }
         for arc in plan.arcs {
             var path = Path()
             path.addLines(arc.map { plan.spot($0, in: size) })
-            context.stroke(path, with: .color(Ink.warn), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            context.stroke(path, with: .color(Ink.warn.opacity(plan.sideFirst ? 1 : 0.35)),
+                           style: StrokeStyle(lineWidth: 5, lineCap: .round))
         }
         for p in plan.photographs { dot(plan.spot(p, in: size), 3.5, Ink.accent) }
         for stand in plan.stands {

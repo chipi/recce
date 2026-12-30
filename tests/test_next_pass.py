@@ -405,6 +405,7 @@ def test_a_side_never_photographed_is_offered_with_what_a_drawing_needs():
     assert thing["place"] is None and thing["picture"]["photo_id"] == "020.jpg"
     assert thing["places"][0]["stand"] == thing["stand"]
     assert said["headline"] is None
+    assert next_pass.NEVER_SEEN not in said["cannot_tell"]  # the task beside it does tell
 
 
 def test_a_wide_gap_ranks_above_thin_parts_and_a_narrow_one_below():

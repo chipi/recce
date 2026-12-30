@@ -32,7 +32,7 @@ test('with more than three tasks only the first three are marked until all are s
   const many = block([1, 2, 3, 4, 5].map((n) => thing(n)));
   assert.deepEqual(planMarks(many, false).map((m) => m.number), [1, 2, 3]);
   assert.deepEqual(planMarks(many, true).map((m) => m.number), [1, 2, 3, 4, 5]);
-  assert.equal(planStands(many, false).length, 3);
+  assert.equal(planStands(many, 't2').length, 1);
 });
 
 test('a task has one mark at each of its places, under its own number, and none without a place', () => {
@@ -47,7 +47,7 @@ test('what was fixed is marked as fixed beside what is still to do', () => {
 });
 
 test('stand spots are only those the answer gives', () => {
-  assert.deepEqual(planStands(block([{ ...thing(1), places: [{ place: { centre: [0, 0, 0], radius: 1 } }] }]), false), []);
+  assert.deepEqual(planStands(block([{ ...thing(1), places: [{ place: { centre: [0, 0, 0], radius: 1 } }] }]), 't1'), []);
 });
 
 test('the arc of a side runs counter-clockwise from its first edge to its other, past the full turn', () => {
@@ -59,7 +59,7 @@ test('the arc of a side runs counter-clockwise from its first edge to its other,
 });
 
 test('a side drawn from its one stand list once, not again from its empty place', () => {
-  assert.equal(planStands(block([side]), false).length, 1);
+  assert.equal(planStands(block([side]), side.id).length, 1);
   assert.equal(planMarks(block([side]), false).length, 1);
 });
 
@@ -68,7 +68,7 @@ test('a side lies on the ground: its arc, its mark at the middle and its spots',
   const mark = planMarks(said, false, -0.5).find((m) => m.id === 'side')!;
   close(mark.at, [2, 0, -0.5]);
   assert.equal(mark.radius, null);
-  assert.equal(planStands(said, false, -0.5).at(-1)!.position[2], -0.5);
+  assert.equal(planStands(said, side.id, -0.5).at(-1)!.position[2], -0.5);
   assert.ok(planArcs(said, false, -0.5)[0].points.every((p) => p[2] === -0.5));
   assert.equal(planMarks(said, false).find((m) => m.id === 'side')!.at[2], 1, 'at its centre where no surface says where the ground is');
 });
@@ -122,6 +122,17 @@ test('the plan is on unasked only after a pass of cameras only that has tasks', 
   assert.equal(planOn(true, false, block([])), false, 'nothing to draw');
   assert.equal(planOn(true, false, null), false);
   assert.equal(planAvailable(block([], { rough: { url: '', few_views: 4, narrow_deg: 10 } })), true);
+});
+
+test('one task is drawn in full: the one pointed at, else the chosen, else the first', () => {
+  const two = block([thing(1), thing(2)]);
+  const of = (lifted: string | null, chosen: string | null) => drawing(two, { all: false, lifted, chosen, ground: null }, cameras);
+  assert.equal(of(null, null).focus, 't1');
+  assert.equal(of(null, 't2').focus, 't2');
+  assert.equal(of('t1', 't2').focus, 't1');
+  assert.equal(of(null, 'gone').focus, 't1');
+  assert.equal(of(null, 't2').marks.length, 2);
+  assert.deepEqual(of(null, 't2').stands, planStands(two, 't2'));
 });
 
 test('a part is weak that few photographs see, or only from one direction', () => {

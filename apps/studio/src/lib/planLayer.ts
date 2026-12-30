@@ -17,6 +17,9 @@ export interface WeakRule {
   narrow_deg: number;
 }
 
+/** What is drawn of a task that is not the one in focus. */
+const FAINT = 0.28;
+
 /** How much of the amber lies on a weak part: the picture under it stays readable. */
 const TINT = 0.42;
 
@@ -124,13 +127,12 @@ export class PlanLayer {
     if (!d) return;
     for (const m of d.marks) {
       if (m.radius === null) continue;
-      const lifted = m.id === d.lifted;
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.ringTexture(),
           color: m.state === 'fixed' ? this.colours.stand : this.colours.weak,
           transparent: true,
-          opacity: lifted ? 1 : 0.65,
+          opacity: m.state === 'fixed' || m.id === d.focus ? 1 : FAINT,
           depthTest: false
         })
       );
@@ -140,7 +142,7 @@ export class PlanLayer {
       sprite.renderOrder = 6;
       this.marks.add(sprite);
     }
-    for (const arc of d.arcs) this.marks.add(this.arc(arc.points, arc.id === d.lifted));
+    for (const arc of d.arcs) this.marks.add(this.arc(arc.points, arc.id === d.focus));
     this.dots(d.photos, this.colours.photo, 8, 7);
     this.dots(d.seen, this.colours.seen, 13, 8);
     this.dots(d.stands.map((s) => s.position), this.colours.stand, 15, 9);
@@ -155,12 +157,12 @@ export class PlanLayer {
     }
   }
 
-  private arc(points: V3[], lifted: boolean) {
+  private arc(points: V3[], focus: boolean) {
     const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-    const thick = curve.getLength() * (lifted ? 0.008 : 0.005);
+    const thick = curve.getLength() * (focus ? 0.007 : 0.004);
     const mesh = new THREE.Mesh(
       new THREE.TubeGeometry(curve, points.length * 2, thick, 6),
-      new THREE.MeshBasicMaterial({ color: this.colours.weak, transparent: true, opacity: 0.9, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: this.colours.weak, transparent: true, opacity: focus ? 0.9 : FAINT, depthTest: false })
     );
     mesh.renderOrder = 6;
     return mesh;

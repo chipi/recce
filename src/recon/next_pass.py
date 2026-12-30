@@ -875,5 +875,7 @@ def block(
         "fixed": fixed,
         "top": TOP,
         "note": note,
-        "cannot_tell": [*cannot, NEVER_SEEN],
+        "cannot_tell": cannot
+        if any(t.get("kind") == "side" for t in found)
+        else [*cannot, NEVER_SEEN],
     }
