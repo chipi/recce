@@ -221,6 +221,13 @@ def test_memory_must_come_well_back_before_the_node_works_again(machine):
     assert rest.resting() is None
 
 
+@pytest.mark.parametrize("power", [DESKTOP, Power(None, False, None)])
+def test_a_machine_without_a_battery_does_not_rest_for_memory(machine, power):
+    """A model server holds its memory for good: its node would never work again."""
+    machine.power, machine.free = power, 0.5
+    assert conditions.Conditions(128.0).resting() is None
+
+
 def test_the_memory_marks_stop_growing_with_a_large_machine(machine):
     rest = conditions.Conditions(256.0)
     machine.free = 4.1

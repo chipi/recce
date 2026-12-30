@@ -29,7 +29,7 @@ processes inherit it. On Windows the stage starts below normal priority.
 **A node rests** and takes no new work:
 
 - on battery, unless `on_battery = true` (`--on-battery`);
-- while the memory free is under 15% of the machine's, at most 4 GB, until it is back over 25%, at
+- on a machine with a battery, while the memory free is under 15% of the machine's, at most 4 GB, until it is back over 25%, at
   most 6 GB. Free is `MemAvailable` on Linux, `kern.memorystatus_level` on macOS and the available
   physical memory on Windows.
 
@@ -95,6 +95,6 @@ finish there.
   the default for the other. A node without limits gives less after its update.
 - The plist's `Nice` reaches a Mac node when the install line is run again. Containers (OpenMVS
   through Docker) are not lowered in priority.
-- A machine whose memory is held for good (a model server) rests until it is freed.
+- Without a battery there is no rest for memory: a model server holds its for good.
 - An agent run with `--server` and `--token` alone has neither defaults nor rest.
 - Not run on a laptop: unplugging, a closed lid, sleep holding and resting are tested with stand-ins.

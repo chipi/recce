@@ -332,11 +332,14 @@ def test_the_limit_is_what_the_node_has_less_what_the_agent_holds(tmp_path, monk
     monkeypatch.setattr(child, "own_resident_bytes", lambda: 0.5e9)
     stage = STAGES["mesh/tsdf"]
     machine = Machine("linux", "arm64", 2, 4.0, ("cpu",), ("open3d",))
-    for platform_, limit in (("linux", 4.0 * 0.85 - 0.5), ("darwin", 3.5)):
+    # A stage fills 0.85 of what it is allowed: on Linux no more than it is stopped at.
+    on_linux = 4.0 * 0.85 - 0.5
+    for platform_, limit, allowed in (("linux", on_linux, on_linux / 0.85), ("darwin", 3.5, 3.5)):
         monkeypatch.setattr(runner.sys, "platform", platform_)
         agent = Agent(None, cache_dir=tmp_path / "a", machine=machine)  # type: ignore[arg-type]
         agent._run_stage(stage, {}, {}, tmp_path, threading.Event())
-        assert seen["memory_gb"] == pytest.approx(limit) and seen["allowed_gb"] == 3.5
+        assert seen["memory_gb"] == pytest.approx(limit)
+        assert seen["allowed_gb"] == pytest.approx(allowed)
         assert seen["time_s"] == stage.time_limit_s
     unknown = Agent(None, cache_dir=tmp_path / "a")  # type: ignore[arg-type]
     unknown._run_stage(stage, {}, {}, tmp_path, threading.Event())

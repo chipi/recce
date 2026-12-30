@@ -23,7 +23,7 @@ import httpx
 
 from .. import SERVER_PROTOCOL, __version__, limits, sfm_matching
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
-from ..stages import RESTARTED, STAGES, Stage, external
+from ..stages import RESTARTED, STAGES, Stage, external, memory
 from ..stages import child as stage_child
 from ..tlspin import ServerIsTlsError
 from . import housekeeping
@@ -920,7 +920,9 @@ class Agent:
         if self.machine and (have := self.machine.memory_gb):  # 0: not known
             own = stage_child.own_resident_bytes() / 1e9
             share = LINUX_MEMORY_SHARE if sys.platform == "linux" else 1.0
-            limit, allowed = max(have * share - own, 0.0), max(have - own, 0.0)
+            limit = max(have * share - own, 0.0)
+            # A stage fills USABLE of what it is allowed: on Linux that must end below the limit.
+            allowed = min(max(have - own, 0.0), limit / memory.USABLE)
         return stage_child.run(
             stage.name,
             inputs,

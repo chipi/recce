@@ -2160,7 +2160,8 @@ The agent watches it and reports what ended it:
 Memory is the resident memory of the child and everything it started, summed, read every 0.5 s
 from `/proc` on Linux and from `ps` on macOS. The limit is the node's memory less what the agent
 itself holds; on Linux it is 0.85 of the node's memory less the agent's, which is under the
-service's `MemoryHigh`. The OpenMVS container is outside this sum and keeps Docker's own cap, which
+service's `MemoryHigh`, and the stage is allowed no more than what ends below it when 0.85 of it is
+filled. The OpenMVS container is outside this sum and keeps Docker's own cap, which
 is always set: what the agent allows the stage (the owner's cap), and never more than the machine's
 memory less 2 GB or a tenth of it, less the stage's own peak. The
 container's memory is looked at while it runs (its cgroup's `memory.peak`, else `docker stats`) and

@@ -1,5 +1,5 @@
-"""Whether a node should work just now (ADR-0039): not on battery, not while the machine is short
-of memory; and, while it does work on mains power, not let it fall asleep from idleness."""
+"""Whether a node should work just now (ADR-0039): not on battery, not while a laptop is short of
+memory; and, while it does work on mains power, not let it fall asleep from idleness."""
 
 from __future__ import annotations
 
@@ -33,8 +33,13 @@ class Conditions:
 
     def resting(self) -> str | None:
         """Why no new task is to be taken; None when one may be."""
-        if not self.on_battery_allowed and capabilities.power().on_battery:
+        power = capabilities.power()
+        if not self.on_battery_allowed and power.on_battery:
             return ON_BATTERY
+        # Short of memory because of a person's programs passes. A machine without a battery may
+        # be a server whose memory is held for good, and its node would never work again.
+        if not power.battery:
+            return None
         free = capabilities.available_memory_gb()
         mark = self.again_at if self._short else self.short_below
         self._short = free is not None and free < mark
