@@ -134,6 +134,9 @@ def projects_root() -> Path:
 
 
 _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
+# The copies made only to be drawn, of the dense mesh and the splat: made again when asked for, so
+# an export does not carry them.
+VIEW_COPIES = ("mesh_dense_view.glb", "splat_view.ply")
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
@@ -1214,7 +1217,7 @@ class ProjectStore:
         that goes while the export runs fails it."""
         project = self.get(project_id)
         kinds = ["originals", "caches"] + (["results"] if results else [])
-        # Renditions are caches the recipes make again.
+        # Renditions are caches the recipes make again; viewing copies are skipped below.
         skip = ["recce/renditions", ".trash"] + ([] if results else ["recce/reconstructions"])
         snapshot = out.with_name(f"{out.name}.catalog")
         try:
@@ -1234,6 +1237,8 @@ class ProjectStore:
                         continue
                     if _TEMPORARY.fullmatch(path.name):
                         continue  # a write in progress: it is renamed away meanwhile
+                    if path.name in VIEW_COPIES and relative.startswith("recce/reconstructions/"):
+                        continue
                     kind = layout.kind_of(relative)
                     home = project.layout.root(kind).resolve()
                     if home not in path.resolve().parents:

@@ -487,7 +487,9 @@ for a ticket (`POST /downloads`) and fetches the address without a token. A tick
 export request writes a file of its own under the catalog's `.exports`, removed when the answer
 ends; what a killed Studio left is removed before the next export.
 
-A project's export copies the catalog first and lists the files after it, so a photograph that
+A project's export leaves out the viewing copies of the [dense mesh and the
+splat](#the-point-cloud-and-the-extras) (`mesh_dense_view.glb`, `splat_view.ply`): an imported
+project makes them again when the Studio first asks for the pass. It copies the catalog first and lists the files after it, so a photograph that
 arrives meanwhile makes no row without its file, and a capture is never made to wait. A file that
 goes while the export runs fails it (`409`). A file that was gone already does not: the archive
 records each in `recce/missing.json` with the row's size and hash, the answer counts them

@@ -638,7 +638,11 @@ Studio. The list is in [the UXS index](index.md).
 ## Changelog
 
 - **v0.29, 2026-12-30.** "+ Splat" and the other additions make only what they name and what the
-  pass holds, not every product the workflow has on (owner).
+  pass holds, not every product the workflow has on (owner). A project's card keeps the picture of
+  its best result: a preview or a pass without a product does not take its place. The photograph a
+  splat is first seen from no longer changes as photographs arrive. The project's history names the
+  phone that started or stopped a pass, and the phone stops asking about a lost request after 5 minutes. An export leaves out the
+  viewing copies, which the Studio makes again.
 - **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
   product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
 - **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry
