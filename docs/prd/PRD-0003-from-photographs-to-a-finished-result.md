@@ -121,6 +121,24 @@ presses "go on".
 - **The usual recipe stops once, after align**: *take more, or go on?* That is the moment which
   cannot be made up for at home.
 
+### A project remembers how it was made
+
+Owner, 2026-12-30: this matters most. The photographs and the record are the project; every model is
+something made from them, and can be made again, better, in later years.
+
+- **Everything that was chosen is kept with the project**, in full and in plain values: every option
+  of every step, the box, what was taken out, which photographs, which recipe, which version of Recce
+  and its tools. A name or a number of a recipe kept elsewhere is not enough: it may be gone.
+- **An old project opens in a new Recce at the step where it stood**, and its results are shown as
+  they were made. Nothing is made again by itself.
+- **New options show themselves**: *this version can do more with step 4.* The person tries them on
+  the old photographs, sees the new beside the old, and keeps what they like. An option an old
+  project never had is off until they choose it, so "make it again" means the same as before.
+- **The same settings give the same result as nearly as the tools allow.** With another version of a
+  tool they may differ a little; the record says which made it.
+- **The record travels**: with the backup, with an exported project, from the laptop to the Studio at
+  home.
+
 ### Passes: the loop of steps 1 and 2
 
 A **pass** is one round of photographs. Photographs, align, see what is missing, take more, align
@@ -157,6 +175,27 @@ The same six steps with the same names. The phone is at the place, the desktop h
 
 A person may begin on the phone and end on the desktop: a project stands at the same step on both.
 
+## The way home is computing time
+
+A person comes off a boat with a full card. By the time they reach the hotel the result waits, and
+they know what tomorrow has to cover.
+
+| Where they are | What happens |
+| --- | --- |
+| At the place, with a network | The card goes into the phone. Small copies go to the Studio at home and the recipe starts |
+| No network | The phone prepares the copies and waits. It sends by itself when there is one |
+| On the way | The phone shows how far it is, the result as it grows, and what is missing |
+| With a laptop | The card goes into the laptop, which does all of it alone. Later the project moves to the Studio at home, with what was made |
+
+- **Small copies first, originals later.** The work uses copies of 3,200 pixels today: about 1.1 MB
+  each on one set, so 1.1 GB for a thousand photographs where the RAW files are 50 GB. The originals
+  follow over Wi-Fi, for the archive and for developing.
+- **Before sending, the phone says how much**, now and later, and the person decides what may go over
+  mobile data.
+- **What is only on the card is always said.** Nobody clears a card on the word of a small copy.
+- To be measured: how long a phone takes to make a thousand copies from RAW files, and what of its
+  battery that costs.
+
 ## What exists
 
 | | State |
@@ -185,12 +224,14 @@ A person may begin on the phone and end on the desktop: a project stands at the 
 | Help with taking photographs | In step 2 only |
 | A pass | One round of steps 1 and 2; a recipe may stop there and wait for the next |
 | By hand and by itself | One thing: a recipe moves the same steps, and each stays open to change |
+| What computes for a person in the field | The Studio at home over the network, as soon as there is one; or a laptop alone |
+| What a project keeps | Every choice of every step, so that it can be opened, changed and made again in a later version |
 | When | 0.3, after 0.2 is published. Documents and mock-ups first |
 
 ## Open
 
-1. **At the place, what computes?** The path to a result in the field needs a machine in reach: a
-   laptop, or the network to one at home. What the phone shows without either is to be decided.
+1. **A first check on the phone alone**, with neither network nor laptop: only enough to say "this
+   side is missing". Later, if it proves possible.
 2. Where the report goes. Proposed: into step 6, with what is known and not known beside the files.
 3. How fine is "quick" and how long may it take? To be measured before it is promised.
 
