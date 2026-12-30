@@ -165,6 +165,8 @@ class Studio:
     nodes: Callable[[Project], dict | None]
     start: Callable[..., dict]
     stop: Callable[[str, str], dict]
+    # The paired phones, as `GET /pairings` lists them.
+    pairings: Callable[[], list[dict]]
 
 
 def latest_full(project: Project) -> dict | None:
@@ -334,15 +336,17 @@ def add_routes(
     router: APIRouter, studio: Studio, lock, phone_of: Callable[[Request], str | None]
 ) -> None:
     def told(request: Request, project: Project, job_id: str, did: str) -> None:
-        if phone_of(request):
-            project.log(f"full pass {job_id}: {did} from a paired phone")
+        if paired := phone_of(request):
+            names = {p["id"]: p["client_name"] for p in studio.pairings()}
+            said = f"full pass {job_id}: {did} from the paired phone {names.get(paired, paired)}"
+            project.log(said, who="phone", client=paired)
 
     @router.post("/projects/{project_id}/phone/start/{what}")
     def start(request: Request, project_id: str, what: str, body: SeenBody) -> dict:
-        _switched_on(studio)
         if what not in (FIRST_LOOK, FULL_PASS):
             raise HTTPException(404, "no such pass")
         with lock:
+            _switched_on(studio)
             project = _take(studio, project_id, "starts", what, body.seen)
             made = studio.start(project_id, what=what)
         told(request, project, made["job_id"], "started")
@@ -350,10 +354,10 @@ def add_routes(
 
     @router.post("/projects/{project_id}/phone/add/{step}")
     def add(request: Request, project_id: str, step: str, body: SeenBody) -> dict:
-        _switched_on(studio)
         if step not in products_mod.ADDABLE:
             raise HTTPException(404, "no such product")
         with lock:
+            _switched_on(studio)
             project = _take(studio, project_id, "additions", step, body.seen)
             made = studio.start(project_id, add=step)
         told(request, project, made["job_id"], "started")

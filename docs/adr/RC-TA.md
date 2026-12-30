@@ -419,7 +419,9 @@ carries `offers`; without the setting, and from an older Studio, it does not.
 A `reason` says why an offer cannot be taken: no server linked, no node, or a set too large for
 every node. A first look runs the Cameras only workflow with the lens, housing and working size of
 the project's workflow. An addition makes the product named and again what the pass holds, not the
-workflow's other products.
+workflow's other products. The switch is read once a start or an addition has its turn, and the
+project's history says which paired phone started or stopped a pass, by its name (`who` `phone`,
+`client` the pairing).
 
 #### A phone's results page
 

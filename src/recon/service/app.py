@@ -4920,6 +4920,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         nodes=phone_nodes,
         start=phone_start,
         stop=cancel_job,
+        pairings=auth.pairings,
     )
     phone_passes.add_routes(protected, passes_of_phones, switch_lock, phone_of)
     phone_copies.add_routes(

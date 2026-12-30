@@ -293,7 +293,10 @@ The workflow is chosen where an upload is reviewed (Add photographs, Add video).
 Only while the Studio's "Phones may start and stop passes" is on; it sits on the Pair a phone page,
 above the paired phones, and is off until turned on
 ([ADR-0036](../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). The Studio says what is
-offered; the app draws it, in the Results block of a project's screen.
+offered; the app draws it, in the Results block of a project's screen. The project's history says
+which paired phone started or stopped a pass. After a lost connection the app asks what became of the
+request until it knows, the screen is left, or 5 minutes have passed; then it says "Could not tell
+whether it started. Look again when the Studio is back."
 
 | When | Buttons |
 |---|---|
