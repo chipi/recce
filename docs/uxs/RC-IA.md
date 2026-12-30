@@ -134,7 +134,8 @@ What the scene (§surfaces/live) shows follows what the project has.
   Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
   on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
-  the entry is off and a note says why.
+  the entry is off and a note says why. It makes what it names and again what the pass holds, not
+  the workflow's other products.
 - A large dense mesh is drawn from its viewing copy. **Viewing copy · Full detail (461 MB)** says
   which is on screen and loads the other; choosing another product starts with its copy again. A
   mesh without a copy has no such control. For an earlier pass stored without one, the view says
@@ -146,7 +147,8 @@ What the scene (§surfaces/live) shows follows what the project has.
 - While a splat loads or its copy is made, a mesh of the pass is in view where it has one.
 - A splat is looked at from a photograph, where the cameras drawn are in the splat's frame. At first
   it is one that holds much of the subject near the middle of its picture, from no farther than is
-  usual, among its neighbours; once the timeline is on a photograph, it is that one.
+  usual, among its neighbours; it is chosen once for the splat that is loaded, so that photographs
+  arriving do not move the view; once the timeline is on a photograph, it is that one.
 - A pass that placed cameras and holds no product is drawn with its cameras and their points, and one
   line says so: "This pass holds 38 cameras and 40,204 points. A dense mesh or a splat can be added
   above." The cameras are drawn at a size read in the whole. The person's own choice for the camera
@@ -244,7 +246,10 @@ of options changed.
   captures it from the 3D view, once, a moment after the pass's model is on screen and framed: not
   while a pointer is down, not after the view was moved, not while the window is hidden. The newest
   pass's picture and the project's card come from one capture, so both show the opening angle unless
-  the view was moved. A pass keeps its first picture until
+  the view was moved. **The card keeps the best there is:** a view of the preview or of a pass
+  without a product does not replace a picture where a pass has one, and after such a pass the card
+  shows the picture of the newest pass with a product, unless a person pinned one. A project with no
+  product keeps the picture of its cameras. A pass keeps its first picture until
   a product newer than it is in the pass. A pass that was never on screen has no picture, and its
   row is as it was: no picture is rendered in the background.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
@@ -316,7 +321,10 @@ opened earlier pass, and an older service, keep that panel's earlier forms.
 Only while the Studio's "Phones may start and stop passes" is on; it sits on the Pair a phone page,
 above the paired phones, and is off until turned on
 ([ADR-0036](../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). The Studio says what is
-offered; the app draws it, in the Results block of a project's screen.
+offered; the app draws it, in the Results block of a project's screen. The project's history says
+which paired phone started or stopped a pass. After a lost connection the app asks what became of the
+request until it knows, the screen is left, or 5 minutes have passed; then it says "Could not tell
+whether it started. Look again when the Studio is back."
 
 | When | Buttons |
 |---|---|
@@ -657,7 +665,12 @@ Studio. The list is in [the UXS index](index.md).
 ## Changelog
 
 - **v0.29, 2026-12-30.** With a finished pass, the phone's project screen and the Live page say
-  "Before the next pass": what to do, why, where, and what changed (owner).
+  "Before the next pass": what to do, why, where, and what changed (owner). "+ Splat" and the other additions make only what they name and what the
+  pass holds, not every product the workflow has on (owner). A project's card keeps the picture of
+  its best result: a preview or a pass without a product does not take its place. The photograph a
+  splat is first seen from no longer changes as photographs arrive. The project's history names the
+  phone that started or stopped a pass, and the phone stops asking about a lost request after 5 minutes. An export leaves out the
+  viewing copies, which the Studio makes again.
 - **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
   product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
 - **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry

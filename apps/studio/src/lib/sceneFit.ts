@@ -125,10 +125,18 @@ export function refit(last: Framed, frame: string, placed: number): { how: 'whol
 const apart = (a: V3, b: V3) => Math.hypot(...sub(a, b));
 const median = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1] ?? 0;
 
+/** Cameras whose nearest neighbour is looked for: the usual distance is told by a sample, and all
+    against all is too slow to do again as each camera arrives. */
+const CAMERAS_SAMPLED = 200;
+
 /** How deep each camera is drawn where cameras are all there is to see: most of the way to its
     nearest neighbour, and always a visible share of the whole, whose diagonal is `diag`. */
 export function cameraSize(positions: V3[], diag: number): number {
-  const nearest = positions.map((p, i) => positions.reduce((best, q, j) => (i === j ? best : Math.min(best, apart(p, q))), Infinity));
+  const step = Math.max(1, Math.floor(positions.length / CAMERAS_SAMPLED));
+  const nearest: number[] = [];
+  for (let i = 0; i < positions.length; i += step) {
+    nearest.push(positions.reduce((best, q, j) => (i === j ? best : Math.min(best, apart(positions[i], q))), Infinity));
+  }
   const usual = positions.length > 1 ? median(nearest) * 0.8 : Infinity;
   return Math.min(Math.max(usual, diag * 0.012), diag * 0.04);
 }
@@ -142,6 +150,20 @@ export interface Stand {
   down: V3;
   forward: V3;
   half: [number, number];
+}
+
+/** Keeps the photograph first chosen for a product, so that those arriving do not move the view
+    under a person's eyes. A null, with nothing to choose from yet, is asked again. */
+export function keptStand() {
+  let kept: { product: string; key: string } | null = null;
+  return (product: string, choose: () => string | null): string | null => {
+    if (kept?.product !== product) {
+      const key = choose();
+      if (!key) return null;
+      kept = { product, key };
+    }
+    return kept.key;
+  };
 }
 
 /** Points looked at to judge a photograph; more change no choice and cost each one. */

@@ -246,7 +246,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/trash` | | `{"batches": [{"id", "at", "photos", "bytes"}]}`, newest first; the Studio's own token only |
 | `POST /projects/{id}/trash/{batch}/restore` | | `{"restored", "skipped"}`; `404` for an unknown batch; the Studio's own token only |
 | `DELETE /projects/{id}/trash/{batch}` | | `{"removed", "bytes"}`: the batch is removed for good; the Studio's own token only |
-| `PUT /projects/{id}/thumbnail?pinned=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; the Studio's own token only |
+| `PUT /projects/{id}/thumbnail?pinned=&of=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; `of=preview` says the view shows no product, and answers `409` where the project has a picture and a pass of it has a product; the Studio's own token only |
 | `DELETE /projects/{id}/thumbnail` | | `{"thumbnail": null, "picture_pinned": false}`: takes the picture and its pin off; the Studio's own token only |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}, "protected"?}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422`; `protected` is the [protection switch](#protected-projects); the Studio's own token only |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
@@ -420,7 +420,9 @@ carries `offers`; without the setting, and from an older Studio, it does not.
 A `reason` says why an offer cannot be taken: no server linked, no node, or a set too large for
 every node. A first look runs the Cameras only workflow with the lens, housing and working size of
 the project's workflow. An addition makes the product named and again what the pass holds, not the
-workflow's other products.
+workflow's other products. The switch is read once a start or an addition has its turn, and the
+project's history says which paired phone started or stopped a pass, by its name (`who` `phone`,
+`client` the pairing).
 
 #### A phone's results page
 
@@ -486,7 +488,9 @@ for a ticket (`POST /downloads`) and fetches the address without a token. A tick
 export request writes a file of its own under the catalog's `.exports`, removed when the answer
 ends; what a killed Studio left is removed before the next export.
 
-A project's export copies the catalog first and lists the files after it, so a photograph that
+A project's export leaves out the viewing copies of the [dense mesh and the
+splat](#the-point-cloud-and-the-extras) (`mesh_dense_view.glb`, `splat_view.ply`): an imported
+project makes them again when the Studio first asks for the pass. It copies the catalog first and lists the files after it, so a photograph that
 arrives meanwhile makes no row without its file, and a capture is never made to wait. A file that
 goes while the export runs fails it (`409`). A file that was gone already does not: the archive
 records each in `recce/missing.json` with the row's size and hash, the answer counts them
@@ -1177,7 +1181,8 @@ one that pass, and `404` "no such full pass of this project" for anything that i
 full pass in the project's own catalog with its folder there. The name only selects a catalog row;
 no path is made from it. A named pass is never answered with the preview's datasheet. A paired phone
 is answered `403` when it names a pass on the datasheet, the cameras or the scale: what the phone, a share, an
-export and the project's card follow is the newest, and their routes take no name. In
+export and the project's card follow is the newest, and their routes take no name (the card's
+[picture](#which-pass-a-route-reads) is the exception). In
 `full-pass/cameras` of a named pass `photographs` holds the project's photographs as they are now
 against that pass.
 
@@ -1187,12 +1192,20 @@ phone's copies and `GET /projects/{id}/files/` read `products/` or names listed 
 them carries it. It counts in the pass's `bytes`, and a project's backup archive holds it with the
 rest of the folder.
 
-**Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
+**The card's picture** (`GET /projects/{id}/thumbnail`, and `thumbnail` in the project's row) is the
+project's `thumbnail.jpg`. When the newest finished full pass holds no product and an earlier one
+with a product has a picture, it is that pass's picture instead, unless a person pinned one; nothing
+is written.
+
+**Adding to a pass.** `add` runs the project's workflow for one job with its product steps
+switched off (the fused mesh and its texture stay as the workflow has them when the photographs have
+depth), then with the named steps and those the last pass holds switched on: the workflow's other
+products are not made.
 Where the last pass's photographs, settings and stage versions still hold, the job says
 `keep_cameras` and stands on that pass's camera solve. A pass of
 [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) is added to in the same way.
-What the last pass holds is asked for again where a node offers it, and linked over from the last
-pass otherwise, when both solved the same cameras; when they differ, the datasheet says the old
+What the last pass holds is asked for again, and where the server's nodes are listed and none can
+make it, linked over from the last pass, when both solved the same cameras; when they differ, the datasheet says the old
 products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
 pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
 pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
@@ -2913,3 +2926,9 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** A paired phone may start, add to and stop a pass, off until the owner turns it on
   (ADR-0036): three `POST /projects/{id}/phone/...` routes, `offers` on `GET /projects/{id}/phone`,
   and `phones_run_passes` in the Studio's settings, whose `PUT` now takes either setting alone.
+- **2026-12-30.** `add` on the full pass route makes the named product and what the pass holds, not
+  the workflow's other products, from the Studio as from a phone.
+- **2026-12-30.** The card's picture keeps the best there is: `of=preview` on the thumbnail route,
+  and the picture of the newest pass with a product after a pass without one.
+- **2026-12-30.** The project's history names the paired phone that started or stopped a pass.
+- **2026-12-30.** A project's export leaves out the viewing copies of the dense mesh and the splat.

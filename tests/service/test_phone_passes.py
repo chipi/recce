@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, make_app, upload
 from test_pass_delivers import SPLAT, Failing
 from test_points import API, LINK, PHOTOS_ONLY, finish, full, products_of, project, sheet_of
 from test_roles import phone
 
-from recon.service import phone_passes
+from recon.service import phone_passes, studio_settings
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "additions.json"
 SETTINGS = f"{API}/studio-settings"
@@ -332,3 +333,52 @@ def test_a_removed_phone_starts_nothing(studio, mobile):
     r = mobile.post(f"{API}/projects/{pid}/phone/start/first-look", json={"seen": None})
     assert r.status_code == 401
     assert not jobs(studio, pid)
+
+
+@pytest.mark.parametrize("path", ["start/first-look", "add/splat"])
+def test_the_switch_is_read_once_the_request_has_its_turn(tmp_path, path):
+    """A request that waited behind another finds what the owner set meanwhile."""
+    switch = tmp_path / studio_settings.FILE
+    switch.write_text('{"phones_run_passes": true}')
+
+    class TurnedOffWhileWaiting:
+        def __enter__(self):
+            switch.write_text('{"phones_run_passes": false}')
+
+        def __exit__(self, *exc):
+            return False
+
+    def unused(*args, **kwargs):
+        raise AssertionError("nothing is looked at with the switch off")
+
+    routes = APIRouter()
+    wired = phone_passes.Studio(tmp_path, *[unused] * 8)
+    phone_passes.add_routes(routes, wired, TurnedOffWhileWaiting(), lambda request: "abc")
+    app = FastAPI()
+    app.include_router(routes)
+
+    r = TestClient(app).post(f"/projects/prj-a/phone/{path}", json={"seen": None})
+
+    assert r.status_code == 403, r.text
+
+
+def history(studio, pid) -> list[str]:
+    return [h["what"] for h in studio.get(f"{API}/projects/{pid}").json()["history"]]
+
+
+def test_the_history_says_which_phone_started_and_stopped_a_pass(studio, mobile):
+    pid, _ = project(studio, "camera")
+    (paired,) = studio.get(f"{API}/pairings").json()["pairings"]
+
+    job_id = go(mobile, pid, "start/first-look").json()["job_id"]
+    assert mobile.post(f"{API}/projects/{pid}/phone/stop/{job_id}").status_code == 200
+
+    name = paired["client_name"]
+    said = [line for line in history(studio, pid) if "paired phone" in line]
+    assert said == [
+        f"full pass {job_id}: stopped from the paired phone {name}",
+        f"full pass {job_id}: started from the paired phone {name}",
+    ]
+    with studio.app.state.store.get(pid).db() as conn:
+        rows = conn.execute("select who, client from history where what like '%paired phone%'")
+        assert {tuple(row) for row in rows} == {("phone", paired["id"])}

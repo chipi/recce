@@ -320,3 +320,32 @@ def test_what_is_left_out_and_what_stays():
     assert products.leave_out(["mesh_dense", "splat"], {}, {"nodes": []})[0] == ["mesh_dense"]
     node["behind"] = ["splat/brush"]
     assert not products.offered(view, "splat/brush")
+
+
+def test_an_addition_makes_no_other_product_of_the_workflow(studio, farm):
+    farm.node("x3", [*PHOTOS_ONLY, "splat/brush"])
+    pid, _ = project(studio, "camera")
+    # The workflow has the dense mesh on; the pass was made without it.
+    full(studio, farm, pid, products=[])
+    farm.ran.clear()
+
+    full(studio, farm, pid, add=["splat"])
+
+    assert farm.ran == ["splat/brush", "datasheet/full"]
+    assert set(products_of(sheet_of(studio, pid))) == {"splat"}
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["nodes listed", "nodes not listed"])
+def test_an_addition_to_a_stale_pass_makes_again_what_it_holds(studio, farm, monkeypatch, listed):
+    farm.node("x3", [*PHOTOS_ONLY, "splat/brush"])
+    pid, run = project(studio, "camera")
+    full(studio, farm, pid)
+    assert upload(studio, pid, run, 4, color=(9, 9, 9), depth=False).status_code == 202
+    if not listed:
+        monkeypatch.setattr("recon.service.app.nodes_view", lambda *a, **kw: None)
+    farm.ran.clear()
+
+    full(studio, farm, pid, add=["splat"])
+
+    assert sorted(farm.ran) == ["datasheet/full", "mesh/openmvs", "sfm/colmap", "splat/brush"]
+    assert {"mesh_dense", "points", "splat"} <= set(products_of(sheet_of(studio, pid)))

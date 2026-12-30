@@ -9,7 +9,7 @@
   import { scaleBar } from '../stats.ts';
   import { fitPhoto, passMissed, splatStands, standCamera, standOf } from '../pass.ts';
   import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
-  import { bestStand, refit, type Stand } from '../sceneFit.ts';
+  import { bestStand, keptStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
   import { passOfPath, viewPicture, withPass } from '../passes.ts';
@@ -150,13 +150,13 @@
     pictureTimer = setTimeout(async () => {
       if (!scene || Date.now() - pictureAt < 60_000) return;
       const jpeg = await scene.snapshot();
-      if (jpeg) await keepCard(jpeg);
+      if (jpeg) await keepCard(jpeg, 'preview');
     }, delayMs);
   }
-  async function keepCard(jpeg: Blob) {
+  async function keepCard(jpeg: Blob, of?: 'preview') {
     pictureAt = Date.now();
-    // A picture a person pinned answers 409: it stays.
-    await api.setThumbnail(store.id, jpeg).catch(() => undefined);
+    // A picture that stays (pinned, or of a product where this one is not) answers 409.
+    await api.setThumbnail(store.id, jpeg, false, of).catch(() => undefined);
   }
   // A full pass's model is on screen: one capture, for the card and for the pass's row.
   let modelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -364,14 +364,18 @@
   // A splat reads well only from near where a photograph was taken, with the camera of the frame the
   // splat was trained in: from one that sees much of the subject, and from the photograph the
   // timeline is on once it is on one.
+  const firstStand = keptStand();
   const shownPhoto = $derived.by(() => {
     if (shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return null;
-    if (!cursorKeys) {
-      const stands = store.drawnCams
-        .filter((c) => store.ownPass || !passMissed(store.pass, camKey(c)))
-        .map(standOf)
-        .filter((s): s is Stand => !!s);
-      const best = bestStand(stands, store.drawnPoints.xyz);
+    if (!cursorKeys && drawnPath) {
+      // The light and the full splat of a pass are one product.
+      const best = firstStand(passOfPath(drawnPath) ?? drawnPath, () => {
+        const stands = store.drawnCams
+          .filter((c) => store.ownPass || !passMissed(store.pass, camKey(c)))
+          .map(standOf)
+          .filter((s): s is Stand => !!s);
+        return bestStand(stands, store.drawnPoints.xyz);
+      });
       if (best) return best;
     }
     const walk = cursorKeys ?? walkKeys;

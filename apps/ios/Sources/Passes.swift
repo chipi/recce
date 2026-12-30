@@ -72,6 +72,11 @@ struct PassAsk: Equatable, Identifiable {
         return "Nothing was started: the Studio did not get the request."
     }
 
+    var unknown: String {
+        if case .stop = what { return "Could not tell whether the pass stopped. Look again when the Studio is back." }
+        return "Could not tell whether it started. Look again when the Studio is back."
+    }
+
     var askingWords: String {
         if case .stop = what { return "The connection was lost. Asking the Studio whether the pass stopped…" }
         return "The connection was lost. Asking the Studio whether it started…"
@@ -86,14 +91,18 @@ protocol PassCalls: Sendable {
 extension StudioClient: PassCalls {}
 
 /// Sends one request at a time, and after a lost connection goes on until it is known whether it
-/// was done. Sending it again is safe: the Studio starts nothing from a reading that is out of date.
+/// was done, the screen goes, or the Studio has stayed away too long. Sending it again is safe: the Studio starts nothing from a reading that is out of date.
 @MainActor
 final class PassSender: ObservableObject {
     /// How long after the tap the request is still sent again; after that the Studio is only read.
     nonisolated static let resendFor: TimeInterval = 30
+    /// How long after the tap a Studio that stays away is still asked.
+    nonisolated static let giveUpAfter: TimeInterval = 300
 
     @Published private(set) var sending = false
     @Published private(set) var message: String?
+    /// The request on its way, kept so that it can end with the screen.
+    private(set) var task: Task<Void, Never>?
     private let now: () -> Date
     private let pause: () async -> Void
 
@@ -101,6 +110,24 @@ final class PassSender: ObservableObject {
          pause: @escaping () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) {
         self.now = now
         self.pause = pause
+    }
+
+    /// `send` for a screen: `then` gets the reading, unless the screen has gone.
+    func begin(_ ask: PassAsk, projectID: String, to studio: any PassCalls,
+               then: @escaping (PhoneSummary?) -> Void) {
+        guard task == nil else { return }
+        task = Task {
+            let read = await send(ask, projectID: projectID, to: studio)
+            guard !Task.isCancelled else { return }
+            task = nil
+            then(read)
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        message = nil
     }
 
     /// The newest reading of the project; nil when this request was not sent or nothing was read.
@@ -136,9 +163,15 @@ final class PassSender: ObservableObject {
                 message = ask.done(read) ? nil : ask.notDone
                 return read
             }
+            if Task.isCancelled { break }
+            if now().timeIntervalSince(tapped) >= Self.giveUpAfter {
+                message = ask.unknown
+                return nil
+            }
             message = ask.askingWords
             await pause()
         }
+        message = nil
         return nil
     }
 }

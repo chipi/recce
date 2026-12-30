@@ -1,8 +1,10 @@
 """A pass stored without a viewing copy gets one when the Studio is asked for it."""
 
+import io
 import json
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -382,3 +384,37 @@ def test_a_splat_that_loads_quickly_as_it_is_gets_no_copy(studio, farm, monkeypa
     splat = products_of(sheet_of(studio, pid))["splat"]
     assert "view_making" not in splat and "view_path" not in splat
     assert not (stored(studio, pid) / "products" / "splat_view.ply").exists()
+
+
+def test_an_export_leaves_the_viewing_copies_out_and_an_import_makes_them_again(
+    studio, farm, monkeypatch, tmp_path
+):
+    # A pass stored with its mesh's copy, and a splat whose copy was asked for since.
+    splat_ply(tmp_path / "splat.ply", 1000)
+    farm.splat = (tmp_path / "splat.ply").read_bytes()
+    farm.node("x3", PHOTOS_ONLY)
+    farm.node("mbp", ["splat/brush"])
+    monkeypatch.setattr(phone_copies, "STUDIO_SPLATS", 100)
+    pid, _ = project(studio)
+    full(studio, farm, pid)
+    for kind in ("mesh_dense", "splat"):
+        assert settled(studio, pid, kind)["view_path"]
+    copies = {"mesh_dense_view.glb", "splat_view.ply"}
+    assert copies <= {p.name for p in (stored(studio, pid) / "products").iterdir()}
+
+    archive = studio.get(f"{API}/projects/{pid}/export?results=true")
+    assert archive.status_code == 200, archive.text
+    held = {Path(n).name for n in zipfile.ZipFile(io.BytesIO(archive.content)).namelist()}
+    assert not copies & held
+    assert {"mesh_dense.glb", "splat.ply", "datasheet.json"} <= held
+
+    other = make_app(tmp_path / "other")
+    with TestClient(other, headers=AUTH) as there:
+        sent = {"file": ("p.zip", archive.content, "application/zip")}
+        r = there.post(f"{API}/projects/import-archive", files=sent)
+        assert r.status_code == 200, r.text
+        copy = r.json()["id"]
+        for kind in ("mesh_dense", "splat"):
+            product = settled(there, copy, kind)
+            got = there.get(f"{API}/projects/{copy}/files/{product['view_path']}")
+            assert got.status_code == 200, got.text

@@ -244,3 +244,75 @@ def test_the_coach_and_the_ruler_say_there_is_no_mesh(studio, farm, tmp_path):
 
     assert "no mesh" in json.dumps(coached["not_assessed"])
     assert card["surface_agreement"] == {"not_measured": "no mesh in products"}
+
+
+MESH_VIEW, POINTS_VIEW = b"\xff\xd8 the mesh", b"\xff\xd8 scattered points"
+
+
+def put_picture(studio, pid, jpeg, **params):
+    return studio.put(f"{API}/projects/{pid}/thumbnail", content=jpeg, params=params)
+
+
+def card(studio, pid) -> bytes:
+    r = studio.get(f"{API}/projects/{pid}/thumbnail")
+    assert r.status_code == 200, r.text
+    return r.content
+
+
+def pictured(studio, farm, pid, jpeg, **body) -> str:
+    """A finished pass whose model was on screen: the pass and the card have the view."""
+    rec = full(studio, farm, pid, **body)["result"]["reconstruction"]
+    r = studio.put(f"{API}/projects/{pid}/passes/{rec}/picture", content=jpeg)
+    assert r.status_code == 200, r.text
+    assert put_picture(studio, pid, jpeg).status_code == 200
+    return rec
+
+
+def test_the_card_keeps_the_mesh_after_a_pass_of_cameras_alone(studio, farm):
+    pid, _ = project(studio, "camera")
+    pictured(studio, farm, pid, MESH_VIEW)
+    full(studio, farm, pid, products=[])
+
+    r = put_picture(studio, pid, POINTS_VIEW, of="preview")
+
+    assert r.status_code == 409, r.text
+    assert card(studio, pid) == MESH_VIEW
+
+
+def test_a_card_that_already_shows_points_gets_the_meshs_picture_back(studio, farm):
+    pid, _ = project(studio, "camera")
+    pictured(studio, farm, pid, MESH_VIEW)
+    full(studio, farm, pid, products=[])
+    # As a Studio from before stored it: not said to be of the preview.
+    assert put_picture(studio, pid, POINTS_VIEW).status_code == 200
+
+    assert card(studio, pid) == MESH_VIEW
+    detail = studio.get(f"{API}/projects/{pid}").json()
+    (row,) = [p for p in studio.get(f"{API}/projects").json() if p["id"] == pid]
+    passes = studio.get(f"{API}/projects/{pid}/passes").json()
+    assert detail["thumbnail"] == row["thumbnail"] == passes[1]["picture"]
+
+
+def test_a_pinned_picture_stays_after_a_pass_of_cameras_alone(studio, farm):
+    pid, _ = project(studio, "camera")
+    pictured(studio, farm, pid, MESH_VIEW)
+    assert put_picture(studio, pid, b"\xff\xd8 chosen", pinned=True).status_code == 200
+    full(studio, farm, pid, products=[])
+
+    assert card(studio, pid) == b"\xff\xd8 chosen"
+
+
+def test_a_project_of_cameras_alone_keeps_its_picture(studio, farm):
+    pid, _ = project(studio, "cameras")
+    pictured(studio, farm, pid, POINTS_VIEW)
+
+    assert put_picture(studio, pid, b"\xff\xd8 more points", of="preview").status_code == 200
+    assert card(studio, pid) == b"\xff\xd8 more points"
+
+
+def test_a_preview_gives_a_first_picture_where_the_mesh_has_none(studio, farm):
+    pid, _ = project(studio, "camera")
+    full(studio, farm, pid)
+
+    assert put_picture(studio, pid, POINTS_VIEW, of="preview").status_code == 200
+    assert card(studio, pid) == POINTS_VIEW

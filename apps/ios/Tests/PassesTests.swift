@@ -163,3 +163,60 @@ final class PassSenderTests: XCTestCase {
         XCTAssertFalse(stop.done(summary(seen: "job-1", stop: "job-1", running: true)))
     }
 }
+
+@MainActor
+final class PassSenderEndTests: XCTestCase {
+    private let ask = PassAsk.start(look, seen: nil)
+
+    private func away() -> Studio {
+        let studio = Studio()
+        studio.asks = [lost]
+        studio.reads = [.failure(lost)]
+        return studio
+    }
+
+    func testWhileTheStudioStaysAwayTheAskingEndsAfterFiveMinutesAndSaysSo() async {
+        for (wanted, said) in [(ask, "Could not tell whether it started. Look again when the Studio is back."),
+                               (PassAsk.stop("job-1"),
+                                "Could not tell whether the pass stopped. Look again when the Studio is back.")] {
+            var time = Date(timeIntervalSince1970: 0)
+            let studio = away()
+            let passes = sender { defer { time += 100 }; return time }
+            let read = await passes.send(wanted, projectID: "p", to: studio)
+            XCTAssertNil(read)
+            XCTAssertEqual(passes.message, said)
+            XCTAssertFalse(passes.sending)
+            XCTAssertLessThan(studio.read, 4)
+        }
+    }
+
+    func testTheAskingEndsWithTheScreen() async {
+        let studio = away()
+        let passes = PassSender(pause: { try? await Task.sleep(for: .milliseconds(5)) })
+        var answered = false
+        passes.begin(ask, projectID: "p", to: studio) { _ in answered = true }
+        let running = passes.task
+        while studio.asked.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        passes.cancel()
+        await running?.value
+        let asked = studio.asked.count
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(studio.asked.count, asked)
+        XCTAssertFalse(answered)
+        XCTAssertFalse(passes.sending)
+        XCTAssertNil(passes.message)
+    }
+
+    func testWhatWasReadIsHandedToTheScreen() async {
+        let studio = Studio()
+        studio.reads = [.success(summary(seen: "job-1"))]
+        let passes = sender()
+        var read: PhoneSummary?
+        passes.begin(ask, projectID: "p", to: studio) { read = $0 }
+        passes.begin(ask, projectID: "p", to: studio) { _ in XCTFail("a second tap") }
+        await passes.task?.value
+        XCTAssertEqual(studio.asked.count, 1)
+        XCTAssertEqual(read?.offers?.seen, "job-1")
+        XCTAssertNil(passes.task)
+    }
+}
