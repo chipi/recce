@@ -67,6 +67,8 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
     var hasFullPass: Bool? = nil
     /// The share of the photographs the latest full pass placed.
     var placedShare: Double? = nil
+    /// The latest full pass's outcome; absent from an older Studio.
+    var outcome: Outcome? = nil
     /// When the Studio took the project's picture; nil when there is none.
     var thumbnail: String? = nil
     /// The newest photograph, the picture of a project that has none of its own.
@@ -577,4 +579,6 @@ struct Advice: Decodable, Equatable {
     let kind: String
     let summary: String
     let items: [Item]
+    /// How many photographs of the preview it was worked out from.
+    var photos: Int? = nil
 }

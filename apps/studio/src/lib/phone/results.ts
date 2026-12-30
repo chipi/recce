@@ -1,6 +1,7 @@
 // The phone's results page, without its drawing: which products a pass offers, what it says of the
 // pass in a line, the photographs it did not place, and where a cloud or a splat lies.
 import type { PassCamera } from '../pass.ts';
+import { FROM, viewDirection, type Shot } from '../sceneFit.ts';
 import type { Outcome } from '../placement.ts';
 import { fromGps } from '../stats.ts';
 
@@ -15,6 +16,14 @@ export interface PhoneProduct {
   /** The original, as the files route takes it. */
   path: string | null;
   error?: string;
+  /** The datasheet's kind of a ready product. */
+  kind?: string;
+  /** `path` is the lighter copy the Studio draws, not the file as built. */
+  viewing?: boolean;
+  /** Carried over from an earlier pass. */
+  carried?: boolean;
+  /** The step of a failed product. */
+  step?: string;
 }
 
 export interface Unplaced {
@@ -49,9 +58,11 @@ export interface PhoneSummary {
   preview?: { photos?: number; registered?: number } | null;
 }
 
-export const LABELS: Record<ProductId, string> = { mesh: 'Model', points: 'Points', splat: 'Splat' };
-const NOUNS: Record<ProductId, string> = { mesh: 'model', points: 'points', splat: 'splat' };
-export const noun = (id: ProductId) => NOUNS[id];
+const LABELS: Record<ProductId, string> = { mesh: 'Mesh', points: 'Points', splat: 'Splat' };
+// The Studio's names, by the datasheet's kind and by the pass's step.
+const KINDS: Record<string, string> = { mesh: 'Mesh', mesh_textured: 'Textured mesh', mesh_dense: 'Dense mesh' };
+const STEPS: Record<string, string> = { fused: 'Mesh', textured: 'Textured mesh', dense: 'Dense mesh', splat: 'Splat' };
+export const noun = (offer: { label: string }) => offer.label.toLowerCase();
 
 export interface Offer extends PhoneProduct {
   label: string;
@@ -63,13 +74,14 @@ export function offers(summary: PhoneSummary): Offer[] {
   return (['mesh', 'points', 'splat'] as const).flatMap((id) => {
     const p = summary.products.find((x) => x.id === id);
     if (!p) return [];
+    const label = KINDS[p.kind ?? ''] ?? LABELS[id];
     const note =
       p.state === 'running'
-        ? `${LABELS[id]} ${id === 'points' ? 'are' : 'is'} being made`
+        ? `${label} ${id === 'points' ? 'are' : 'is'} being made`
         : p.state === 'failed'
-          ? `${LABELS[id]} failed: ${p.error || 'no reason given'}`
+          ? `${STEPS[p.step ?? ''] ?? label} failed: ${p.error || 'no reason given'}`
           : '';
-    return [{ ...p, label: LABELS[id], note }];
+    return [{ ...p, label, note }];
   });
 }
 
@@ -77,15 +89,17 @@ export const firstShown = (list: Offer[]) => list.find((o) => o.state === 'ready
 
 export const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
+const whole = (offer: Offer) => `${offer.viewing ? 'viewing copy of the' : 'full'} ${noun(offer)}`;
+
 export function fullLabel(offer: Offer) {
   const size = offer.full_bytes ? ` · ${megabytes(offer.full_bytes)}` : '';
-  return `Load the full ${noun(offer.id)}${size}`;
+  return `Load the ${whole(offer)}${size}`;
 }
 
 /** A light copy says it is one: its holes can be closed and its thin walls gone. */
 export function lightLabel(offer: Offer) {
   const size = offer.full_bytes ? `, ${megabytes(offer.full_bytes)}` : '';
-  return offer.path ? `Light copy · load the full ${noun(offer.id)}${size}` : 'Light copy';
+  return offer.path ? `Light copy · load the ${whole(offer)}${size}` : 'Light copy';
 }
 
 /** What to say when the Studio cannot give the light copy. */
@@ -93,6 +107,21 @@ export const refusedWords = (reason: string) => `The light copy could not be mad
 
 /** The phone's pages have none of the Studio's bars, keys or commands. */
 export const isBare = (path: string) => path.startsWith('/phone/');
+
+export const carriedWords = (offer: Offer) => (offer.carried ? `${offer.label} from an earlier pass` : '');
+
+/** What a pass that offers no product is; `cameras` is how many it solved. */
+export function bareWords(cameras: number) {
+  if (!cameras) return 'This pass has no product to show. Add one in the Studio.';
+  return `Cameras only: where ${photos(cameras)} ${cameras === 1 ? 'was' : 'were'} taken, and the points they share. No mesh or splat was made. Add one in the Studio.`;
+}
+
+/** The direction a model is first seen from: the side the photographs were taken from. */
+export function openFrom(cameras: PassCamera[], box: Box, upKnown: boolean): [number, number, number] {
+  // OpenCV axes: the third column of camera-to-world looks forward.
+  const shots: Shot[] = cameras.map((c) => ({ position: c.position, forward: [c.rotation[0][2], c.rotation[1][2], c.rotation[2][2]] }));
+  return viewDirection(shots, box, upKnown ? [0, 0, 1] : null) ?? FROM;
+}
 
 /** What the pass says it does not know, as the datasheet words it. */
 export function limitsOf(sheet: object | null): string[] {

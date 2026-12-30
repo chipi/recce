@@ -11,14 +11,34 @@ enum PhotoStatus: Equatable {
         case .sent: return "sent"
         case .placed: return "placed"
         case .confirmed: return "confirmed"
-        case .held(let reason): return "held · \(Self.short[reason] ?? reason.replacingOccurrences(of: "_", with: " "))"
+        case .held(let reason): return HeldWords.short[reason].map { "held · \($0)" } ?? "held"
         }
     }
+}
 
-    private static let short = [
+/// Why the Studio holds a photograph, by the engine's code. A code with no words here is never shown.
+enum HeldWords {
+    static let short = [
         "pose_not_solved": "pose not solved", "no_pairs_matched": "no match",
         "too_few_matches": "few matches", "not_checked": "not checked",
+        "too_few_tracks": "few shared points", "disagrees_with_device": "pose disagrees",
+        "component_not_aligned": "separate piece",
     ]
+
+    private static let long = [
+        "pose_not_solved": "the pose did not solve", "no_pairs_matched": "no photograph matched it",
+        "too_few_matches": "too few matches", "not_checked": "not checked yet",
+        "too_few_tracks": "too few points are shared with the others",
+        "disagrees_with_device": "it disagrees with the phone's pose",
+        "component_not_aligned": "it is in a separate piece that did not join",
+    ]
+
+    /// The end of a run's line: each reason once, the most frequent first.
+    static func sentence(_ held: [String: Int]) -> String {
+        let counted = held.reduce(into: [String: Int]()) { $0[long[$1.key] ?? "another reason", default: 0] += $1.value }
+        let said = counted.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) (\($0.value))" }
+        return "Held because " + said.joined(separator: ", ") + "."
+    }
 }
 
 /// One open gap from the Studio's list, with its centre in ARKit's world (the phone's own frame).

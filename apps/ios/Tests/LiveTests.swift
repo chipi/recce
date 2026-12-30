@@ -26,8 +26,19 @@ final class GapTests: XCTestCase {
 
     func testHeldLabelsAreShort() {
         XCTAssertEqual(PhotoStatus.held("no_pairs_matched").label, "held · no match")
-        XCTAssertEqual(PhotoStatus.held("some_new_reason").label, "held · some new reason")
+        XCTAssertEqual(PhotoStatus.held("component_not_aligned").label, "held · separate piece")
+        // A code with no words is never shown.
+        XCTAssertEqual(PhotoStatus.held("some_new_reason").label, "held")
         XCTAssertEqual(PhotoStatus.confirmed.label, "confirmed")
+    }
+
+    func testTheEndOfARunSaysEveryReasonInWords() {
+        let held = ["component_not_aligned": 3, "too_few_tracks": 2, "disagrees_with_device": 1,
+                    "a_new_one": 1, "another_new_one": 1]
+        XCTAssertEqual(HeldWords.sentence(held),
+                       "Held because it is in a separate piece that did not join (3), "
+                       + "another reason (2), too few points are shared with the others (2), "
+                       + "it disagrees with the phone's pose (1).")
     }
 }
 

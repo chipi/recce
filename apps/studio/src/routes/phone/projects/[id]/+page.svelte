@@ -9,12 +9,13 @@
   import { stamps } from '#lib/readiness.ts';
   import type { Scale } from '#lib/measure.ts';
   import { lazyThumb, thumbCache } from '#lib/thumbs.ts';
+  import type { PassView } from '#lib/pass.ts';
   import Icon from '#lib/Icon.svelte';
   import Viewer from '#lib/phone/Viewer.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import { unsaid } from '#lib/placement.ts';
   import {
-    firstShown, fullLabel, lightLabel, limitsOf, limitsWords, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
+    bareWords, carriedWords, firstShown, fullLabel, lightLabel, limitsOf, limitsWords, madeWords, megabytes, refusedWords, noPassLines, noun, offers, summaryLine, unplacedRows, warningLines,
     type Offer, type PhoneSummary, type ProductId
   } from '#lib/phone/results.ts';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
@@ -41,6 +42,7 @@
   let viewer = $state<Viewer>();
   let shown = $state<ProductId | null>(null);
   let wanted = $state<ProductId | null>(null);
+  let cameras = $state.raw<PassView | null>(null);
   let full = $state<Partial<Record<ProductId, boolean>>>({});
   let loading = $state('');
   let failure = $state('');
@@ -55,6 +57,7 @@
   const limits = $derived(limitsOf(sheet));
   const list = $derived(sheet ? stamps(sheet, sized) : []);
   const current = $derived(products.find((p) => p.id === shown));
+  const bare = $derived(bareWords(cameras?.cameras.length ?? 0));
 
   // Light copies downloaded once; a full original is not held after it is drawn.
   const kept = new Map<ProductId, ArrayBuffer>();
@@ -94,7 +97,7 @@
     wanted = offer.id;
     failure = '';
     refused = null;
-    const what = noun(offer.id);
+    const what = noun(offer);
     const progress: Progress = (received, total) => {
       if (mine !== turn) return;
       loading = total ? `Loading the ${what} · ${Math.round(received / 1e6)} of ${megabytes(total)}` : `Loading the ${what} · ${megabytes(received)}`;
@@ -125,13 +128,17 @@
     try {
       const got = await request<PhoneSummary>(`/projects/${id}/phone`);
       if (got.pass) {
-        [sheet, sized] = await Promise.all([api.datasheet(id).catch(() => null), api.scale(id).catch(() => null)]);
+        [sheet, sized, cameras] = await Promise.all([
+          api.datasheet(id).catch(() => null), api.scale(id).catch(() => null), api.passCameras(id).catch(() => null)
+        ]);
       }
       summary = got;
       await tick();
       viewer?.setViewpoint(got.viewpoint, !!got.up);
+      viewer?.setCameras(cameras?.cameras ?? [], !!got.up);
       const first = offers(got).find((o) => o.id === firstShown(offers(got)));
       if (first) void load(first);
+      else if (cameras?.cameras.length) viewer?.showCameras(cameras);
     } catch (e) {
       error = e instanceof ApiError && e.status === 401 ? 'The Studio refused this phone: pair it again.' : (e as Error).message;
     }
@@ -175,7 +182,7 @@
             {/each}
           </div>
         {:else}
-          <p class="dim">This pass has no product to show. Add one in the Studio.</p>
+          <p class="dim">{bare}</p>
         {/if}
         <button class="fit" onclick={() => viewer?.fit()}><Icon of={CornersOut} />Fit</button>
       </div>
@@ -184,6 +191,7 @@
         <span>
           <b>{line}</b>
           <OutcomeBadge outcome={summary.outcome} />
+          {#if current?.carried}<small>{carriedWords(current)}</small>{/if}
           <small>{madeWords(summary.pass.made_at) && `Full pass · ${madeWords(summary.pass.made_at)}`}</small>
         </span>
         <Icon of={open === 'closed' ? CaretUp : CaretDown} />
@@ -211,7 +219,7 @@
         <div class="more">
           {#each unsaid(summary.outcome, warnings) as r (r)}<p class="warnrow"><Icon of={Warning} on /><span>{r}</span></p>{/each}
           {#each warnings as w (w)}<p class="warnrow"><Icon of={Warning} on /><span>{w}</span></p>{/each}
-          {#each products.filter((p) => p.note) as p (p.id)}<p class="warnrow"><Icon of={Warning} on /><span>{p.note}</span></p>{/each}
+          {#each products.filter((p) => p.note && !warnings.includes(p.note)) as p (p.id)}<p class="warnrow"><Icon of={Warning} on /><span>{p.note}</span></p>{/each}
           {#if limits.length}
             <h2 class="limitshead">What this model does not know</h2>
             <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
