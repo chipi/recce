@@ -51,7 +51,7 @@ def test_extras_go_when_only_they_need_a_camera_model_nothing_can_hold():
     size = (1000, 1600, 1600 * 1200)
     kept, _, said = products.leave_out(["mesh_textured", "splat"], {}, view, size)
     assert kept == ["mesh_textured"]
-    assert said == ["No splat: the camera model needs 13.4 GB and no render node here has it"]
+    assert said == ["No splat: the camera model needs 10.1 GB and no render node here has it"]
 
 
 def test_a_required_stage_too_large_for_every_node_is_said_with_the_numbers():
@@ -287,7 +287,7 @@ def test_a_camera_solve_no_node_can_hold_is_said_in_its_own_words():
     view = {"nodes": [_node("x3", ["sfm/colmap", "mesh/openmvs"], 8) | {"state": "offline"}]}
     size = (2000, 3200, 3200 * 2400)
     assert products.too_large(["mesh_dense"], False, {}, view, size) == (
-        "The camera solve needs about 26 GB for 2000 photographs; the largest node here has 8 GB"
+        "The camera solve needs about 19 GB for 2000 photographs; the largest node here has 8 GB"
     )
     # A node that holds it on one thread is enough, however slowly, and switched off counts too.
     view["nodes"].append(_node("dgx", ["sfm/colmap", "mesh/openmvs"], 1000) | {"state": "offline"})
