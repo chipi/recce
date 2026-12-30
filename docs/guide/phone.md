@@ -61,6 +61,7 @@ certificate from a public authority on a real domain and iPhone.
   nothing.
 - **Photographs** and **Video** in a project send files you already have, from the photo library
   or from Files, including a card reader.
+
 ## The results
 
 A project's screen says how its newest pass went: how many photographs were placed, **Partial
