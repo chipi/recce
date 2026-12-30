@@ -69,6 +69,19 @@ Another change edits this page now, so it is not touched here. Against `e9967cae
 - "The next gap to fill shows on screen": the preview's gaps guide capture; how that sits beside the
   plan of a finished pass is not said.
 
+## Done on 2026-12-31
+
+About what is merged; checked against the code, not run.
+
+- [x] Passes: list, open, compare, cameras only and products afterwards (new page).
+- [x] Before the next pass, in the report page and the phone page.
+- [x] Phone: results, starting and stopping passes, mobile data.
+- [x] Measuring pointer, workflows' choice and settings, laptop node, report marks, troubleshooting,
+  backup, the index's order.
+- [ ] From download to first model, install, desktop app, render nodes' setup part: wait for the
+  easy start.
+- [ ] Screenshots: marked in the pages with HTML comments.
+
 ## The page order proposed
 
 1. **From download to first model** (new, one page)

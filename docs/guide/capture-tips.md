@@ -58,5 +58,6 @@ off by a few percent, more toward the edges of the frame.
 ## Check as you go
 
 The [gap list and next capture](first-project.md#follow-the-gap-list) say what is missing while you
-photograph, and **Before the next pass** after a full pass. The Library shows why a photograph gave nothing: **Too dark**, **Blown out**, **Looks
+photograph, and [**Before the next pass**](quality-report.md#before-the-next-pass) after a full
+pass. The Library shows why a photograph gave nothing: **Too dark**, **Blown out**, **Looks
 plain**, **Looks blurred** or **Too few matches with the others**.
