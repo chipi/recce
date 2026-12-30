@@ -4063,7 +4063,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             with control.lock:
                 if control.swallows(exc):
                     return
-                log.warning("full pass %s failed: %r", job_id, exc)
+                # Of a server's refusal the words are enough; of anything else, the place.
+                place = not isinstance(exc, (ServerError, JobCancelledError, httpx.HTTPError))
+                log.warning("full pass %s failed: %r", job_id, exc, exc_info=place)
                 jobs_mod.after_failure(project, job_id, exc, client, clock())
                 publish("failed", 0.0, error=str(exc) or exc.__class__.__name__)
             notices.add("job_failed", "error", f"Full pass of {project.name} failed",

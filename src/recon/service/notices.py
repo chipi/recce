@@ -38,11 +38,16 @@ class Notices:
 
     def _write(self, items: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(i) + "\n" for i in items[-KEEP:]))
-        tmp.replace(self.path)
+        # A name of its own: a Studio that is closing may write while the next one starts.
+        tmp = self.path.with_name(f".{self.path.name}.{secrets.token_hex(4)}.tmp")
+        try:
+            tmp.write_text("".join(json.dumps(i) + "\n" for i in items[-KEEP:]))
+            tmp.replace(self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def add(self, kind: str, level: str, title: str, detail: str = "", link: str = "") -> dict:
+        """Never raises: what a notice tells of has happened, whether or not it can be kept."""
         notice = {
             "id": "ntc-" + secrets.token_hex(4),
             "at": self.clock(),
@@ -53,10 +58,13 @@ class Notices:
             "link": link,
             "read": False,
         }
-        with self._lock:
-            items = self._read()
-            items.append(notice)
-            self._write(items)
+        try:
+            with self._lock:
+                items = self._read()
+                items.append(notice)
+                self._write(items)
+        except OSError as exc:
+            log.warning("a notice was not kept (%s): %s", title, exc)
         return notice
 
     def list(self, limit: int = 50) -> dict:
