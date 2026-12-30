@@ -112,7 +112,7 @@ def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Se
     ]
     placed = placement.placed(project, folder)
     said, _ = placement.account(project, folder)
-    pending = document is None
+    unread = document is None
     document = document or _UNREAD
     findings = {f["id"]: f for f in document["findings"] if f["kind"] == "measured"}
     shown = {k: v for k, v in findings.items() if k in findings_view.SHOWN_BY_DEFAULT}
@@ -146,12 +146,11 @@ def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Se
             if isinstance(o, dict)
         ),
         lenses="several-lenses" in shown,
-        # Not judged while the coach has not read the pass: nothing is called fixed by it.
-        surface=not pending
-        and bool(mesh.get("triangles"))
+        surface=bool(mesh.get("triangles"))
         and not any(n["what"] == _NO_VIEWS for n in document["not_assessed"]),
         rough=_rough_places(folder, cameras),
         size=size,
+        unread=unread,
         **{name: _points(shown[fid]) for fid, name in _PLACED.items() if fid in shown},
     )
 
@@ -209,7 +208,8 @@ def add_routes(
             if older:
                 last = _seen(project, older, before)
                 fit = passes.alignment(folder, older)["fit"]
-            block = next_pass.block(seen, last, fit, pending=pending)
+            seen.unread = pending
+            block = next_pass.block(seen, last, fit)
             block["rough"] = None
             if seen.rough is not None:
                 address = f"/api/v1/projects/{project_id}/files/recce/reconstructions"

@@ -84,6 +84,8 @@ class Seen:
     lenses: bool = False
     # Whether the pass has a surface in which thin parts and holes can be looked for.
     surface: bool = False
+    # The coach has not read the pass yet: what it finds is missing here, so far.
+    unread: bool = False
     size: str | None = None  # "unknown", "not checked", or None where the model has its size
     added: int = 0
     # The pass's sparse points as [x, y, z, r, g, b].
@@ -572,7 +574,7 @@ def _place_after(
 ) -> bool | str:
     """Whether a thin place or one off the mesh is fixed; "unknown" where it cannot be told."""
     thin = old["id"].startswith("thin")
-    judged = seen.surface or (thin and seen.rough is not None)
+    judged = (seen.surface and not seen.unread) or (thin and seen.rough is not None)
     if fit is None or not judged:
         return "unknown"
     point = _moved(old["place"]["centre"], fit)
@@ -673,11 +675,9 @@ def block(
     seen: Seen | None,
     before: Seen | None = None,
     fit: dict | None = None,
-    pending: bool = False,
 ) -> dict | None:
     """The block "Before the next pass"; None where there is no finished full pass. `before` is
-    the pass it is compared with, and `fit` the way from that one's frame into this one's.
-    `pending`: the pass is still being read, and more may be found."""
+    the pass it is compared with, and `fit` the way from that one's frame into this one's."""
     if seen is None:
         return None
     members = things(seen)
@@ -685,12 +685,12 @@ def block(
     found = [_one(task) for task in _families(members)]
     _number(found, fixed)
     surfaces = seen.surface or seen.rough is not None
-    cannot = [] if surfaces else [NO_HOLES]
+    cannot = [] if surfaces or seen.unread else [NO_HOLES]
     if seen.rough is None:
         cannot.append(NO_ROUGH)
     headline = None
     if not found:
-        headline = READING if pending else NOTHING if surfaces else NO_SURFACE
+        headline = READING if seen.unread else NOTHING if surfaces else NO_SURFACE
     added = None
     if seen.added:
         added = f"{_photographs(seen.added)} added since this pass. A full pass will count them."

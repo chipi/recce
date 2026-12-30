@@ -244,8 +244,16 @@ def test_a_rough_surface_is_enough_to_say_nothing_is_needed():
 
 
 def test_nothing_is_not_said_while_the_pass_is_still_being_read():
-    said = next_pass.block(seen(rough=[]), pending=True)
+    said = next_pass.block(seen(rough=[], unread=True))
     assert said["headline"] == next_pass.READING
+
+
+def test_a_pass_still_being_read_is_not_said_to_have_no_surface():
+    said = next_pass.block(seen(surface=False, unread=True))
+    assert next_pass.NO_HOLES not in said["cannot_tell"]
+    before = seen(name="full-a", off=[[1.0, 4.0, 1.5]])
+    said = next_pass.block(seen(30, unread=True), before, fit=next_pass.SAME_FRAME)
+    assert said["fixed"] == [] and "1 place cannot be compared" in said["change"]
 
 
 def test_a_place_no_new_photograph_looks_at_is_not_called_fixed():
