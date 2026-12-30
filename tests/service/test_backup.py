@@ -31,7 +31,9 @@ def studio(tmp_path):
 
 def captured(client, app, name="Boat", photographs=2) -> tuple[str, str]:
     pid = client.post(f"{API}/projects", json={"name": name}).json()["id"]
-    run = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    made = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER})
+    assert made.status_code == 200, made.text
+    run = made.json()["run_id"]
     for i in range(1, photographs + 1):
         assert upload(client, pid, run, i, color=(i, len(name), 9)).status_code == 202
     app.state.drain(pid)

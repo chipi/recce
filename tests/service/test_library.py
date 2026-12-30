@@ -23,7 +23,9 @@ API = "/api/v1"
 
 
 def new_run(client, pid) -> str:
-    return client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    made = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER})
+    assert made.status_code == 200, made.text
+    return made.json()["run_id"]
 
 
 def end(client, pid, run):

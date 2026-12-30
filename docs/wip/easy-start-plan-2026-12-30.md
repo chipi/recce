@@ -141,7 +141,7 @@ Every option the two stages pass exists in the listed versions (read from source
 `--sub-scene-*`, `--adaptive-sigma`, `--canonical-rescale` and `--max-edge-scale` are not passed.
 
 - **The point distance.** Recce omits `--min-point-distance` at 2.5 (`:171`, `memory.py:83`), taking that for OpenMVS's default. Both 2.4.0 and Recce's image say 1.5 (`--help`, 2026-12-30), so the mesh step runs finer than its memory estimate assumes, on every node today. Always pass it, and measure the need at the distance that is passed.
-- **The filter of the depth maps.** `--postprocess-dmaps` is 0 by default in 2.4.0 and 4 in Recce's image. Pass one value explicitly; which one is being measured against a laser scan.
+- **The filter of the depth maps.** `--postprocess-dmaps` is 0 by default in 2.4.0 and 4 in Recce's image. Measured against a laser scan, it does not explain why 2.4.0 is less accurate; leave each version its own.
 - File formats: 2.4.0 writes GLB with the texture as a separate file; `:537-539` loads and re-exports it embedded. Output names match what Recce reads. Brush only warns when an export fails; `splat_brush.py:48` already checks the file.
 - The memory coefficients were not measured on these builds.
 

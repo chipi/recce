@@ -26,7 +26,9 @@ def new_project(client, name="Room") -> str:
 
 
 def new_run(client, pid) -> str:
-    return client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    made = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER})
+    assert made.status_code == 200, made.text
+    return made.json()["run_id"]
 
 
 def photo(i: int, **declared):
