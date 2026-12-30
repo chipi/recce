@@ -105,10 +105,10 @@ export function sourceLabel(source: Source, madeAt: string | null | undefined) {
     Empty where there is no full pass. */
 export const adviceNote = (pass: unknown) => (pass ? 'From the preview' : '');
 
-/** Whether what to photograph is the preview's gap list and advice: without a full pass, while
-    photographs are newer than the pass, or when the preview's numbers are asked for. Otherwise it
-    is "Before the next pass" alone. */
-export function previewAdvises(of: { stands: boolean; noPreview: boolean; named: boolean; pass: PassPhotographs | null; arrived: number; choice: Source | null }) {
+/** Whether what to photograph is the preview's gap list and advice: without a full pass, or when the
+    preview's numbers are asked for. Otherwise it is "Before the next pass" alone, also while
+    photographs arrive for the next one: they are taken from its tasks, and the phone shows it too. */
+export function previewAdvises(of: { stands: boolean; noPreview: boolean; named: boolean; choice: Source | null }) {
   if (of.named || of.noPreview) return false;
-  return !of.stands || (of.pass?.added ?? 0) + of.arrived > 0 || of.choice === 'preview';
+  return !of.stands || of.choice === 'preview';
 }

@@ -102,17 +102,13 @@ test('where the preview placed nothing, the counts are the full pass\'s, chosen 
   assert.match(stale.note, /2 photographs added/);
 });
 
-test("the preview advises while photographs are newer than the pass, or when its numbers are asked for", () => {
+test("the preview advises without a pass, or when its numbers are asked for", () => {
   const said = (over: Partial<Parameters<typeof previewAdvises>[0]> = {}) =>
-    previewAdvises({ stands: true, noPreview: false, named: false, pass, arrived: 0, choice: null, ...over });
+    previewAdvises({ stands: true, noPreview: false, named: false, choice: null, ...over });
   assert.equal(said(), false);
-  assert.equal(said({ stands: false, pass: null }), true);
-  assert.equal(said({ arrived: 1 }), true);
-  assert.equal(said({ pass: { ...pass, added: 2 } }), true);
+  assert.equal(said({ stands: false }), true);
   assert.equal(said({ choice: 'preview' }), true);
-  // A photograph taken out makes nothing newer than the pass.
-  assert.equal(said({ pass: { ...pass, removed: 1 } }), false);
   // No preview has no list, and an earlier pass is not being photographed for.
-  assert.equal(said({ noPreview: true, choice: 'preview', arrived: 3 }), false);
+  assert.equal(said({ noPreview: true, choice: 'preview' }), false);
   assert.equal(said({ named: true, choice: 'preview' }), false);
 });

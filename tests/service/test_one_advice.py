@@ -291,7 +291,7 @@ def test_an_agent_reads_the_previews_advice_where_no_pass_stands(app, studio):
     assert "advice" in got and "before_the_next_pass" not in got
 
 
-def test_the_gap_list_keeps_its_instructions_for_photographs_the_pass_has_not_seen(
+def test_the_gap_list_gives_no_instructions_beside_a_pass_also_while_photographs_arrive(
     app, studio, tmp_path, analysed
 ):
     pid, run = made(studio, 5)
@@ -301,12 +301,11 @@ def test_the_gap_list_keeps_its_instructions_for_photographs_the_pass_has_not_se
         return agent.get(f"{VIEW}/projects/{pid}/gaps").json()
 
     stored(folder_of(tmp_path, studio, pid), pid, run, studio)
-    beside = gaps()
-    assert beside["total"] == 3 and all(g["instruction"] is None for g in beside["gaps"])
-    assert "Before the next pass" in beside["not_tasks"]
-    assert upload(studio, pid, run, 40).status_code == 202
-    later = gaps()
-    assert "not_tasks" not in later and any(g["instruction"] for g in later["gaps"])
+    for _ in range(2):
+        beside = gaps()
+        assert beside["total"] == 3 and all(g["instruction"] is None for g in beside["gaps"])
+        assert "Before the next pass" in beside["not_tasks"]
+        assert upload(studio, pid, run, 40).status_code in (200, 202)
 
 
 def test_the_comparison_would_see_a_task():

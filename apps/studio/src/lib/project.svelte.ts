@@ -88,8 +88,6 @@ export class ProjectStore {
       stands: this.pass !== null || this.datasheet?.kind === 'full',
       noPreview: this.noPreview,
       named: this.named !== null,
-      pass: this.pass?.photographs ?? null,
-      arrived: Math.max(0, this.s.received - this.receivedAtPass),
       choice: this.chosenSource
     })
   );

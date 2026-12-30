@@ -349,12 +349,11 @@ numbers, words and order:
 | An agent's `capture_advice` | The block |
 | An agent's `list_gaps` | The preview's places without instructions, and that they are not the pass's tasks |
 
-**While photographs are newer than the pass**, and there is a live preview, the Live page's advice
-is the preview's again: the gap list, its pins and the preview's advice, with a link to the report
-for what the pass asked for. **Numbers from: Preview** shows the same while the pass is current. The
-two lists never stand together. The report, the phone's project screen and an agent's
-`capture_advice` keep the block and say how many photographs were added; with nothing in it they
-claim nothing. Where no place says which part is in too few photographs, although the pass shows
+**While photographs arrive for the next pass** the block stays, in every place, and says how many were
+added: they are being taken from its things. **Numbers from: Preview** in the Studio shows the
+preview's list and pins in its place; the two never stand together. With photographs added and
+nothing left to do the block does not claim that nothing more is needed: no pass has looked at them.
+Where no place says which part is in too few photographs, although the pass shows
 that much of it is, one thing says so about the whole set.
 
 ### The plan before the next pass
@@ -759,7 +758,7 @@ Studio. The list is in [the UXS index](index.md).
 
 - **v0.34, 2026-12-30.** What to photograph is said once: with a finished pass, "Before the next
   pass" in the Studio's Live page, the report, the phone and what an agent reads; the preview's gap
-  list only while photographs are newer than the pass or its numbers are chosen; findings explain
+  list only without a pass or when its numbers are chosen; findings explain
   and do not ask (owner).
 - **v0.33, 2026-12-30.** Back up a catalog as one download, and import a backup, on each catalog
   card in Settings.

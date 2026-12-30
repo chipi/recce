@@ -34,7 +34,7 @@ from recon import workflows as wf
 from recon.agent.capabilities import total_memory_gb
 from recon.coach import COACH_VERSION
 from recon.coach.actions import ACTIONS
-from recon.project import Project, ProjectError, inventory, layout, library, measure, placement
+from recon.project import Project, ProjectError, inventory, layout, library, measure
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
@@ -757,10 +757,8 @@ def add_routes(  # noqa: C901 - one closure holds the route table
         doc = runtime(project).gaps()
         listed = [g for g in doc.get("gaps") or [] if kind is None or g.get("kind") == kind]
         rows = [gap_row(g) for g in listed[cursor : cursor + limit]]
-        # A finished pass that was given every photograph says what to do next, and these do not.
-        folder = full_pass_of(project, None)
-        standing = placement.standing(project, folder) if folder else None
-        seen = folder is not None and not (standing or {}).get("added")
+        # Once a finished pass stands, "Before the next pass" says what to do, and these do not.
+        seen = full_pass_of(project, None) is not None
         if seen:
             rows = [row | {"instruction": None} for row in rows]
         frame = doc.get("frame") or {}
