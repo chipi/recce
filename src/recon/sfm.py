@@ -1535,7 +1535,9 @@ def _preview_says_normal(groups: list[dict], preview: dict | None) -> bool:
     return sure > pass_outcome.HANDFUL and sure >= pass_outcome.POOR_BELOW * guessed
 
 
-def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
+def _cameras_of(
+    rec: pycolmap.Reconstruction, groups: list[dict], centres: dict[int, dict] | None = None
+) -> list[dict]:
     said = {name: g for g in groups for name in g["names"]}
     # The bodies of each make and model, so that two of one can be told apart without a serial.
     bodies: dict[str, dict[str, None]] = {}
@@ -1560,6 +1562,9 @@ def _cameras_of(rec: pycolmap.Reconstruction, groups: list[dict]) -> list[dict]:
             {
                 "model": camera.model.name,
                 "params": [round(p, 4) for p in camera.params],
+                "width": camera.width,
+                "height": camera.height,
+                **({"centre": centres[camera_id]} if centres else {}),
                 "images": len(names),
                 **{k: v for k, v in found.items() if v},
             }
@@ -2026,6 +2031,12 @@ def build_from_images(
     parallel = _parallel(rec)
     rec, focal = sfm_checks.determine_focal(rec, priors, out / "focal_test", threads)
     focal["parallel_views"] = parallel
+    # Before the vertical, GPS, markers and undistortion: all of them read these cameras.
+    rec, centres = sfm_checks.refine_centres(
+        rec, focal["state"], port, out / "centre_test", threads
+    )
+    used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
+    focal["pixels"] = round(float(rec.cameras[max(rec.cameras, key=used.count)].params[0]), 1)
     if port:
         focal["port"] = port
     spot = _spot(rec, turned, main)
@@ -2075,7 +2086,7 @@ def build_from_images(
         "weak": placed.weak,
         "matching": matched,
         "threads": _threads_said(extract_threads, matched, threads),
-        "cameras": _cameras_of(rec, groups),
+        "cameras": _cameras_of(rec, groups, centres),
         "upright": upright,
         "focal": focal,
         "versions": _versions(),

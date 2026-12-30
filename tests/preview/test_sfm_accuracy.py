@@ -25,18 +25,19 @@ LONG_SIDE = 1600
 # in percent; rotation error in degrees, median and worst, after the model is turned onto the truth
 # by the orientations alone (as the ruler does: a turn fitted to camera centres that lie almost in
 # a plane tips, and every camera's angle with it); focal length error in percent, median.
-# Measured 2026-12-28 at 1600 px and 4,000 features (pycolmap 4.2.1, Apple laptop), the worst of
-# four runs:
+# Measured 2026-12-30 at 1600 px and 4,000 features with the principal point found (ADR-0041;
+# pycolmap 4.2.1, Linux, a loaded machine), the worst of four runs:
 #              centre median  centre max  rotation median  rotation max  focal
-#   pipes (14)      0.24         0.86          0.26            0.41       0.36
-#   kicker (31)     0.15         0.49          0.11            0.63       0.04
-#   courtyard (38)  0.15         0.58          0.11            0.32       0.09
+#   pipes (14)      0.15         0.68          0.11            0.24       0.37
+#   kicker (31)     0.08         0.68          0.11            0.55       0.17
+#   courtyard (38)  0.12         0.32          0.11            0.25       0.10
+# With it held in the middle (2026-12-28, Apple laptop) pipes stood at 0.24 and 0.41 degrees.
 # A photograph placed 3.4 degrees wrong passed while only the median was bounded.
 BOUNDS = {
-    "centre_median": 0.5,
-    "centre_max": 1.5,
-    "rotation_median": 0.6,
-    "rotation_max": 2.0,
+    "centre_median": 0.3,
+    "centre_max": 1.2,
+    "rotation_median": 0.3,
+    "rotation_max": 1.2,
     "focal": 1.0,
 }
 
@@ -126,6 +127,7 @@ def test_a_photo_only_model_is_accurate(data_dir, tmp_path, name):
     if over or got["focal"]["state"] != "determined":
         print(_keep(data_dir, tmp_path / "model", name, rec))
     assert got["focal"]["state"] == "determined"
+    assert all(c["centre"]["refined"] for c in got["cameras"])
     for key, bound in BOUNDS.items():
         assert measured[key] < bound, (key, measured[key])
 

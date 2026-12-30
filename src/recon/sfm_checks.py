@@ -1,8 +1,9 @@
-"""What a set of photographs does not determine (ADR-0010).
+"""What a set of photographs does and does not determine (ADR-0010).
 
 A low reprojection error says a model agrees with the photographs, not that the photographs allow
-only that model. Two things are asked of them here: whether there is any baseline (else no depth),
-and whether the focal length is held by anything but the solver's start.
+only that model. Three things are asked of them here: whether there is any baseline (else no
+depth), whether the focal length is held by anything but the solver's start, and whether each
+camera's lens centre (principal point) is told (ADR-0041).
 """
 
 from __future__ import annotations
@@ -70,6 +71,18 @@ POSE_POINTS = 10
 SAMPLE_PER_PHOTO = 30
 # A camera with fewer photographs than this share of the model's does not decide the set's state.
 MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
+
+# When a camera's principal point is freed (ADR-0041). The deviation and the shift are shares of
+# the photograph's long side. 340 parts of ETH3D sets and 288 made-up models (2026-12-30): a full
+# set's deviation was at most 0.00045, a made-up weak one's (a flight straight down, a walk along or
+# into a wall, an arc) at least 0.0036. Among parts under 0.001, a camera of 8 photographs or more
+# was at worst 1.25 times further from the truth for it, one of 3 to 5 up to 1.9 times. The
+# furthest a freed centre moved was 0.0052; the limit is a guard past that.
+CENTRE_MIN_PHOTOS = 8
+CENTRE_MAX_STD = 0.001
+CENTRE_MAX_SHIFT = 0.02
+# Iterations and gradient tolerance of the mapper's global adjustment.
+_AS_THE_MAPPER = (50, 1.0)
 
 
 @dataclass
@@ -255,12 +268,20 @@ def _copy(rec: pycolmap.Reconstruction, folder: Path) -> pycolmap.Reconstruction
 
 
 def _adjuster(
-    rec: pycolmap.Reconstruction, focal: bool, threads: int, held_lenses: tuple[int, ...] = ()
+    rec: pycolmap.Reconstruction,
+    focal: bool,
+    threads: int,
+    held_lenses: tuple[int, ...] = (),
+    centre: bool = False,
+    stop: tuple[int, float] | None = None,
 ):
     options = pycolmap.BundleAdjustmentOptions()
     options.refine_focal_length = focal
-    options.refine_principal_point = False
-    options.ceres.solver_options.num_threads = threads
+    options.refine_principal_point = centre
+    solver = options.ceres.solver_options
+    solver.num_threads = threads
+    if stop:
+        solver.max_num_iterations, solver.gradient_tolerance = stop
     config = pycolmap.BundleAdjustmentConfig()
     for image_id in rec.reg_image_ids():
         config.add_image(image_id)
@@ -329,24 +350,44 @@ def _uncertainty(covariance, camera: pycolmap.Camera) -> float | None:
     return float(np.sqrt(cov[0][0]) / camera.params[0])
 
 
-def _uncertainties(
-    rec: pycolmap.Reconstruction, cameras: list[int], work: Path, threads: int
-) -> list[float | None]:
-    """`_uncertainty` of each of `cameras`. A covariance that is singular is asked again without
-    what was seen to make it so: the photographs too weakly tied to hold their own pose, and the
-    lens, held as it is, of another camera with too few photographs to hold one (a stray)."""
+def _centre_uncertainty(covariance, camera: pycolmap.Camera) -> float | None:
+    """The larger standard deviation of the principal point's two coordinates as a share of the
+    long side; None where it is singular."""
+    cov = None if covariance is None else covariance.get_other_params_cov(camera.params)
+    if cov is None:
+        return None
+    variances = np.diag(cov)[list(camera.principal_point_idxs())]
+    if not (np.isfinite(variances).all() and (variances >= 0).all()):
+        return None
+    return float(np.sqrt(variances.max())) / max(camera.width, camera.height)
 
-    def of(model: pycolmap.Reconstruction, held: tuple[int, ...] = ()) -> list[float | None]:
+
+def _uncertainties(
+    rec: pycolmap.Reconstruction,
+    cameras: list[int],
+    work: Path,
+    threads: int,
+    read=_uncertainty,
+    held: tuple[int, ...] = (),
+    centre: bool = False,
+) -> list[float | None]:
+    """`read` of each of `cameras`, with the lenses of `held` held and, with `centre`, the
+    principal points free. A covariance that is singular is asked again without what was seen to
+    make it so: the photographs too weakly tied to hold their own pose, and the lens, held as it
+    is, of another camera with too few photographs to hold one (a stray)."""
+
+    def of(model: pycolmap.Reconstruction, lone: tuple[int, ...] = ()) -> list[float | None]:
+        adjuster = _adjuster(model, True, threads, (*held, *lone), centre)
         covariance = pycolmap.estimate_ba_covariance(
-            pycolmap.BACovarianceOptions(), model, _adjuster(model, True, threads, held)
+            pycolmap.BACovarianceOptions(), model, adjuster
         )
-        return [_uncertainty(covariance, model.cameras[c]) for c in cameras]
+        return [read(covariance, model.cameras[c]) for c in cameras]
 
     found = of(rec)
     if None not in found:
         return found
     used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
-    lone = tuple(c for c in set(used) - set(cameras) if used.count(c) < MAJOR_IMAGES)
+    lone = tuple(c for c in set(used) - set(cameras) - set(held) if used.count(c) < MAJOR_IMAGES)
     weak = [i for i in rec.reg_image_ids() if rec.image(i).num_points3D < POSE_POINTS]
     if not (weak or lone):
         return found
@@ -437,3 +478,105 @@ def determine_focal(
         "refits_failed": len(FOCAL_FACTORS) - len(rises),
         "points_left_out": len(behind),
     }
+
+
+# the lens centre
+
+
+def _shift(before: pycolmap.Camera, after: pycolmap.Camera) -> float:
+    moved = np.hypot(
+        after.principal_point_x - before.principal_point_x,
+        after.principal_point_y - before.principal_point_y,
+    )
+    return float(moved) / max(before.width, before.height)
+
+
+def _freed(
+    rec: pycolmap.Reconstruction, free: list[int], work: Path, threads: int
+) -> pycolmap.Reconstruction:
+    """A copy of `rec` adjusted with the principal points of `free` free; every other camera's
+    lens is held whole."""
+    copy = _copy(rec, work)
+    held = tuple(set(copy.cameras) - set(free))
+    # Where the mapper's own adjustment of the whole model stops: the same result on ten ETH3D
+    # sets, in less time than the adjuster's defaults.
+    _adjuster(copy, True, threads, held, centre=True, stop=_AS_THE_MAPPER).solve()
+    return copy
+
+
+def _held_because(
+    camera: pycolmap.Camera, photographs: int, focal_state: str, port: str | None
+) -> str | None:
+    """Why a camera's principal point is left as it was without trying; None to try."""
+    if port:
+        return "behind a housing's port"
+    if "FISHEYE" in camera.model.name:
+        return "fisheye"
+    if focal_state != "determined":
+        return "focal length not determined"
+    return "few photographs" if photographs < CENTRE_MIN_PHOTOS else None
+
+
+def _judged_centres(
+    rec: pycolmap.Reconstruction,
+    found: pycolmap.Reconstruction,
+    free: list[int],
+    work: Path,
+    threads: int,
+) -> dict[int, dict]:
+    """What became of the principal point of each of `free` in `found`, the adjustment of `rec`."""
+    errors = _errors(found)
+    newly = _behind(errors, found) - _behind(_errors(rec), rec)
+    if len(newly) > REFIT_MAX_BEHIND * len(errors):
+        return {c: {"refined": False, "why": "the adjustment failed"} for c in free}
+    sample = _copy(found, work)
+    for i in _beyond_the_sample(sample):
+        sample.delete_point3D(i)
+    held = tuple(set(rec.cameras) - set(free))
+    deviations = _uncertainties(sample, free, work, threads, _centre_uncertainty, held, centre=True)
+    said = {}
+    for camera_id, std in zip(free, deviations, strict=True):
+        shift = _shift(rec.cameras[camera_id], found.cameras[camera_id])
+        told = {"std": None if std is None else round(std, 6), "shift": round(shift, 6)}
+        if std is None or std > CENTRE_MAX_STD:
+            said[camera_id] = {"refined": False, "why": "not told"} | told
+        elif shift > CENTRE_MAX_SHIFT:
+            said[camera_id] = {"refined": False, "why": "moved too far"} | told
+        else:
+            said[camera_id] = {"refined": True} | told
+    return said
+
+
+def refine_centres(
+    rec: pycolmap.Reconstruction, focal_state: str, port: str | None, work: Path, threads: int
+) -> tuple[pycolmap.Reconstruction, dict[int, dict]]:
+    """`rec`, or a copy of it adjusted with the principal point of each camera that tells it; and
+    what became of each camera's, by camera id: `refined`, with `why` where it was not, and the
+    `std` and `shift` (shares of the long side) that were found.
+
+    A camera is left as it was behind a housing's port and with a fisheye (neither measured),
+    where the photographs do not tell the focal length, with under CENTRE_MIN_PHOTOS photographs,
+    where the covariance does not hold the centre to CENTRE_MAX_STD, and where it moves further
+    than CENTRE_MAX_SHIFT. Where one is refused, the others are adjusted again without it."""
+    used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
+    said: dict[int, dict] = {}
+    free = []
+    for camera_id, camera in rec.cameras.items():
+        if why := _held_because(camera, used.count(camera_id), focal_state, port):
+            said[camera_id] = {"refined": False, "why": why}
+        else:
+            free.append(camera_id)
+    adjusted = work.parent / "centre_free"
+    found = rec
+    while free:
+        tried = _freed(rec, free, adjusted, threads)
+        judged = _judged_centres(rec, tried, free, work, threads)
+        said |= judged
+        kept = [c for c in free if judged[c]["refined"]]
+        if kept == free:
+            found = tried
+            break
+        free = kept
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(adjusted, ignore_errors=True)
+    return found, said
