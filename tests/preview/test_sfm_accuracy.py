@@ -1,5 +1,7 @@
-"""The model from photographs alone against ETH3D's ground truth: a low reprojection error says
-nothing of accuracy (review of ec543ce, M11).
+"""The model from photographs alone against ETH3D's reference cameras: how far the two agree after
+the model is fitted to them, a guard against getting worse. It is no measure of accuracy: the fit
+absorbs what all cameras share. A low reprojection error would guard nothing (review of ec543ce,
+M11).
 
 Skipped unless the sets are under `$RECCE_DATA_DIR/datasets/eth3d`; they are only read. Run with
 `-s` to see the figures.

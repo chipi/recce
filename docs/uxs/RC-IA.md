@@ -282,7 +282,7 @@ in; a capture in progress opens first.
 | Surface | What it holds |
 |---|---|
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
-| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
+| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Photographs placed", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
 | A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; [**Before the next pass**](#before-the-next-pass), or **Next capture** without a finished pass |
 

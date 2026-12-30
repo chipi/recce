@@ -20,7 +20,9 @@ Read this box before any number. It can say, for example:
 - surfaces without texture are missing;
 - under water, refraction at the housing's port is not modelled;
 - which way is up is estimated, or not determined;
-- no reference or check points were given, so accuracy is not checked.
+- no reference or check points were given, so accuracy is not checked. The reprojection error
+  the live view shows, in pixels, is how well the photographs fit the model, not how accurate the
+  model is;
 
 ## A partial result, and a failed pass
 
@@ -28,7 +30,7 @@ A full pass from photographs alone ends in one of three ways:
 
 | What happened | What you get |
 | --- | --- |
-| 95% or more of the photographs in the model, in one piece, and the focal length determined | A complete result |
+| 95% or more of the photographs in the model, in one piece, and the focal length determined | A result marked **Photographs placed** |
 | Fewer than 95%, several pieces, or a focal length that the photographs do not determine or that is taken from the camera's file | A partial result: the report's first line under **What it does not know** starts "A partial result:" |
 | Fewer than 65% | A partial result marked as poor: the line starts "A poor result:" |
 | No model, or a handful of photographs (under 10%, or at most 5 and under half) | The pass fails and builds nothing |
@@ -41,6 +43,9 @@ The lines at 95% and 65% are first guesses. They follow the bands
 uses for the share of calibrated images. A poor result is delivered, so that you can look at what
 came out: a set in two halves, or an archive of mixed photographs, can place well under 65% and
 still hold a usable model.
+
+**Photographs placed** says that much and no more: not that the whole subject is in the model,
+and not that the model is accurate.
 
 A partial result is usable for what it covers. The photographs left out, and what only they saw,
 are not in it. Add photographs that overlap both the placed and the unplaced parts, then run the
@@ -78,16 +83,17 @@ Photographs alone do not give a size. The report states which of these applies:
 ### Size from a drone's GPS
 
 Most drones write into each photograph where it was taken. A full pass uses those positions to
-give the model its true size, to set which way is up, and to note where on the map it is. You do
+give the model a size in metres, to set which way is up, and to note where on the map it is. You do
 nothing extra. The live preview does not use them: the size appears after a full pass.
 
-The report then reads **Size from the photographs' GPS**, with a figure such as "good to about
-0.8%". It also says if some photographs were left out because their position did not fit.
-Ordinary GPS is only good to metres, so the figure depends on how far apart you flew. On a flight
-of a few hundred metres, expect about 1% or better. A smaller flight is less exact. Trust the
-figure in your report over this rule of thumb. To check it, measure something of known length or
-use [printed markers](#set-the-size-with-printed-markers). With markers, they give the size, GPS
-gives up and the map position, and the report says how far the two sizes differ.
+The report then reads **Size from the photographs' GPS**, and says how far the GPS positions and
+the model typically differ, sideways and in height, and over how long a stretch. It also says if
+some photographs were left out because their position did not fit.
+
+That difference is not the error of the size. A GPS error that all positions share does not show
+in it, so the size's error is not known until you measure a distance. Measure something of known
+length, or use [printed markers](#set-the-size-with-printed-markers). With markers, they give the
+size, GPS gives up and the map position, and the report says how far the two sizes differ.
 
 GPS does not give a size when:
 
@@ -113,6 +119,11 @@ the report says it could not use the positions.
    two markers with their centres 150 mm apart, and a 100 mm ruler to check the print.
 2. Lay the sheet flat where the photographs see it, and do not move it while you shoot.
 3. Run a full pass with the **Scale and references** step on (it is on by default).
+
+The report says how well the markers agree with each other. That is not the error of the size. A
+small marker sizes a large scene less surely: an error of 1 mm on a 15 cm bar is 4 cm across a
+6 m scene. Where the model is ten times the marker's length or more, the report says this with
+your model's figures. Measure one long distance to check it.
 
 When the references disagree, the markers are not used and the report says which disagree.
 
