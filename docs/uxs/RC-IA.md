@@ -301,17 +301,27 @@ chooses, ranks and words; the app and the Studio draw (`GET /projects/{id}/next-
 |---|---|
 | Against the pass before | "Since the pass before: +14 placed, 2 of 3 places fixed." and, where a place cannot be judged, "1 place cannot be compared" |
 | Added since | "6 photographs added since this pass. A full pass will count them." |
-| Things to do | Three, each with a number, what to do, why as measured, a photograph with the place circled where it is known, and "Still to do since the pass before."; "Show me" on a gap of the preview. "Show all" opens the rest |
+| Things to do | Three, each with a number, what to do, why as measured, a photograph with the place circled where it is known, and "Still to do since the pass before.". "Show all" opens the rest. Places that take one sentence are one thing with several places |
 | Nothing left | "Nothing more is needed for this result, as far as this pass can tell."; after a pass without a surface, "Nothing to shoot again was found. Make a full pass to look for holes." |
 | Cannot tell | What this pass cannot see, always what was never photographed |
 | Buttons | Capture, Photographs, and Full pass where [the Studio offers it](#starting-a-pass-from-the-phone) |
 
 The order, most useful first: parts that do not connect; a focal length the pass could not tell;
-stretches not placed, when a fifth or more of the set is missing; places too few photographs see;
-places located but not on the mesh; smaller stretches; scattered photographs; photographs that could
-not be read; several lenses; then what only the live preview says, and it is said so. A place far
-behind the subject is left out. A measured finding that is not shown by default elsewhere
-([the findings](#the-full-passs-findings)) is not used here. The size is a line, not a thing to do.
+stretches not placed, when a fifth or more of the set is missing; the places of the rough surface
+([ADR-0037](../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)) that few
+photographs see, then those whose photographs were all taken from almost one direction; places
+located but not on the mesh; smaller
+stretches; scattered photographs; photographs that could not be read; several lenses. A handful is
+no task: fewer than three scattered photographs, or under 5% of the set; a short stretch under 1% of
+the set. A part well above or below the cameras is said to be so ("It is high up, above where you
+photographed from."); no sentence names left or right. A place far behind the subject is left out. A
+measured finding that is not shown by default elsewhere ([the findings](#the-full-passs-findings))
+is not used here. The size is a line, not a thing to do. Once a full pass stands, the live preview
+says nothing in this block.
+
+The block is answered from what the pass brought along and does not wait for the coach: what the
+coach finds joins a later answer, and until then "Nothing found so far. The pass is still being
+read." stands where nothing is found. A pass that kept no rough surface says so.
 
 In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
 opened earlier pass, and an older service, keep that panel's earlier forms.

@@ -592,6 +592,15 @@ def _say_dense_cut(inputs: dict[str, Path], limits: list[str]) -> None:
         )
 
 
+def _rough(inputs: dict[str, Path], sfm: dict) -> dict:
+    """The datasheet's `rough`: the solve's rough surface (ADR-0037), which is no product."""
+    if "rough_ply" not in inputs:
+        return {}
+    said = sfm.get("rough") if isinstance(sfm.get("rough"), dict) else {}
+    counts = {k: said[k] for k in ("vertices", "triangles") if k in said}
+    return {"rough": {"file": "rough.ply", "sha256": _sha256(inputs["rough_ply"])} | counts}
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     snapshot: dict = json.loads(inputs["preview"].read_text()) if "preview" in inputs else {}
     counts = params.get("counts", {})
@@ -699,6 +708,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         # A photo-only model names its cameras (make, lens); one at given poses only counts them.
         sheet["sfm"] = ({"cameras": sfm["images"]} if "images" in sfm else {}) | sfm
     sheet.update(_frame(snapshot, sfm))
+    sheet.update(_rough(inputs, sfm))
     _outcome(sheet, sfm)
     out = workdir / "datasheet.json"
     out.write_text(json.dumps(sheet, indent=2))

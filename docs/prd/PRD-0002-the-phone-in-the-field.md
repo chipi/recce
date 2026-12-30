@@ -31,10 +31,15 @@ Most sets are camera or GoPro photographs with no live preview. The loop works f
 
 ## What is built
 
-[Before the next pass](../uxs/RC-IA.md#before-the-next-pass), from what a finished pass and the
-preview already hold: at most three things to do, why, a photograph with the place circled, what
-changed since the pass before, and a plain sentence when nothing is left. The Studio says the same
-things in the same words.
+[Before the next pass](../uxs/RC-IA.md#before-the-next-pass), from what a finished pass holds: at
+most three things to do, why, a photograph with the place circled, what changed since the pass
+before, and a plain sentence when nothing is left. The Studio says the same things in the same
+words.
+
+The places come from a rough, coloured surface that every camera solve of photographs brings along,
+with how many photographs see each part and from how wide an angle
+([ADR-0037](../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)). It is there
+after a first look as after a full pass.
 
 - It never says more than was measured. Where only the reason is known, it says no place.
 - "Fixed" is said of a place only when new photographs look at it and the new pass no longer names
@@ -48,7 +53,8 @@ things in the same words.
 | --- | --- |
 | The plan drawn on a map, on the phone and in the Studio's view | The drawing is not agreed |
 | Words for a direction ("the left end") | Nothing measures which end is left for the person |
-| Places after a pass without a surface, for photographs with no preview | Such a pass does not say which parts few photographs see |
+| Parts that were never photographed | The surface stands only where the solve has points, so a side no photograph shows is not on it |
+| Places after a pass that kept no rough surface | An earlier pass, or too few points; the block says so |
 | Blurred or dark photographs that were placed, holes as a share | Those findings are not yet checked on real sets |
 | Whether a place is hidden from a photograph | The pictures are chosen by position and lens alone |
 | Notes, scores, settings | One block |

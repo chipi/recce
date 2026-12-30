@@ -128,6 +128,7 @@ nav:
       - ADR-0034 Two passes are brought into one frame by their cameras: adr/ADR-0034-two-passes-share-a-frame-by-their-cameras.md
       - ADR-0035 Each phase of the camera solve has its own threads: adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md
       - ADR-0036 A paired phone may start and stop passes: adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md
+      - ADR-0037 A pass brings a rough surface with its evidence: adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

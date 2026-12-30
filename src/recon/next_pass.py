@@ -1,8 +1,9 @@
 """What to do before the next pass: the things to do, the most useful first, in the words the
 phone and the Studio show, and what changed since the pass before (PRD-0002).
 
-It says only what a pass and the live preview measured. It computes nothing on a render node; the
-service (recon.service.next_pass) reads what is stored and hands it in as `Seen`."""
+It says only what a pass measured: once a pass stands, the live preview says nothing here. It
+computes nothing on a render node; the service (recon.service.next_pass) reads what is stored and
+hands it in as `Seen`."""
 
 from __future__ import annotations
 
@@ -28,6 +29,11 @@ SAME_PLACE = 0.25
 MARGIN = 0.12
 # A place this many times farther from the cameras than the subject is lies behind it.
 BEHIND = 3.0
+# A part is high or low that stands this share of the subject's distance above or below the cameras.
+ABOVE = 0.35
+# Fewer photographs than this share of the set, and fewer than three, are no task.
+HANDFUL_SCATTERED = 0.05
+HANDFUL_SIDE_BY_SIDE = 0.01
 # The circle drawn for a place a pass names as a point, against the distance it is seen from.
 RADIUS = 0.15
 SEEN_BY = 6
@@ -41,6 +47,11 @@ NO_SURFACE = "Nothing to shoot again was found. Make a full pass to look for hol
 
 NO_HOLES = "This pass made no surface, so it cannot show holes or thin parts."
 NEVER_SEEN = "A pass cannot tell what you never photographed."
+NO_ROUGH = (
+    "This pass kept no rough surface, so it cannot mark every part few photographs see. A full"
+    " pass with new photographs makes one."
+)
+READING = "Nothing found so far. The pass is still being read."
 
 SAME_FRAME = {"scale": 1.0, "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "translation": [0, 0, 0]}
 
@@ -61,6 +72,9 @@ class Seen:
     # Those whose pictures are stored in the sensor's frame, to be turned when shown.
     sensor_frame: set[Key] = field(default_factory=set)
     up: bool = True
+    # The places of the pass's rough surface (recon.rough.places), each with `photo` as a Key;
+    # None where the pass kept no rough surface, and `thin` is then used instead.
+    rough: list[dict] | None = None
     # Places in the pass's frame: seen by too few photographs, and located but not on the mesh.
     thin: list[list[float]] = field(default_factory=list)
     off: list[list[float]] = field(default_factory=list)
@@ -70,14 +84,10 @@ class Seen:
     lenses: bool = False
     # Whether the pass has a surface in which thin parts and holes can be looked for.
     surface: bool = False
+    # The coach has not read the pass yet: what it finds is missing here, so far.
+    unread: bool = False
     size: str | None = None  # "unknown", "not checked", or None where the model has its size
     added: int = 0
-    # The live preview's open gaps and its advice (recon.advice), beside the pass.
-    gaps: list[dict] = field(default_factory=list)
-    advice: list[dict] = field(default_factory=list)
-    # The way from the preview's frame into the pass's (recon.service.pass_cameras.from_preview);
-    # None where there is none, and no place of the preview is then given.
-    preview_fit: dict | None = None
     # The pass's sparse points as [x, y, z, r, g, b].
     points: list[list[float]] = field(default_factory=list)
 
@@ -167,6 +177,7 @@ def _thing(
         "seen_by": [],
         "stand": [],
         "gap_id": None,
+        "places": [],
     } | more
 
 
@@ -211,31 +222,131 @@ def _stand(seen: Seen, camera: dict, point: list[float]) -> list[dict]:
     return out
 
 
-def _place(seen: Seen, kind: str, point: list[float], do: str, why: str) -> dict:
-    """A thing to do at a place, shown on the nearest photograph that looks at it. It is named by
-    the first photograph that looks at it, which later passes keep."""
+def _here(thing: dict) -> dict:
+    """The one place of a thing: where it is, a picture of it and where to stand."""
+    return {k: thing[k] for k in ("place", "picture", "seen_by", "stand")}
+
+
+def _at(
+    seen: Seen,
+    kind: str,
+    point: list[float],
+    do: str,
+    why: str,
+    where: str = "",
+    prefer: Key | None = None,
+    radius: float | None = None,
+    family: tuple[str, str, str] | None = None,
+) -> dict:
+    """A thing to do at a place, shown on `prefer` where it holds the place, else on the nearest
+    photograph that does. It is named by the first photograph that looks at it, which later passes
+    keep. `family` is `do`, `why` and `where` for several places of one kind."""
     looking = sorted(_looking(seen, point), key=lambda found: found[1][2])
+    order = {key: index for index, key in enumerate(seen.given)}
+
+    def key_of(camera: dict) -> Key:
+        return camera["run_id"], camera["photo_id"]
+
     if not looking:
-        return _thing(
+        near = next((c for c in seen.cameras if key_of(c) == prefer), None)
+        thing = _thing(
             f"{kind}:{'/'.join(map(str, _rounded(point)))}",
             do.replace("the circled part", "the part that is thin"),
             why,
-            "The place cannot be shown.",
+            " ".join(
+                filter(
+                    None,
+                    (
+                        "The part is just outside this picture."
+                        if near
+                        else "The place cannot be shown.",
+                        where,
+                    ),
+                )
+            ),
+            _picture(seen, prefer) if near else None,
+            seen_by=[_named(near)] if near else [],
+            place={"centre": _rounded(point), "radius": round(radius, 3)} if radius else None,
         )
-    camera, (u, v, away) = looking[0]
-    order = {key: index for index, key in enumerate(seen.given)}
-    first = min(
-        (c for c, _ in looking), key=lambda c: order.get((c["run_id"], c["photo_id"]), len(order))
-    )
-    return _thing(
-        f"{kind}:{first['run_id']}/{first['photo_id']}",
+    else:
+        camera, (u, v, away) = next((f for f in looking if key_of(f[0]) == prefer), looking[0])
+        first = min((c for c, _ in looking), key=lambda c: order.get(key_of(c), len(order)))
+        size = radius if radius is not None else RADIUS * away
+        thing = _thing(
+            f"{kind}:{first['run_id']}/{first['photo_id']}",
+            do,
+            why,
+            " ".join(filter(None, ("The circle marks the part.", where))),
+            _picture(seen, key_of(camera), (u, v)),
+            place={"centre": _rounded(point), "radius": round(size, 3)},
+            seen_by=[_named(c) for c, _ in looking[:SEEN_BY]],
+            stand=_stand(seen, camera, point),
+        )
+    thing["places"] = [_here(thing)]
+    if family:
+        thing["family"] = family
+    return thing
+
+
+def _height(seen: Seen, point: list[float], typical: float | None) -> str | None:
+    """ "high" or "low" for a part well above or below where the photographs were taken."""
+    if not seen.up or typical is None or not seen.cameras:
+        return None
+    over = point[2] - statistics.median(c["position"][2] for c in seen.cameras)
+    if abs(over) <= ABOVE * typical:
+        return None
+    return "high" if over > 0 else "low"
+
+
+_HIGH = "It is high up, above where you photographed from."
+_LOW = "It is low down, below where you photographed from."
+_CIRCLES = "The circles mark the parts."
+_AROUND = (
+    "Take 6 to 8 photographs of the circled part, from two heights.",
+    "Take 6 to 8 photographs of each circled part, from two heights.",
+)
+_UP = (
+    "Tilt up or step back so the circled part is well inside the picture, and take 6 to 8"
+    " photographs of it.",
+    "Tilt up or step back so each circled part is well inside the picture, and take 6 to 8"
+    " photographs of it.",
+)
+_SIDES = (
+    "Photograph the circled part again from several steps to each side, more the farther it is,"
+    " 4 to 6 photographs.",
+    "Photograph each circled part again from several steps to each side, more the farther it is,"
+    " 4 to 6 photographs.",
+)
+
+
+def _rough(seen: Seen, place: dict, typical: float | None) -> dict:
+    point = place["centre"]
+    height = _height(seen, point, typical)
+    where = {"high": _HIGH, "low": _LOW}.get(height, "")
+    if place["why"] == "few":
+        do, many = _UP if height == "high" else _AROUND
+        seen_by = _count(place["views"], "photograph sees", "photographs see")
+        why, whys = f"Only {seen_by} it.", "Few photographs see them."
+    else:
+        do, many = _SIDES
+        why = (
+            "All its photographs were taken from almost the same direction, so its depth can come"
+            " out wrong."
+        )
+        whys = (
+            "The photographs of each were taken from almost the same direction, so their depth can"
+            " come out wrong."
+        )
+    return _at(
+        seen,
+        "thin",
+        point,
         do,
         why,
-        "The circle marks the part.",
-        _picture(seen, (camera["run_id"], camera["photo_id"]), (u, v)),
-        place={"centre": _rounded(point), "radius": round(RADIUS * away, 3)},
-        seen_by=[_named(c) for c, _ in looking[:SEEN_BY]],
-        stand=_stand(seen, camera, point),
+        where,
+        prefer=place.get("photo"),
+        radius=place["radius"],
+        family=(many, whys, " ".join(filter(None, (_CIRCLES, where)))),
     )
 
 
@@ -265,7 +376,7 @@ def _stretch(seen: Seen, keys: list[Key]) -> dict:
                 near, where = seen.given[index], f"The picture was taken just {line} them."
                 break
     many = "8 to 10" if len(keys) <= 8 else f"about {len(keys) + 2}"
-    return _thing(
+    thing = _thing(
         f"missed:{keys[0][0]}/{keys[0][1]}",
         f"Shoot here again in small steps, {many} photographs. {how}",
         f"{_photographs(len(keys))} here were not placed: {said}.",
@@ -274,56 +385,14 @@ def _stretch(seen: Seen, keys: list[Key]) -> dict:
         seen_by=[{"run_id": near[0], "photo_id": near[1]}],
         keys=keys,
     )
+    thing["places"] = [_here(thing)]
+    thing["family"] = (thing["do"], f"Photographs here were not placed: {said}.", "")
+    return thing
 
 
-def _preview(seen: Seen, typical: float | None) -> list[dict]:
+def _whole_set(seen: Seen) -> list[dict]:
+    """What concerns every photograph and spoils the whole result."""
     out = []
-    where = "From the live preview, not the full pass."
-    fit = seen.preview_fit
-    for gap in sorted(seen.gaps, key=lambda g: -float(g.get("score") or 0)):
-        text = gap.get("text") or {}
-        if (gap.get("status") or {}).get("state") == "closed" or not text.get("title"):
-            continue
-        region = gap.get("region") or {}
-        place, stand = None, []
-        if fit and region.get("centre") and region.get("radius"):
-            centre = _moved(region["centre"], fit)
-            if seen.cameras and _behind(seen, centre, typical):
-                continue
-            radius = round(fit["scale"] * region["radius"], 3)
-            place = {"centre": _rounded(centre), "radius": radius}
-            stand = [
-                {
-                    "position": _rounded(_moved(v["position"], fit)),
-                    "toward": place["centre"],
-                    "suggested": True,
-                }
-                for v in gap.get("viewpoints") or []
-                if v.get("position")
-            ]
-        near = (gap.get("place") or {}).get("from") or {}
-        picture, seen_by = None, []
-        if near.get("run_id") and near.get("photo_id"):
-            picture = _picture(seen, (near["run_id"], near["photo_id"]))
-            seen_by = [_named(near)]
-        do = " ".join(filter(None, (f"{text['title']}.", text.get("instruction"))))
-        out.append(
-            _thing(f"preview:{gap['id']}", do, text.get("why") or "", where, picture,
-                   source="preview", gap_id=gap["id"], place=place, seen_by=seen_by, stand=stand)
-        )  # fmt: skip
-    # What the pass already says, and what the gaps say one by one.
-    said = {"tilt", "unmatched"} | ({"edges", "far", "few"} if out else set())
-    out += [
-        _thing(f"preview:{item['id']}", item["do"], item["why"], where, source="preview")
-        for item in seen.advice
-        if item["id"] not in said
-    ]
-    return out
-
-
-def things(seen: Seen) -> list[dict]:
-    """Every thing to do, the most useful first."""
-    out: list[dict] = []
     if seen.pieces > 1:
         out.append(
             _thing(
@@ -342,48 +411,74 @@ def things(seen: Seen) -> list[dict]:
                 "This is about the whole set.",
             )
         )
-    long, scattered = _stretches(seen)
-    lost = [_stretch(seen, keys) for keys in long]
-    much = len(seen.missing) >= NOT_PLACED_MUCH * max(len(seen.given), 1)
-    out += lost if much else []
+    return out
+
+
+def _kinds(seen: Seen) -> list[tuple]:
+    """(kind, points, do, why, do of several, why of several) of the coach's places; its thin
+    ones only where the pass kept no rough surface to say it better."""
+    thin = (
+        "thin",
+        seen.thin,
+        _AROUND[0],
+        "Too few photographs see it.",
+        _AROUND[1],
+        "Too few photographs see them.",
+    )
+    off = (
+        "off",
+        seen.off,
+        "Take 4 to 6 photographs of the circled part, close up.",
+        "It shows in the photographs and may be a hole in the model.",
+        "Take 4 to 6 photographs of each circled part, close up.",
+        "They show in the photographs and may be holes in the model.",
+    )
+    return [off] if seen.rough is not None else [thin, off]
+
+
+def _parts(seen: Seen) -> list[dict]:
+    """The places to photograph again, the rough surface's first."""
     typical = _subject_distance(seen)
-    named: dict[str, int] = {}
-    for kind, points, do, why in (
-        (
-            "thin",
-            seen.thin,
-            "Take 6 to 8 photographs of the circled part, from two heights.",
-            "Too few photographs see it.",
-        ),
-        (
-            "off",
-            seen.off,
-            "Take 4 to 6 photographs of the circled part, close up.",
-            "It shows in the photographs and may be a hole in the model.",
-        ),
-    ):
+    # A part few photographs see may be missing; one seen from one direction is only poor.
+    ordered = sorted(seen.rough or [], key=lambda place: place["why"] != "few")
+    found = [_rough(seen, place, typical) for place in ordered]
+    for kind, points, do, why, many, whys in _kinds(seen):
         for point in points:
             if seen.cameras and _behind(seen, point, typical):
                 continue
-            thing = _place(seen, kind, point, do, why)
-            named[thing["id"]] = again = named.get(thing["id"], 0) + 1
-            if again > 1:
-                thing["id"] = f"{thing['id']}:{again}"
-            out.append(thing)
-    out += [] if much else lost
-    if scattered:
-        said, how = _cause(seen.missing[k] for k in scattered)
-        out.append(
-            _thing(
-                "scattered",
-                f"Shoot again what did not fit. {how}",
-                f"{_photographs(len(scattered))} did not fit: {said}.",
-                "The picture is one of them.",
-                _picture(seen, scattered[0]),
-                keys=scattered,
-            )
+            if any(math.dist(p["centre"], point) <= p["radius"] for p in seen.rough or []):
+                continue
+            found.append(_at(seen, kind, point, do, why, family=(many, whys, _CIRCLES)))
+    named: dict[str, int] = {}
+    for thing in found:
+        named[thing["id"]] = again = named.get(thing["id"], 0) + 1
+        if again > 1:
+            thing["id"] = f"{thing['id']}:{again}"
+    return found
+
+
+def _scattered(seen: Seen, keys: list[Key]) -> list[dict]:
+    """The photographs not placed that stand alone: a task only where they are more than a
+    handful."""
+    if len(keys) < max(STRETCH, HANDFUL_SCATTERED * len(seen.given)):
+        return []
+    said, how = _cause(seen.missing[k] for k in keys)
+    return [
+        _thing(
+            "scattered",
+            f"Shoot again what did not fit. {how}",
+            f"{_photographs(len(keys))} did not fit: {said}.",
+            "The picture is one of them.",
+            _picture(seen, keys[0]),
+            keys=keys,
         )
-    if seen.left_out:
+    ]
+
+
+def _rest(seen: Seen) -> list[dict]:
+    """What is worth least: files that were not read, and a mix of lenses."""
+    out = []
+    if seen.left_out >= max(1, HANDFUL_SCATTERED * len(seen.given)):
         out.append(
             _thing(
                 "left-out",
@@ -400,7 +495,51 @@ def things(seen: Seen) -> list[dict]:
                 "This is about the whole set.",
             )
         )
-    return out + _preview(seen, typical)
+    return out
+
+
+def things(seen: Seen) -> list[dict]:
+    """Every thing to do, the most useful first: what spoils the whole result, a large part of
+    the set not placed, the places, what else did not fit."""
+    long, alone = _stretches(seen)
+    given = max(len(seen.given), 1)
+    lost = [_stretch(seen, keys) for keys in long if len(keys) >= HANDFUL_SIDE_BY_SIDE * given]
+    much = len(seen.missing) >= NOT_PLACED_MUCH * given
+    first, then = (lost, []) if much else ([], lost)
+    return [
+        *_whole_set(seen),
+        *first,
+        *_parts(seen),
+        *then,
+        *_scattered(seen, alone),
+        *_rest(seen),
+    ]
+
+
+def _families(found: list[dict]) -> list[list[dict]]:
+    """Things that say one sentence, as one task each, in the order of the first of them."""
+    grouped: dict[str, list[dict]] = {}
+    for thing in found:
+        grouped.setdefault(thing["do"] if "family" in thing else thing["id"], []).append(thing)
+    return list(grouped.values())
+
+
+def _one(members: list[dict]) -> dict:
+    """The task of `members`: the first, with the places of all of them."""
+    head = dict(members[0])
+    family = head.pop("family", None)
+    if len(members) > 1:
+        many, whys, where = family
+        head["do"] = many
+        if len({m["why"] for m in members}) > 1 or many != members[0]["do"]:
+            head["why"] = whys
+        head["where"] = where or head["where"]
+        head["places"] = [p for m in members for p in m["places"]]
+        if opened := [m for m in members if m["state"] == "open"]:
+            head["state"] = "open"
+            head["number"] = min(m["number"] for m in opened)
+    head.pop("keys", None)
+    return head
 
 
 def _moved(point: list[float], fit: dict) -> list[float]:
@@ -444,10 +583,12 @@ def _place_after(
     old: dict, now: list[dict], seen: Seen, before: Seen, fit: dict | None
 ) -> bool | str:
     """Whether a thin place or one off the mesh is fixed; "unknown" where it cannot be told."""
-    if fit is None or not seen.surface:
+    thin = old["id"].startswith("thin")
+    judged = (seen.surface and not seen.unread) or (thin and seen.rough is not None)
+    if fit is None or not judged:
         return "unknown"
     point = _moved(old["place"]["centre"], fit)
-    reach = _near(seen, point)
+    reach = max(_near(seen, point), fit["scale"] * old["place"]["radius"])
     same = [
         t
         for t in now
@@ -458,7 +599,8 @@ def _place_after(
         return False
     new = set(seen.given) - set(before.given)
     looked = sum((c["run_id"], c["photo_id"]) in new for c, _ in _looking(seen, point))
-    full = len(seen.thin if old["id"].startswith("thin") else seen.off) >= PLACES_KEPT
+    kept = seen.off if not thin else seen.thin if seen.rough is None else seen.rough
+    full = len(kept) >= PLACES_KEPT
     return True if looked >= LOOKED_AGAIN and not full else "unknown"
 
 
@@ -471,27 +613,38 @@ def _carry_whole(now: list[dict], earlier: list[dict]) -> None:
             _carry(thing, said[thing["id"]])
 
 
+def _after(
+    members: list[dict], now: list[dict], seen: Seen, before: Seen, fit: dict | None
+) -> list[bool | str | None]:
+    """What became of each place of an earlier task; nothing for one about the whole set."""
+    results = []
+    for old in members:
+        if "keys" in old:
+            results.append(_stretch_after(old, now, seen))
+        elif old["place"]:
+            results.append(_place_after(old, now, seen, before, fit))
+    return results
+
+
 def _compare(now: list[dict], seen: Seen, before: Seen, fit: dict | None) -> tuple[str, list[dict]]:
     """The line against the pass before, and what was to do then and is fixed; marks in `now`
     what is still open."""
     cannot = "This pass cannot be compared with the one before."
     if not set(seen.given) & set(before.given):
         return cannot, []
-    earlier = [t for t in things(before) if t["source"] == "pass"]
-    for number, old in enumerate(earlier, 1):
-        old["number"] = number
+    earlier = things(before)
+    tasks = _families(earlier)
+    for number, members in enumerate(tasks, 1):
+        for old in members:
+            old["number"] = number
     _carry_whole(now, earlier)
     found, fixed = [], []
-    for old in earlier:
-        if "keys" in old:
-            result = _stretch_after(old, now, seen)
-        elif old["place"]:
-            result = _place_after(old, now, seen, before, fit)
-        else:
-            continue
-        found.append(result)
-        if result is True:
-            fixed.append({k: old[k] for k in ("id", "number", "do", "why")} | {"state": "fixed"})
+    for members in tasks:
+        results = _after(members, now, seen, before, fit)
+        found += results
+        if results and all(r is True for r in results):
+            task = _one(members)
+            fixed.append({k: task[k] for k in ("id", "number", "do", "why")} | {"state": "fixed"})
     judged = [f for f in found if isinstance(f, bool)]
     said = [_placed_line(seen, before)]
     if judged:
@@ -528,20 +681,26 @@ _SIZE = {
 }
 
 
-def block(seen: Seen | None, before: Seen | None = None, fit: dict | None = None) -> dict | None:
+def block(
+    seen: Seen | None,
+    before: Seen | None = None,
+    fit: dict | None = None,
+) -> dict | None:
     """The block "Before the next pass"; None where there is no finished full pass. `before` is
     the pass it is compared with, and `fit` the way from that one's frame into this one's."""
     if seen is None:
         return None
-    found = things(seen)
-    change, fixed = _compare(found, seen, before, fit) if before else (None, [])
+    members = things(seen)
+    change, fixed = _compare(members, seen, before, fit) if before else (None, [])
+    found = [_one(task) for task in _families(members)]
     _number(found, fixed)
-    for thing in found:
-        thing.pop("keys", None)
-    cannot = [] if seen.surface else [NO_HOLES]
+    surfaces = seen.surface or seen.rough is not None
+    cannot = [] if surfaces or seen.unread else [NO_HOLES]
+    if seen.rough is None:
+        cannot.append(NO_ROUGH)
     headline = None
     if not found:
-        headline = NOTHING if seen.surface else NO_SURFACE
+        headline = READING if seen.unread else NOTHING if surfaces else NO_SURFACE
     added = None
     if seen.added:
         added = f"{_photographs(seen.added)} added since this pass. A full pass will count them."

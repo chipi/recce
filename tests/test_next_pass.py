@@ -77,15 +77,16 @@ def test_a_good_pass_leaves_nothing_and_says_what_it_cannot_tell():
     said = next_pass.block(seen())
     assert said["things"] == []
     assert said["headline"] == next_pass.NOTHING
-    assert said["cannot_tell"] == [next_pass.NEVER_SEEN]
+    assert said["cannot_tell"] == [next_pass.NO_ROUGH, next_pass.NEVER_SEEN]
     assert said["change"] is None
 
 
 def test_a_poor_pass_of_photographs_alone_ranks_what_harms_most_first():
     said = next_pass.block(poor())
     assert said["headline"] is None and said["top"] == 3
-    assert kinds(said) == ["tilt", "missed", "thin", "thin", "off"]
-    assert [t["number"] for t in said["things"]] == [1, 2, 3, 4, 5]
+    # The two thin places are one task with two places.
+    assert kinds(said) == ["tilt", "missed", "thin", "off"]
+    assert [t["number"] for t in said["things"]] == [1, 2, 3, 4]
     tilt, missed, thin = said["things"][:3]
     assert tilt["do"] == "Go round once more with the camera tilted 20 to 30 degrees."
     assert tilt["picture"] is None and tilt["where"] == "This is about the whole set."
@@ -95,7 +96,10 @@ def test_a_poor_pass_of_photographs_alone_ranks_what_harms_most_first():
     assert missed["why"] == "5 photographs here were not placed: they look blurred."
     assert missed["picture"] == {"run_id": RUN, "photo_id": "007.jpg", "turn": 0, "mark": None}
     assert missed["where"] == "The picture was taken just before them."
-    assert thin["do"] == "Take 6 to 8 photographs of the circled part, from two heights."
+    assert thin["do"] == "Take 6 to 8 photographs of each circled part, from two heights."
+    assert thin["why"] == "Too few photographs see them."
+    assert [p["place"]["centre"] for p in thin["places"]] == [[1.0, 4.0, 1.5], [3.0, 4.0, 1.5]]
+    assert thin["place"] == thin["places"][0]["place"]
     mark = thin["picture"]["mark"]
     assert math.isclose(mark["x"], 0.5, abs_tol=0.1) and math.isclose(mark["y"], 0.5, abs_tol=0.1)
 
@@ -137,30 +141,6 @@ def test_the_size_is_a_note_and_not_a_thing():
     )
 
 
-def test_the_preview_speaks_after_the_pass_and_is_named():
-    gap = {
-        "id": "g1",
-        "kind": "far",
-        "score": 0.5,
-        "status": {"state": "open"},
-        "text": {"title": "Move closer to this", "instruction": "2 photos.", "why": "Rough."},
-        "place": {"from": {"run_id": RUN, "photo_id": "002.jpg"}},
-    }
-    advice = [
-        {"id": "tilt", "do": "x", "why": "y"},
-        {"id": "height", "do": "Walk it again lower.", "why": "Holes."},
-        {"id": "far", "do": "Move within 2 m.", "why": "Rough."},
-    ]
-    said = next_pass.block(seen(thin=[[1.0, 4.0, 1.5]], gaps=[gap], advice=advice))
-    assert kinds(said) == ["thin", "preview", "preview"]
-    assert ids(said)[1:] == ["preview:g1", "preview:height"]
-    preview = said["things"][1]
-    assert preview["do"] == "Move closer to this. 2 photos."
-    assert preview["where"] == "From the live preview, not the full pass."
-    assert preview["gap_id"] == "g1"
-    assert preview["picture"] == {"run_id": RUN, "photo_id": "002.jpg", "turn": 0, "mark": None}
-
-
 def test_a_second_pass_says_what_was_fixed_what_stayed_and_what_is_new():
     before = seen(
         20,
@@ -176,17 +156,108 @@ def test_a_second_pass_says_what_was_fixed_what_stayed_and_what_is_new():
     assert said["change"] == "Since the pass before: +9 placed, 2 of 3 places fixed."
     stayed, fresh = said["things"]
     first = next_pass.block(before)["things"]
-    assert (stayed["state"], stayed["id"], stayed["number"]) == (
-        "open",
-        first[1]["id"],
-        first[1]["number"],
-    )
+    assert [t["id"].split(":")[0] for t in first] == ["thin", "missed"]
+    assert (stayed["state"], stayed["number"]) == ("open", first[0]["number"])
+    assert stayed["do"] == "Take 6 to 8 photographs of the circled part, from two heights."
     assert fresh["state"] == "new" and fresh["id"].startswith("off:")
+    # A task with a place still open is not fixed, whatever became of its other places.
     assert [(f["id"], f["number"], f["state"]) for f in said["fixed"]] == [
-        (first[0]["id"], 1, "fixed"),
-        (first[2]["id"], 3, "fixed"),
+        (first[1]["id"], 2, "fixed")
     ]
-    assert fresh["number"] == 4
+    assert fresh["number"] == 3
+
+
+def rough_place(x: float, z: float = 1.5, why: str = "few", photo: int = 5, views: int = 2) -> dict:
+    return {
+        "centre": [x, 4.0, z],
+        "radius": 0.8,
+        "views": views,
+        "angle": 4,
+        "why": why,
+        "photo": key(photo),
+    }
+
+
+def test_the_rough_surfaces_places_are_the_advice_and_the_coachs_thin_ones_are_not():
+    said = next_pass.block(seen(rough=[rough_place(1.0)], thin=[[3.0, 4.0, 1.5]]))
+    [thing] = said["things"]
+    assert thing["do"] == "Take 6 to 8 photographs of the circled part, from two heights."
+    assert thing["why"] == "Only 2 photographs see it."
+    assert thing["where"] == "The circle marks the part."
+    assert thing["picture"]["photo_id"] == "005.jpg" and thing["picture"]["mark"]
+    assert thing["place"] == {"centre": [1.0, 4.0, 1.5], "radius": 0.8}
+    assert len(thing["stand"]) == 2
+    assert said["headline"] is None and said["cannot_tell"] == [next_pass.NEVER_SEEN]
+
+
+def test_places_with_one_sentence_are_one_task_and_one_side_is_another():
+    places = [
+        rough_place(1.0),
+        rough_place(2.0, why="one-side", views=9),
+        rough_place(3.0, views=3),
+    ]
+    said = next_pass.block(seen(rough=places))
+    few, side = said["things"]
+    assert few["why"] == "Few photographs see them." and len(few["places"]) == 2
+    assert few["where"] == "The circles mark the parts."
+    assert side["do"] == (
+        "Photograph the circled part again from several steps to each side, more the farther it"
+        " is, 4 to 6 photographs."
+    )
+    assert side["why"] == (
+        "All its photographs were taken from almost the same direction, so its depth can come out"
+        " wrong."
+    )
+
+
+def test_a_part_high_above_the_cameras_is_said_to_be_high():
+    said = next_pass.block(seen(points=ground(), rough=[rough_place(1.0, z=4.0)]))
+    [thing] = said["things"]
+    assert thing["do"].startswith("Tilt up or step back")
+    assert thing["where"].endswith("It is high up, above where you photographed from.")
+
+
+def test_a_place_whose_picture_does_not_hold_it_names_one_that_is_near():
+    said = next_pass.block(seen(rough=[rough_place(1.0, z=60.0, photo=2)], cameras=row(6)))
+    [thing] = said["things"]
+    assert thing["picture"] == {"run_id": RUN, "photo_id": "002.jpg", "turn": 0, "mark": None}
+    assert thing["where"] == "The part is just outside this picture."
+
+
+def test_a_handful_of_a_large_set_not_placed_is_no_task():
+    assert next_pass.block(seen(228, unplaced=(4, 90)))["things"] == []
+    assert next_pass.block(seen(400, unplaced=(3, 4, 5)))["things"] == []
+    assert kinds(next_pass.block(seen(400, unplaced=range(30, 36)))) == ["missed"]
+
+
+def test_places_rank_above_what_did_not_fit():
+    said = next_pass.block(seen(40, unplaced=(3, 11, 30), rough=[rough_place(1.0)]))
+    assert kinds(said) == ["thin", "scattered"]
+
+
+def test_a_pass_without_a_rough_surface_says_so():
+    said = next_pass.block(seen())
+    assert said["cannot_tell"] == [next_pass.NO_ROUGH, next_pass.NEVER_SEEN]
+    assert said["headline"] == next_pass.NOTHING
+
+
+def test_a_rough_surface_is_enough_to_say_nothing_is_needed():
+    said = next_pass.block(seen(surface=False, rough=[]))
+    assert said["headline"] == next_pass.NOTHING
+    assert said["cannot_tell"] == [next_pass.NEVER_SEEN]
+
+
+def test_nothing_is_not_said_while_the_pass_is_still_being_read():
+    said = next_pass.block(seen(rough=[], unread=True))
+    assert said["headline"] == next_pass.READING
+
+
+def test_a_pass_still_being_read_is_not_said_to_have_no_surface():
+    said = next_pass.block(seen(surface=False, unread=True))
+    assert next_pass.NO_HOLES not in said["cannot_tell"]
+    before = seen(name="full-a", off=[[1.0, 4.0, 1.5]])
+    said = next_pass.block(seen(30, unread=True), before, fit=next_pass.SAME_FRAME)
+    assert said["fixed"] == [] and "1 place cannot be compared" in said["change"]
 
 
 def test_a_place_no_new_photograph_looks_at_is_not_called_fixed():
@@ -249,27 +320,16 @@ def test_a_place_says_who_sees_it_and_suggests_a_step_to_either_side():
     assert next_pass.block(seen(thin=[[1.0, 4.0, 1.5]], up=False))["things"][0]["stand"] == []
 
 
-def test_a_preview_place_is_brought_into_the_passs_frame_or_left_out():
-    gap = {
-        "id": "g1",
-        "score": 1.0,
-        "text": {"title": "Move closer"},
-        "region": {"centre": [0.5, 2.0, 0.75], "radius": 0.2},
-        "viewpoints": [{"position": [0.5, 0.0, 0.75]}],
-    }
-    twice = next_pass.SAME_FRAME | {"scale": 2.0}
-    [thing] = next_pass.block(seen(gaps=[gap], preview_fit=twice))["things"]
-    assert thing["place"] == {"centre": [1.0, 4.0, 1.5], "radius": 0.4}
-    assert thing["stand"][0]["position"] == [1.0, 0.0, 1.5]
-    [thing] = next_pass.block(seen(gaps=[gap]))["things"]
-    assert thing["place"] is None and thing["stand"] == []
-    far = gap | {"region": {"centre": [0.5, 60.0, 0.75], "radius": 0.2}}
-    assert next_pass.block(seen(points=ground(), gaps=[far], preview_fit=twice))["things"] == []
-
-
 def test_the_map_is_thinned_and_seen_from_above():
     found = next_pass.plan_map(seen(points=ground(10_000)))
     assert len(found["cameras"]) == 20 and len(found["cameras"][0]) == 2
     assert 2000 < len(found["points"]) <= next_pass.MAP_POINTS
     assert found["points"][0] == [0.0, 4.0, 10, 20, 30]
     assert next_pass.plan_map(seen(up=False)) is None
+
+
+def test_a_part_few_photographs_see_comes_before_one_seen_from_one_direction():
+    said = next_pass.block(
+        seen(rough=[rough_place(1.0, why="one-side", views=9), rough_place(3.0)])
+    )
+    assert [t["why"].split()[0] for t in said["things"]] == ["Only", "All"]

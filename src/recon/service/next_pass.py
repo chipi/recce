@@ -1,7 +1,9 @@
 """GET /projects/{id}/next-pass: what to do before the next pass (recon.next_pass), from what the
-Studio already holds of the newest finished full pass, the one before it and the live preview.
+Studio already holds of the newest finished full pass and the one before it.
 
-A paired phone reads it, so it holds no names, no paths and no words from a node or a file."""
+It answers from what the pass brought along, with its rough surface (ADR-0037), and never waits
+for the coach: what the coach finds joins a later answer. A paired phone reads it, so it holds no
+names, no paths on this machine and no words from a node or a file."""
 
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
-from recon import next_pass
+from recon import next_pass, rough
 from recon.project import Project, library, placement
 from recon.project.layout import LocationError
 from recon.service import (
@@ -30,6 +32,8 @@ log = logging.getLogger("recon.service")
 _PLACED = {"too-few-photographs": "thin", "mesh-misses-points": "off"}
 _SIZE = {"size-unknown": "unknown", "size-not-checked": "not checked"}
 _NO_VIEWS = "how many photographs see each part"
+_UNREAD = {"findings": [], "not_assessed": []}
+_SURFACE = Path("products") / "rough.ply"
 
 
 def _points(finding: dict) -> list[list[float]]:
@@ -67,6 +71,25 @@ def _solved(project: Project, folder: Path, sheet: dict) -> tuple[list[dict], li
         return [], []
 
 
+def _rough_places(folder: Path, cameras: list[dict]) -> list[dict] | None:
+    """The places of the pass's rough surface, each photograph named; None where the pass kept no
+    surface that can be read, or no cameras to hold it against."""
+    if not cameras:
+        return None
+    try:
+        surface = rough.read(folder / _SURFACE)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        log.warning("%s: its rough surface is not used", folder.name, exc_info=True)
+        return None
+    found = rough.places(surface, cameras)
+    for place in found:
+        if (index := place["photo"]) is not None:
+            place["photo"] = cameras[index]["run_id"], cameras[index]["photo_id"]
+    return found
+
+
 def _given(sheet: dict) -> set[tuple[str, str]]:
     inputs = sheet.get("inputs")
     listed = inputs.get("photos") if isinstance(inputs, dict) else None
@@ -77,8 +100,9 @@ def _given(sheet: dict) -> set[tuple[str, str]]:
     }
 
 
-def _seen(project: Project, folder: Path, document: dict) -> next_pass.Seen:
-    """One pass as `recon.next_pass` reads it; `document` is the coach's analysis of it."""
+def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Seen:
+    """One pass as `recon.next_pass` reads it; `document` is the coach's analysis of it, None
+    while there is none yet."""
     sheet = products.document(folder / "datasheet.json")
     photos = project.photos()
     was = _given(sheet)
@@ -88,6 +112,8 @@ def _seen(project: Project, folder: Path, document: dict) -> next_pass.Seen:
     ]
     placed = placement.placed(project, folder)
     said, _ = placement.account(project, folder)
+    unread = document is None
+    document = document or _UNREAD
     findings = {f["id"]: f for f in document["findings"] if f["kind"] == "measured"}
     shown = {k: v for k, v in findings.items() if k in findings_view.SHOWN_BY_DEFAULT}
     registration = sheet.get("registration")
@@ -122,7 +148,9 @@ def _seen(project: Project, folder: Path, document: dict) -> next_pass.Seen:
         lenses="several-lenses" in shown,
         surface=bool(mesh.get("triangles"))
         and not any(n["what"] == _NO_VIEWS for n in document["not_assessed"]),
+        rough=_rough_places(folder, cameras),
         size=size,
+        unread=unread,
         **{name: _points(shown[fid]) for fid, name in _PLACED.items() if fid in shown},
     )
 
@@ -146,18 +174,26 @@ def _earlier(project: Project, folder: Path) -> Path | None:
     return None
 
 
+def _coached(
+    coaching: agent_view.Coaching, project: Project, folder: Path
+) -> tuple[dict | None, bool]:
+    """The coach's analysis where it is there now, and whether it is still to come."""
+    try:
+        found = coaching.of(
+            folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project), wait=0
+        )
+    except Exception:  # its findings are an addition: the block stands without them
+        log.warning("no analysis of %s", folder.name, exc_info=True)
+        return None, False
+    return found, found is None
+
+
 def add_routes(
     api: APIRouter,
     *,
     project_of: Callable[[str], Project],
-    runtime: Callable[[Project], object],
     coaching: agent_view.Coaching,
 ) -> None:
-    def coached(project: Project, folder: Path) -> dict | None:
-        return coaching.of(
-            folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project)
-        )
-
     @api.get("/projects/{project_id}/next-pass")
     def next_pass_block(project_id: str, plan: bool = Query(False, alias="map")) -> dict:
         project = project_of(project_id)
@@ -171,26 +207,28 @@ def add_routes(
             raise HTTPException(503, "the project's files are not there") from exc
         try:
             older = _earlier(project, folder)
-            found = coached(project, folder)
-            before = coached(project, older) if older and found is not None else None
-            if found is None or (older and before is None):
-                return {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
+            found, pending = _coached(coaching, project, folder)
+            before, earlier_pending = _coached(coaching, project, older) if older else (None, False)
+            pending = pending or earlier_pending
             seen = _seen(project, folder, found)
             standing = placement.standing(project, folder)
             seen.added = (standing or {}).get("added", 0)
-            preview = runtime(project)
-            snapshot, gaps = preview.snapshot(), preview.gaps()
-            named = {(c.get("run_id"), c.get("photo_id")) for c in snapshot.get("cameras") or []}
-            if named & set(seen.given):
-                seen.gaps = gaps.get("gaps") or []
-                seen.advice = preview.advice(None)["items"]
-                own = pass_cameras.own_frame(products.document(folder / "datasheet.json"))
-                seen.preview_fit = pass_cameras.from_preview(snapshot["cameras"], seen.cameras, own)
             last = fit = None
             if older:
                 last = _seen(project, older, before)
                 fit = passes.alignment(folder, older)["fit"]
+            seen.unread = found is None or (older is not None and before is None)
             block = next_pass.block(seen, last, fit)
+            block["rough"] = None
+            if seen.rough is not None:
+                address = f"/api/v1/projects/{project_id}/files/recce/reconstructions"
+                block["rough"] = {
+                    "url": f"{address}/{folder.name}/{_SURFACE.as_posix()}",
+                    "few_views": rough.FEW_VIEWS,
+                    "narrow_deg": rough.NARROW_DEG,
+                }
+            if pending:
+                block["more"] = {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
             if plan:
                 frame = pass_cameras.frame(products.document(folder / "datasheet.json"))
                 block |= {"frame": frame, "map": next_pass.plan_map(seen)}

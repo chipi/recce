@@ -613,3 +613,13 @@ def test_a_soft_photograph_with_no_direction_is_left_open(tmp_path):
         "blurred-photographs"
     ]
     assert any("cannot tell" in k for k in values(f))
+
+
+def test_files_without_a_camera_name_that_solved_as_the_named_lens_are_that_lens():
+    """Four of forty photographs of one Sony had lost their EXIF, and the block led with "use one
+    lens": same size, and a solved focal length within half a percent of the named ones."""
+    named = _solved(3200, 2134, 36, camera="SONY ILCE-7RM2", lens="Batis 25", focal_mm=25.0)
+    unnamed = _solved(3200, 2134, 4, "SIMPLE_RADIAL")
+    assert _lenses(named, unnamed) is None
+    zoomed = unnamed | {"params": [3600.0, 1600.0, 1067.0, 0.0]}
+    assert _lenses(named, zoomed)

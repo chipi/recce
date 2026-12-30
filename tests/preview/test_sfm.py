@@ -454,3 +454,42 @@ def test_the_frame_does_not_depend_on_the_order_the_database_numbers_the_photogr
         given = -s.rotation.T @ s.translation
         assert np.linalg.norm(found[s.name].projection_center() - given) < 0.05
         assert np.allclose(found[s.name].cam_from_world().rotation.matrix(), s.rotation, atol=0.05)
+
+
+def test_the_stage_brings_home_the_rough_surface_of_its_own_solve(tmp_path):
+    from recon import rough
+    from recon.stages import STAGES
+
+    preview = tmp_path / "preview"
+    preview.write_text(json.dumps({"working": {"depth": False}}))
+    inputs = {"preview": preview}
+    for i, az in enumerate(range(0, 100, 10)):
+        image = sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(sc.arc_centre(az)))
+        inputs[f"image/run-1/{i + 1:06d}.jpg"] = image
+    (tmp_path / "out").mkdir()
+    out = STAGES["sfm/colmap"].fn(inputs, {"features": 2000}, tmp_path / "out")
+
+    assert STAGES["sfm/colmap"].output_problems(set(out)) is None
+    surface = rough.read(out["rough_ply"])
+    cameras = json.loads(out["sfm_cameras"].read_text())["cameras"]
+    assert surface.photo.max() < len(cameras) and surface.views.min() >= 2
+    said = json.loads(out["sfm_stats"].read_text())["rough"]
+    assert said["triangles"] == len(surface.triangles)
+
+
+def test_a_rough_surface_that_cannot_be_made_does_not_fail_the_solve(tmp_path, monkeypatch):
+    from recon import rough
+    from recon.stages import STAGES
+
+    monkeypatch.setattr(rough, "make", lambda *_: None)
+    preview = tmp_path / "preview"
+    preview.write_text(json.dumps({"working": {"depth": False}}))
+    inputs = {"preview": preview}
+    for i, az in enumerate(range(0, 50, 10)):
+        image = sc.write_jpeg(tmp_path / f"in{i}.jpg", sc.render(sc.arc_centre(az)))
+        inputs[f"image/run-1/{i + 1:06d}.jpg"] = image
+    (tmp_path / "out").mkdir()
+    out = STAGES["sfm/colmap"].fn(inputs, {"features": 2000}, tmp_path / "out")
+
+    assert set(out) == {"sfm_tar", "sfm_stats", "sfm_cameras"}
+    assert "rough" not in json.loads(out["sfm_stats"].read_text())

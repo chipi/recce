@@ -173,7 +173,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/next-pass` | `?map=true` | phones may read; what to do before the next pass ([RC-IA](../uxs/RC-IA.md#before-the-next-pass)), from the newest finished full pass, the one before it that was given other photographs, the coach's analysis of both and the live preview; nothing is computed on a node and no new record is stored. `{"state": "none"}` without a pass, `{"state": "computing", "retry_after_s"}` while the coach reads; else `{"state": "ready", "reconstruction", "title", "change", "added", "headline", "things", "fixed", "top", "note", "cannot_tell"}`, every sentence worded by the service (`recon.next_pass`), no name and no path. A thing is `{"id", "number", "state": "new" or "open", "source": "pass" or "preview", "do", "why", "where", "picture": {"run_id", "photo_id", "turn", "mark": {"x", "y"} or null} or null, "place": {"centre", "radius"} or null, "seen_by": [{"run_id", "photo_id"}], "stand": [{"position", "toward", "suggested": true}], "gap_id"}`; `fixed` holds `{"id", "number", "do", "why", "state": "fixed"}`. A place is in the pass's frame; one of the preview is brought there by the cameras both placed, else it has none. `why` is measured; `do` and `stand` are suggested. `seen_by` goes by each camera's position and lens, not by what stands in between. `map=true` adds `frame` and `map`: `{"cameras": [[x, y]], "points": [[x, y, r, g, b]]}`, at most 3,000 points, null where up is not known. `503` when the project's files are not there |
+| `GET /projects/{id}/next-pass` | `?map=true` | phones may read; what to do before the next pass ([RC-IA](../uxs/RC-IA.md#before-the-next-pass)), from the newest finished full pass, the one before it that was given other photographs, the pass's rough surface ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)) and the coach's analysis of both passes; nothing is computed on a node and no new record is stored. It does not wait for the coach. `{"state": "none"}` without a pass; else `{"state": "ready", "reconstruction", "title", "change", "added", "headline", "things", "fixed", "top", "note", "cannot_tell", "rough"}`, with `"more": {"state": "computing", "retry_after_s"}` while the coach still reads, every sentence worded by the service (`recon.next_pass`), no name and no path of this machine. `rough` is `{"url", "few_views", "narrow_deg"}`, the address of `rough.ply` among the pass's files and the limits of a weak part, or null. A thing is `{"id", "number", "state": "new" or "open", "source": "pass", "do", "why", "where", "picture": {"run_id", "photo_id", "turn", "mark": {"x", "y"} or null} or null, "place": {"centre", "radius"} or null, "seen_by": [{"run_id", "photo_id"}], "stand": [{"position", "toward", "suggested": true}], "gap_id": null, "places": [{"place", "picture", "seen_by", "stand"}]}`; places that take one sentence are one thing, whose own `place` and `picture` are the first's. `fixed` holds `{"id", "number", "do", "why", "state": "fixed"}`. A place is in the pass's frame. `why` is measured; `do` and `stand` are suggested. `seen_by` goes by each camera's position and lens, not by what stands in between. `map=true` adds `frame` and `map`: `{"cameras": [[x, y]], "points": [[x, y, r, g, b]]}`, at most 3,000 points, null where up is not known. `503` when the project's files are not there |
 | `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` and no `previous` in `product_states`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh or a splat among them also `bytes`, the full file's size; while a [missing one](#the-point-cloud-and-the-extras) is being made, `view_making` and `bytes`, not for a paired phone. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
 | `GET /projects/{id}/findings` | | the Studio's own token; `{"reconstruction", "state", "measured", "unchecked", "possible", "not_computed", "rerun"}`: the coach's findings of the latest full pass, with no model; `measured` holds the measured findings shown by default (a named list), `unchecked` the other measured ones, none with a cause guessed for one photograph in its evidence, `possible` what is not measured; `not_computed` says in plain words what was not assessed; a focal-length finding of a pass made with `sfm/colmap` before 19, or with no record, is left out and `rerun` says so, else it is null; the analysis and its kept copy are those of the coach's route below; while it runs the answer is `state: "computing"` with `retry_after_s`; 404 without a finished full pass |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
@@ -988,6 +988,29 @@ inliers), or null when fewer than three span a plane or the fit's RMS exceeds 20
 spread. A pass at the phone's poses is in the preview's frame, and `from_preview` is the identity. On
 the 14 `pipes` RAW files the fit has scale 2.288 from 10 shared cameras and an RMS of 4.6% of the
 cameras' spread.
+
+**The rough surface** ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)).
+Where a solve has at least 500 points seen by two cameras and three cameras, `sfm/colmap` also emits
+`rough_ply`, made by `recon.rough` in a process of its own: points with a reprojection error up to 2
+px, outliers and the farthest 2% removed, normals towards the cameras that see each, Poisson at
+depth 7 to 9, cut back where the fourth nearest point is farther than 12 times the points' spacing
+(1.2% to 3% of their size), at most 120,000 triangles. A binary PLY: per vertex `x y z`, `red green
+blue`, `views` (cameras that see the eight points around it, at most 255), `angle` (the widest angle
+between their rays, degrees) and `photo` (one of them, an index into `cameras.json`). The datasheet
+names it in `rough` (`file`, `sha256`, `vertices`, `triangles`); the Studio keeps it as
+`products/rough.ply`, which is no product. A failure to make it leaves the pass without it.
+
+Measured on 2026-12-30 on a 32-thread x86 machine under a load of 20 to 40, reading the model
+included: 3 to 6 s, at most 0.44 GB and 1.6 to 2.6 MB for 38 to 143 photographs (35,000 to 58,000
+points); 37 s, 1.0 GB and 2.7 MB for 1,294 photographs (707,000 points). The places take under 0.4
+s, and `next-pass` answers in under 0.5 s before the coach, which took 30 to 80 s on the same sets.
+
+The places of a surface (`recon.rough.places`, computed by the Studio on request) are balls, at most
+0.6 of the usual camera distance in radius, of the subject (within 3 usual distances of a camera)
+where at most 4 photographs see a part or their rays are within 10 degrees, weak over at least half
+of the ball; a part of few photographs is at least 1.5% of the subject's area, one seen from one
+direction at least 3%; at most 5, the most need first. The angle is held against the distance: what
+is twice the usual distance away is weak under 5 degrees.
 
 **What a pass left out.** The photographs a pass was given are the datasheet's `inputs.photos`; the
 ones it placed are those in its `cameras.json` (`project/placement.py`). A pass without cameras
@@ -2253,7 +2276,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2660,6 +2683,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md) | Two passes are brought into one frame by their cameras, in the Studio's service | Accepted; built, not yet run on a real project |
 | [ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) | Each phase of the camera solve has its own threads and memory need | Accepted; built, run on ETH3D sets outside a node |
 | [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
+| [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
 
 ### Decisions awaiting an ADR
 
@@ -2678,6 +2702,11 @@ ADR (no RFC) once the first build confirms it:
 
 - **2026-12-30.** The engine API gains `GET /projects/{id}/next-pass`, which a paired phone may
   read ([PRD-0002](../prd/PRD-0002-the-phone-in-the-field.md)).
+- **2026-12-30.** A camera solve brings a rough surface with its evidence, the optional output
+  `rough_ply`, under the same stage version; the datasheet names it in `rough`; `next-pass` answers
+  from it without waiting for the coach and no longer reads the live preview
+  ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)). Coach 0.7 counts
+  photographs that lost their camera's name, at the same size and focal length, as the named lens.
 - **v0.1, 2026-12-23.** First version. Components from the code at the head of 2026-12-23;
   contracts 2 to 4 moved here from the build plan, as they stood on main, with the build plan's
   amendments that bear on them folded in as "Rules that hold across the contracts"; constraints
