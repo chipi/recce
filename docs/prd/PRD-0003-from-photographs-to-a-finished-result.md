@@ -50,6 +50,9 @@ content.** Each step shows one thing, asks one question, and leaves a result the
 | 5 Colour | The model in its colours, or a splat | Does it look right? | The finished model |
 | 6 Finish | The model, a picture, a film, a link, a print | What is it for? | Files and links |
 
+**Little time first, much time later** (owner). Step 2 costs little and answers the question that
+matters at the place: do I have what I need? Only then comes the work that takes long.
+
 ## Help with taking photographs lives in step 2 only
 
 Owner, 2026-12-30: the advice is worth as much as the 3D model, and it is **one** thing in **one**
@@ -90,6 +93,11 @@ The model stays where it is and the angle does not move; only what is drawn chan
 | Splat | The view made of splats | 5 |
 
 Shape and colour are one mesh, so the change is instant.
+
+Owner, 2026-12-30: small switches in the view, as in aerial tools. *Camera view, lidar view, grey view,
+texture view of the same thing*: everything lies at the same place in the same scale, and only the way
+of seeing changes. The axes are always there; one turns, moves and zooms the same way in every layer.
+Lidar and, later, what things are ("house", "road") are further layers of this kind.
 
 ## By hand and by itself are one thing
 
@@ -215,6 +223,7 @@ they know what tomorrow has to cover.
 | Left out | Why |
 | --- | --- |
 | Point clouds from other scanners (LAS, LAZ) | Later. Lidar starts with the phone's own depth, which Recce uses today (owner) |
+| What things are: houses, roads, trees | After 0.3; the pipeline leaves room for it ([v3 plan](../wip/v3-plan-2026-12-26.md)) |
 | Ground told from plants, terrain models | They need the points above, or a drone set of their own |
 | Editing a mesh by hand beyond taking parts out | Other tools do it well; export serves them |
 
