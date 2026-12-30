@@ -10,7 +10,7 @@
   import { camKey } from '../model.ts';
   import { drawnPoints } from '../pass.ts';
   import { emptyPoints } from '../reducer.ts';
-  import { drawing, flight, groundZ, legend, roughFile } from '../plan.ts';
+  import { drawing, flight, legend, roughFile } from '../plan.ts';
   import type { NextPass, V3 } from '../nextPass.ts';
 
   let {
@@ -38,17 +38,17 @@
   let scene = $state.raw<StudioScene>();
   let tick = $state(0);
   let tinted = $state(false);
-  let ground = $state<number | null>(null);
 
   const cameras = $derived(new Map((block.cameras ?? []).map((c) => [camKey(c), c.position] as const)));
   const upKnown = $derived(!!block.frame?.up);
-  const drawn = $derived(drawing(block, { all, lifted: current, chosen: current, ground }, cameras));
+  const drawn = $derived(drawing(block, { all, lifted: current, chosen: current }, cameras));
 
   function frame() {
     scene?.framePlan(
       drawn.photos,
       [...drawn.marks.map((m) => m.at), ...drawn.arcs.flatMap((a) => a.points)],
-      upKnown
+      upKnown,
+      drawn.arcs.length > 0
     );
   }
 
@@ -63,7 +63,6 @@
         const buf = await api.file(id, roughFile(block.rough.url), undefined, progress);
         onload('Drawing the surface');
         s.setRough(buf, block.rough);
-        ground = groundZ(s.roughHeights(), 0);
         tinted = true;
       } else {
         // Without a rough surface the pass's points are what there is to stand the marks in.

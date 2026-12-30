@@ -80,16 +80,6 @@ export class PlanLayer {
     this.tint();
   }
 
-  /** The heights of the surface's vertices. */
-  heights(): number[] {
-    const pos = this.surface?.geometry.getAttribute('position');
-    if (!pos) return [];
-    const step = Math.max(1, Math.floor(pos.count / 20000));
-    const out: number[] = [];
-    for (let i = 0; i < pos.count; i += step) out.push(pos.getZ(i));
-    return out;
-  }
-
   private tint() {
     const colour = this.surface?.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
     const evidence = this.surface?.geometry.getAttribute('evidence');

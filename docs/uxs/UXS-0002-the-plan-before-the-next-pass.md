@@ -47,7 +47,7 @@ Studio                                      Phone page
 | Surface | Unlit, its own colours, both sides; a weak part is mixed 42% towards amber, so that the picture stays readable |
 | Region | A dashed circle as large as the place, faintly filled, facing the viewer |
 | Mark | A disc with the card's number, one size on screen (26 px; 38 px on the phone); marks that would cover one another are moved apart, with a line to where they belong |
-| Arc | A band at the foot of the surface, open where the photographs are |
+| Arc | A band at the height the camera was held, open where the photographs are |
 | Spot | A dot of one size with a short arrow towards the subject |
 | Card (Studio) | The number as a disc, what to do in bold, why, where; the chosen one has an amber edge |
 | Fixed | The mark green with a tick; in the panel a line "Fixed: ..." |

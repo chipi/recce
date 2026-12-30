@@ -18,7 +18,7 @@
   import { nodesOf } from '../servers.ts';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
   import type { ProjectStore } from '../project.svelte.ts';
-  import { drawing, flight, groundZ, legend, planAvailable, planOn, roughFile, seenBy } from '../plan.ts';
+  import { drawing, flight, legend, planAvailable, planOn, roughFile, seenBy } from '../plan.ts';
   import type { PlanState } from '../plan.svelte.ts';
   import type { V3 } from '../nextPass.ts';
   import PlanMarks from '../PlanMarks.svelte';
@@ -445,7 +445,7 @@
   const planCameras = $derived(
     new Map(store.drawnCams.flatMap((c) => (c.position ? [[camKey(c), [c.position.x, c.position.y, c.position.z] as V3] as const] : [])))
   );
-  let rough = $state.raw<{ url: string; ground: number } | null>(null);
+  let rough = $state.raw<{ url: string } | null>(null);
   let roughWanted: string | null = null;
   async function loadRough(rule: NonNullable<NonNullable<PlanState['block']>['rough']>) {
     roughWanted = rule.url;
@@ -458,8 +458,7 @@
       const buf = await api.file(store.id, roughFile(rule.url));
       if (!scene || roughWanted !== rule.url) return;
       scene.setRough(buf, rule);
-      const heights = scene.roughHeights();
-      rough = { url: rule.url, ground: groundZ(heights, 0) };
+      rough = { url: rule.url };
     } catch (err) {
       store.error = `The plan's surface did not load: ${(err as Error).message}`;
     }
@@ -478,7 +477,7 @@
   const roughReady = $derived(!!planBlock?.rough && rough?.url === planBlock.rough.url);
   const drawn = $derived(
     planBlock && plan
-      ? drawing(planBlock, { all: plan.all, lifted: plan.lifted, chosen: plan.chosen?.id ?? null, ground: roughReady ? rough!.ground : null }, planCameras)
+      ? drawing(planBlock, { all: plan.all, lifted: plan.lifted, chosen: plan.chosen?.id ?? null }, planCameras)
       : null
   );
   $effect(() => {

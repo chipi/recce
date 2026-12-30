@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  arcPoints, arrow, canShow, declutter, drawing, flight, groundZ, isWeak, legend, openingDirection, planArcs, planAvailable, planMarks,
+  arcPoints, arrow, canShow, declutter, drawing, flight, heldZ, isWeak, legend, openingDirection, planArcs, planAvailable, planMarks,
   planOn, planStands, roughFile, seenBy
 } from '../src/lib/plan.ts';
 import { uprightSize } from '../src/lib/planPicture.ts';
@@ -63,20 +63,22 @@ test('a side drawn from its one stand list once, not again from its empty place'
   assert.equal(planMarks(block([side]), false).length, 1);
 });
 
-test('a side lies on the ground: its arc, its mark at the middle and its spots', () => {
+test('a side lies at one height: its arc, its mark at the middle and its spots', () => {
   const said = block([thing(1), side]);
   const mark = planMarks(said, false, -0.5).find((m) => m.id === 'side')!;
   close(mark.at, [2, 0, -0.5]);
   assert.equal(mark.radius, null);
   assert.equal(planStands(said, side.id, -0.5).at(-1)!.position[2], -0.5);
   assert.ok(planArcs(said, false, -0.5)[0].points.every((p) => p[2] === -0.5));
-  assert.equal(planMarks(said, false).find((m) => m.id === 'side')!.at[2], 1, 'at its centre where no surface says where the ground is');
+  assert.equal(planMarks(said, false).find((m) => m.id === 'side')!.at[2], 1, 'at its centre where no camera says how it was held');
 });
 
-test('the ground is the foot of the surface without its strays', () => {
-  const zs = [-50, ...Array.from({ length: 200 }, (_, i) => i / 100)];
-  assert.ok(groundZ(zs, 7) >= 0);
-  assert.equal(groundZ([], 7), 7);
+test('a side is drawn where the camera was held, not on the floor under the subject', () => {
+  const held = new Map<string, V3>([['r/a', [0, -2, 1.4]], ['r/b', [1, -2, 1.6]], ['r/c', [2, -2, 9]]]);
+  assert.equal(heldZ(held.values()), 1.6);
+  assert.equal(heldZ([]), null);
+  const said = drawing(block([side]), { all: false, lifted: null, chosen: null }, held);
+  assert.ok([said.marks[0].at, said.stands[0].position, ...said.arcs[0].points].every((p) => p[2] === 1.6));
 });
 
 test('a task shows the photographs that see it; a side the two at its edges', () => {
@@ -102,7 +104,7 @@ test('photographs from all round a place name no side: one of them does', () => 
 
 test('the view flies beyond a side, looking back at the subject', () => {
   const to = flight(side, cameras, true, [0, -1, 0])!;
-  assert.deepEqual(to.target, [0, 0, 1]);
+  assert.ok(to.target[0] > 0 && to.target[0] < 2 && to.target[2] === 1, 'between the subject and the arc');
   assert.ok(to.position[0] > 2 && to.position[2] > 1);
 });
 
@@ -126,7 +128,7 @@ test('the plan is on unasked only after a pass of cameras only that has tasks', 
 
 test('one task is drawn in full: the one pointed at, else the chosen, else the first', () => {
   const two = block([thing(1), thing(2)]);
-  const of = (lifted: string | null, chosen: string | null) => drawing(two, { all: false, lifted, chosen, ground: null }, cameras);
+  const of = (lifted: string | null, chosen: string | null) => drawing(two, { all: false, lifted, chosen }, cameras);
   assert.equal(of(null, null).focus, 't1');
   assert.equal(of(null, 't2').focus, 't2');
   assert.equal(of('t1', 't2').focus, 't1');
@@ -152,12 +154,12 @@ test('marks that would cover one another are moved apart, the first staying wher
 });
 
 test('the legend calls the amber measured and the green suggested, and names only what is drawn', () => {
-  const said = drawing(block([thing(1)]), { all: false, lifted: null, chosen: 't1', ground: null }, cameras);
+  const said = drawing(block([thing(1)]), { all: false, lifted: null, chosen: 't1' }, cameras);
   assert.equal(said.seen.length, 2);
   assert.deepEqual(said.seen[0], [-1, -4, 1]);
   const lines = legend(said, true).map((l) => l.text);
   assert.ok(lines.some((l) => l.startsWith('Measured')) && lines.some((l) => l.startsWith('Suggested')));
-  const bare = drawing(block([{ ...thing(1), places: [{ place: { centre: [0, 0, 0], radius: 1 } }] }]), { all: false, lifted: null, chosen: null, ground: null }, new Map());
+  const bare = drawing(block([{ ...thing(1), places: [{ place: { centre: [0, 0, 0], radius: 1 } }] }]), { all: false, lifted: null, chosen: null }, new Map());
   assert.deepEqual(legend(bare, false).map((l) => l.id), ['weak']);
 });
 

@@ -348,7 +348,7 @@ The same things to do, drawn on the pass's model. Its look is
 |---|---|---|
 | The rough surface in its own colours, weak parts tinted amber | `rough.ply` and its `views` and `angle` against `few_views` and `narrow_deg` | Measured |
 | A numbered region at each place, the card's number | `things[].places[].place` | Measured: a region, not a point |
-| A side never photographed: an open amber arc at the foot of the surface, its number at the middle | `arc` | Measured from the cameras alone |
+| A side never photographed: an open amber arc at the height the camera was held, its number at the middle | `arc` | Measured from the cameras alone |
 | The photographs as small blue dots; those that see the chosen task apart | the pass's cameras | Measured |
 | Green "stand here" spots with a direction | `stand`, only where the answer has it | Suggested |
 | Fixed places in green with a tick | `fixed[].places` | Measured against the pass before |

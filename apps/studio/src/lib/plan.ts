@@ -43,21 +43,21 @@ export function arcPoints(arc: Arc, z: number, step = 5): V3[] {
   return Array.from({ length: n + 1 }, (_, i) => arcPoint(arc, arc.from_deg + (span * i) / n, z));
 }
 
-/** The height a side's arc is drawn at: the foot of what was reconstructed, without its strays. */
-export function groundZ(zs: ArrayLike<number>, fallback: number): number {
-  if (!zs.length) return fallback;
-  const sorted = Float64Array.from(zs).sort();
-  return sorted[Math.floor(0.02 * (sorted.length - 1))];
+/** The height a side's arc is drawn at: where the camera was held for the other photographs. The
+    foot of the surface is no better: round a table it is the room's floor. */
+export function heldZ(cameras: Iterable<V3>): number | null {
+  const zs = [...cameras].map((p) => p[2]).sort((a, b) => a - b);
+  return zs.length ? zs[zs.length >> 1] : null;
 }
 
 /** The numbered marks: the places of the tasks that are shown, a side at its arc's middle, and
     what was fixed. A task about the whole set, or one the pass gives no place, has none. */
-export function planMarks(block: NextPass, all: boolean, ground: number | null = null): Mark[] {
+export function planMarks(block: NextPass, all: boolean, height: number | null = null): Mark[] {
   const out: Mark[] = [];
   for (const thing of shownThings(block, all)) {
     const base = { id: thing.id, number: thing.number, state: thing.state };
     if (thing.arc) {
-      out.push({ ...base, key: `${thing.id}#arc`, at: arcPoint(thing.arc, thing.arc.mid, ground ?? thing.arc.centre[2]), radius: null });
+      out.push({ ...base, key: `${thing.id}#arc`, at: arcPoint(thing.arc, thing.arc.mid, height ?? thing.arc.centre[2]), radius: null });
       continue;
     }
     (thing.places ?? []).forEach((p, i) => {
@@ -78,18 +78,18 @@ export function focused(block: NextPass, all: boolean, lifted: string | null, ch
 }
 
 /** A task's "stand here" spots, only those the answer gives; a side's lie on its arc's height. */
-export function planStands(block: NextPass, focus: string | null, ground: number | null = null): Stand[] {
+export function planStands(block: NextPass, focus: string | null, height: number | null = null): Stand[] {
   return block.things.filter((t) => t.id === focus).flatMap((thing) => {
     if (thing.arc) {
-      const z = ground ?? thing.arc.centre[2];
+      const z = height ?? thing.arc.centre[2];
       return (thing.stand ?? []).map((s) => ({ ...s, position: [s.position[0], s.position[1], z] as V3, toward: [s.toward[0], s.toward[1], z] as V3 }));
     }
     return (thing.places ?? []).flatMap((p) => p.stand ?? []);
   });
 }
 
-export const planArcs = (block: NextPass, all: boolean, ground: number | null = null) =>
-  shownThings(block, all).flatMap((t) => (t.arc ? [{ id: t.id, points: arcPoints(t.arc, ground ?? t.arc.centre[2]) }] : []));
+export const planArcs = (block: NextPass, all: boolean, height: number | null = null) =>
+  shownThings(block, all).flatMap((t) => (t.arc ? [{ id: t.id, points: arcPoints(t.arc, height ?? t.arc.centre[2]) }] : []));
 
 /** The photographs a task shows: a side's are the two at its edges. */
 export function seenBy(thing: NextThing): Ref[] {
@@ -106,15 +106,16 @@ export const canShow = (thing: NextThing) => !!thing.arc || !!thing.places?.some
 
 export function drawing(
   block: NextPass,
-  view: { all: boolean; lifted: string | null; chosen: string | null; ground: number | null },
+  view: { all: boolean; lifted: string | null; chosen: string | null },
   cameras: Map<string, V3>
 ): PlanDrawing {
   const chosen = block.things.find((t) => t.id === view.chosen);
+  const height = heldZ(cameras.values());
   const focus = focused(block, view.all, view.lifted, view.chosen);
   return {
-    marks: planMarks(block, view.all, view.ground),
-    stands: planStands(block, focus, view.ground),
-    arcs: planArcs(block, view.all, view.ground),
+    marks: planMarks(block, view.all, height),
+    stands: planStands(block, focus, height),
+    arcs: planArcs(block, view.all, height),
     photos: [...cameras.values()],
     seen: chosen ? positions(seenBy(chosen), cameras) : [],
     lifted: view.lifted,
@@ -157,9 +158,11 @@ const unit = (a: V3): V3 => times(a, 1 / (length(a) || 1));
 export function flight(thing: NextThing, cameras: Map<string, V3>, upKnown: boolean, current: V3): { target: V3; position: V3 } | null {
   if (thing.arc) {
     const c = thing.arc.centre;
-    const out = sub(arcPoint(thing.arc, thing.arc.mid, c[2]), c);
+    const middle: V3 = [c[0], c[1], heldZ(cameras.values()) ?? c[2]];
+    const out = sub(arcPoint(thing.arc, thing.arc.mid, middle[2]), middle);
     const dir = tilted(unit(out), SIDE_HIGH, SIDE_HIGH);
-    return { target: c, position: add(c, times(dir, thing.arc.radius * 3)) };
+    // Between the subject and the arc, and far enough for the whole ring.
+    return { target: add(middle, times(out, 0.3)), position: add(middle, times(dir, thing.arc.radius * 4)) };
   }
   const place = thing.places?.find((p) => p.place)?.place;
   const seen = positions(seenBy(thing), cameras);

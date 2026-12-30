@@ -521,11 +521,6 @@ export class StudioScene {
     this.setLayers(this.layers);
   }
 
-  /** The rough surface's vertex heights, for what is drawn on the ground. */
-  roughHeights() {
-    return this.planLayer.heights();
-  }
-
   /** Where a point of the model is drawn, in the view's pixels; null when behind the camera. */
   projectPoint(at: V3): { x: number; y: number } | null {
     this.camera.updateMatrixWorld();
@@ -567,10 +562,10 @@ export class StudioScene {
     }
   }
 
-  /** Frames the plan from the photographs' side, well above: the rough surface where there is
-      one, else what stands in the plan. */
-  framePlan(photos: V3[], also: V3[], upKnown: boolean) {
-    const box = this.planLayer.rough ? modelBox(this.planLayer.rough) : null;
+  /** Frames the plan from the photographs' side, well above: with the rough surface where there is
+      one. Round a subject the photographs' ring alone: the room behind would make it a speck. */
+  framePlan(photos: V3[], also: V3[], upKnown: boolean, round = false) {
+    const box = this.planLayer.rough && !round ? modelBox(this.planLayer.rough) : null;
     const all = box?.clone() ?? new THREE.Box3();
     for (const p of [...photos, ...also]) all.expandByPoint(new THREE.Vector3(...p));
     if (all.isEmpty()) return;
