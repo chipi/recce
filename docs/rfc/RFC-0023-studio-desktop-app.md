@@ -280,9 +280,23 @@ profile that lets this one program make user namespaces, as Ubuntu restricts the
 of the package belong to root; an update or a removal touches nothing in a home folder. The
 `.tar.gz` is for other distributions, unsupported, with a script that sets up the sandbox.
 
-**Size** (2026-12-31, version 0.1.0): the Mac app is about 1.1 GB installed and the `.dmg` 0.44 GB.
-The Python packages are 0.74 GB of it: Open3D, SciPy, OpenCV, Plotly, pycolmap and Dash are the
-largest.
+**Size** (2026-12-31, version 0.1.0):
+
+| | Installed | Download |
+|---|---|---|
+| Mac | 1.1 GB | `.dmg` 0.44 GB |
+| Linux | 1.6 GB | `.deb` 0.36 GB, `.tar.gz` 0.54 GB |
+
+On a Mac the Python packages are 0.74 GB of it: Open3D, SciPy, OpenCV, Plotly, pycolmap and Dash are
+the largest; Electron is 0.25 GB. What could go without harm, none of it removed yet: the packages'
+own test folders (60 MB), `pip` and `setuptools` (20 MB), `idlelib`. Plotly, Dash and IPython serve
+Open3D's viewers, which Recce never shows, but `import open3d` imports them.
+
+**Tried** (2026-12-31): the Mac app as built and as rehearsed under the hardened runtime, and the
+Linux packages installed in a clean Ubuntu 24.04 container, each made a full pass on its own server
+and node and left no process; a removal of the `.deb` left the person's files. Not tried: a Mac
+other than the builder, and an Ubuntu kernel with its limit on user namespaces in force (a container
+has its host's).
 
 ### What another program cannot make the app do
 

@@ -97,7 +97,7 @@ permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
 | **SuiteSparse CHOLMOD, supernodal module** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
 
 The last one is open and blocks calling the packages permissive. pycolmap's wheel holds the names
-of CHOLMOD's supernodal routines (`cholmod_super_*`) and its licence file lists COLMAP's BSD terms
+of CHOLMOD's supernodal routines (`cholmod_super_*`), on macOS and on Linux, and its licence file lists COLMAP's BSD terms
 only. It is found by the names in the file, not by its symbol table or build recipe. If it is linked
 there, rule 1 is not kept: the engine imports pycolmap, and a distributed package would fall under
 the GPL as a whole. **The owner decides before a package is published**: confirm with pycolmap's
