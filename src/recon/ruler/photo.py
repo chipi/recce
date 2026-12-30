@@ -27,8 +27,9 @@ class PhotoError(ValueError):
 
 def _lens(entry: dict) -> pycolmap.Camera:
     camera = pycolmap.Camera(model=entry["model"], params=entry["params"], width=1, height=1)
-    camera.width = round(2 * camera.principal_point_x)
-    camera.height = round(2 * camera.principal_point_y)
+    # A pass without the size held the principal point in the middle.
+    camera.width = entry.get("width") or round(2 * camera.principal_point_x)
+    camera.height = entry.get("height") or round(2 * camera.principal_point_y)
     return camera
 
 

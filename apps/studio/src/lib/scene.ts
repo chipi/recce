@@ -3,7 +3,7 @@
 // Every setter is idempotent: the caller pushes the whole current value and the scene works out
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
-import { cameraSize, fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
+import { photoFov, cameraSize, fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -354,9 +354,8 @@ export class StudioScene {
     this.setUp(upright ? new THREE.Vector3(0, 0, 1) : down.clone().negate());
     const k = cam.intrinsics;
     if (k?.fx && k.fy) {
-      let [wide, high] = [k.width / k.fx / 2, k.height / k.fy / 2];
-      if (upright && Math.abs(right.z) > Math.abs(down.z)) [wide, high] = [high, wide];
-      this.camera.fov = (2 * Math.atan(Math.max(high, wide / this.camera.aspect)) * 180) / Math.PI;
+      const turned = upright && Math.abs(right.z) > Math.abs(down.z);
+      this.camera.fov = (photoFov(k, this.camera.aspect, turned) * 180) / Math.PI;
     }
     this.camera.position.copy(at);
     this.controls.target.copy(at).addScaledVector(forward, d);

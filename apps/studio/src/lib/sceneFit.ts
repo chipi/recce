@@ -26,6 +26,21 @@ export function trimmedBox(xs: number[], ys: number[], zs: number[], trim = TRIM
 }
 
 /**
+ * The vertical field of view, radians, that holds a whole photograph seen along its axis, in a view
+ * of `aspect`. The principal point need not be the middle, so each side reaches as far as the
+ * farther edge. `turned`: the photograph's width runs up the view.
+ */
+export function photoFov(
+  k: { fx: number; fy: number; cx: number; cy: number; width: number; height: number },
+  aspect: number,
+  turned: boolean
+): number {
+  let [wide, high] = [Math.max(k.cx, k.width - k.cx) / k.fx, Math.max(k.cy, k.height - k.cy) / k.fy];
+  if (turned) [wide, high] = [high, wide];
+  return 2 * Math.atan(Math.max(high, wide / aspect));
+}
+
+/**
  * How far from the box's centre, along `dir`, a camera looking back at the centre must stand for
  * every corner to lie within `fill` of the view. A sphere around the box stands too far back for
  * a flat model seen at a slant, and a fixed share of that distance cuts its near edge off.
