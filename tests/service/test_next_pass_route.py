@@ -177,3 +177,19 @@ def test_a_rough_surface_that_cannot_be_read_is_as_none(tmp_path, studio, passed
 def test_an_agent_login_is_refused(app, studio, passed):
     got = agent_of(app, studio).get(f"{API}/projects/{passed[0]}/next-pass")
     assert got.status_code in (401, 403), got.text
+
+
+def test_a_coach_that_fails_does_not_take_the_block_with_it(tmp_path, studio, passed, monkeypatch):
+    pid, run, _, _ = passed
+    rewrite(folder_of(tmp_path, studio, pid), pid, run, studio, unplaced=3)
+
+    def fails(*_, **__):
+        raise ValueError("a damaged file")
+
+    monkeypatch.setattr(agent_view.Coaching, "of", fails)
+    said = get(studio, pid)
+    assert said["state"] == "ready" and [t["id"].split(":")[0] for t in said["things"]] == [
+        "missed"
+    ]
+    # Nothing more is coming, and nothing is claimed that the coach would have to look at.
+    assert "more" not in said and next_pass.NO_HOLES not in said["cannot_tell"]

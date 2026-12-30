@@ -174,17 +174,26 @@ def _earlier(project: Project, folder: Path) -> Path | None:
     return None
 
 
+def _coached(
+    coaching: agent_view.Coaching, project: Project, folder: Path
+) -> tuple[dict | None, bool]:
+    """The coach's analysis where it is there now, and whether it is still to come."""
+    try:
+        found = coaching.of(
+            folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project), wait=0
+        )
+    except Exception:  # its findings are an addition: the block stands without them
+        log.warning("no analysis of %s", folder.name, exc_info=True)
+        return None, False
+    return found, found is None
+
+
 def add_routes(
     api: APIRouter,
     *,
     project_of: Callable[[str], Project],
     coaching: agent_view.Coaching,
 ) -> None:
-    def coached(project: Project, folder: Path) -> dict | None:
-        return coaching.of(
-            folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project), wait=0
-        )
-
     @api.get("/projects/{project_id}/next-pass")
     def next_pass_block(project_id: str, plan: bool = Query(False, alias="map")) -> dict:
         project = project_of(project_id)
@@ -198,9 +207,9 @@ def add_routes(
             raise HTTPException(503, "the project's files are not there") from exc
         try:
             older = _earlier(project, folder)
-            found = coached(project, folder)
-            before = coached(project, older) if older else None
-            pending = found is None or (older is not None and before is None)
+            found, pending = _coached(coaching, project, folder)
+            before, earlier_pending = _coached(coaching, project, older) if older else (None, False)
+            pending = pending or earlier_pending
             seen = _seen(project, folder, found)
             standing = placement.standing(project, folder)
             seen.added = (standing or {}).get("added", 0)
@@ -208,7 +217,7 @@ def add_routes(
             if older:
                 last = _seen(project, older, before)
                 fit = passes.alignment(folder, older)["fit"]
-            seen.unread = pending
+            seen.unread = found is None or (older is not None and before is None)
             block = next_pass.block(seen, last, fit)
             block["rough"] = None
             if seen.rough is not None:
