@@ -54,7 +54,8 @@ is the one Recce was tested with, not that it is free of faults or that its make
 - The makers' Linux OpenMVS needs glibc 2.38 or newer (Ubuntu 24.04) and the system's
   `libgomp1`. The list holds the first; an older system is told so and is offered no download.
 - Whether having the app fetch an AGPL program from its maker carries any duty is not reviewed.
-- Nothing calls `recon.tools` yet.
+- The Studio that computes calls `recon.tools` when a person asks
+  ([contract](RC-TA.md#contractsprograms)); no node or stage does yet.
 
 ## Alternatives considered
 

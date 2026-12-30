@@ -621,6 +621,39 @@ on a narrow window.
 
 The summary lists each step as done, skipped or not yet, with the place that changes it.
 
+**Where the Studio computes itself** (`--local-compute`), the Rendering and Render nodes steps are
+not shown: one line, "This computer makes your models.", stands on the Catalog step and the
+summary, and the line of a failure on every step. See [this computer](#this-computer).
+
+## This computer
+
+What a Studio that computes itself shows of it. Without `--local-compute` none of this appears.
+
+| State | Line | Action |
+|---|---|---|
+| Starting | "This computer is getting ready to make models." | |
+| Ready | "This computer makes your models." | |
+| Failed | "This computer cannot make models: " and the reason | "Try again" |
+| Another node installed | That a Recce render node is installed already, and where its settings are | |
+| Another server linked, or the local link removed | That this computer does not compute | "This computer also computes" |
+
+The lines stand in Settings, "Programs", and on Render nodes. A failure also shows as a quiet banner
+at the bottom of other pages, which can be dismissed. This computer's own server offers no "Add a
+node": adding a second computer to the app is not part of 0.2.
+
+**A pass that needs a program.** Starting a full pass, or adding a product, that needs OpenMVS or
+Brush opens one dialog, "Recce needs OpenMVS" (or "OpenMVS and Brush"): that it is a separate free
+program, from its own makers' page; what it is for; version, size, licence and a link to the
+release page; "Download" and "Not now". While it downloads: the size so far, "Cancel", then
+"Checking", "Installing" and "Getting ready", and the pass starts by itself while the person stays
+on the page. A failure shows its sentence, with "Try again" where trying again can help. "Not now"
+starts nothing and leaves everything else working. A computer that cannot make splats is offered no
+Brush and says so in one line.
+
+**Settings, "Programs".** Each program: state, version, size, licence and release page, "Download",
+"Cancel" or "Remove" (which asks once), and an older version still on the disk. A computer with too
+little memory for a dense mesh says so beside OpenMVS, with what still works.
+
 ## Signing in, sends and downloads
 
 - **Signing in.** The key button says whether the browser is signed in and takes the token the
