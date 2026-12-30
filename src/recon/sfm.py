@@ -531,6 +531,11 @@ PARALLEL_DEG = 12.0
 ROLL_TOLERANCE_DEG = 12.0
 # The vertical from level camera axes is not stated when it is less certain than this.
 UNCERTAINTY_DEG = 4.0
+# With fewer photographs than this agreeing on a level axis, other directions fit about as well
+# and the best of them may lie on its side: 90 degrees off on a table photographed by hand.
+CLEAR_SHARE = 0.75
+# How far such a direction may be from the photographs' average up.
+AVERAGE_DEG = 30.0
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -580,6 +585,17 @@ def _survey_up(views: np.ndarray, ups: np.ndarray, centres: np.ndarray | None):
     return -normal if normal @ view > 0 else normal
 
 
+def _as_held(found: list[tuple[float, float, np.ndarray]], average: np.ndarray) -> np.ndarray:
+    """The best of the (score, share, up) found. In front of a wall a level line can fit as well as
+    the vertical: where the best has the photographs lying on their side and another that as many
+    agree with does not, the other one."""
+    _, share, best = min(found, key=lambda f: f[0])
+    if abs(best @ average) > 0.5:
+        return best
+    upright = [f for f in found if f[1] >= share - 0.05 and abs(f[2] @ average) > 0.7]
+    return min(upright, key=lambda f: f[0])[2] if upright else best
+
+
 def _level_up(xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, float, float]:
     """The direction most nearly perpendicular to one image axis of each photograph, whichever
     of the two is level (a photograph may be turned by 90 degrees); with the share of
@@ -597,7 +613,7 @@ def _level_up(xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, float, float]
 
     mean_up = -ys.mean(axis=0)
     starts = [*(-ys), *xs, mean_up, np.linalg.eigh(xs.T @ xs)[1][:, 0]]
-    best, best_score = None, np.inf
+    found_ups = []
     for up in (_unit(u) for u in starts):
         for _ in range(4):
             keep, _, w = axes_of(up)
@@ -610,11 +626,10 @@ def _level_up(xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, float, float]
         # neither do axes that are all parallel.
         if w is None or w[1] <= 1e-3 * w[2] or abs(up @ mean_up) <= 0.15:
             continue
-        score = float(np.sum(np.minimum(off, limit) ** 2))
-        if score < best_score:
-            best, best_score = up, score
-    if best is None:
+        found_ups.append((float(np.sum(np.minimum(off, limit) ** 2)), len(keep) / len(xs), up))
+    if not found_ups:
         return _unit(mean_up), 0.0, 180.0
+    best = _as_held(found_ups, _unit(mean_up))
     keep, off, w = axes_of(best)
     noise = max(float(np.sqrt(np.mean(off[off < limit] ** 2))), np.sin(np.radians(1)))
     return best, len(keep) / len(xs), float(np.degrees(noise / np.sqrt(max(w[1], 1e-12))))
@@ -639,6 +654,19 @@ def _ring_up(views: np.ndarray, centres: np.ndarray | None) -> np.ndarray | None
     return normal
 
 
+def _average_up(ups: np.ndarray, views: np.ndarray) -> np.ndarray | None:
+    """The photographs' own up on average, where they look around from many sides: each one's
+    tilt and roll cancel out there. From one side the tilt stays in, and there is no answer."""
+    mean = ups.mean(axis=0)
+    up = _unit(mean)
+    flat = views - np.outer(views @ up, up)
+    length = np.linalg.norm(flat, axis=1)
+    one_way = np.linalg.norm((flat / length[:, None].clip(1e-9)).mean(axis=0))
+    if np.linalg.norm(mean) < 0.6 or length.mean() < 0.4 or one_way > 0.6:
+        return None
+    return up
+
+
 def _vertical(
     xs: np.ndarray, ys: np.ndarray, views: np.ndarray, centres: np.ndarray | None
 ) -> tuple[np.ndarray | None, str, float]:
@@ -653,7 +681,14 @@ def _vertical(
     if ring is not None and share < 0.7 and abs(ring @ mean_up) > 0.15:
         return ring if ring @ mean_up > 0 else -ring, "camera ring", 0.8
     if share >= 0.35 and uncertainty < UNCERTAINTY_DEG and abs(level @ mean_up) > 0.15:
-        return level if level @ mean_up > 0 else -level, "level camera axes", round(share, 2)
+        level = level if level @ mean_up > 0 else -level
+        if share < CLEAR_SHARE:
+            average = _average_up(ups, views)
+            if average is not None:
+                return average, "average camera up", 0.5
+            if level @ _unit(mean_up) < np.cos(np.radians(AVERAGE_DEG)):
+                return None, "level camera axes", 0.0
+        return level, "level camera axes", round(share, 2)
     return None, "level camera axes", 0.0
 
 
