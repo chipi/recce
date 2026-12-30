@@ -1,0 +1,97 @@
+name: packages
+
+# The desktop app's packages, built and started on a clean machine of each system. On a release tag
+# and by hand only (owner, 2026-12-30): never on a pull request or a push of a branch, and no part
+# of what `main` asks for. It publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: mac
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            apps/studio/package-lock.json
+            apps/desktop/package-lock.json
+      - name: Setup
+        run: |
+          uv sync --frozen --no-default-groups
+          npm --prefix apps/studio ci --no-audit --no-fund
+          npm --prefix apps/studio run build
+          npm --prefix apps/desktop ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Package
+        run: npm --prefix apps/desktop run package
+      - name: Start it, make a full pass, quit and kill
+        run: |
+          node apps/desktop/scripts/test-copy.mjs "$PWD/dist/desktop/Recce Studio.app" "$PWD/dist/test/copy"
+          app="$PWD/dist/test/copy/Recce Studio.app/Contents"
+          for end in quit kill; do
+            "$app/Resources/engine/bin/python3" -I -B scripts/smoke_app.py \
+              --app "$app/MacOS/Recce Studio" --root "$PWD/dist/test/$end" --end "$end"
+          done
+      - name: Rehearse signing under the hardened runtime
+        run: |
+          cp -R "dist/desktop/Recce Studio.app" dist/test/signed.app
+          (cd apps/desktop && RECCE_SIGN_IDENTITY=- node scripts/sign.mjs "$PWD/../../dist/test/signed.app")
+          node apps/desktop/scripts/test-copy.mjs "$PWD/dist/test/signed.app" "$PWD/dist/test/signed-copy"
+          app="$PWD/dist/test/signed-copy/signed.app/Contents"
+          "$app/Resources/engine/bin/python3" -I -B scripts/smoke_app.py \
+            --app "$app/MacOS/Recce Studio" --root "$PWD/dist/test/hardened"
+
+  linux:
+    name: linux
+    # The oldest system the package is for, with its restriction on Chromium's sandbox in force.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            apps/studio/package-lock.json
+            apps/desktop/package-lock.json
+      - name: Setup
+        run: |
+          uv sync --frozen --no-default-groups
+          npm --prefix apps/studio ci --no-audit --no-fund
+          npm --prefix apps/studio run build
+          npm --prefix apps/desktop ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Package
+        run: npm --prefix apps/desktop run package
+      - name: Install the package, start it, make a full pass, quit and kill
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth "$PWD"/dist/desktop/*.deb
+          for end in quit kill; do
+            /opt/recce-studio/resources/engine/bin/python3 -I -B scripts/smoke_app.py \
+              --app /opt/recce-studio/recce-studio --root "$PWD/dist/test/$end" --end "$end" \
+              --wrapper "xvfb-run -a"
+          done
