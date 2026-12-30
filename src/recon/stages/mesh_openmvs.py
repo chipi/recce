@@ -477,7 +477,7 @@ def _stepper(
         except external.StageKilledError as exc:
             ended("killed", exc.peak_bytes)
             raise external.StageKilledError(f"OpenMVS {program}: {exc}") from exc
-        _note_version(tool, done.stdout)
+        _note_version(tool, getattr(done, "stdout", ""))
         peak = getattr(done, "peak_bytes", 0)
         ended("ok" if done.returncode == 0 else "failed", peak)
         _check_ended(program, done, bool(prefix), peak)

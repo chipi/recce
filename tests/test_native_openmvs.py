@@ -80,7 +80,13 @@ def tools(tmp_path, monkeypatch) -> Path:
     folder.mkdir()
     monkeypatch.setenv("RECCE_TOOLS_DIR", str(folder))
     monkeypatch.delenv("RECCE_THREADS", raising=False)
+    _roomy(monkeypatch)
     return folder
+
+
+def _roomy(monkeypatch) -> None:
+    """A stage run in this process would take pytest's own peak from what it may use."""
+    monkeypatch.setattr(mesh_openmvs, "_limit_bytes", lambda: 32e9)
 
 
 def _ran(bin_: Path) -> list[list[str]]:
@@ -196,6 +202,7 @@ def test_a_step_of_another_version_is_not_continued(tools, tmp_path, monkeypatch
 
 def test_a_program_on_path_says_its_version_as_it_runs(tmp_path, monkeypatch):
     bin_ = _install(tmp_path / "apart", "openmvs", "0", PROGRAMS)
+    _roomy(monkeypatch)
     monkeypatch.delenv("RECCE_TOOLS_DIR", raising=False)
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     said = _make(tmp_path)
@@ -270,7 +277,7 @@ def test_a_native_step_over_its_limit_is_stopped_with_all_it_started(tools, tmp_
     with pytest.raises(memory.StageMemoryError) as caught:
         child.run(
             "mesh/openmvs", {"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work,
-            memory_gb=0.6, time_s=60, allowed_gb=8,
+            memory_gb=0.6, time_s=60, allowed_gb=64,
         )  # fmt: skip
     assert caught.value.oom_confirmed and caught.value.limit_bytes == 600_000_000
     assert all(_gone(pid) for pid in _pids(bin_))
@@ -308,7 +315,7 @@ def test_a_cancelled_pass_leaves_no_program(tools, tmp_path, stage, tool, progra
     with pytest.raises(external.StoppedError):
         child.run(
             stage, {"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work,
-            memory_gb=None, time_s=60, allowed_gb=8, stop=stop,
+            memory_gb=None, time_s=60, allowed_gb=64, stop=stop,
         )  # fmt: skip
     assert all(_gone(pid) for pid in _pids(bin_))
 
