@@ -996,6 +996,11 @@ between their rays, degrees) and `photo` (one of them, an index into `cameras.js
 names it in `rough` (`file`, `sha256`, `vertices`, `triangles`); the Studio keeps it as
 `products/rough.ply`, which is no product. A failure to make it leaves the pass without it.
 
+Measured on 2026-12-30 on a 32-thread x86 machine under a load of 20 to 40, reading the model
+included: 3 to 6 s, at most 0.44 GB and 1.6 to 2.6 MB for 38 to 143 photographs (35,000 to 58,000
+points); 37 s, 1.0 GB and 2.7 MB for 1,294 photographs (707,000 points). The places take under 0.4
+s, and `next-pass` answers in under 0.5 s before the coach, which took 30 to 80 s on the same sets.
+
 The places of a surface (`recon.rough.places`, computed by the Studio on request) are balls, at most
 0.6 of the usual camera distance in radius, of the subject (within 3 usual distances of a camera)
 where at most 4 photographs see a part or their rays are within 10 degrees, weak over at least half
