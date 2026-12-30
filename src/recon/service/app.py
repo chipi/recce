@@ -845,7 +845,8 @@ def _chosen(workflows: wf.WorkflowStore, ref: WorkflowRef | None) -> dict | None
 
 def _described(workflows: wf.WorkflowStore, row: dict) -> dict:
     """A project's row or detail with its workflow's names; both null when it is gone."""
-    ref = row["workflow"]
+    if (ref := row["workflow"]) is None:
+        return row
     try:
         latest = workflows.get(ref["id"])
     except wf.UnknownWorkflowError:
@@ -2069,6 +2070,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             said = parse_meta(meta)
             statuses = integrity.check_declared(said, parts, hashes)
             up = parse_upload(said, parts, hashes["image"], run["pose_convention"])
+            # Before it is stored: a project that holds photographs has its workflow.
+            captured = "depth" in parts or run["pose_convention"] is not None
+            name = image.filename or ""
+            if wf.choose_first(project, workflows, [name], captured):
+                rt.follow_workflow()
             photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
         except OSError as exc:
             if exc.errno != errno.ENOSPC:
@@ -2925,6 +2931,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             extra = {"not_imported": left} if left else {}
             if refused_folders:
                 extra["unreadable_folders"] = refused_folders
+            # Before the videos' jobs: the workflow says how their frames are taken.
+            if told := wf.choose_first(project, workflows, [*files, *clips.add], named=chosen):
+                said["workflow_chosen"] = told
             started = True
             answer = begin_import(
                 project,
@@ -3461,6 +3470,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             }
             upload = {"id": upload_id, "owner": entry["owner"], "hashes": hashes, "reply": reply}
             if files:
+                told = wf.choose_first(
+                    project, workflows, [names[p] for p in files], named=entry["workflow"]
+                )
+                if told:
+                    reply["workflow_chosen"] = told
                 started = True
                 stills = [p for p in files if not video_mod.is_video(names[p])]
                 moving = [p for p in files if video_mod.is_video(names[p])]
@@ -3731,6 +3745,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """The open catalog's projects by workflow and version: ids are unique only within one."""
         out: dict[str, dict[str, list[dict]]] = {}
         for p in [] if quiet.blocked(store.root) else store.list():
+            if p.workflow is None:
+                continue
             versions = out.setdefault(p.workflow["id"], {})
             versions.setdefault(str(p.workflow["version"]), []).append({"id": p.id, "name": p.name})
         return out

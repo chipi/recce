@@ -44,6 +44,11 @@ back. See [Back up a catalog](../guide/backup.md).
 
 ## More photograph sets come through
 
+- **Cameras nearer the truth.** Recce finds the exact centre of the lens where the photographs tell
+  it, and leaves it alone where they do not. On all 13 ETH3D sets tried and on one surveyed drone set
+  the cameras came nearer their true places: 27 to 12 mm on the courtyard, 35 to 16 mm on the facade,
+  7.7 to 6.8 mm on the office. A set can also come out a little worse. Fisheye lenses and housings
+  under water are solved as before.
 - **The lens.** A workflow has a lens setting: **Auto**, **Normal** or **Fisheye**. Under **Auto**, a
   lens type that Recce only guessed, and that places almost nothing, is tried as the other. A set of
   228 GoPro photographs under water placed 2 when taken for a fisheye and 226 as a normal lens.
@@ -85,6 +90,12 @@ back. See [Back up a catalog](../guide/backup.md).
 
 ## Also new
 
+- A new project chooses its workflow from the first photographs that arrive: only videos, only RAW
+  files, a capture of the iPhone app, or anything else. Your own choice always stands.
+- The "±" of a length counts how exactly its two points were picked and holds 19 times in 20, if the
+  model itself is not bent. A size from GPS shows none, because its error is not known.
+- The iPhone app sends photographs and videos over Wi-Fi only, until you allow mobile data.
+- A pass keeps every setting it was made with, also the ones nobody changed.
 - The iPhone app shows a pass's outcome, a pass that runs or failed, and a results page for a pass of
   cameras only.
 - An agent of your own, one that speaks MCP, can read your projects and what to photograph next. It
@@ -102,7 +113,6 @@ back. See [Back up a catalog](../guide/backup.md).
   0.1.0.
 - **A small laptop.** With the default limits, a laptop with 8 GB cannot make a dense mesh, and one
   with 16 GB cannot do the thorough matching.
-- **The iPhone app sends photographs over mobile data** as well as over Wi-Fi.
 - **The iPhone app is built from source with Xcode**, and is not in the App Store.
 - **The desktop app is not signed**, and runs on the Mac that built it.
 - **Windows and Intel Macs are not served.**
@@ -144,9 +154,6 @@ What to expect afterwards:
 
 | What | State |
 | --- | --- |
-| **The lens centre** refined where the photographs can tell it | Not merged: the camera solve holds it fixed. The plan records that all 13 ETH3D sets come nearer the truth at 3,200 px, with the median error halved or better on 6 |
-| **Mobile data only when you allow it** | Not merged. Originals go over Wi-Fi only, on by default, and you can change it |
-| **The full record of a pass**: every option in plain values beside each result | Proposed, not merged |
 | **An easy start**: one app for Mac and Linux with the Studio, a server and a node in it, this computer doing the work, and OpenMVS and Brush downloaded at your click from their makers | Not merged. The plan records that the makers' OpenMVS 2.4.0 is less accurate than the build Recce uses now: on one set of 30 photographs, 48% of the mesh (Linux) and 49% (Mac) within 2 cm of a laser scan, against 65% |
 
 ## To settle before this becomes the release

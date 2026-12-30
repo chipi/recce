@@ -65,7 +65,8 @@
           unreadable: answer.unreadable,
           not_imported_files: answer.not_imported_files,
           unverified: unverified(answer),
-          repaired: answer.repaired
+          repaired: answer.repaired,
+          workflow_chosen: answer.workflow_chosen
         },
         back.size ? () => void begin(done.sent.filter((_, i) => back.has(i + 1)), false) : undefined
       );
