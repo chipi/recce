@@ -50,13 +50,17 @@ the menus, what the packaged app starts with, what leaves the window).
 - The dependencies approved are Electron, `@electron/packager` and `@electron/fuses`.
 - An import reads only from named places
   ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)).
-- A node downloads nothing from outside its Studio (the owner, 2026-12-24).
+- A node downloads nothing from outside its Studio (the owner, 2026-12-24), but for the two
+  programs of [ADR-0044](../adr/ADR-0044-two-programs-are-fetched-from-their-makers.md).
 
 ## Proposed approach *(proposed)*
 
 ### Process model
 
-The Electron main process is the only supervisor.
+The Electron main process supervises one child, the Studio's service. The service supervises a
+server and a node of its own when started with `--local-compute`
+([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)); the app does not pass
+the flag yet.
 
 1. It takes a single-instance lock. A second start shows the first one's window.
 2. It chooses the window's port: the one used last if free, else any free one. The port is part
@@ -93,14 +97,16 @@ asked about too.
 | `move`, `take_in` | The moves' own state: a running move, files being brought back, files being taken in |
 | `check` | A check of a project's stored files |
 | `full_pass_send` | A pass's thread whose server has no job yet |
+| `local_pass` | A pass held by the server the Studio runs, while its node runs |
 
 Each item carries `kind`, a `label` for a person, and `project` and `catalog` where they apply. A
 service that answers 404 is older than the route, and the shell then reads what its other routes
 tell.
 
 A full pass its server holds is not cut: the Studio only follows it, and follows it again at the
-next start. The service runs no full pass itself; a server or node installed on the same computer
-is its own service and outlives the app. Not counted, since the next start does it again or it is
+next start. The service runs no full pass itself. A server or node installed on the same computer
+is its own service and outlives the app; the ones the Studio runs stop with it, and a pass on them
+goes on at the next start. Not counted, since the next start does it again or it is
 brief: an open capture run with no photograph on its way, the preview's and the phone copies'
 processing, and the fetching of a finished pass's results. Keeping the computer from sleeping while
 work runs is not built.
@@ -225,12 +231,10 @@ project's jobs. A cancelled one raises none. The cost grows with the number of p
 
 ### The server and node on this machine
 
-`recon server install` and `recon agent install` write services that run the Python that
-installed them. A path inside an app bundle breaks when the app moves or updates, and an app opened
-from Downloads runs from a temporary read-only path. The app therefore copies its bundled Python
-and packages to `~/.local/share/recce-server` and `recce-agent`, where the install scripts put
-them, and runs the install commands from there, after asking. An app update offers to update these
-copies.
+The Studio's service runs them as its own children and links them without a pairing step; nothing
+is copied out of the app and no service file is written
+([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)). A node or server
+installed on the computer is left alone.
 
 ### Packaging
 
@@ -442,7 +446,7 @@ exposes the steps serves best.
 | Question | Recommendation |
 |---|---|
 | Folders outside the places | A route that adds a place, with the Studio's own token, from the native picker only; a new ADR over ADR-0005 |
-| Server and node on this machine | Copy the bundled Python out, then run the install commands, after asking |
+| Server and node on this machine | Decided: the Studio runs them as its children ([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)) |
 | The node kit | Fetched on request, not bundled |
 | Where the update feed and archives live | The repository's GitHub releases |
 | Cookie encryption, which puts a key in the keychain for cookies the app does not store | Off |
@@ -461,7 +465,8 @@ shows, with what was seen recorded:
 5. A full pass shows in the menu bar and raises a notice when it ends.
 6. Quitting during an import, and killing the app outright, leave no Python process, and the next
    start takes the import up.
-7. A server and a node switched on from the setup survive a restart of the Mac and an app update.
+7. A server and a node the Studio runs start with the app after a restart of the Mac and an app
+   update, and a pass goes on.
 8. An update installs from the feed.
 9. The same home serves the app and a `recon studio` of the previous release without loss.
 

@@ -31,6 +31,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/preview-engine | Preview engine | Places each photograph, confirms it by triangulation at its device pose, grows the TSDF surface, computes coverage and the gap list | `src/recon/preview/`, `model/`, `gaps/`, `quality/`, `surface.py` | Built (ADR-0001: the device pose places; ADR-0002: its own tracks confirm or flag it; ADR-0003: within 1 degree, and skipped photographs are matched later) |
 | §components/studio-ui | Studio UI | The pages of RC-05: projects, pairing, live scene, report, jobs, shares, import, settings | `apps/studio/` | Built (SvelteKit). Its Electron shell, `apps/desktop/`, packages an app signed ad hoc; signing and notarisation have not run ([RFC-0023](../rfc/RFC-0023-studio-desktop-app.md)). In it, phones are switched on from the tray or app menu or the pairing page's button, the page's bridge (`window.recceDesktop`) has only `phones`, and the packaged app starts with no command-line switch |
 | §components/server | Recce server | Accepts full-pass jobs, splits them into tasks, leases tasks to agents, keeps blobs by hash, accepts shares; knows its owner and members and keeps each one's jobs, blobs, cached results and shares apart | `src/recon/server/`, `recon server` | Partial: the coordinator, the blob store and the share endpoint are built (contract 3); placement uses stage and its version, backend, memory, the job's node targets, the task's earlier attempts, members' file rules and [each node's measured speed](#which-node-runs-a-task), not cost; the web module is not built |
+| §components/local-compute | Local compute | The server and node a Studio runs for itself on the same computer: started, linked, watched and stopped with it ([contract](#contractslocal-compute)) | `src/recon/local/`, `recon studio --local-compute` | Built; the desktop app does not pass the flag yet and the UI shows nothing of it |
 | §components/share-gateway | Share gateway | Serves published bundles to anyone with the link, read-only | `src/recon/share/`, `recon share` | Partial: anonymous and password-protected shares, expiry and view counts are built; per-recipient invites are planned |
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
@@ -41,7 +42,8 @@ Components RC-04 names that no code holds yet: the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
 
 **Deployments** (RC-04 §3.1). The laptop alone runs the Studio engine, a Recce server and an
-agent as three processes today; "built into the Studio" is planned. A server at home and a rented
+agent as three processes; with `--local-compute` the Studio starts and links the other two
+([ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md)). A server at home and a rented
 server run the same program.
 
 ## Contracts
@@ -118,7 +120,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
 | `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
 | `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach` and `reach_words` |
-| `GET /activity` | | `{"items": [{"kind", "label", "project": {"id", "name"} or null, "catalog": {"id", "name"} or null}]}`: the work a quit would cut, in every catalog; the Studio's own token only. `kind` is `import`, `upload_intake`, `upload_arriving` (a request being answered, or an upload touched in the last 120 s), `export`, `share` (being published), `capture_open` (an open run that had a photograph in the last 60 s; held in memory, so lost at a restart), `archive_import`, `backup`, `take_in`, `move`, `check` or `full_pass_send` (a pass its server does not have yet) |
+| `GET /activity` | | `{"items": [{"kind", "label", "project": {"id", "name"} or null, "catalog": {"id", "name"} or null}]}`: the work a quit would cut, in every catalog; the Studio's own token only. `kind` is `import`, `upload_intake`, `upload_arriving` (a request being answered, or an upload touched in the last 120 s), `export`, `share` (being published), `capture_open` (an open run that had a photograph in the last 60 s; held in memory, so lost at a restart), `archive_import`, `backup`, `take_in`, `move`, `check`, `full_pass_send` (a pass its server does not have yet) or `local_pass` (a pass the local server holds while its node runs; it also has `progress`, 0 to 1) |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "usable_addresses": [those an iPhone can use], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and come [in the order the phone tries them](#which-addresses-a-phone-can-reach-a-studio-at); the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
@@ -200,7 +202,8 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /projects/{id}/holdings/delete` | `{"shares"?: bool, "dry_run"?: bool}` | Deletes the project's jobs, and with `shares` its share links, on every linked server: `{"jobs", "shares", "freed_bytes", "cancelled"}` |
 | `GET /servers/{id}/usage?from=&to=&by=` | | The server's [usage](#usage-and-the-queue) passed through: everyone's for the owner's link, the member's own for a member's |
 | `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
-| `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build"}`, asked of every server at once with a short limit each; phones may read |
+| `POST /this-computer/retry`, `POST /this-computer/enable` | | Try the local server and node again; add them where another server is linked or the link was removed. The state; the Studio's own token only; `409` without `--local-compute` |
+| `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build", "this_computer": [the local pair's state](#contractslocal-compute)}`, asked of every server at once with a short limit each; phones may read |
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
 | `POST /nodes/{node_id}/commands?server=<id>` | `{"kind", "params"?, "stop_task"?}` | A [command to the node](#housekeeping-on-a-node), the owner's link only; `422` for limits out of bounds |
 | `GET /pairings` | | `{"pairings": [{"id", "client_name", "paired_at", "last_used_at"}]}`, the paired phones; times are epoch seconds, null where not recorded |
@@ -559,7 +562,7 @@ where they start with `/projects` or a name under it.
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; back up a catalog and import a backup; clear or finish staging |
-| Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read |
+| Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read; `POST /this-computer/{retry,enable}` |
 | Agents | | | `GET`, `POST /agent-logins`, `DELETE /agent-logins/{id}`; every `/agent-view` route (and an agent login, below) |
 
 #### Agent logins
@@ -2649,6 +2652,23 @@ person's own computer. Built; no route, stage or agent calls it.
 Each failure is a `ProgramError` whose text is one sentence for a person. One process at a time
 installs or removes a program.
 
+### contracts/local-compute
+
+[ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md). `recon.local`, started by
+`recon studio --local-compute`.
+
+| What | Holds |
+|---|---|
+| `<home>/local/link.json` | `{"port", "server_id": the Studio's link, "earlier": [addresses it had], "wanted": asked for by the person}` |
+| `<home>/local/server/`, `node/`, `agent.toml` | The server's data folder, the node's cache, the node's settings (mode 600) |
+| `<home>/local/server/server.log`, `node.log`, `*.lock` | What the two say; each holds its lock while it runs |
+| The node's environment | `RECCE_AGENT_CONFIG`, `RECCE_TOOLS_DIR=<home>/tools` |
+| `this_computer` | `{"state": "off", "starting", "ready", "failed" or "other_node", "reason": null, "not_requested", "other_server", "removed" or "unsupported", "detail": one sentence or null, "server_id"}` |
+| `local.programs_changed()` | A program was installed or removed: the node is drained and started again once idle |
+
+A full pass on the local link is refused (`409`, with the sentence) when the pair has failed or no
+Studio runs it. Stop order: the node, which hands its task back (15 s), then the server (8 s).
+
 ## Constraints
 
 Non-negotiables. A change to one needs an ADR that supersedes it (RC-04 §1 holds the rationale).
@@ -2779,6 +2799,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
 | [ADR-0041](ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md) | The principal point is found where the photographs tell it | Accepted; built, run on ETH3D sets and a surveyed set outside a node |
 | [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
+| [ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md) | The Studio runs a server and a render node of its own | Accepted; built, the app does not switch it on yet |
 | [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
 
 ### Decisions awaiting an ADR
@@ -2796,6 +2817,9 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** `recon studio --local-compute` runs a server and a node on the same computer and
+  links them: [contracts/local-compute](#contractslocal-compute), the activity kind `local_pass`
+  ([ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md)).
 - **2026-12-30.** The camera solve from photographs alone finds each camera's principal point where
   the photographs tell it; `sfm.cameras` gains `width`, `height` and `centre` (ADR-0041,
   `sfm/colmap` 26).

@@ -115,6 +115,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
     ap.add_argument(
+        "--local-compute",
+        action="store_true",
+        help="run a Recce server and render node on this computer and link them, for as long as "
+        "the Studio runs (the desktop app's way)",
+    )
+    ap.add_argument(
         "--import-from",
         type=Path,
         action="append",
@@ -342,6 +348,7 @@ def _serve(
         login_links=args.login_links,
         network_port=args.network_port,
         own_cert=own,
+        local_compute=args.local_compute,
     )
     listener = None
     if identity:

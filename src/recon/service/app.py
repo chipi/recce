@@ -43,12 +43,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from recon import __version__, decode, develop, limits, markers, pointcloud
+from recon import __version__, decode, develop, limits, local, markers, pointcloud
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import video as video_mod
 from recon import workflows as wf
+from recon.local.supervisor import LocalCompute
 from recon.project import (
     Project,
     ProjectError,
@@ -93,6 +94,7 @@ from recon.service import (
     install,
     integrity,
     library_api,
+    local_api,
     login,
     measure_api,
     next_pass,
@@ -1310,6 +1312,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     login_links: bool = False,
     network_port: int | None = None,
     own_cert: OwnCertificate | None = None,
+    local_compute: bool = False,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
@@ -1345,6 +1348,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     client_factory = server_client_factory or pinned_factory
     links = servers_api.Links(catalogs.home, client_factory)
     name = studio_name or socket.gethostname()
+    compute = LocalCompute(catalogs.home, name) if local_compute else None
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
@@ -1388,10 +1392,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         spool.start()
         closing.clear()
         end_streams_on_stop(bus, studio_bus)
+        if compute:
+            compute.start()
         try:
             yield
         finally:
             closing.set()
+            if compute:  # first: a pass is handed back while there is time
+                await run_in_threadpool(compute.stop)
             await run_in_threadpool(coaching.close)
             await run_in_threadpool(leave_catalogs)
             spool.stop()
@@ -4208,6 +4216,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         link, said = servers.chosen(catalogs.home, named)
         if link is None:
             raise HTTPException(409, "no Recce server linked: add one in Settings")
+        if why := local.why_not(catalogs.home, link):
+            raise HTTPException(409, why)
         return link, said
 
     @protected.post("/projects/{project_id}/full-pass", dependencies=owner)
@@ -4966,6 +4976,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         catalogs.home / "phone-staging",
         partial(phone_passes.offered, passes_of_phones),
     )
+    local_api.add_routes(protected, catalogs.home, owner)
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
         protected,

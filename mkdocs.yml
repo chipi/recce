@@ -137,6 +137,7 @@ nav:
       - ADR-0040 A catalog is backed up as one streamed zip: adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md
       - ADR-0041 The principal point is found where the photographs tell it: adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md
       - ADR-0042 A pass records everything that was chosen: adr/ADR-0042-a-pass-records-everything-that-was-chosen.md
+      - ADR-0043 The Studio runs its own server and node: adr/ADR-0043-the-studio-runs-its-own-server-and-node.md
       - ADR-0044 Two programs are fetched from their makers: adr/ADR-0044-two-programs-are-fetched-from-their-makers.md
       - RFCs:
           - rfc/index.md
