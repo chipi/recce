@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.28 · 2026-12-30
+> Status · v0.29 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -113,7 +113,8 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 - **A focal-length finding of an older camera solve** (`sfm/colmap` before 19, or a pass that does
   not record its version) is left out. One line stands in its place: "This pass was made with an
   older camera solve: run it again to see whether its focal length is determined."
-- **Live page, "Next capture":** only for a project with no live preview, at most three findings from
+- **Live page, "Next capture":** where [Before the next pass](#before-the-next-pass) has no answer
+  (an opened earlier pass, an older service), and only for a project with no live preview, at most three findings from
   the list, each with its instruction and one line of evidence, and a link to the report. With none
   of them it says "The report lists what was found" and links there. It never shows an unchecked
   finding or a possible cause. A project with a preview shows the preview's advice alone. A pass
@@ -275,14 +276,40 @@ in; a capture in progress opens first.
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
 | A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
-| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; **Next capture** |
+| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; [**Before the next pass**](#before-the-next-pass), or **Next capture** without a finished pass |
 
-**Next capture** on a project's screen is what to photograph next, for a person standing at the
+**Next capture** on a project's screen, where there is no finished full pass or the Studio is older,
+is what to photograph next, for a person standing at the
 place: the first two items of advice and the two worst open gaps, as the end of a run shows them,
 and "Show all". Under the heading it says where this comes from, the preview (beside a full pass,
 "not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+### Before the next pass
+
+The phone is a field device: at the place, the person sends photographs, runs a pass, looks, and
+is told what to do better ([PRD-0002](../prd/PRD-0002-the-phone-in-the-field.md)). The Studio
+chooses, ranks and words; the app and the Studio draw (`GET /projects/{id}/next-pass`).
+
+| Part | What it says |
+|---|---|
+| Against the pass before | "Since the pass before: +14 placed, 2 of 3 places fixed." and, where a place cannot be judged, "1 place cannot be compared" |
+| Added since | "6 photographs added since this pass. A full pass will count them." |
+| Things to do | Three, each with a number, what to do, why as measured, a photograph with the place circled where it is known, and "Still to do since the pass before."; "Show me" on a gap of the preview. "Show all" opens the rest |
+| Nothing left | "Nothing more is needed for this result, as far as this pass can tell."; after a pass without a surface, "Nothing to shoot again was found. Make a full pass to look for holes." |
+| Cannot tell | What this pass cannot see, always what was never photographed |
+| Buttons | Capture, Photographs, and Full pass where [the Studio offers it](#starting-a-pass-from-the-phone) |
+
+The order, most useful first: parts that do not connect; a focal length the pass could not tell;
+stretches not placed, when a fifth or more of the set is missing; places too few photographs see;
+places located but not on the mesh; smaller stretches; scattered photographs; photographs that could
+not be read; several lenses; then what only the live preview says, and it is said so. A place far
+behind the subject is left out. A measured finding that is not shown by default elsewhere
+([the findings](#the-full-passs-findings)) is not used here. The size is a line, not a thing to do.
+
+In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
+opened earlier pass, and an older service, keep that panel's earlier forms.
 
 ### Starting a pass from the phone
 
@@ -629,6 +656,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.29, 2026-12-30.** With a finished pass, the phone's project screen and the Live page say
+  "Before the next pass": what to do, why, where, and what changed (owner).
 - **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
   product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
 - **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry

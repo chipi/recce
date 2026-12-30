@@ -4,6 +4,7 @@
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
+import type { NextPassAnswer } from './nextPass.ts';
 import type { PassRow } from './passes.ts';
 import type { Alignment } from './compare.ts';
 import { readBytes, type Progress } from './products.ts';
@@ -977,6 +978,7 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
+  nextPass: (id: string, signal?: AbortSignal) => request<NextPassAnswer>(`/projects/${id}/next-pass`, { signal }),
   findings: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Findings>(`/projects/${id}/findings${ofPass(pass)}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, products?: string[]) =>

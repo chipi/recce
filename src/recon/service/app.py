@@ -94,6 +94,7 @@ from recon.service import (
     library_api,
     login,
     measure_api,
+    next_pass,
     pass_cameras,
     passes,
     pending,
@@ -4955,6 +4956,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     coaching = agent_view.Coaching()
     findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
+    next_pass.add_routes(protected, project_of=project_of, runtime=runtime, coaching=coaching)
     passes.add_routes(protected, owner=owner, project_of=project_of, workflows=workflows)
     agent_view.add_routes(
         api,

@@ -14,6 +14,8 @@ struct ProjectScreen: View {
     @State private var advice: Advice?
     @State private var gaps: [GapItem] = []
     @State private var preview: PreviewData?
+    @State private var nextPass: NextPass?
+    @State private var asking: PassAsk?
     @State private var showAll = false
     @State private var adding: AddPhotosView.Purpose?
     @State private var settings = false
@@ -37,6 +39,7 @@ struct ProjectScreen: View {
         .task(id: "\(project?.updatedAt ?? "")|\(app.unreachable == nil)|\(asked)") {
             await read()
             await follow()
+            await awaitBlock()
         }
         .onAppear { if let project { app.choose(project) } }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
@@ -44,6 +47,11 @@ struct ProjectScreen: View {
             AddPhotosView(purpose: $0).environmentObject(app).environmentObject(sends)
         }
         .fullScreenCover(item: $results) { ResultsView(project: $0).environmentObject(app) }
+        .alert(asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+               presenting: asking) { wanted in
+            Button(wanted.yes) { ask(wanted) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
     }
 
     private func content(_ project: ProjectSummary) -> some View {
@@ -80,7 +88,15 @@ struct ProjectScreen: View {
                         .buttonStyle(.plain)
                 }
             }
-            nextBlock(blocks, project)
+            switch NextBlock(nextPass, hasPass: blocks.results != .noFullPass) {
+            case .capture:
+                nextBlock(blocks, project)
+            case .reading:
+                heading("Before the next pass")
+                Label("Reading the last pass…", systemImage: "clock").font(.subheadline).foregroundStyle(Ink.dim)
+            case .beforeNextPass(let block):
+                beforeNext(block, blocks)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -89,13 +105,27 @@ struct ProjectScreen: View {
     @ViewBuilder private func resultsBlock(_ blocks: ProjectBlocks, _ project: ProjectSummary) -> some View {
         heading("Results")
         ResultsBlock(blocks: blocks, sending: passes.sending, said: passes.message,
-                     reachable: app.unreachable == nil, view: { results = project }) { wanted in
-            guard let client = app.client else { return }
-            Task {
-                if let read = await passes.send(wanted, projectID: project.id, to: client) { phone = read }
-                asked += 1
-            }
+                     reachable: app.unreachable == nil, view: { results = project }) { ask($0) }
+    }
+
+    private func ask(_ wanted: PassAsk) {
+        guard let client = app.client else { return }
+        Task {
+            if let read = await passes.send(wanted, projectID: projectID, to: client) { phone = read }
+            asked += 1
         }
+    }
+
+    private func beforeNext(_ block: NextPass, _ blocks: ProjectBlocks) -> some View {
+        let offer = NextBlock.fullPass(blocks.starts)
+        return BeforeNextPass(
+            block: block, guided: Set(gaps.filter { $0.studioCentre != nil }.map(\.id)), canStart: blocks.canStart,
+            fullPass: offer,
+            capture: { Task { await app.startCapture() } },
+            photographs: { app.catalogNotice = nil; adding = .photographs },
+            start: { if let offer { asking = .start(offer, seen: blocks.seen) } },
+            show: { gap in Task { await app.startCapture(guided: true, gap: gap) } }
+        ) { NextPicture(projectID: projectID, picture: $0) }
     }
 
     @ViewBuilder private func addBlock(_ blocks: ProjectBlocks) -> some View {
@@ -188,6 +218,16 @@ struct ProjectScreen: View {
         guard let got = try? await client.phoneSummary(projectID: projectID) else { return await readNext() }
         phone = got
         if got.pass != nil, let state = try? await client.size(projectID: projectID) { size = state }
+        // An older Studio has no such route: "Next capture" stays.
+        nextPass = got.pass == nil ? nil : try? await app.client?.nextPass(projectID: projectID)
         await readNext()
+    }
+
+    /// While the Studio reads the pass, it is asked again.
+    private func awaitBlock() async {
+        while let client = app.client, nextPass?.state == "computing" {
+            do { try await Task.sleep(for: .seconds(nextPass?.retryAfterS ?? 10)) } catch { return }
+            nextPass = try? await client.nextPass(projectID: projectID)
+        }
     }
 }
