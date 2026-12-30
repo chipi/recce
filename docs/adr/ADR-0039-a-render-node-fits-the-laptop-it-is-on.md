@@ -28,7 +28,7 @@ processes inherit it. On Windows the stage starts below normal priority.
 
 **A node rests** and takes no new work:
 
-- on battery, unless `on_battery = true` (`--on-battery`);
+- on battery and for a minute after it, unless `on_battery = true` (`--on-battery`);
 - on a machine with a battery, while the memory free is under 15% of the machine's, at most 4 GB, until it is back over 25%, at
   most 6 GB. Free is `MemAvailable` on Linux, `kern.memorystatus_level` on macOS and the available
   physical memory on Windows.

@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as StillRunning
@@ -193,7 +194,10 @@ def coach_view(document: dict) -> dict:
 
 class CoachError(Exception):
     """An analysis that failed. It was logged when it did, and is not tried again for the same
-    pass and photographs while the Studio runs."""
+    pass and photographs for `COACH_AGAIN_S`: a full disk or a moved folder passes."""
+
+
+COACH_AGAIN_S = 3600.0
 
 
 # The thread that runs analyses carries its Coaching's stop: `Coaching._analyse` has no more
@@ -215,7 +219,7 @@ class Coaching:
         )
         self._lock = threading.Lock()
         self._running: dict[str, Future] = {}
-        self._failed: dict[str, str] = {}
+        self._failed: dict[str, tuple[str, float]] = {}  # why, and when
         # Computed while its catalog could not be written.
         self._held: dict[str, dict] = {}
         self._moves = 0
@@ -247,7 +251,10 @@ class Coaching:
                 if isinstance(found, dict) and found.get("coach_version") == COACH_VERSION:
                     return found
             if key in self._failed:
-                raise CoachError(self._failed[key])
+                why, at = self._failed[key]
+                if time.monotonic() - at < COACH_AGAIN_S:
+                    raise CoachError(why)
+                del self._failed[key]
             if (held := self._held.get(key)) is not None:
                 if self._write(folder, kept, held, catalog):
                     del self._held[key]
@@ -297,7 +304,7 @@ class Coaching:
         except Exception as exc:  # whatever a damaged file raises, and a child that was killed
             log.warning("the coach failed on %s", folder.name, exc_info=True)
             with self._lock:
-                _bounded(self._failed, key, str(exc))
+                _bounded(self._failed, key, (str(exc), time.monotonic()))
                 self._running.pop(key, None)
             raise CoachError(str(exc)) from exc
 

@@ -106,6 +106,13 @@ def test_linux_power_is_read_from_the_system_supplies(tmp_path):
     assert read(tmp_path) == capabilities.Power(True, False, 63)
 
 
+@pytest.mark.parametrize("status", ["Charging", "Full"])
+def test_a_dock_that_says_offline_while_it_charges_is_mains_power(tmp_path, status):
+    _supply(tmp_path, "BAT0", type="Battery", status=status, capacity=80)
+    _supply(tmp_path, "AC", type="Mains", online=0)
+    assert capabilities._linux_power(tmp_path) == capabilities.Power(True, False, 80)
+
+
 def test_linux_power_without_a_mains_supply_goes_by_the_battery(tmp_path):
     _supply(tmp_path, "BAT0", type="Battery", status="Discharging", capacity=30)
     _supply(tmp_path, "BAT1", type="Battery", status="Unknown", capacity=50)

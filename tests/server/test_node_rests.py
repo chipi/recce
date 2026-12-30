@@ -73,7 +73,7 @@ def _sent(agent):
     [(BATTERY, 8.0, "on battery"), (MAINS, 1.0, "short of memory")],
 )
 def test_a_resting_node_is_given_no_task_and_says_why(
-    app, studio, tmp_path, machine, power, free, why
+    app, studio, tmp_path, machine, power, free, why, monkeypatch
 ):
     machine.power, machine.free = power, free
     job = _job(studio)
@@ -90,6 +90,7 @@ def test_a_resting_node_is_given_no_task_and_says_why(
     assert "mesh/tsdf" in found["offered_stages"]
 
     machine.power, machine.free = MAINS, 8.0
+    monkeypatch.setattr(conditions, "STEADY_S", 0.0)  # as a minute later
     assert agent.run_once()
     assert "resting" not in _nodes(studio)["nodes"][0]
 
@@ -219,6 +220,30 @@ def test_memory_must_come_well_back_before_the_node_works_again(machine):
     assert said == [None, None, short, short, short, None, None]
     machine.free = None  # not known: it works
     assert rest.resting() is None
+
+
+def test_a_loose_plug_does_not_have_tasks_taken_and_handed_back_without_end(machine):
+    now = [1000.0]
+    rest = conditions.Conditions(16.0, clock=lambda: now[0])
+    assert rest.resting() is None  # on mains since it started
+    taken = 0
+    for step in range(120):  # ten minutes: a little battery every half minute
+        now[0] += 5
+        machine.power = LOW if step % 6 == 0 else MAINS
+        taken += rest.resting() is None
+    assert taken == 0
+    machine.power = MAINS
+    now[0] += conditions.STEADY_S
+    assert rest.resting() is None
+
+
+def test_one_low_reading_alone_does_not_hand_a_task_back(machine):
+    rest = conditions.Conditions(16.0)
+    said = []
+    for power in (LOW, MAINS, LOW, LOW):
+        machine.power = power
+        said.append(rest.must_hand_back())
+    assert said == [False, False, False, True]
 
 
 @pytest.mark.parametrize("power", [DESKTOP, Power(None, False, None)])

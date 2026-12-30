@@ -147,7 +147,9 @@ def _linux_power(supplies: Path = _POWER_SUPPLIES) -> Power:
                 online.append(said != "0")
     if not states:
         return Power(False, False, None)
-    on_battery = not any(online) if online else "Discharging" in states
+    # A dock's supply may say it is offline while it charges the battery.
+    charging = any(s in ("Charging", "Full") for s in states)
+    on_battery = not charging and (not any(online) if online else "Discharging" in states)
     percent = round(sum(charges) / len(charges)) if charges else None
     return Power(True, on_battery, percent)
 

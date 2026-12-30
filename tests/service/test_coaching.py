@@ -76,6 +76,11 @@ def test_a_failure_is_said_once_and_not_tried_again(made, monkeypatch, caplog):
     with pytest.raises(agent_view.CoachError):
         coaching.of(folder, runs, ["run-b/1.jpg"], wait=30)
     assert len(calls) == 2
+    # A full disk passes: later it is tried once more.
+    monkeypatch.setattr(agent_view, "COACH_AGAIN_S", 0.0)
+    with pytest.raises(agent_view.CoachError):
+        coaching.of(folder, runs, [], wait=30)
+    assert len(calls) == 3
 
 
 def test_an_analysis_over_its_memory_is_stopped(made, monkeypatch):

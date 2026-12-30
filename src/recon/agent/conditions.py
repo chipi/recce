@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 
 from . import capabilities
@@ -18,6 +19,9 @@ ON_BATTERY = "on battery"
 SHORT_OF_MEMORY = "short of memory"
 # A running task goes on, on battery, down to this charge. A choice, not a measurement.
 HAND_BACK_PERCENT = 40
+# After battery, mains power has to hold this long before new work: a loose plug would have a task
+# taken and handed back without end.
+STEADY_S = 60.0
 # New work waits while less memory than this is free, and starts again only at the second mark,
 # so that it does not flap. Shares of the machine's memory, up to a size. Choices, not measured.
 _SHORT_SHARE, _SHORT_MAX_GB = 0.15, 4.0
@@ -25,7 +29,15 @@ _AGAIN_SHARE, _AGAIN_MAX_GB = 0.25, 6.0
 
 
 class Conditions:
-    def __init__(self, total_gb: float, on_battery_allowed: bool = False) -> None:
+    def __init__(
+        self,
+        total_gb: float,
+        on_battery_allowed: bool = False,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._clock = clock
+        self._last_on_battery = float("-inf")
+        self._low = False
         self.on_battery_allowed = on_battery_allowed
         self.short_below = min(total_gb * _SHORT_SHARE, _SHORT_MAX_GB)
         self.again_at = min(total_gb * _AGAIN_SHARE, _AGAIN_MAX_GB)
@@ -33,8 +45,9 @@ class Conditions:
 
     def resting(self) -> str | None:
         """Why no new task is to be taken; None when one may be."""
-        power = capabilities.power()
-        if not self.on_battery_allowed and power.on_battery:
+        power = self._power()
+        steady = self._clock() - self._last_on_battery >= STEADY_S
+        if not self.on_battery_allowed and (power.on_battery or not steady):
             return ON_BATTERY
         # Short of memory because of a person's programs passes. A machine without a battery may
         # be a server whose memory is held for good, and its node would never work again.
@@ -46,16 +59,26 @@ class Conditions:
         return SHORT_OF_MEMORY if self._short else None
 
     def must_hand_back(self) -> bool:
-        """Whether a running task is to be given back now."""
+        """Whether a running task is to be given back now: at the second low reading in a row."""
         if self.on_battery_allowed:
             return False
-        found = capabilities.power()
-        return bool(
-            found.on_battery and found.percent is not None and found.percent < HAND_BACK_PERCENT
+        found = self._power()
+        before, self._low = (
+            self._low,
+            bool(
+                found.on_battery and found.percent is not None and found.percent < HAND_BACK_PERCENT
+            ),
         )
+        return before and self._low
 
     def on_mains(self) -> bool:
-        return not capabilities.power().on_battery
+        return not self._power().on_battery
+
+    def _power(self) -> capabilities.Power:
+        found = capabilities.power()
+        if found.on_battery:
+            self._last_on_battery = self._clock()
+        return found
 
     def keep_awake(self) -> Callable[[], None] | None:
         return sleep_block()

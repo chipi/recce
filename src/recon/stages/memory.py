@@ -55,6 +55,7 @@ SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
 SFM_EXTRACT_BASE_GB = 0.3
 SFM_MATCH_BASE_GB = 0.8
 SFM_MAP_BASE_GB = 1.1
+MAP_FEATURES = 8000
 SFM_MAP_PER_PHOTO_GB = 0.0075
 UNDISTORT_BYTES_PER_PIXEL = 8
 USABLE = 0.85
@@ -213,9 +214,12 @@ def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
     pixels = params.get("image_pixels")
     if pixels:
         pixels *= min(1.0, side / long_side) ** 2 if long_side else 1.0
-    need = sfm_gb(photos, pixels or ASPECT * side * side, 1)
+    # Mapping holds what the features share, and was measured with 8,000 a photograph.
+    features = int(params.get("features", MAP_FEATURES))
+    as_measured = math.ceil(photos * max(1.0, features / MAP_FEATURES))
+    need = sfm_gb(as_measured, pixels or ASPECT * side * side, 1)
     if params.get("guided") == "required":
-        need = max(need, sfm_guided_gb(int(params.get("features", 8000))))
+        need = max(need, sfm_guided_gb(features))
     return need
 
 
