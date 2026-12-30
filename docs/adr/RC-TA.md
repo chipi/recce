@@ -1227,9 +1227,12 @@ products are not made.
 Where the last pass's photographs, settings and stage versions still hold, the job says
 `keep_cameras` and stands on that pass's camera solve. A pass of
 [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) is added to in the same way.
-What the last pass holds is asked for again, and where the server's nodes are listed and none can
-make it, linked over from the last pass, when both solved the same cameras; when they differ, the datasheet says the old
-products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
+What the last pass holds is asked for again where a listed node can make it. Where the server's
+nodes are listed and none can, or the server lists no nodes (then there may be none, and the person
+asked for one product), it is linked over from the last pass, when both solved the same cameras; when
+they differ, the datasheet says the old products are not kept, and the earlier pass still holds them.
+A pass that is made again has nothing to link over: there a server that lists no nodes is asked for
+all the last pass holds. **An added product that is not made** (it failed, or was left out) leaves the
 pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
 pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
 datasheet), so that stages already done are cache hits: adding a splat to a pass with a dense mesh
