@@ -129,7 +129,7 @@
   <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time, and videos (MP4, MOV, M4V, MKV, AVI) up to 8 GB and 2 hours each: sharp frames of a video become photographs. A photograph or video the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
-    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length, as a video's frames, is not placed in the live view; a full pass estimates its camera from the pictures.
+    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a first guess; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length, as a video's frames, is not placed in the live view; a full pass estimates its camera from the pictures.
   </Banner>
 
   {#if error}<Banner tone="warn" ondismiss={() => (error = '')}>{error}</Banner>{/if}

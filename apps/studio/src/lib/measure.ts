@@ -42,10 +42,11 @@ export function ownScale(scale: { model_state: string; gps?: boolean } | null | 
 }
 
 /** How sure the size in force is, beside "Size". */
-export function sizeMeta(scale: { state: string; factor: number | null; uncertainty: number | null; gps?: boolean }): string {
+export function sizeMeta(scale: { state: string; factor: number | null; uncertainty: number | null; gps?: boolean; checked?: boolean }): string {
   if (scale.factor === null) return 'unknown';
   if (scale.uncertainty === null) return '';
-  if (scale.gps && scale.state === 'metric-from-priors') return `good to about ${percent(scale.uncertainty)}`;
+  // The GPS figure is how far positions and model disagree, not the error of the size.
+  if (scale.gps && scale.state === 'metric-from-priors') return scale.checked ? 'checked' : 'not checked';
   return `± ${percent(scale.uncertainty)}`;
 }
 

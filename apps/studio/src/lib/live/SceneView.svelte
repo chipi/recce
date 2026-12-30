@@ -522,13 +522,13 @@
       cursor === null ? `${res.placed} of ${res.received} photographs placed` : `The walk at photograph ${cursor} of ${store.noPreview ? walkKeys.length : s.received}`;
     if (res.source === 'pass') {
       const px = store.passReprojection;
-      const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean)`, meshShown ? 'the full pass mesh' : ''];
+      const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean${store.passPictureSide ? `, ${store.passPictureSide} px pictures` : ''})`, meshShown ? 'the full pass mesh' : ''];
       return { big, small: small.filter(Boolean).join(' · ') };
     }
     const parts = [
       res.pass === 'none' ? '' : 'Preview',
       store.byDevice ? `${store.byDevice} by the phone` : '',
-      `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median)` : ''}`,
+      `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median${store.previewPictureSide ? `, pictures up to ${store.previewPictureSide} px` : ''})` : ''}`,
       meshShown ? 'the full pass mesh' : s.surface ? `surface from ${s.surface.views} depth maps` : ''
     ].filter(Boolean);
     return { big, small: parts.join(' · ') };

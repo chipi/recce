@@ -92,7 +92,7 @@ export function sizeWords(scale: string | null) {
   return scaleShort(scale).replace(/^Size /, '').replace(/^[A-Z]/, (c) => c.toLowerCase());
 }
 
-export const outcomeWords = (o: Outcome | null) => (!o ? 'not stated' : o.poor ? 'Poor result' : o.state === 'partial' ? 'Partial result' : 'Complete');
+export const outcomeWords = (o: Outcome | null) => (!o ? 'not stated' : o.poor ? 'Poor result' : o.state === 'partial' ? 'Partial result' : 'Photographs placed');
 
 export const workflowWords = (w: PassRow['workflow']) => (w ? `${w.name ?? w.id}, version ${w.version}` : 'not recorded');
 

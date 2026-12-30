@@ -107,7 +107,7 @@ struct ProjectCard: Equatable {
             switch self {
             case .fullPass: return "Full pass"
             case .placed(let p): return "\(p)% placed"
-            case .complete: return "Complete"
+            case .complete: return "Photographs placed"
             case .partial: return "Partial result"
             case .poor: return "Poor result"
             }
@@ -144,7 +144,7 @@ struct ProjectCard: Equatable {
         switch mark {
         case .fullPass: said = "full pass"
         case .placed(let p): said = "\(p) percent placed"
-        case .complete: said = "complete"
+        case .complete: said = "photographs placed"
         case .partial: said = "warning, partial result"
         case .poor: said = "warning, poor result"
         case nil: said = nil

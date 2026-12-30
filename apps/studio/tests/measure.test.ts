@@ -148,7 +148,7 @@ test('a distance given is a size, checked only when the Studio says so', () => {
 test("the panel names whose the model's scale is, and says GPS's uncertainty in words", () => {
   const gps = { state: 'metric-from-priors', model_state: 'metric-from-priors', factor: 1, uncertainty: 0.006, gps: true };
   assert.equal(ownScale(gps), 'GPS');
-  assert.equal(sizeMeta(gps), 'good to about 0.6%');
+  assert.equal(sizeMeta(gps), 'not checked');
   assert.equal(ownScale({ ...gps, gps: false }), "Phone's");
   assert.equal(sizeMeta({ ...gps, gps: false }), '± 0.6%');
   assert.equal(ownScale({ model_state: 'from-markers' }), "Markers'");

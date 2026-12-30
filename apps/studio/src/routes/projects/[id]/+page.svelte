@@ -275,7 +275,7 @@
   <aside class="right scroll" aria-label="Inspector">
     <div class="sheethead"><b>Gaps and details</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     {#if pickedCam}
-      <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
+      <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} pictureSide={fromPass ? store.passPictureSide : store.previewPictureSide} {thumbs} onclose={() => (picked = null)} />
     {/if}
     <AdvicePanel {store} shared={plan} onshow={() => narrow && (sheet = null)} />
     <!-- The plan speaks for the pass: a second numbered list, from the preview, only on asking for one of its gaps. -->
